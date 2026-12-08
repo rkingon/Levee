@@ -57,7 +57,11 @@ services.AddLeveeOperations(configuration, o => o // generated: the catalog, the
 services.AddLeveePostgres<AppDbContext>();                  // the unit of work
 services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
         _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's
-        o => o.Queues["default"] = new QueueOptions { MaxWorkers = 10 })
+        o =>
+        {
+            o.Queues["default"] = new QueueOptions { MaxWorkers = 10 };
+            o.Queues["acme-chat-sockets"] = new QueueOptions { MaxWorkers = 20 }; // a worker for each chat socket a node may hold
+        })
     .AddLeveeJobs()                                         // IJobs on top. A process that works no queue runs none of its jobs
     .AddDrains(configuration, environment)                  // product events, to the app's drains
     .AddArgsEncryption(_ => { });                           // seals what a vendor's delivery keeps, over the key ring every node shares
@@ -97,7 +101,8 @@ stay the app's.
   reads through a port lives in Application beside the port, internal, and Composition registers it
   (`services.AddScoped<IAdmission, ...>()`, Application's `InternalsVisibleTo` naming Composition), since Composition
   calls no port (LEVEE015); one that reads nothing of the app's lives in Composition. Either way their `[Refuses]` codes
-  reach every client. A caller with no credentials is an
+  reach every client, and one that refuses a caller whatever the input answers `ListsAsync` too, so a listing doesn't
+  show them what they can't call ([Security](security.md#through-the-apps-admissions)). A caller with no credentials is an
   `AnonymousPrincipal`, for what anyone may do.
 - An operation declares only reads unless it says otherwise, and runs in a `read only` transaction: an undeclared write
   is `effects.undeclared`, refused by Postgres. What it sends from its handler is what it does: an operation sent there
@@ -140,8 +145,8 @@ stay the app's.
   `IVersionedOperation<TId>` ([Aggregates](aggregates.md)).
 - A write is retryable with an idempotency key (`SendAsync(operation, principal, key, ct)`, the `Idempotency-Key`
   header): sent again, it answers the first result instead of writing twice, and equal requests at once make one write.
-  A key is held to the caller who signs in, so an anonymous caller's is `idempotency.invalid_key`
-  ([Clients](clients.md#a-typed-client)).
+  A key is held to the caller who signs in, so an anonymous caller's is `idempotency.invalid_key`. A client sends one
+  with `LeveeClient.SendAsync(operation, key, ct)` ([Clients](clients.md#a-typed-client)).
 - Only the dispatcher commits, but a handler or an adapter may flush: `IFlush` sends pending writes inside the open
   transaction, so a later query or set-based statement sees them, and refuses outside an operation. A handler whose
   answer carries what the save writes (a root's new `Version`) flushes before it answers

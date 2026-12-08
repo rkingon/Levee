@@ -66,7 +66,7 @@ public sealed class InboundConnectionTests
         { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.IdentifyByBody = true; o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "tells deliveries apart by their body's hash" },
         { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PolledBy<OtherPoll>(TimeSpan.FromMinutes(5)); }, "is polled by OtherPoll, which isn't an IInboundPoll<Hook>" },
         { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PolledBy<HookPoll>(TimeSpan.FromMilliseconds(500)); }, "a poll every second or longer" },
-        { o => o.PollFrom<HookLine>(), "polls from HookLine, but names no poll" },
+        { o => o.PollFrom<HookLine>(), "polls or holds from HookLine, but names no poll and no socket" },
     };
 
     [Theory]
@@ -134,6 +134,10 @@ public sealed class InboundConnectionTests
     [InlineData("aHVu dGVy Mg==", InboundKeyText.Base64, "aHVudGVyMg==")]
     [InlineData("aHVudGVyMg", InboundKeyText.Base64, null)]
     [InlineData(" ", InboundKeyText.Utf8, null)]
+    [InlineData("68756e74657232", InboundKeyText.Hex, "aHVudGVyMg==")]
+    [InlineData(" 68756E74657232 ", InboundKeyText.Hex, "aHVudGVyMg==")]
+    [InlineData("68756e7465723", InboundKeyText.Hex, null)]
+    [InlineData("aHVudGVyMg==", InboundKeyText.Hex, null)]
     public void A_key_is_its_texts_bytes_as_the_vendor_issued_it(string text, InboundKeyText kind, string? bytes)
     {
         Assert.Equal(bytes, InboundRoot.Bytes(text, kind) is { } read ? Convert.ToBase64String(read) : null);

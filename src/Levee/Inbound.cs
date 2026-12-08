@@ -15,7 +15,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TRecord">The vendor's payload, read tolerantly: a member the vendor adds still reaches the hook.</typeparam>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify over the raw envelope with the connection's material, DeliverAsync sending through its InboundSender: DecideAsync for a deciding read, WriteAsync(step, write) for each write), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...). The delivery is kept before the vendor gets 2xx, then processed as the connection's principal, bound where accepted. Never a signature checked in the operation, nor operations sent from the request.",
+    Shape = "An IInboundSource<TRecord> in a Projection (EventId from what the signature covers, Verify over the raw envelope with the connection's material, DeliverAsync through its InboundSender: DecideAsync for a deciding read, WriteAsync(step, write) per write), registered with AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...): kept before the vendor's 2xx, processed as the connection's principal, bound where accepted. Never a signature checked in the operation, or operations sent from the request.",
     Index = "an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`",
     Doc = "docs/inbound.md")]
 public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
@@ -29,9 +29,9 @@ public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
     string? EventId(InboundEnvelope envelope);
 
     /// <summary>
-    /// Whether the vendor signed <paramref name="envelope"/> with the connection's <paramref name="material"/>: constant time,
-    /// its timestamp's skew bounded where the vendor signs one (<see cref="InboundSignatures"/>). Where accounts share material,
-    /// also whether the account the envelope names is the connection's.
+    /// Whether the vendor signed <paramref name="envelope"/> with the connection's <paramref name="material"/>: a secret's signature
+    /// compared in constant time, every key tried, its timestamp's skew bounded where the vendor signs one
+    /// (<see cref="InboundSignatures"/>). Where accounts share material, also whether the account the envelope names is the connection's.
     /// </summary>
     bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now);
 }
@@ -237,7 +237,32 @@ public sealed class InboundOptions
     public void PolledBy<TPoll>(TimeSpan every)
         where TPoll : class => Poll = new InboundPolling(typeof(TPoll), every);
 
-    /// <summary>The root <see cref="ConnectFrom"/> or <see cref="PollFrom"/> names, as given: held to its shape where the source is registered.</summary>
+    /// <summary>
+    /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, for a vendor that pushes over a socket and sends no
+    /// webhook: its connections are held open (<see cref="HeldBy{TPort}"/>), each bound and its caller made as <see cref="ConnectFrom"/> does, with no key.
+    /// </summary>
+    /// <param name="where">Which roots are held (<c>r =&gt; r.Enabled</c>): one it leaves out isn't, and a hold on it ends.</param>
+    public void HoldFrom<TRoot>(Expression<Func<TRoot, bool>>? where = null)
+        where TRoot : class, IAggregateRoot
+    {
+        Root = new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null);
+        Roots++;
+    }
+
+    /// <summary>
+    /// Each connection the root names held open by one node at a time, for <paramref name="term"/> at most, through
+    /// <typeparamref name="TPort"/>: a port of the app's marked <c>[Port(RunsLong = true)]</c> deriving <see cref="IInboundSocket"/>,
+    /// whose adapter connects, frames the vendor's envelopes into the inbox, acknowledges each once it's kept, and reconnects
+    /// until its term ends. Another holder then takes over, as one does a holder that died.
+    /// </summary>
+    /// <param name="term">How long one holder holds it, from a minute to a day: past it, nothing it brings is kept.</param>
+    /// <param name="queue">The queue its holders run on, apart from <see cref="Queue"/>: each takes a worker for its term.</param>
+    public void HeldBy<TPort>(TimeSpan term, string queue)
+        where TPort : class, IInboundSocket =>
+        Socket = new InboundHolding(typeof(TPort), term, queue,
+            (context, socket, ct) => context.LongStepAsync<TPort, Unit>("hold", (port, t) => port.HoldAsync(socket, t), ct));
+
+    /// <summary>The root <see cref="ConnectFrom"/>, <see cref="PollFrom"/> or <see cref="HoldFrom"/> names, as given: held to its shape where the source is registered.</summary>
     internal InboundRoot? Root { get; private set; }
 
     /// <summary>How many roots were named: more than one is two connections.</summary>
@@ -248,6 +273,18 @@ public sealed class InboundOptions
 
     /// <summary>How long a poll holds its connection: it's cancelled before this passes, and another may take the connection after.</summary>
     internal TimeSpan PollLease { get; set; } = TimeSpan.FromMinutes(2);
+
+    /// <summary>The socket <see cref="HeldBy{TPort}"/> names; null when none is held.</summary>
+    internal InboundHolding? Socket { get; private set; }
+
+    /// <summary>How long a holder's claim is live unless it's renewed: how soon a holder that died is replaced.</summary>
+    internal TimeSpan SocketLease { get; set; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>A term shorter than <see cref="HeldBy{TPort}"/> takes, for a test; null for the one it was given.</summary>
+    internal TimeSpan? SocketTerm { get; set; }
+
+    /// <summary>How often the supervisor looks; null for a quarter of the term, from a second to 30.</summary>
+    internal TimeSpan? SocketSupervision { get; set; }
 
     /// <summary>How many times a delivery is processed before it's kept as failed: a failure that may pass spends one.</summary>
     public int MaxAttempts { get; set; } = 10;
@@ -285,6 +322,17 @@ public enum InboundKeyText
 
     /// <summary>A Standard Webhooks secret: <c>whsec_</c>, then base64, as <see cref="InboundSignatures.StandardWebhooks"/> takes it.</summary>
     StandardWebhooks,
+
+    /// <summary>Hex: a key the vendor issues as hex digits (Discord's application public key).</summary>
+    Hex,
+}
+
+/// <summary>How the vendor writes a signature in its header: <see cref="InboundSignatures.Ed25519(InboundEnvelope, InboundMaterial, DateTimeOffset, string, InboundSignatureText, string, string, TimeSpan?)"/> reads only that.</summary>
+public enum InboundSignatureText
+{
+    Base64,
+
+    Hex,
 }
 
 /// <summary>
@@ -293,8 +341,8 @@ public enum InboundKeyText
 /// source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its <see cref="Source"/>.
 /// </summary>
 [Brief("A vendor's webhook (a signed callback: an inbound text, a payment's event)",
-    Shape = "A [Credential] record for the webhook key ([property: Secret] string Secret), sealed on the connection's root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, an app job clears the older after the vendor's window), and o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound; the route's {connection} the root's key, the policy granting ConnectionInScope or ConnectionUnderParent by its Source. Never a lookup of the key in Connect.",
-    Index = "`o.ConnectFrom<TRoot, TKey>(...)`: the webhook key sealed on the connection's root",
+    Shape = "A [Credential] record for the webhook key ([property: Secret] string Secret), sealed on the connection's root in two slots (Sealed<TKey>? WebhookKeyA, WebhookKeyB, and which is newest: a rotation writes the other, an app job clears the older after the vendor's window); o.ConnectFrom<TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret, InboundKeyText.<YourText>, where: r => r.Enabled) on its AddLeveeInbound, the route's {connection} the root's key; the policy grants ConnectionInScope or ConnectionUnderParent by Source. Never a key looked up in Connect.",
+    Index = "`o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection",
     Doc = "docs/inbound.md#From a connection")]
 public sealed record ConnectionInScope : Principal, IScopedPrincipal
 {
@@ -431,6 +479,12 @@ internal sealed class InboundRoot(Type type, Type? key, IReadOnlyList<LambdaExpr
         {
             return Encoding.UTF8.GetBytes(text);
         }
+        if (kind == InboundKeyText.Hex)
+        {
+            var hex = text.Trim();
+            var bytes = new byte[hex.Length / 2];
+            return hex.Length % 2 == 0 && Convert.FromHexString(hex, bytes, out _, out _) == System.Buffers.OperationStatus.Done ? bytes : null;
+        }
         var encoded = kind == InboundKeyText.StandardWebhooks && text.StartsWith("whsec_", StringComparison.Ordinal) ? text["whsec_".Length..] : text;
         // Decoded into a buffer of exactly its size: no larger one is left holding the key.
         if (!System.Buffers.Text.Base64.IsValid(encoded, out var length))
@@ -472,8 +526,16 @@ internal interface IInboundRoots
 /// <summary>How a source's connections are polled, as <see cref="InboundOptions.PolledBy{TPoll}"/> named it.</summary>
 internal sealed record InboundPolling(Type Type, TimeSpan Every);
 
-[Brief("A vendor's deliveries kept before they're answered, processed as the connection, each write once, and replayed when they didn't process",
-    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition: the connection the app's aggregate root, its webhook key a [Credential] record sealed on it, the route's {connection} its key; Levee reads the root, binds each delivery where its table's isolation puts it (scope, parent or platform), makes its caller (ConnectionInScope, ConnectionUnderParent or system), and opens the keys on accepting a delivery. A key in the app's settings is o.Connect = (services, connection, ct) => ..., making its InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
+/// <summary>How a source's connections are held open, as <see cref="InboundOptions.HeldBy{TPort}"/> named it: its port, run as a long step.</summary>
+internal sealed record InboundHolding(Type Port, TimeSpan Term, string Queue, Func<ProcessContext, InboundSocket, CancellationToken, Task<Result<Unit>>> Hold)
+{
+    public static readonly TimeSpan Shortest = TimeSpan.FromMinutes(1);
+
+    public static readonly TimeSpan Longest = TimeSpan.FromDays(1);
+}
+
+[Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
+    Shape = "AddLeveeInbound<TSource, TRecord>(name, o => o.ConnectFrom<TRoot, TKey>([r => r.<YourKeySlotA>, r => r.<YourKeySlotB>], k => k.<YourSecret>, where: r => r.<YourEnabled>)) in Composition, the key a [Credential] sealed on the connection's root, found by the route's {connection}: each delivery bound where its table's isolation puts it (scope, parent or platform), its caller ConnectionInScope, ConnectionUnderParent or system, keys opened on accepting it. A key in settings: o.Connect = (services, connection, ct) => ..., making an InboundConnection. Never a key opened by hand in Connect (LEVEE126).",
     Index = "`AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes",
     Doc = "docs/inbound.md")]
 public static class LeveeInboundServiceCollectionExtensions
@@ -510,6 +572,14 @@ public static class LeveeInboundServiceCollectionExtensions
             throw new ArgumentException(InboundChecks.OutOfBounds.Format(name), nameof(configure));
         }
         Polled<TRecord>(name, options);
+        Held(name, options);
+        // Across sources too: one's holders on another's delivery queue would take the workers its deliveries and supervisor need.
+        if (services.Select(d => d.ImplementationInstance).OfType<InboundSource>().FirstOrDefault(s =>
+                (options.Socket is { } mine && string.Equals(mine.Queue, s.Options.Queue, StringComparison.Ordinal))
+                || (s.Options.Socket is { } theirs && string.Equals(theirs.Queue, options.Queue, StringComparison.Ordinal))) is { } shared)
+        {
+            throw new ArgumentException(InboundChecks.HeldQueueShared.Format(name, shared.Name), nameof(configure));
+        }
         if (services.Any(s => s.ServiceType == typeof(InboundSource) && s.ImplementationInstance is InboundSource { Name: var taken }
                 && (taken == name || ((InboundSource)s.ImplementationInstance).Type == typeof(TSource))))
         {
@@ -523,8 +593,35 @@ public static class LeveeInboundServiceCollectionExtensions
         }
         services.AddSingleton(InboundSource.Of<TSource, TRecord>(name, options));
         services.TryAddSingleton<InboundAcceptor>();
+        services.TryAddSingleton<InboundSocketHolder>();
         StartChecks.Add(services, InboundAtStart.Instance);
         return services;
+    }
+
+    /// <summary>A held socket's connection is a root's, named by the vendor, through a port of the app's that runs long.</summary>
+    private static void Held(string name, InboundOptions options)
+    {
+        if (options.Socket is not { } held)
+        {
+            return;
+        }
+        if (options.Connect is not null)
+        {
+            throw new ArgumentException(InboundChecks.HeldFromSettings.Format(name), nameof(options));
+        }
+        if (options.IdentifyByBody)
+        {
+            throw new ArgumentException(InboundChecks.HeldByBody.Format(name), nameof(options));
+        }
+        if (!held.Port.IsInterface || held.Port.GetCustomAttribute<PortAttribute>(inherit: false) is not { RunsLong: true, Many: false })
+        {
+            throw new ArgumentException(InboundChecks.HeldByUnmarked.Format(name, held.Port.Name), nameof(options));
+        }
+        if (held.Term < InboundHolding.Shortest || held.Term > InboundHolding.Longest || string.IsNullOrWhiteSpace(held.Queue)
+            || string.Equals(held.Queue, options.Queue, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(InboundChecks.HeldOutOfBounds.Format(name, options.Queue, held.Port.Name), nameof(options));
+        }
     }
 
     /// <summary>A poll fits its source, or a root polled alone has one: each held as the source is registered.</summary>
@@ -533,7 +630,7 @@ public static class LeveeInboundServiceCollectionExtensions
     {
         if (options.Poll is not { } poll)
         {
-            if (options.Root is { Keyless: true })
+            if (options.Root is { Keyless: true } && options.Socket is null)
             {
                 throw new ArgumentException(InboundChecks.PolledByNothing.Format(name, options.Root.Type.Name), nameof(options));
             }
@@ -554,7 +651,12 @@ public static class LeveeInboundServiceCollectionExtensions
     }
 }
 
-/// <summary>Building blocks for a source's <see cref="IInboundSource{TRecord}.Verify"/>, each constant time.</summary>
+/// <summary>
+/// Building blocks for a source's <see cref="IInboundSource{TRecord}.Verify"/>. A secret's signature, which an attacker must
+/// not learn byte by byte, is compared in constant time (<see cref="Equal(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>). Every
+/// key is tried, none returning early, so no early return says which one verified; Ed25519's arithmetic, over a public key,
+/// a public signature and the message, isn't constant time.
+/// </summary>
 public static class InboundSignatures
 {
     /// <summary>Whether two signatures are equal, compared in constant time.</summary>
@@ -616,6 +718,56 @@ public static class InboundSignatures
             }
         }
         return verified;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="signature"/> is <paramref name="publicKey"/>'s Ed25519 signature (RFC 8032) of
+    /// <paramref name="message"/>'s parts, in order: false for a key or signature that isn't one, as for a forgery.
+    /// </summary>
+    public static bool Ed25519(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature, params ReadOnlySpan<ReadOnlyMemory<byte>> message) =>
+        Levee.Ed25519.Verify(publicKey, signature, message);
+
+    /// <summary>
+    /// A vendor that signs with Ed25519 over its timestamp and the raw body, <c>{timestamp}{separator}{body}</c>, the timestamp in
+    /// seconds since the epoch in <paramref name="timestampHeader"/>, the signature in <paramref name="signatureHeader"/>
+    /// written as <paramref name="signatureText"/>: Telnyx's <c>telnyx-signature-ed25519</c> (base64) and <c>telnyx-timestamp</c>,
+    /// separated by <c>|</c>; Discord's <c>X-Signature-Ed25519</c> (hex) and <c>X-Signature-Timestamp</c>, by nothing. The keys
+    /// are the vendor's public keys (32 bytes each); any of them verifies it, so a key rotates with both valid.
+    /// </summary>
+    public static bool Ed25519(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now, string signatureHeader, InboundSignatureText signatureText,
+        string timestampHeader, string separator, TimeSpan? tolerance = null)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(material);
+        ArgumentException.ThrowIfNullOrWhiteSpace(signatureHeader);
+        ArgumentException.ThrowIfNullOrWhiteSpace(timestampHeader);
+        ArgumentNullException.ThrowIfNull(separator);
+        var timestamp = envelope.Header(timestampHeader);
+        if (!Fresh(timestamp, now, tolerance ?? TimeSpan.FromMinutes(5)) || Signature(envelope.Header(signatureHeader), signatureText) is not { } signature)
+        {
+            return false;
+        }
+        var signed = Encoding.UTF8.GetBytes($"{timestamp}{separator}");
+        var verified = false;
+        foreach (var key in material.Keys)
+        {
+            verified |= Ed25519(key, signature, signed, envelope.Body);
+        }
+        return verified;
+    }
+
+    // Exactly the 64 bytes written as the vendor writes them: a signature in the other encoding is no signature.
+    private static byte[]? Signature(string? text, InboundSignatureText kind)
+    {
+        var signature = new byte[Levee.Ed25519.SignatureBytes];
+        var read = kind switch
+        {
+            InboundSignatureText.Hex => text is { Length: Levee.Ed25519.SignatureBytes * 2 }
+                && Convert.FromHexString(text, signature, out _, out _) == System.Buffers.OperationStatus.Done,
+            InboundSignatureText.Base64 => text is not null && Convert.TryFromBase64String(text, signature, out var written) && written == signature.Length,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
+        return read ? signature : null;
     }
 
     /// <summary>The Standard Webhooks event id: <c>webhook-id</c>, which its signature covers.</summary>
@@ -803,8 +955,8 @@ public sealed class InboundSender
 /// A vendor's deliveries as Levee's inbox keeps them, read and replayed from an operation's handler, in its own transaction
 /// and scope: a tenant sees and replays only its own; the platform every scope's.
 /// </summary>
-[Brief("A vendor's deliveries kept before they're answered, processed as the connection, each write once, and replayed when they didn't process",
-    Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct) for what arrived and how each ended (never its payload); ReplayAsync(delivery, ct) from a write's handler reprocesses one that failed, was refused or rejected, with fresh attempts, its committed writes kept. A tenant's operation reaches its own; a platform operation replays a parent's.",
+[Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
+    Shape = "IInboundDeliveries in a handler: ListAsync(source, since, take, ct), what arrived and how each ended (never its payload); ReplayAsync(delivery, ct) in a write reprocesses one failed, refused or rejected, with fresh attempts, its committed writes kept. A tenant's operation reaches its own, a platform operation a parent's.",
     Index = "`IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler",
     Doc = "docs/inbound.md#Looked at, and replayed")]
 public interface IInboundDeliveries

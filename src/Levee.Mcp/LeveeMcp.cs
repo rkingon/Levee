@@ -13,8 +13,8 @@ public sealed class LeveeMcpOptions
 {
     /// <summary>
     /// Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless <see cref="Send"/>
-    /// is set. Where the access policy answers <see cref="IAccessPolicy.ListsAsync"/>, it's who a <c>tools/list</c> is for too,
-    /// asked with that request and no <see cref="RequestContext{TParams}.Params"/>.
+    /// is set. Where the access policy or an admission answers listing (<see cref="IAccessPolicy.ListsAsync"/>), it's who a
+    /// <c>tools/list</c> is for too, asked with that request and no <see cref="RequestContext{TParams}.Params"/>.
     /// </summary>
     public Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>? Principal { get; set; }
 
@@ -44,16 +44,16 @@ public sealed class LeveeMcpOptions
 }
 
 [Brief("Agents calling the platform's operations as tools",
-    Shape = "WithLeveeOperations on the app's MCP server: a tool per callable operation, through the dispatcher, as the principal it resolves; tools/list shows a caller what IAccessPolicy.ListsAsync lists to them; a hidden tool, called anyway, is refused as before.",
+    Shape = "WithLeveeOperations on the app's MCP server: a tool per callable operation, through the dispatcher, as the principal it resolves; tools/list shows what IAccessPolicy.ListsAsync and each IAdmission.ListsAsync list the caller; a hidden tool called anyway is judged as before.",
     Index = "`.WithLeveeOperations()` on the app's MCP server builder",
     Doc = "docs/clients.md#MCP")]
 public static class LeveeMcpBuilderExtensions
 {
     /// <summary>
     /// A tool for every operation a client may call (not internal, answering once), through the dispatcher's client path:
-    /// authorized, scoped and audited like any call; listed to each caller as the access policy lists it
-    /// (<see cref="IAccessPolicy.ListsAsync"/>). A tool's name is its operation's with each dot an underscore
-    /// (<c>notes.create</c> is <c>notes_create</c>); two operations that would share one fail at startup.
+    /// authorized, scoped and audited like any call; listed to each caller as the access policy and the admissions list it
+    /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>). A tool's name is its operation's with
+    /// each dot an underscore (<c>notes.create</c> is <c>notes_create</c>); two operations that would share one fail at startup.
     /// </summary>
     public static IMcpServerBuilder WithLeveeOperations(this IMcpServerBuilder builder,
         Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>> principal, Func<OperationDescriptor, bool>? include = null)
@@ -210,18 +210,20 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
     }
 
     /// <summary>
-    /// <paramref name="listed"/> as the access policy lists it to the caller, when the policy answers
-    /// <see cref="IAccessPolicy.ListsAsync"/>; as it is otherwise, asking no one. Only this projection's tools are judged.
+    /// <paramref name="listed"/> as the access policy and the admissions list it to the caller, when either answers listing
+    /// (<see cref="IAccessPolicy.ListsAsync"/>, <see cref="IAdmission.ListsAsync"/>); as it is otherwise, asking no one. Only
+    /// this projection's tools are judged.
     /// </summary>
     internal static async ValueTask<ListToolsResult> ListAsync(ListToolsResult listed, RequestContext<ListToolsRequestParams> request,
         IReadOnlyDictionary<string, OperationTool> tools, LeveeMcpOptions mcp, IServiceProvider root, CancellationToken ct)
     {
         var services = request.Services ?? root;
         var ours = listed.Tools.Where(t => tools.ContainsKey(t.Name)).Select(t => tools[t.Name].Descriptor).ToList();
-        var dispatcher = services.GetService<Dispatcher>() is { ListsByCaller: true } lists ? lists : null;
+        await using var listing = ours.Count > 0 ? services.GetService<Dispatcher>()?.Listing() : null;
+        var byCaller = listing is { ByCaller: true } ? listing : null;
         // A credential presented and refused is no one, as a call's and GET /ops' are, never the anonymous caller it would resolve to.
         var credential = request.Services?.GetService<IRequestCredential>();
-        if (ours.Count == 0 || (dispatcher is null && credential is null))
+        if (ours.Count == 0 || (byCaller is null && credential is null))
         {
             return listed;
         }
@@ -231,7 +233,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         try
         {
             refused = credential is not null && await credential.RefusedAsync();
-            if (!refused && dispatcher is not null)
+            if (!refused && byCaller is not null)
             {
                 // The delegate a call runs as, asked with no tool's parameters: its request is tools/list, its user the same.
                 caller = await mcp.Principal!(new RequestContext<CallToolRequestParams>(request.Server, request.JsonRpcRequest, null!) { Services = request.Services });
@@ -258,7 +260,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         {
             throw Refused(Error.Unauthenticated("The credential presented isn't one the platform accepts."));
         }
-        if (dispatcher is null)
+        if (byCaller is null)
         {
             return listed;
         }
@@ -266,7 +268,7 @@ internal sealed class OperationTool(OperationDescriptor descriptor, Tool tool, L
         // Without a caller none of them is shown: each call would answer unauthenticated.
         if (caller is not null)
         {
-            var result = await dispatcher.ListedAsync(caller, ours, ct);
+            var result = await byCaller.ListedAsync(caller, ours, ct);
             shown = result.IsSuccess ? [.. result.Value] : throw Refused(result.Error);
         }
         listed.Tools = [.. listed.Tools.Where(t => !tools.TryGetValue(t.Name, out var tool) || shown.Contains(tool.Descriptor))];

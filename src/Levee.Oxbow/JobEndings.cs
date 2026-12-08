@@ -81,6 +81,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun
                 {
                     Deadline = job.Deadline,
+                    Target = JobTarget.Read(attempt.Metadata),
                     Link = link with { Attempted = attempt.AttemptedAt },
                     Open = (sent, t) => sent.GetRequiredService<IJobEnds>().HoldAsync(link, attempt.AttemptedAt, t),
                     Committing = (sent, t) => sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t),
@@ -470,10 +471,10 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     internal sealed record Envelope(string Name, JsonElement Input, JobEndCaller Caller, bool Unscoped, JobEnding? Ending, string? TraceParent)
     {
         public static Envelope Of(ProcessJob job) => new(job.Process, job.Input, new(job.Subject, job.System, job.Scope, job.Credential, job.Kind, job.Member == true,
-            job.Access, job.Guest == true), job.Unscoped, job.Ending, job.TraceParent);
+            job.Access, job.Guest == true, job.Bound), job.Unscoped, job.Ending, job.TraceParent);
 
         public static Envelope Of(SealedProcessJob job) => new(job.Process, job.Input, new(job.Subject, job.System, job.Scope, job.Credential, job.Kind, job.Member == true,
-            job.Access, job.Guest == true), job.Unscoped, job.Ending, job.TraceParent);
+            job.Access, job.Guest == true, job.Bound), job.Unscoped, job.Ending, job.TraceParent);
     }
 
     // Resolved only where a job seals: one registered but unmade (no key ring) would otherwise fail every job's run.
@@ -509,6 +510,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             CredentialLimits.Keep(principal, CredentialLimits.Read(caller.Access), caller.Scope);
             Dispatcher.Credit(principal, caller.Credential);
             Dispatcher.RecordAs(principal, caller.Kind);
+            caller.Bound?.Hold(principal);
             return (principal, false);
         }
         catch (Exception e) when (Passing(e) && !ct.IsCancellationRequested)

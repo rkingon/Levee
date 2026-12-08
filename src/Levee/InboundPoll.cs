@@ -9,7 +9,7 @@ namespace Levee;
 /// the event keys a webhook's deliveries are (so what both bring is one delivery), and processed by the source's hook.
 /// </summary>
 /// <typeparam name="TRecord">The source's record: what its hook processes, a webhook's or a poll's alike.</typeparam>
-[Brief("A vendor's deliveries kept before they're answered, processed as the connection, each write once, and replayed when they didn't process",
+[Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
     Shape = "An IInboundPoll<TRecord> in a Projection, o.PolledBy<TPoll>(every) beside ConnectFrom, or o.PollFrom<TRoot>(where) for a vendor with no webhook (an IInboundHook<TRecord> source): PollAsync reads past poll.Cursor through poll.ReadAsync, answering an InboundPage of InboundPolled(event id, record) and the next cursor. No cursor or poll job of the app's.",
     Index = "`o.PolledBy<TPoll>(every)`",
     Doc = "docs/inbound.md#Polled")]
@@ -121,6 +121,9 @@ internal enum PollEnd
     Lost,
 }
 
+/// <summary>A fan-out's listing: each connection its roots name, by namespace, and the cursors as the same snapshot had them.</summary>
+internal sealed record PollListing(IReadOnlyDictionary<string, Guid> Connections, IReadOnlyList<PollCursor> Cursors);
+
 /// <summary>
 /// A source's connections polled: the fan-out, as the platform, finds each root <c>where</c> takes and sweeps the cursors no root
 /// names; each poll takes its connection's lease in a short transaction, reads the vendor in none, then keeps the page and
@@ -134,14 +137,29 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// The connections of <paramref name="source"/> due a poll, each given a poll job unless one is still to run; a cursor no
     /// root names any longer is swept.
     /// </summary>
-    public async Task<IReadOnlyList<Guid>> DueAsync(InboundSource source, CancellationToken ct)
+    public async Task<IReadOnlyList<Guid>> DueAsync(InboundSource source, CancellationToken ct) => await DueAsync(source, await ListAsync(source, ct), ct);
+
+    /// <summary>The source's roots and its cursors, in one snapshot: a cursor this sees no root name is swept only as it was then.</summary>
+    internal async Task<PollListing> ListAsync(InboundSource source, CancellationToken ct)
+    {
+        var (listed, cursors) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's connections", async (unit, token) =>
+        {
+            var roots = await Roots(unit, source).ListAsync(source.Name, source.Options.Root!, token);
+            var inbox = unit.GetRequiredService<IInbox>();
+            await inbox.OwnAsync(token);
+            return (roots, await inbox.PollCursorsAsync(source.Name, token));
+        }, ct);
+        return new(listed.ToDictionary(c => c.Binding.Namespace, c => c.Key, StringComparer.Ordinal), cursors);
+    }
+
+    /// <summary>The connections <paramref name="listing"/> names due a poll, each given a poll job; the cursors it names no root for swept.</summary>
+    internal async Task<IReadOnlyList<Guid>> DueAsync(InboundSource source, PollListing listing, CancellationToken ct)
     {
         var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
-        var listed = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's connections", (unit, token) =>
-            Roots(unit, source).ListAsync(source.Name, source.Options.Root!, token), ct);
-        var keys = listed.ToDictionary(c => c.Binding.Namespace, c => c.Key, StringComparer.Ordinal);
+        var keys = listing.Connections;
+        var dead = listing.Cursors.Where(c => !keys.ContainsKey(c.Namespace)).ToList();
         var due = await OwnAsync((inbox, token) => inbox.PollDueAsync(jobs, source.Name, source.Options.Queue, [.. keys.Select(k => (k.Key, k.Value.ToString("D")))],
-            token), ct);
+            dead, source.Options.PollLease, token), ct);
         return [.. due.Select(n => keys[n])];
     }
 
@@ -171,7 +189,11 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         Result<PolledPage>? page = null;
         try
         {
-            page = await source.PollAsync(services.ServiceProvider, new InboundPoll(dispatcher, caller, connection, claim.Cursor, polled.Binding.Partition), leased.Token);
+            // Held across the poll's awaits, as a delivery's hook is: a Composition service it calls that sends as its own is refused.
+            using (AmbientOperation.Deliver(caller, $"{source.Options.Poll!.Type.Name}.PollAsync"))
+            {
+                page = await source.PollAsync(services.ServiceProvider, new InboundPoll(dispatcher, caller, connection, claim.Cursor, polled.Binding.Partition), leased.Token);
+            }
         }
         catch (OperationCanceledException) when (leased.IsCancellationRequested && !ct.IsCancellationRequested)
         {
@@ -280,11 +302,11 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// The root, held for share until the transaction ends, is still the connection the poll read as: the same row and owner
     /// (its namespace), the same caller, and <c>where</c> still takes it. A change racing this waits for it, or is what it reads.
     /// </summary>
-    private static async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Guid connection, Connected polled, CancellationToken ct) =>
+    internal static async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Guid connection, Connected polled, CancellationToken ct) =>
         await Roots(unit, source).ReadAsync(source.Name, source.Options.Root!, connection, accepting: false, keyed: false, locking: true, ct) is { } now
         && now.Binding == polled.Binding && now.Caller.Subject == polled.Caller.Subject;
 
-    private static IInboundRoots Roots(IServiceProvider unit, InboundSource source) =>
+    internal static IInboundRoots Roots(IServiceProvider unit, InboundSource source) =>
         unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(source.Name, source.Options.Root!.Type.Name));
 
     /// <summary><paramref name="run"/> in a transaction of Levee's own bookkeeping of deliveries, as the platform, committed once it returns.</summary>

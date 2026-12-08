@@ -2,6 +2,8 @@
   <PropertyGroup>
     <!-- Levee's own suite, using the Sample as its fixture: the Sample's outcomes are its own tests' to assert. -->
     <LeveeSecondaryTests>true</LeveeSecondaryTests>
+    <!-- As an app on pgvector names it for dotnet levee dev: a fixture that names no image runs this one. -->
+    <LeveeDevPostgresImage>pgvector/pgvector:pg17</LeveeDevPostgresImage>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Fixtures/Sample/Sample.Adapters/Sample.Adapters.csproj" />
@@ -15,6 +17,7 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Pgvector.EntityFrameworkCore" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
     <PackageReference Include="Microsoft.AspNetCore.DataProtection" />
     <PackageReference Include="Oxbow.DataProtection" />
@@ -27,5 +30,7 @@
     <!-- dev's owner steps, as Levee.Testing and dotnet levee dev compile them. -->
     <Compile Include="../../src/Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
     <Compile Include="../../src/Shared/PostgresTls.cs" Link="PostgresTls.cs" />
+    <!-- The grant ledgers' conformance kit and in-memory ledger, run here against each ledger Levee ships. -->
+    <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
   </ItemGroup>
 </Project>

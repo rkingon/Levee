@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { base, decisions, mapProse, origin, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
+import { base, decisions, mapProse, origin, ownRef, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
 import { expand, snippets } from './snippets.mjs';
 import { ref, versioned } from './llms.mjs';
 
@@ -38,10 +38,10 @@ function linkTargets(pages, list) {
 
 // Repository links keep readers on the rendered page when one exists: a rule's section on its own page, a decision at its
 // heading, anything else at its source in this version's tree.
-function relinker(targets) {
+export function relinker(targets) {
 	return (markdown, source) =>
 		mapProse(markdown, (line) =>
-			ownTree(line, origin).replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
+			ownRef(ownTree(line, origin), ref).replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
 				if (/^(https?:|mailto:|#)/.test(target)) return whole;
 				const [file, hash = ''] = target.split(/(?=#)/);
 				const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file)).replace(/\/$/, '');

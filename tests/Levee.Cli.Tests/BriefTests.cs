@@ -143,17 +143,17 @@ public sealed class BriefTests
         // An alpha.3 trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
         foreach (var (need, shape, doc) in new[]
         {
-            ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
-            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`dotnet levee docs jobs#committed-together`"),
-            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`dotnet levee docs jobs#scheduled-work`"),
-            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee docs operations#a-record-that-outlives-its-operations-rollback`"),
-            ("### A live screen", "- `ISubscription<TItem>`: ", "`dotnet levee docs subscriptions`"),
-            ("### A vendor's API over HTTP", "- `[Provider]`: ", "`dotnet levee docs providers#the-typed-client`"),
-            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`dotnet levee docs providers#scaffolding-an-adapter`"),
-            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "`dotnet levee docs postgres#per-operation`"),
+            ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`LEVEE114`"),
+            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`jobs#committed-together`"),
+            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`jobs#scheduled-work`"),
+            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`operations#a-record-that-outlives-its-operations-rollback`"),
+            ("### A live screen", "- `ISubscription<TItem>`: ", "`subscriptions`"),
+            ("### A vendor's API over HTTP", "- `[Provider]`: ", "`providers#the-typed-client`"),
+            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`providers#scaffolding-an-adapter`"),
+            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "`postgres#per-operation`"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
-            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`dotnet levee docs clients#what-strands-whom`"),
-            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "`dotnet levee docs clients#whats-in-it`"),
+            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`clients#what-strands-whom`"),
+            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "`clients#whats-in-it`"),
         })
         {
             var at = brief.IndexOf(need, StringComparison.Ordinal);
@@ -173,7 +173,7 @@ public sealed class BriefTests
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
         // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
         Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: ….SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(…), ct)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever;", brief, StringComparison.Ordinal);
+        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId), or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever;", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
         Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
         // What the build found is the finding's, never a placeholder in the brief.
@@ -312,7 +312,7 @@ public sealed class BriefTests
     {
         // Every alpha.5 trial agent hand-wrote FromSql(... for update): a lock on a parent row to hold a rule across its
         // children's rows, and a batch claimed by a worker. Each has a shape that takes no lock.
-        const string Need = "A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
+        const string Need = "A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer";
         var shapes = Brief.Shapes(Types).Where(s => s.Need == Need).OrderBy(s => s.Type, StringComparer.Ordinal).ToList();
 
         Assert.Equal(["IAggregateRoot", "IJobs"], shapes.Select(s => s.Type));

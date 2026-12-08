@@ -56,7 +56,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
+        modelBuilder.MapDrive();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
+        modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
         modelBuilder.Entity<OperatorAccount>(e =>
         {
@@ -272,8 +274,8 @@ database up one way:
   wrote is refused rather than opened, with `--reset-database` as the fix. Its data is at `PGDATA`, the volume's mount,
   for an image of any version; a Postgres 18 image also mounts an empty volume of its own at `/var/lib/postgresql`, which
   dev removes with the container (one removed by hand without `--volumes` leaves it, unmarked: `docker inspect` the
-  container first to find it). The pipeline test that needs the same extension gives `LeveePostgresOptions.Image` the
-  same image ([testing](testing.md#your-choice)).
+  container first to find it). The app's Test projects read the same property, so `LeveePostgres` runs it too
+  ([testing](testing.md#your-choice)).
 - **Whose it is.** The container and its volume carry labels: dev's, the app's, the checkout's path and this machine's
   (an id made once per user). One of their name without this checkout's labels is refused, never used or removed.
   `dotnet levee dev prune` removes the app's containers and volumes whose checkout is gone (its directory confirmed not
@@ -417,13 +419,21 @@ design-time factory beside it:
 
 <!-- snippet: postgres-design-time -->
 ```csharp
-// For dotnet ef alone: a migration is written from the model, with no database, so nothing connects here.
+// For dotnet ef, and for HoldAggregates, which reads the model it makes: with no database, so nothing connects here.
 internal sealed class DesignTimeAppDbContext : IDesignTimeDbContextFactory<AppDbContext>
 {
     public AppDbContext CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql("Host=localhost").Options);
 }
 ```
 <!-- end-snippet -->
+
+A provider plugin (pgvector's `UseVector`) is configured wherever the provider is, since EF needs it in each: the
+context's registration (`UseNpgsql(source, o => o.UseVector())`, its data source mapping the type too,
+`LeveeDataSource.Create(..., o => o.Builder = b => b.UseVector())`), the design-time factory
+(`UseNpgsql("Host=localhost", o => o.UseVector())`), and the owner's context that migrates, in the Tool and in a test's
+`Migrate`. Nothing of Levee's: `HoldAggregates` builds the model from the design-time factory in the context's assembly,
+calling it with no arguments. The image carries the extension: `<LeveeDevPostgresImage>` for dev
+([in development](#in-development)), and `LeveePostgresOptions.Image` for a test.
 
 Then each change to the model is a migration, with the policy of each table it adds written into it
 (`EnableScopeIsolation`, as [above](#you-write); the first also `AddLeveeSchema()`, though `dotnet levee dev` made Levee's
@@ -554,9 +564,11 @@ the app's tables, no write to the audit. The grant refuses the runtime role and 
 allow-list is untouched: the drain's policy names only the drain's role, and the drains' tables are granted to it alone.
 
 Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
-pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
-the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
-The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
+pg_current_xact_id()`, from the writer's own transaction). A drain reads in passes, in `(txid, id)` order, each up to a
+snapshot it takes as it opens: what that snapshot holds committed and the last pass's didn't. A transaction running then,
+one that took a lower id, is read by the next pass once it's committed, never skipped, and holds no drain back
+([the cursor](events.md#the-cursor)). 0.11.0's upgrade adds the pass's columns to `levee_event_cursor`, and a trigger that
+refuses a worker from before 0.11.0 the cursor's update while a pass is open; the drain's existing grant covers them.
 
 alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
 `events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
@@ -573,28 +585,27 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 1. `begin`; `set transaction read only` when the operation declares only reads.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
-   `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held to
-   its own, or refused `scope.parent`), or a parent-level read's parent.
+   `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held
+   to its own, or refused `scope.parent`), or a parent-level read's parent.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
-   the handler again. An equal request still in flight is waited for, so equal requests at once make one write. After
-   the admissions, so a refused caller learns nothing of what a key did.
-5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them;
-   each flush, and the last save, writes every aggregate it changes held to the version it was read at
-   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, which LEVEE004 refuses) fails the
-   operation, as does a flush that failed, however the handler caught it: every later flush, and the commit, throws the
+   the handler again; an equal request in flight is waited for, so equal requests at once make one write. After the
+   admissions, so a refused caller learns nothing of what a key did.
+5. The handler. `IFlush` sends pending writes inside the transaction, so a later query sees them; each flush and the
+   last save write every changed aggregate held to the version it was read at
+   ([what a save does](aggregates.md#what-a-save-does)). A save of the context's own (`SaveChanges`, refused by
+   LEVEE004), or a flush that failed, however caught, fails the operation: every later flush, and the commit, throws the
    same failure.
 6. For a write, the audit record, through `levee_audit_write`, after the last save: who, which operation, its input
    (`[Secret]` and `[Personal]` values replaced, [Security](security.md#redaction)), and every aggregate its saves wrote,
-   by table and key, with each child row's change. The caller's cancellation is heard up to here: everything before it
-   rolls back.
+   by table and key, with each child row's change. The caller's cancellation is heard up to here, rolling all back.
 7. `commit`, never cancelled by the caller once sent, or a rollback on a failure before it. The commit is the
-   connection's own, not EF's, so whether it committed is the store's answer alone; when that answer is lost (the
-   connection drops while COMMIT is in flight), the outcome is unknown, the caller is answered `store.unavailable`,
-   transient, and a retry under the same idempotency key answers what committed instead of writing again. Postgres answers COMMIT in a transaction it aborted (a
-   statement failed and the handler caught it) with ROLLBACK and no error, so the commit asks first: refused, nothing
-   committed, and the caller answered `internal`, the handler's bug. A statement that may fail and be recovered from runs
-   inside a savepoint. What follows a commit is a job the operation enqueues, which commits with it.
+   connection's own, not EF's, so whether it committed is the store's answer alone; when that's lost (the connection
+   drops mid-COMMIT), the caller gets `store.unavailable`, transient, and a retry under the same idempotency key answers
+   what committed instead of writing again. Postgres answers COMMIT in a transaction it aborted (a statement failed and
+   the handler caught it) with ROLLBACK and no error, so the commit asks first: nothing committed, the caller answered
+   `internal`, the handler's bug. A statement that may fail and be recovered from runs inside a savepoint. What follows a
+   commit is a job the operation enqueues, committed with it.
 
 Postgres's refusals come back as Levee's errors:
 
@@ -602,27 +613,25 @@ Postgres's refusals come back as Levee's errors:
 |---|---|
 | A write in a read-only transaction | `effects.undeclared` |
 | A row inserted or moved outside the scope | `scope.violation` |
-| An update or delete EF tracked finds no row (changed first, or hidden by the scope) | `store.stale` |
+| An update or delete EF tracked finds no row (changed first, or out of scope) | `store.stale` |
 | A unique key taken | `conflict` |
 | Any other constraint or trigger | `store.constraint` |
-| A value its column's type refuses (a scope key that isn't the policy's uuid) | `store.invalid_value` |
-| Serialization failure, deadlock, an unreachable database | `Unavailable`, transient: a job retries it |
+| A value its column's type refuses | `store.invalid_value` |
+| Serialization failure, deadlock, unreachable database | `Unavailable`, transient: a job retries it |
 
-A set-based `ExecuteUpdate` or `ExecuteDelete` runs as it's called, past the change tracker: it answers how many rows it
-changed, and a handler that needs one checks the count. It's rolled back and audited with the operation, but the record
-doesn't name what it changed. Each aggregate's tables carry Levee's triggers (`migrationBuilder.HoldAggregates<AppDbContext>()`,
-from the context's model, refused at start where missing): in a versioned operation, a write of its root's row however it's
-made is held to the version its caller saw, and a write of any other aggregate is refused; a raw write of a child row moves
-its root's version. One of a child table set-based is refused as it's compiled ([bypasses](aggregates.md#bypasses)).
+A set-based `ExecuteUpdate` or `ExecuteDelete` runs as called, past the change tracker, answering how many rows it
+changed (checked by a handler that needs one); it's rolled back and audited with the operation, but the record doesn't
+name what it changed. Each aggregate's tables carry Levee's triggers (`migrationBuilder.HoldAggregates<AppDbContext>()`,
+from the context's model, refused at start where missing): in a versioned operation a write of its root's row, however
+made, is held to the version its caller saw, and a write of any other aggregate is refused; a raw write of a child row
+moves its root's version, and a set-based one is refused as it's compiled ([bypasses](aggregates.md#bypasses)). The
+settings those triggers read (`levee.aggregate`, `levee.expected`, `levee.saving`), like the scope's, are local to the
+transaction: a guard against a mistake, not a boundary, since the app's own SQL could set them.
 
-The settings the unit of work names to those triggers (`levee.aggregate`, `levee.expected`, `levee.saving`), as the scope's
-are, are local to the transaction and a guard against a mistake, not a boundary: SQL of the app's own could set them.
-
-An aggregate's history is read from the audit, `IAggregateHistory.OfAsync(id, ct)`, in the operation's own transaction,
-so row-level security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one
-`uuid`, `smallint`, `integer` or `bigint` column; the key is copied into the append-only audit, so it's a surrogate,
-never a person's data. It's kept by the stored schema and table, so a migration that renames a root's table leaves its
-history under the old name.
+History, `IAggregateHistory.OfAsync(id, ct)`, is read from the audit in the operation's own transaction, so row-level
+security holds it to the operation's scope ([history](aggregates.md#history)). It's kept for a root keyed by one `uuid`,
+`smallint`, `integer` or `bigint` column, copied into the append-only audit (so a surrogate, never a person's data),
+under the stored schema and table: a migration renaming a root's table leaves its history under the old name.
 
 ## Outside an operation
 
@@ -668,14 +677,22 @@ admission (in Application, registered in Composition) for whether the platform s
 <!-- snippet: operator-admission -->
 ```csharp
 // An operator's credential says what they are; the operators table, which the Tool seeds first and operations add to
-// after, says whether they still are. Checked in the operation's transaction, before its handler runs.
+// after, says whether they still are. Checked in the operation's transaction, before its handler runs, and once per
+// listing: an operator it would refuse every call is shown none of them.
 [Refuses("access.not_an_operator")]
 internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
 {
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
-        context.Principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(context.Principal.Subject, ct)
+        await RefusedAsync(context.Principal, ct)
             ? Error.Forbidden("access.not_an_operator", "This operator isn't one of the platform's.")
             : null;
+
+    public async ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context,
+        CancellationToken ct) =>
+        await RefusedAsync(context.Principal, ct) ? [] : operations;
+
+    private async Task<bool> RefusedAsync(Principal principal, CancellationToken ct) =>
+        principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(principal.Subject, ct);
 }
 ```
 <!-- end-snippet -->
@@ -726,10 +743,11 @@ identity comes through an operation or a port.
 
 "Everything since I last asked" (a client's sync, an export, a partner's poll) is a feed: a table read in pages past a
 cursor. `where id > last` or `where created_at > last` skips rows: a transaction that took a lower id or an earlier time,
-then waited on a lock or a vendor, commits after a later one, and a reader has already passed it. A feed reads as a drain
-reads the audit ([the cursor](events.md#the-cursor)): by the transaction that inserted each row, then its key, and only
-below the oldest transaction still running, so a row that commits late is read once it has, never skipped. No order of
-commit is promised.
+then waited on a lock or a vendor, commits after a later one, and a reader has already passed it. A feed reads by the
+transaction that inserted each row, then its key, and only below the oldest transaction still running, so a row that
+commits late is read once it has, never skipped. No order of commit is promised. The bound is cluster-wide: a transaction
+held open (a handler waiting on a vendor) holds every feed's next page back until it ends, which a drain's passes
+([the cursor](events.md#the-cursor)) don't.
 
 The entity is a feed in the model (`e.HasFeed()`, after its key, as [above](#you-write)), and EF's migration for it
 holds it:

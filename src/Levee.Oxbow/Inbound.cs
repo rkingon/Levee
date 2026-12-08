@@ -21,6 +21,15 @@ internal sealed record PollInbound([property: JsonPropertyName("source")] string
 [JobKind("levee_inbound_poll_connection")]
 internal sealed record PollInboundConnection([property: JsonPropertyName("source")] string Source, [property: JsonPropertyName("connection")] Guid Connection) : IJobArgs;
 
+/// <summary>Every source's supervision, its connections given a holder where one is due and its dead claims swept, as the platform.</summary>
+[JobKind("levee_inbound_socket")]
+internal sealed record SuperviseInboundSockets([property: JsonPropertyName("source")] string Source) : IJobArgs;
+
+/// <summary>One connection's holder for a term, made by <c>levee_inbound_socket_due</c> alone, over the claim it's to take over (null for none).</summary>
+[JobKind("levee_inbound_socket_hold")]
+internal sealed record HoldInboundSocket([property: JsonPropertyName("source")] string Source, [property: JsonPropertyName("connection")] Guid Connection,
+    [property: JsonPropertyName("over")] Guid? Over) : IJobArgs;
+
 /// <summary>Levee's jobs as a source's queue: their job table, and Oxbow's args protector, over the key ring every node shares.</summary>
 internal sealed class OxbowInboundQueue(JobTable table, IServiceProvider services) : IInboundQueue
 {
@@ -257,4 +266,35 @@ internal sealed class PollInboundConnectionWorker(IEnumerable<InboundSource> sou
             await services.GetRequiredService<InboundPoller>().PollAsync(source, job.Args.Connection, cancellationToken);
         }
     }
+}
+
+/// <summary>A held source's supervision: a holder for each connection due one, and the claims no root names swept, unless a test drives its holders.</summary>
+internal sealed class SuperviseInboundSocketsWorker(IEnumerable<InboundSource> sources, IEnumerable<InboundSocketsHeld> held, IServiceProvider services)
+    : IWorker<SuperviseInboundSockets>
+{
+    public async Task WorkAsync(Job<SuperviseInboundSockets> job, CancellationToken cancellationToken)
+    {
+        if (!InboundSocketsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Socket is not null) is { } source)
+        {
+            await services.GetRequiredService<InboundSocketHolder>().SuperviseAsync(source, cancellationToken);
+        }
+    }
+}
+
+/// <summary>One holder's term on a connection's socket, its run's heartbeat keeping it alive and its timeout past the term.</summary>
+internal sealed class HoldInboundSocketWorker(IEnumerable<InboundSource> sources, IEnumerable<InboundSocketsHeld> held, IServiceProvider services, JobTable table,
+    Microsoft.Extensions.Options.IOptions<OxbowOptions> oxbow) : IWorker<HoldInboundSocket>
+{
+    public async Task WorkAsync(Job<HoldInboundSocket> job, CancellationToken cancellationToken)
+    {
+        if (!InboundSocketsHeld.Holds(held) && Source(job) is { } source)
+        {
+            await services.GetRequiredService<InboundSocketHolder>().HoldAsync(source, job.Args.Connection, job.Args.Over,
+                new SocketRun(table.Name, job.Id, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value)), cancellationToken);
+        }
+    }
+
+    public TimeSpan? GetTimeout(Job<HoldInboundSocket> job) => Source(job) is { } source ? InboundSocketHolder.Timeout(source) : null;
+
+    private InboundSource? Source(Job<HoldInboundSocket> job) => sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Socket is not null);
 }

@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Levee.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 
 namespace Levee.Testing;
@@ -108,6 +109,19 @@ public sealed class VendorWire
     {
         ArgumentNullException.ThrowIfNull(json);
         return Queue(status, json, retryAfter, headers);
+    }
+
+    /// <summary>
+    /// The next send is answered <paramref name="status"/> with a stream of server-sent events (<c>text/event-stream</c>), as
+    /// <paramref name="events"/> writes them: each record as the provider's wire writes it, in the order written, then the
+    /// stream's end, its break or its silence.
+    /// </summary>
+    public VendorWire Streams(HttpStatusCode status, Action<VendorEvents> events)
+    {
+        ArgumentNullException.ThrowIfNull(events);
+        var written = new VendorEvents();
+        events(written);
+        return Queue((call, _) => Task.FromResult(new HttpResponseMessage(status) { Content = written.Content(call.Provider.Wire, Provider) }));
     }
 
     /// <summary>The next send never reaches the vendor's answer: the connection fails, as a transport's does.</summary>
@@ -227,6 +241,98 @@ public sealed class VendorWire
 }
 
 /// <summary>
+/// A streamed answer as a test writes it (<see cref="VendorWire.Streams"/>): its events in order, then how it stops. Each send
+/// it answers reads it afresh, so one queued <c>EveryTime()</c> streams the same events to each.
+/// </summary>
+public sealed class VendorEvents
+{
+    private readonly List<Func<JsonSerializerOptions, string>> _events = [];
+    private Ending _ending;
+
+    internal VendorEvents()
+    {
+    }
+
+    private enum Ending
+    {
+        Ends,
+        BreaksOff,
+        GoesIdle,
+    }
+
+    /// <summary>An event whose data is <paramref name="record"/>, one of the vendor's records as the provider's wire writes it, named <paramref name="name"/> where the vendor names its events.</summary>
+    public VendorEvents Event<TRecord>(TRecord record, string? name = null)
+        where TRecord : class
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        VendorRecords.Hold(typeof(TRecord));
+        _events.Add(wire => Framed(name, JsonSerializer.Serialize(record, wire)));
+        return this;
+    }
+
+    /// <summary>An event whose data is <paramref name="data"/> as it's written: the vendor's JSON as its documentation shows it, or a sentinel (<c>[DONE]</c>).</summary>
+    public VendorEvents EventData(string data, string? name = null)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        _events.Add(_ => Framed(name, data));
+        return this;
+    }
+
+    /// <summary>After its events, the connection breaks off, as a transport's does mid-answer.</summary>
+    public VendorEvents BreaksOff()
+    {
+        _ending = Ending.BreaksOff;
+        return this;
+    }
+
+    /// <summary>After its events, nothing more: neither an end nor a byte, until the reader lets go of it (its idle timeout).</summary>
+    public VendorEvents GoesIdle()
+    {
+        _ending = Ending.GoesIdle;
+        return this;
+    }
+
+    // Each line of the data its own data field, as the spec frames one that spans lines.
+    private static string Framed(string? name, string data) =>
+        (name is null ? "" : $"event: {name}\n") + string.Concat(data.Split('\n').Select(line => $"data: {line.TrimEnd('\r')}\n")) + "\n";
+
+    internal HttpContent Content(JsonSerializerOptions wire, string provider)
+    {
+        var bytes = Encoding.UTF8.GetBytes(string.Concat(_events.Select(e => e(wire))));
+        var content = new Written(bytes, _ending, provider);
+        content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream") { CharSet = "utf-8" };
+        return content;
+    }
+
+    /// <summary>The events written as they're asked for, then the stream's end, its break, or its silence until the read is let go of.</summary>
+    private sealed class Written(byte[] bytes, Ending ending, string provider) : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context, CancellationToken cancellationToken)
+        {
+            await stream.WriteAsync(bytes, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+            switch (ending)
+            {
+                case Ending.BreaksOff:
+                    throw new HttpRequestException(HttpRequestError.ResponseEnded, $"{provider}'s stream broke off (a test's wire).");
+                case Ending.GoesIdle:
+                    await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                    break;
+            }
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+}
+
+/// <summary>
 /// One send the wire was handed, as it reached it. What arrived as its action sent it is read (its path, its query, its
 /// headers, its body); a value a handler of the provider's added, changed or appended to (its authentication, a credential
 /// chosen for the call) is only compared, so no assertion's message, and nothing this prints, holds a credential.
@@ -296,8 +402,14 @@ public sealed class VendorSend
     /// <summary>The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.</summary>
     public string Body { get; }
 
-    /// <summary>The idempotency key it carried where its action sends it (a header, the query, a body's member), or null for an action that isn't keyed.</summary>
+    /// <summary>
+    /// The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of
+    /// <see cref="SendId"/> and the operation's scope; null for an action that isn't keyed.
+    /// </summary>
     public string? Key => _request.Key?.Value;
+
+    /// <summary>The key the action was handed, <c>WithIdempotencyKey(...)</c> (its send id), or null for an action that isn't keyed.</summary>
+    public string? SendId => _request.Handed;
 
     /// <summary>The connection of the credential chosen for the call (<c>WithCredential</c>), or null for the provider's own.</summary>
     public string? Connection => _request.Connection;
@@ -416,13 +528,19 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
+        // A test of an adapter alone has no database keeping the installation's secret.
+        services.TryAddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         services.AddSingleton(new InboundPollsHeld(() => !wire.Background));
+        // A holder's adapter would take answers another test queued, as a poll would.
+        services.AddSingleton(new InboundSocketsHeld(() => false));
         services.AddSingleton<Microsoft.Extensions.Hosting.IHostedService>(s => new WireAttached(wire, s));
         services.AddSingleton<IHttpMessageHandlerBuilderFilter>(s =>
         {
             wire.Guard = () => s.GetService<IEndpointResolver>() is EndpointResolver ? s.GetService<EndpointGuard>() : null;
             return new WireAsPrimary(wire, s.GetServices<ProviderRegistration>());
         });
+        // A token endpoint a user's grants are exchanged at is built apart from the factory: its fake is taken by its name.
+        services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey(provider), (_, _) => WireAsPrimary.Fake(wire));
         return wire;
     }
 }
@@ -497,6 +615,8 @@ internal sealed class WireAsPrimary : IHttpMessageHandlerBuilderFilter
             builder.PrimaryHandler = new Handler(_wire);
         }
     };
+
+    public static HttpMessageHandler Fake(VendorWire wire) => new Handler(wire);
 
     private sealed class Handler(VendorWire wire) : HttpMessageHandler, IFakedEndpointWire
     {

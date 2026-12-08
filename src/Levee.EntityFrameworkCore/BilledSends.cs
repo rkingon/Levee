@@ -220,8 +220,8 @@ internal static class BilledSendChecks
         + "Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to its read of it.");
 
     public static readonly RunTimeCheck ReadOutsideOperation = new("Vendor calls",
-        "IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. "
-        + "Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.");
+        "IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads: an admission's ListsAsync is no operation's. "
+        + "Fix: read it in an operation's handler, or an IAdmission's AdmitAsync of it: a tenant's reads its own sends, a platform operation's every scope's.");
 
     public static readonly RunTimeCheck Elsewhere = new("Vendor calls",
         "A billed send's record would be written somewhere else than the operation's own transaction is ({0}): the record goes where the operation's data is, so nothing is sent. "

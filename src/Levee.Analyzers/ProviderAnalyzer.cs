@@ -29,6 +29,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private const string ProviderClient = "Levee.Http.ProviderClient`1";
     private const string ProviderRequest = "Levee.Http.ProviderRequest";
     private const string ProviderReply = "Levee.Http.ProviderReply";
+    private const string ProviderEvent = "Levee.Http.ProviderEvent";
     private const string Registration = "Levee.Http.LeveeProviderServiceCollectionExtensions";
     private const string ActionAttribute = "Levee.Http.ProviderActionAttribute";
     private const string WithKey = "WithIdempotencyKey";
@@ -39,9 +40,10 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
-            Descriptors.VendorReadTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
+            Descriptors.VendorReadTransient, Descriptors.VendorEventTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture,
-            Descriptors.KeyUnmarked);
+            Descriptors.KeyUnmarked, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient,
+            Descriptors.RefreshByHand, Descriptors.CodeByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -61,12 +63,16 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                     OperationKind.ObjectCreation, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.PropertyReference,
                     OperationKind.FieldReference, OperationKind.EventReference);
                 start.RegisterSymbolAction(c => http.OnHeld(c, role), SymbolKind.NamedType);
+                start.RegisterOperationAction(c => Known.Unless(c, () => http.OnReturned(c)), OperationKind.Return);
             }
             if (start.Compilation.GetTypeByMetadataName(ProviderClient) is { } client)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSend(c, client)), OperationKind.Invocation, OperationKind.MethodReference);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnBody(c, client)), OperationKind.Invocation);
-                start.RegisterOperationAction(c => Known.Unless(c, () => OnReadTransient(c)), OperationKind.Invocation);
+                var sdkCalls = new SdkCalls();
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnReadTransient(c, client, sdkCalls)), OperationKind.Invocation);
+                start.RegisterOperationAction(c => Known.Unless(c, () => sdkCalls.OnSend(c, client)), OperationKind.Invocation);
+                start.RegisterCompilationEndAction(sdkCalls.Report);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKey(c, client)), OperationKind.Invocation);
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnKeyedSend(c, client)), OperationKind.Invocation);
                 start.RegisterSymbolAction(OnActions, SymbolKind.NamedType);
@@ -118,8 +124,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             IMethodReferenceOperation m => (m.Method, true),
             _ => (null, false),
         };
-        if (method is not { Name: "SendAsync" } || !SymbolEqualityComparer.Default.Equals(method.ContainingType.OriginalDefinition, client)
-            || method.ContainingType.TypeArguments.FirstOrDefault() is not { } typed)
+        if (method is null || !IsSend(method, client) || method.ContainingType.TypeArguments.FirstOrDefault() is not { } typed)
         {
             return;
         }
@@ -131,7 +136,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         if (explicitAction || !declared)
         {
             var where = $"{caller?.ContainingType?.Name}.{caller?.Name}{(explicitAction ? ", naming its action by hand," : "")}";
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UndeclaredAction, context.Operation.Syntax.GetLocation(), where, typed.Name));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UndeclaredAction, context.Operation.Syntax.GetLocation(), where, typed.Name, method.Name));
         }
     }
 
@@ -148,8 +153,11 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             ProviderRequest when method.Name is "Post" or "Put" or "Patch" or "PostForm" && method.TypeArguments.Length == 1 => method.TypeArguments[0],
             ProviderReply when method.Name == "Read" => method.TypeArguments[0],
+            ProviderEvent when method.Name == "Read" => method.TypeArguments[0],
+            // Each event read as the record it names; the overload with a read of its own maps them to what it answers.
+            ProviderReply when method.Name == "Events" && method.Parameters.Length == 0 => method.TypeArguments[0],
             // The overloads with a read of the action's own read their bodies with Read: what they answer needn't be one.
-            _ when SymbolEqualityComparer.Default.Equals(owner, client) && method.Name == "SendAsync" && !method.Parameters.Any(p => p.Name == "read") => method.TypeArguments[0],
+            _ when IsSend(method, client) && (ReadsRecord(method) || StreamsRecord(method)) => method.TypeArguments[0],
             _ => null,
         };
         if (body is not null && !VendorBodies.Admits(body.ToDisplayString(), body is INamedTypeSymbol { IsRecord: true, TypeKind: TypeKind.Class },
@@ -164,6 +172,48 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorForm, context.Operation.Syntax.GetLocation(), form.Name, member.Name,
                 (member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type).ToDisplayString()));
         }
+        else if (method.Name == "PostForm" && owner.ToDisplayString() == ProviderRequest && GrantType((IInvocationOperation)context.Operation) is { } grant)
+        {
+            var sender = Caller(context.ContainingSymbol);
+            context.ReportDiagnostic(Diagnostic.Create(grant == "refresh_token" ? Descriptors.RefreshByHand : Descriptors.CodeByHand,
+                context.Operation.Syntax.GetLocation(), $"{sender?.ContainingType?.Name}.{sender?.Name}"));
+        }
+    }
+
+    /// <summary>
+    /// The grant a form made in the send names, where it's one Levee makes: its <c>grant_type</c> member (by the wire's name,
+    /// its own <c>[JsonPropertyName]</c> or the member's name in any case) given the constant <c>refresh_token</c> or
+    /// <c>authorization_code</c>, as an argument of its constructor or in its initializer.
+    /// </summary>
+    private static string? GrantType(IInvocationOperation postForm)
+    {
+        if (Unwrapped(postForm.Arguments.FirstOrDefault(a => a.Parameter?.Name == "form")?.Value) is not IObjectCreationOperation made)
+        {
+            return null;
+        }
+        var values = made.Arguments.Where(a => a.Parameter is not null).Select(a => (Name: a.Parameter!.Name, Member: Positional(made, a.Parameter!), a.Value))
+            .Concat(made.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>()
+                .Select(i => (Name: (i.Target as IMemberReferenceOperation)?.Member.Name ?? "", Member: (i.Target as IMemberReferenceOperation)?.Member, i.Value))
+                ?? []);
+        foreach (var (name, member, value) in values)
+        {
+            var wire = member?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonPropertyNameAttribute")
+                ?.ConstructorArguments.FirstOrDefault().Value as string;
+            var named = wire ?? name.Replace("_", "");
+            if ((wire == "grant_type" || (wire is null && string.Equals(named, "granttype", StringComparison.OrdinalIgnoreCase)))
+                && value.ConstantValue is { HasValue: true, Value: "refresh_token" or "authorization_code" } constant)
+            {
+                return (string)constant.Value!;
+            }
+        }
+        return null;
+
+        // A positional record's parameter is its property's: the property carries any [JsonPropertyName] the wire reads.
+        static ISymbol? Positional(IObjectCreationOperation made, IParameterSymbol parameter) =>
+            made.Type?.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property
+                && property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonPropertyNameAttribute")
+                ? property
+                : parameter;
     }
 
     /// <summary>
@@ -171,8 +221,10 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     /// <c>ProviderReply</c> (the lambda an action hands <c>SendAsync</c>, one kept in a local, a method or local function
     /// handed as a method group, a helper it calls with the reply). Levee answers what's transient before the read runs, so
     /// what it's handed is the vendor's answer, the same next time. A wait the vendor names (the overload with one) is held.
+    /// An event's read (whatever takes a <c>ProviderEvent</c>) is held the same: a vendor breaking its stream off says so with
+    /// <c>BrokeOff</c>, Levee's own code, which no operation declares.
     /// </summary>
-    private static void OnReadTransient(OperationAnalysisContext context)
+    private static void OnReadTransient(OperationAnalysisContext context, INamedTypeSymbol client, SdkCalls sdkCalls)
     {
         var invocation = (IInvocationOperation)context.Operation;
         var method = invocation.TargetMethod;
@@ -183,25 +235,82 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             return;
         }
-        var reads = false;
-        for (var at = invocation.Parent; at is not null && !reads; at = at.Parent)
+        // The innermost read it's in says which: an event's read inside a reply's is the event's.
+        string? read = null;
+        var sdk = false;
+        ISymbol? within = null;
+        for (var at = invocation.Parent; at is not null && read is null && !sdk; at = at.Parent)
         {
-            reads = at switch
+            (read, sdk, within) = at switch
             {
-                IAnonymousFunctionOperation lambda => TakesReply(lambda.Symbol),
-                ILocalFunctionOperation local => TakesReply(local.Symbol),
-                _ => false,
+                IAnonymousFunctionOperation lambda => (ReadOf(lambda.Symbol), SdkCall(lambda, client), within ?? lambda.Symbol),
+                ILocalFunctionOperation local => (ReadOf(local.Symbol), false, within ?? local.Symbol),
+                _ => ((string?)null, false, within),
             };
         }
-        if (reads || context.ContainingSymbol is IMethodSymbol containing && TakesReply(containing))
+        read ??= context.ContainingSymbol is IMethodSymbol containing ? ReadOf(containing) : null;
+        var action = Caller(context.ContainingSymbol);
+        var named = $"{action?.ContainingType?.Name}.{action?.Name}";
+        if (read is not null)
         {
-            var action = Caller(context.ContainingSymbol);
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorReadTransient, invocation.Syntax.GetLocation(),
-                $"{action?.ContainingType?.Name}.{action?.Name}"));
+            context.ReportDiagnostic(Diagnostic.Create(read == ProviderEvent ? Descriptors.VendorEventTransient : Descriptors.VendorReadTransient,
+                invocation.Syntax.GetLocation(), named));
+        }
+        else if (sdk)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.SdkReadTransient, invocation.Syntax.GetLocation(), named));
+        }
+        else
+        {
+            // A method or local function an SDK send may be handed as its call, which only the whole compilation can tell.
+            sdkCalls.Unavailable(within ?? context.ContainingSymbol, invocation.Syntax.GetLocation(), named);
         }
     }
 
-    private static bool TakesReply(IMethodSymbol method) => method.Parameters.Any(p => p.Type.ToDisplayString() == ProviderReply);
+    /// <summary>Whether a lambda is an SDK send's call, written where it's handed to the send.</summary>
+    private static bool SdkCall(IAnonymousFunctionOperation lambda, INamedTypeSymbol client) =>
+        lambda.Parent is IDelegateCreationOperation { Parent: IArgumentOperation { Parameter.Name: "call", Parent: IInvocationOperation send } } && IsSend(send, client);
+
+    /// <summary>
+    /// The methods and local functions handed to an SDK send as its call (a method group), and each <c>Error.Unavailable</c>
+    /// without a wait made in one: judged once the compilation is whole, since either may be seen first.
+    /// </summary>
+    private sealed class SdkCalls
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<ISymbol, byte> _handed = new(SymbolEqualityComparer.Default);
+        private readonly System.Collections.Concurrent.ConcurrentQueue<(ISymbol Within, Location At, string Named)> _unavailable = new();
+
+        public void Unavailable(ISymbol? within, Location at, string named)
+        {
+            if (within is not null)
+            {
+                _unavailable.Enqueue((within, at, named));
+            }
+        }
+
+        public void OnSend(OperationAnalysisContext context, INamedTypeSymbol client)
+        {
+            var send = (IInvocationOperation)context.Operation;
+            if (IsSend(send, client) && send.Arguments.FirstOrDefault(a => a.Parameter?.Name == "call")?.Value is IDelegateCreationOperation { Target: IMethodReferenceOperation handed })
+            {
+                _handed.TryAdd(handed.Method.OriginalDefinition, 0);
+            }
+        }
+
+        public void Report(CompilationAnalysisContext context)
+        {
+            foreach (var (within, at, named) in _unavailable)
+            {
+                if (_handed.ContainsKey(within.OriginalDefinition))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.SdkReadTransient, at, named));
+                }
+            }
+        }
+    }
+
+    private static string? ReadOf(IMethodSymbol method) =>
+        method.Parameters.Select(p => p.Type.ToDisplayString()).FirstOrDefault(t => t is ProviderReply or ProviderEvent);
 
     /// <summary>
     /// The first member the wire writes of <paramref name="form"/> that a form can't hold as one value
@@ -265,7 +374,14 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private static void OnKey(OperationAnalysisContext context, INamedTypeSymbol client)
     {
         var invocation = (IInvocationOperation)context.Operation;
-        if (!PutsKey(invocation))
+        // An SDK's call is keyed by the key its send is handed, which the SDK is handed too.
+        var sdk = IsSend(invocation, client) && invocation.TargetMethod.Parameters.Any(p => p.Name == "call");
+        if (!sdk && !PutsKey(invocation))
+        {
+            return;
+        }
+        var keyed = sdk ? invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "key")?.Value : invocation.Arguments.FirstOrDefault()?.Value;
+        if (sdk && keyed is null)
         {
             return;
         }
@@ -276,12 +392,12 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyUnneeded, invocation.Syntax.GetLocation(), named, ActionName(caller)));
         }
-        else if (Sent(invocation, client) is null)
+        else if (!sdk && Sent(invocation, client) is null)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyDiscarded, invocation.Syntax.GetLocation(), named, "<yourClient>",
                 invocation.Arguments.FirstOrDefault()?.Value.Syntax.ToString() ?? "<yourSendId>"));
         }
-        if (invocation.Arguments.FirstOrDefault()?.Value is not { } key)
+        if (keyed is not { } key)
         {
             return;
         }
@@ -397,13 +513,28 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private static void OnKeyedSend(OperationAnalysisContext context, INamedTypeSymbol client)
     {
         var invocation = (IInvocationOperation)context.Operation;
-        if (!IsSend(invocation, client) || Caller(context.ContainingSymbol) is not IMethodSymbol action || Acts(action) is not ((ByKey or Once) and var acts)
-            || invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "request")?.Value is not { } request)
+        if (!IsSend(invocation, client) || Caller(context.ContainingSymbol) is not IMethodSymbol action || Acts(action) is not ((ByKey or Once) and var acts))
         {
             return;
         }
         var named = $"{action.ContainingType?.Name}.{action.Name}";
         var sender = invocation.Instance?.Syntax.ToString() ?? "<yourClient>";
+        if (invocation.TargetMethod.Parameters.Any(p => p.Name == "call"))
+        {
+            if (acts == Once)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.SdkOnce, invocation.Syntax.GetLocation(), named, sender, ActionName(action)));
+            }
+            else if (!invocation.TargetMethod.Parameters.Any(p => p.Name == "key"))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.SdkKeyMissing, invocation.Syntax.GetLocation(), named, sender, ActionName(action)));
+            }
+            return;
+        }
+        if (invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "request")?.Value is not { } request)
+        {
+            return;
+        }
         if (!Carries(request))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.KeyMissing, invocation.Syntax.GetLocation(), named, sender, ActionName(action)));
@@ -417,8 +548,38 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
     private static bool PutsKey(IInvocationOperation invocation) =>
         invocation.TargetMethod.Name == WithKey && invocation.TargetMethod.ContainingType.ToDisplayString() == ProviderRequest;
 
-    private static bool IsSend(IInvocationOperation invocation, INamedTypeSymbol client) =>
-        invocation.TargetMethod.Name == "SendAsync" && SymbolEqualityComparer.Default.Equals(invocation.TargetMethod.ContainingType.OriginalDefinition, client);
+    private static bool IsSend(IInvocationOperation invocation, INamedTypeSymbol client) => IsSend(invocation.TargetMethod, client);
+
+    /// <summary>
+    /// A send that reads a 2xx's body as one of the vendor's records: it answers <c>Task&lt;Result&lt;T&gt;&gt;</c> of its own
+    /// type argument, with no read of the action's own. A send of another shape (one whose answer is streamed) answers no record.
+    /// </summary>
+    private static bool ReadsRecord(IMethodSymbol method) =>
+        method.TypeArguments.Length == 1 && !method.Parameters.Any(p => p.Name is "read" or "call")
+        && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
+        && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
+        && SymbolEqualityComparer.Default.Equals(result.TypeArguments[0], method.TypeArguments[0]);
+
+    /// <summary>
+    /// A send whose 2xx is read as events, each one of the vendor's records: it answers <c>Task&lt;Result&lt;ProviderStream&lt;T&gt;&gt;&gt;</c>
+    /// of its own type argument, with no read of the action's own.
+    /// </summary>
+    private static bool StreamsRecord(IMethodSymbol method) =>
+        method.TypeArguments.Length == 1 && !method.Parameters.Any(p => p.Name == "read")
+        && method.ReturnType is INamedTypeSymbol { Name: "Task", TypeArguments.Length: 1 } task
+        && task.TypeArguments[0] is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } result
+        && result.TypeArguments[0] is INamedTypeSymbol { TypeArguments.Length: 1 } stream
+        && stream.OriginalDefinition.ToDisplayString() == "Levee.Http.ProviderStream<TEvent>"
+        && SymbolEqualityComparer.Default.Equals(stream.TypeArguments[0], method.TypeArguments[0]);
+
+    /// <summary>
+    /// A send of the typed client's: a method of <c>ProviderClient&lt;T&gt;</c> whose action the compiler names (its
+    /// <c>action</c> is <c>[CallerMemberName]</c>), by that and not by its name, so a send of another shape is held the same.
+    /// </summary>
+    private static bool IsSend(IMethodSymbol method, INamedTypeSymbol client) =>
+        SymbolEqualityComparer.Default.Equals(method.ContainingType?.OriginalDefinition, client)
+        && method.Parameters.Any(p => p.Name == "action"
+            && p.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.CallerMemberNameAttribute"));
 
     /// <summary>Whether a request, as written, carries a key: a chain of <c>ProviderRequest</c>'s own calls with <c>WithIdempotencyKey</c> in it.</summary>
     private static bool Carries(IOperation request) => Unwrapped(request) switch
@@ -667,6 +828,22 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         /// </summary>
         public void OnUsed(OperationAnalysisContext context, Role role)
         {
+            var transport = context.Operation switch
+            {
+                IInvocationOperation i when IsTransport(i.TargetMethod) => i.TargetMethod,
+                IMethodReferenceOperation m when IsTransport(m.Method) => m.Method,
+                _ => null,
+            };
+            if (transport is not null)
+            {
+                if (context.Operation is not IInvocationOperation handed || !HandedOff(handed, context.ContainingSymbol))
+                {
+                    var caller = Caller(context.ContainingSymbol);
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.TransportKept, context.Operation.Syntax.GetLocation(),
+                        $"{caller?.ContainingType?.Name}.{caller?.Name}", transport.ContainingType.TypeArguments.FirstOrDefault()?.Name ?? "<YourVendorClient>"));
+                }
+                return;
+            }
             var used = context.Operation switch
             {
                 IObjectCreationOperation { Type: INamedTypeSymbol type } when Sends(type) => $"new {type.Name}",
@@ -711,12 +888,96 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                 .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
             foreach (var (symbol, heldType) in held)
             {
+                // A vendor SDK's factory member hands back what it returns: what that may be is held where it's returned (OnReturned).
+                if (symbol is IMethodSymbol method && ReturnsToVendor(method))
+                {
+                    continue;
+                }
                 if (Held(heldType) is { } raw && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
                 {
                     context.ReportDiagnostic(Raw(role, location, $"{type.Name}.{symbol.Name}, a {raw.Name},"));
                 }
             }
         }
+
+        /// <summary>
+        /// What a vendor SDK's factory member returns is the transport, handed to the SDK as it's made: anything else (a value
+        /// cast from what holds one, a local, null) would be an HttpClient of the adapter's own. What's made, called or read
+        /// to be returned is held where it's used.
+        /// </summary>
+        public void OnReturned(OperationAnalysisContext context)
+        {
+            var returned = (IReturnOperation)context.Operation;
+            if (context.ContainingSymbol is not IMethodSymbol method || !OwnReturn(returned) || !ReturnsToVendor(method) || returned.ReturnedValue is not { } value
+                || value is IInvocationOperation or IObjectCreationOperation or IPropertyReferenceOperation or IFieldReferenceOperation or IParameterReferenceOperation)
+            {
+                return;
+            }
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.TransportKept, value.Syntax.GetLocation(), $"{method.ContainingType.Name}.{method.Name}",
+                "<YourVendorClient>"));
+        }
+
+        private static bool IsTransport(IMethodSymbol method) =>
+            method.Name == "Transport" && method.ContainingType?.OriginalDefinition.ToDisplayString() == "Levee.Http.ProviderClient<TClient>";
+
+        /// <summary>
+        /// The transport handed straight to its vendor's SDK, as written: the argument of a vendor's parameter declared by value
+        /// as exactly an <c>HttpClient</c> (an SDK's constructor), or the value returned by a member that overrides or implements
+        /// a vendor's member returning exactly one (an SDK's HTTP client factory). Nothing between: no conversion, no local, no
+        /// lambda, so no code of the adapter's holds it on the way.
+        /// </summary>
+        private bool HandedOff(IInvocationOperation transport, ISymbol containing) => transport.Parent switch
+        {
+            IArgumentOperation { Parameter: { RefKind: RefKind.None } parameter, Parent: IInvocationOperation or IObjectCreationOperation } =>
+                IsClient(parameter.OriginalDefinition.Type) && Vendors(parameter.ContainingSymbol.ContainingAssembly),
+            IReturnOperation returned => OwnReturn(returned) && containing is IMethodSymbol method && ReturnsToVendor(method),
+            _ => false,
+        };
+
+        /// <summary>Whether a return is its member's own, not a lambda's or a local function's written in it.</summary>
+        private static bool OwnReturn(IReturnOperation returned)
+        {
+            for (var at = returned.Parent; at is not null; at = at.Parent)
+            {
+                if (at is IAnonymousFunctionOperation or ILocalFunctionOperation)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /// <summary>Whether a member returns exactly an <c>HttpClient</c> for a vendor's member it overrides or implements.</summary>
+        private bool ReturnsToVendor(IMethodSymbol method)
+        {
+            if (method.MethodKind is not (MethodKind.Ordinary or MethodKind.ExplicitInterfaceImplementation) || !IsClient(method.ReturnType))
+            {
+                return false;
+            }
+            for (var overridden = method.OverriddenMethod; overridden is not null; overridden = overridden.OverriddenMethod)
+            {
+                if (Vendors(overridden.ContainingAssembly) && IsClient(overridden.OriginalDefinition.ReturnType))
+                {
+                    return true;
+                }
+            }
+            return method.ExplicitInterfaceImplementations.Concat(method.ContainingType.AllInterfaces.SelectMany(i => i.GetMembers().OfType<IMethodSymbol>())
+                    .Where(m => SymbolEqualityComparer.Default.Equals(method.ContainingType.FindImplementationForInterfaceMember(m), method)))
+                .Any(m => Vendors(m.ContainingAssembly) && IsClient(m.OriginalDefinition.ReturnType));
+        }
+
+        private bool IsClient(ITypeSymbol type) => _client is not null && SymbolEqualityComparer.Default.Equals(type, _client);
+
+        private readonly INamedTypeSymbol? _client = compilation.GetTypeByMetadataName("System.Net.Http.HttpClient");
+
+        /// <summary>
+        /// Whether an assembly is a vendor's: referenced, not the app's (built with Levee, so it declares a role), not Levee's,
+        /// and not .NET's own, whose members hold an HttpClient for anyone (a container, a lazy value, a collection).
+        /// </summary>
+        private bool Vendors(IAssemblySymbol? assembly) =>
+            assembly is { Name: var name } && !SymbolEqualityComparer.Default.Equals(assembly, compilation.Assembly) && Roles.Of(assembly) == Role.None
+            && !(name.StartsWith("Levee", StringComparison.Ordinal) || name.StartsWith("System", StringComparison.Ordinal) || name.StartsWith("Microsoft.Extensions.", StringComparison.Ordinal)
+                || name.StartsWith("Microsoft.AspNetCore.", StringComparison.Ordinal) || name is "netstandard" or "mscorlib");
 
         /// <summary>
         /// A sender, or a type wrapping one (<c>Lazy&lt;T&gt;</c>, an array). A delegate holds only what it hands back: one that

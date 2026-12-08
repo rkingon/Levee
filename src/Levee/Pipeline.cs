@@ -422,7 +422,7 @@ internal enum Joined
 
 /// <summary>How a person joins the partition of a write they aren't yet a member of (<see cref="OperationAttribute.Joins"/>).</summary>
 [Brief("Who may do what",
-    Shape = "The app's founding write, an IScopedOperation whose key the app picks (a fresh id or slug), declared [Operation(..., Effects = Effects.Write, Joins = Join.Found)]: the caller (an IMemberPrincipal) becomes the partition's top role as its unit of work opens, in the handler's transaction; a partition with a member or any audited write is scope.taken.",
+    Shape = "The founding write, an IScopedOperation keyed by the app (a fresh id or slug), [Operation(..., Effects = Effects.Write, Joins = Join.Found)]: its caller (an IMemberPrincipal) takes the partition's top role as the unit of work opens, in the handler's transaction; a partition with a member or an audited write: scope.taken.",
     Index = "`[Operation(..., Joins = Join.Found)]` on the founding write",
     Doc = "docs/security.md#A tenant founded by a person")]
 public enum Join
@@ -448,11 +448,11 @@ public enum Join
 /// dispatcher fails, at the first operation. Handlers never check permissions.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens: it decides by the operation's access and scope (request.Scope.Key), declaring its refusals with [Refuses]. Handlers never authorize.",
+    Shape = "The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens, deciding by its access and scope (request.Scope.Key), its refusals declared with [Refuses]. Handlers never authorize.",
     Index = "the app's one `IAccessPolicy`, in Composition",
     Doc = "LEVEE113")]
-[Brief("An agent's tools, or a client's list of operations, showing only what its caller may call",
-    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation, by the same access words, with no input or scope to judge. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants: every call is still AuthorizeAsync's.",
+[Brief("An agent's tools or a client's operations, listing only what its caller may call",
+    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation by the same access words, with no input or scope. MCP's tools/list and GET /ops leave out what it doesn't list, and what an IAdmission's ListsAsync refuses the caller whatever the input; it never grants: each call is still judged as before.",
     Index = "`ListsAsync` on the app's `IAccessPolicy`",
     Doc = "docs/security.md#What a caller is shown")]
 public interface IAccessPolicy
@@ -474,13 +474,36 @@ public interface IAccessPolicy
 /// and before the handler. Registered as scoped; every one is asked, in registration order.
 /// </summary>
 [Brief("A check that needs the database (a membership row, a lease)",
-    Shape = "An IAdmission, run in the operation's transaction before its handler, declaring its refusals with [Refuses]: in Application when it reads through a port (internal, registered by Composition, named in Application's InternalsVisibleTo), in Composition when it reads nothing of the app's. It decides; it sends, enqueues or calls nothing.",
+    Shape = "An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition, named in Application's InternalsVisibleTo), in Composition when it reads nothing of the app's. It decides; it sends, enqueues or calls nothing.",
     Index = "an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition",
     Doc = "LEVEE117")]
 public interface IAdmission
 {
     /// <returns>Null to admit; the refusal otherwise.</returns>
     Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct);
+
+    /// <summary>
+    /// Which of <paramref name="operations"/> a listing of what the caller may call (MCP's <c>tools/list</c>, <c>GET /ops</c>)
+    /// still shows, once the access policy has listed them: the ones this admission wouldn't refuse whatever the input. Asked
+    /// once per listing, with every operation together, in a read-only unit of work of its own at the caller's own scope
+    /// (<see cref="ListingContext.Scope"/>). It only hides: what it answers beyond <paramref name="operations"/> is ignored,
+    /// and a call is still <see cref="AdmitAsync"/>'s. Unanswered, every operation is listed.
+    /// </summary>
+    ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct) =>
+        ValueTask.FromResult<IEnumerable<OperationDescriptor>>(operations);
+}
+
+/// <summary>
+/// Who a listing is for, and where its admissions read (<see cref="IAdmission.ListsAsync"/>). A listing has no input, so its
+/// scope is the caller's own: an <see cref="IScopedPrincipal"/>'s key, an <see cref="IParentScopedPrincipal"/>'s parent,
+/// otherwise none (<see cref="WorkScope.Unscoped"/>, what every scope shares). It's no operation: what reads only within one
+/// (<see cref="IBilledSends"/>) refuses here.
+/// </summary>
+public sealed class ListingContext(Principal principal, WorkScope scope)
+{
+    public Principal Principal { get; } = principal;
+
+    public WorkScope Scope { get; } = scope;
 }
 
 /// <summary>
@@ -498,8 +521,8 @@ public sealed record OperationOutcome(OperationDescriptor Operation, string Inpu
 /// what it keeps of a refusal isn't rolled back with it. To keep something, it dispatches an operation of its own.
 /// </summary>
 [Brief("A record of how every operation ended, a refusal included",
-    Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, the input and a success's Result redacted as in the audit, within LeveeOptions.OutcomeTimeout; it keeps anything by dispatching its own operation.",
-    Index = "an `IOperationOutcome`, keeping what it keeps through an operation",
+    Shape = "An IOperationOutcome, told after each operation's unit of work commits or rolls back, the input and a success's Result redacted as audited, within LeveeOptions.OutcomeTimeout; it keeps anything through an operation of its own.",
+    Index = "an `IOperationOutcome`, keeping through an operation",
     Doc = "docs/operations.md#How an operation ended")]
 public interface IOperationOutcome
 {
@@ -512,8 +535,8 @@ public interface IOperationOutcome
 /// dispatcher commits once, and outside an operation this refuses. What a handler or an adapter calls instead of saving. A flush that fails fails the operation, however it's caught: every later flush, and the commit,
 /// throws the same failure, so nothing the operation wrote commits.
 /// </summary>
-[Brief("A later query in the same operation must see its own pending writes, or a handler answers what the save writes (a root's new Version)",
-    Shape = "IFlush, taken by the handler or the adapter: pending writes go out in the open transaction, which the dispatcher still commits. A handler answering what the database writes (a versioned edit answering the root's new Version, which the caller's next edit is held to) flushes before reading it: unflushed, it answers the starting version and the next edit is refused store.stale. Never SaveChanges.",
+[Brief("A later query seeing pending writes, or answering what a save writes (a root's new Version)",
+    Shape = "IFlush, taken by the handler or the adapter, sends pending writes in the open transaction the dispatcher still commits. A handler answering what the save writes (a versioned edit's new Version, which the caller's next edit is held to) flushes before reading it, or answers the starting version and the next edit is refused store.stale. Never SaveChanges.",
     Index = "`IFlush.FlushAsync`, never `SaveChanges`",
     Doc = "LEVEE004")]
 public interface IFlush
@@ -525,7 +548,7 @@ public interface IFlush
 /// Who a job runs as: given the <see cref="JobPrincipal"/> stored with it (whoever enqueued it), the app's own principal,
 /// looked up as it is now. Without one, jobs run as the <see cref="JobPrincipal"/> itself.
 /// </summary>
-[Brief("A job that runs as its enqueuer is now (their roles today, not at enqueue)",
+[Brief("A job run as its enqueuer is now (today's roles, not at enqueue)",
     Shape = "An IJobPrincipals in Composition, turning each job's stored JobPrincipal back into the app's principal; one restored as someone else cancels the job.",
     Index = "an `IJobPrincipals` in Composition",
     Doc = "docs/jobs.md#An operation as a job")]

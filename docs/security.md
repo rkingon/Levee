@@ -73,7 +73,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
-            ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
+            ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
@@ -169,8 +169,8 @@ What someone who has each can and can't do:
 | An API key, or a registered client's token | Run what the policy grants its record, among the access words it was issued, in its own scope key whole; until it's revoked or expires, at once for a key and a client a scope registered, within the token's lifetime for the Tool's client | Reach another scope key or another mode of its own, an operation whose access it wasn't given, or every scope, whatever the policy grants; issue a key or register a client with more than it holds ([Sign-in](sign-in.md#registered-clients)) |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
 | A parent's credentials (an organization's webhook secret) | Run what the policy grants its principal in any partition under that parent, and read the parent's own rows and its routes | Reach a partition under another parent, or one moved away since its transaction opened; read a partition's rows at the parent's level; enqueue, start a process, open a stream or run across every scope |
-| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or a job's end or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
-| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; set `levee.job_end` and record or refuse any job's end; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read, change or remove a queued job but its own transaction's; change the schema or the grants |
+| Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or a job's end or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, cancel one but from a write's handler or of another scope, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
+| Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; set `levee.job_end` and record or refuse any job's end; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere, and cancel any queued job of Levee's through `levee_oxbow_cancel_job`; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read a queued job but its own transaction's, or change or remove one but by cancelling it; change the schema or the grants |
 | The runtime role's password | The same as the line above, from outside the app | The same |
 | The jobs role's password (held by each process that works the queue, never one that only enqueues) | Read and change every tenant's queued jobs: their inputs (a sealed one's excepted), steps and outcomes; send Oxbow's control messages; enqueue a job that runs as anyone | Read or write the app's tables; write the audit |
 | A separate context's role | What the owner granted it: its library's schema, when provisioned so | Connect as the app's role: start refuses the same user name. Levee checks nothing else of its grants |
@@ -271,27 +271,70 @@ retried. What it prints is the value object's own (`ToString`), for a log line o
 
 A listing (MCP's `tools/list`, `GET /ops`) shows each caller what the policy's `ListsAsync` lists to them. A listing has no
 input and no scope to judge, so it's asked by the principal and the operation alone, and answers true when some scope
-would grant the operation to them, by the same access words `AuthorizeAsync` grants. A policy that doesn't answer it
-lists every operation, as before, and `Levee.Mcp` asks no one who's listing.
+would grant the operation to them, by the same access words `AuthorizeAsync` grants. Then the app's admissions leave
+out what they'd refuse the caller whatever the input ([below](#through-the-apps-admissions)). Where neither answers,
+every operation is listed, as before, and `Levee.Mcp` asks no one who's listing.
 
-It hides; it never grants. Every call is still `AuthorizeAsync`'s: an operation listed and refused in the scope the call
-names answers the policy's refusal, and one hidden and called anyway answers exactly as it would listed, never as an
-unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
+It hides; it never grants. Every call is still `AuthorizeAsync`'s and its admissions': an operation listed and refused
+in the scope the call names answers their refusal, and one hidden and called anyway is judged exactly as it would be
+listed (run, if they allow it), never answered as an unknown operation. The catalog is published beside the Host and the tool names follow a fixed rule, so answering a hidden
 one as unknown would protect nothing, and would make the listing a second policy to keep in step with the first.
 
-- **Each caller's own.** Where the policy answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
+- **Each caller's own.** Where the policy or an admission answers `ListsAsync`, `tools/list` asks the `Principal` delegate on each
   request, with no tool's parameters, keeps nothing per session, and answers `cacheScope: private`, so a shared gateway
   doesn't answer it to another caller. `GET /ops` always answers `Cache-Control: private`, keeping any stricter
   directive the host set (`no-store`). The server's tools stay the same for every session, so one caller's listing
   never sends another a `list_changed`.
 - **As of the listing.** A grant revoked mid-session shows until the client lists again, and a call is refused; a grant
   added shows at the next listing.
-- **No caller, no tools.** Where the policy answers `ListsAsync`, a `Principal` that answers null is shown none of the
+- **No caller, no tools.** Where the policy or an admission answers `ListsAsync`, a `Principal` that answers null is shown none of the
   catalog's tools (every call would answer `unauthenticated`); `GET /ops` answers 401, as before.
-- **A failure fails the listing.** Where the policy answers `ListsAsync`, a lookup or a policy that throws answers an
-  error (`caller.unconfirmed`, `internal`), never every operation.
+- **A failure fails the listing.** Where the policy or an admission answers `ListsAsync`, a lookup, a policy or an
+  admission that throws answers an error (`caller.unconfirmed`, `internal`), never every operation.
 - **In the app's process.** An MCP server with no dispatcher (`Send`) has no policy to ask, so it lists what `Include`
   leaves.
+
+### Through the app's admissions
+
+A caller an admission refuses every call (a suspended tenant's key, an operator the platform no longer keeps) isn't shown
+them either: the admission answers `ListsAsync` too, handed every operation the policy listed and answering the ones it
+leaves shown. It can't be asked `AdmitAsync`, which judges a call's input, and a listing has none to judge.
+
+<!-- snippet: operator-admission -->
+```csharp
+// An operator's credential says what they are; the operators table, which the Tool seeds first and operations add to
+// after, says whether they still are. Checked in the operation's transaction, before its handler runs, and once per
+// listing: an operator it would refuse every call is shown none of them.
+[Refuses("access.not_an_operator")]
+internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        await RefusedAsync(context.Principal, ct)
+            ? Error.Forbidden("access.not_an_operator", "This operator isn't one of the platform's.")
+            : null;
+
+    public async ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context,
+        CancellationToken ct) =>
+        await RefusedAsync(context.Principal, ct) ? [] : operations;
+
+    private async Task<bool> RefusedAsync(Principal principal, CancellationToken ct) =>
+        principal.Kind == SubjectKind.Operator && !await operators.HoldsAsync(principal.Subject, ct);
+}
+```
+<!-- end-snippet -->
+
+- **Once per listing.** Every admission that answers is asked once, with the whole list, all of them in one read-only
+  unit of work of their own: a long catalog is one transaction and one question each, never one per operation.
+- **At the caller's own scope.** A listing has no input to name a scope, so its admissions read at the caller's own: an
+  `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (only what every scope shares, as the
+  operators table is). Never every scope's. A caller the store refuses its own scope (a member no longer one there) is
+  answered that refusal, never the catalog.
+- **A read.** A write there fails at the database (`effects.undeclared`), and what an admission sends is held to a
+  read's (LEVEE117). A listing is no operation, so what reads only within one (`IBilledSends`) fails it.
+- **Only what holds whatever the input.** An admission that decides by what's asked (a lease, a note's state) leaves
+  `ListsAsync` unimplemented, and its operations stay listed: their calls are refused as before.
+- **It only hides.** What it answers beyond what it was handed is ignored, and an operation it hides but would admit
+  still runs when called.
 
 ## Work handed from a parent to one of its partitions
 

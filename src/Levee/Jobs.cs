@@ -11,10 +11,14 @@ namespace Levee;
     Shape = "A job: IJobs.EnqueueAsync an operation from the handler, in its transaction, so it's queued only if the operation commits, run at least once. Never a table or loop of the app's.",
     Index = "`IJobs.EnqueueAsync(operation, ...)` from the handler",
     Doc = "docs/jobs.md#Committed together")]
-[Brief("A rule across several rows that concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
-    Shape = "One job per item, enqueued by the run's operation, its result checked (var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;), each a transaction changing one aggregate, held to its version: Oxbow spreads them across workers and retries each alone. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted (the bill already issued) first. Not a worker claiming a batch with `for update skip locked`.",
+[Brief("A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
+    Shape = "One job per item, enqueued by the run's operation, its result checked (var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;), each a transaction on one aggregate, held to its version, which Oxbow spreads across workers and retries alone. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted (the bill already issued) first. Not a worker claiming a batch with `for update skip locked`.",
     Index = "one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock",
     Doc = "docs/aggregates.md#A rule across rows, without a row lock")]
+[Brief("A job a later write makes pointless (a newer request, an undo, a stop)",
+    Shape = "await jobs.CancelAsync(<yourAggregate>.Job, ct) in that write's handler, the id its enqueue answered kept by the aggregate: committed with it, held to its scope.",
+    Index = "`IJobs.CancelAsync(jobId, ct)` from the write",
+    Doc = "docs/jobs.md#A job cancelled by a write")]
 public interface IJobs
 {
     /// <returns>The caller's refusal, if the access policy wouldn't let them run it now.</returns>
@@ -27,6 +31,35 @@ public interface IJobs
     /// </summary>
     Task<Enqueued> StartAsync<TInput>(TInput input, JobOptions? options, CancellationToken ct)
         where TInput : notnull;
+
+    /// <summary>
+    /// Cancels the job or process <paramref name="jobId"/> names (an <see cref="Enqueued.JobId"/>), with the write that's
+    /// running: only from that write's handler, and only once it commits; a write that rolls back cancels nothing. Held to
+    /// the jobs of the write's own scope, as each was authorized when it was enqueued or started; the platform's write
+    /// reaches any, and is the only one that reaches a job of no one's scope or of the platform's. A job of another scope's
+    /// answers as one that doesn't exist. A run holding a write of its own open (a job whose operation declares a discard,
+    /// for its whole run; a process, for each write it sends) is cancelled once that write ends: the cancel waits for it.
+    /// </summary>
+    Task<JobCancelled> CancelAsync(long jobId, CancellationToken ct);
+}
+
+/// <summary>What <see cref="IJobs.CancelAsync"/> found, as it will be once the write commits.</summary>
+public enum JobCancelled
+{
+    /// <summary>No job of this scope's still to run has that id: it ended, it's gone, or it's another scope's.</summary>
+    None,
+
+    /// <summary>
+    /// It was waiting to run, for the first time or again after an attempt that failed (a process, after a snooze): it
+    /// doesn't run again.
+    /// </summary>
+    Waiting,
+
+    /// <summary>
+    /// It's running: its run's cancellation token is signalled, on whichever node runs it. A run that ends on it is cancelled,
+    /// or discarded if that was its last attempt; one that finishes anyway (its work done before it heard) completes.
+    /// </summary>
+    Running,
 }
 
 /// <summary>
@@ -42,13 +75,13 @@ internal interface IPlatformJobs
 /// When and where a job runs. <c>Unique</c> skips the insert while an equal job is still to run: the same operation and input,
 /// enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 /// </summary>
-[Brief("A job whose vendor send is worthless after a time (a reminder that lands after the appointment)",
-    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job doesn't run and Levee.Http hands the transport nothing that changes the vendor (job.deadline_passed), checked before the billed record and every attempt. Never the handler's own time check before the send, which a backoff or slow record outlasts.",
+[Brief("A vendor send worthless after a time (a reminder after the appointment)",
+    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job doesn't run and Levee.Http hands the transport nothing that changes the vendor (job.deadline_passed), checked before the billed record and each attempt. Never the handler's own time check, which a backoff or slow record outlasts.",
     Index = "`new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`",
     Doc = "docs/jobs.md#A job's deadline")]
-[Brief("A job or a process that runs longer than a minute (a search, a report, a backfill's page)",
-    Shape = "new JobOptions(...) { Timeout = TimeSpan.FromMinutes(<n>) } on IJobs.StartAsync or IJobs.EnqueueAsync, and context.HeartbeatAsync(ct) inside a step computing for minutes without sending. Never Oxbow's JobTimeout raised for every job on the node.",
-    Index = "`new JobOptions(...) { Timeout = ... }`, and `ProcessContext.HeartbeatAsync` in a long step",
+[Brief("Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)",
+    Shape = "new JobOptions(...) { Timeout = TimeSpan.FromMinutes(<n>) } on IJobs.StartAsync or IJobs.EnqueueAsync, and context.HeartbeatAsync(ct) in a step computing for minutes without sending. Never Oxbow's JobTimeout raised for every job.",
+    Index = "`new JobOptions(...) { Timeout = ... }`, `ProcessContext.HeartbeatAsync`",
     Doc = "docs/jobs.md#A job's timeout")]
 public sealed record JobOptions(DateTimeOffset? RunAt = null, string? Queue = null, int? MaxAttempts = null, bool Unique = false)
 {

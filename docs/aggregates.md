@@ -247,6 +247,9 @@ migrationBuilder.HoldAggregates<AppDbContext>();
 ```
 <!-- end-snippet -->
 
+The model it reads is the design-time factory's, in the context's assembly, configured as the app's provider is, so a column a provider
+plugin maps (pgvector's `vector`) is held as any other ([migrations](postgres.md#migrations)).
+
 The unique index is why members are rows. In a JSON column on the team's row there's no ordinary per-member unique
 index inside the list, so "one membership per email" would be held only by the code that writes the list. As rows, the database holds it, whatever code wrote the row.
 

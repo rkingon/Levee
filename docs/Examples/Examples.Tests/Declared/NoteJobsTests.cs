@@ -38,7 +38,22 @@ public sealed class NoteJobsTests(PipelineFixture pipeline)
         var scheduled = await Dispatcher.SendAsync(new ScheduleReminder(note, ada.Tenant), ada, Ct);
 
         Assert.True(scheduled.IsSuccess, scheduled.Error?.Message);
-        Assert.DoesNotContain(pipeline.Mail.Sent, s => s.Key == $"note-reminder:{note}");
+        Assert.DoesNotContain(pipeline.Mail.Sent, s => s.SendId == $"note-reminder:{note}");
+    }
+
+    [Fact]
+    public async Task A_reminder_called_off_is_cancelled_with_the_write()
+    {
+        var ada = NewMember();
+        var note = Guid.CreateVersion7();
+        Assert.True((await Dispatcher.SendAsync(new ScheduleReminder(note, ada.Tenant), ada, Ct)).IsSuccess);
+
+        var calledOff = await Dispatcher.SendAsync(new CallOffReminder(note, ada.Tenant), ada, Ct);
+        var again = await Dispatcher.SendAsync(new CallOffReminder(note, ada.Tenant), ada, Ct);
+
+        Assert.True(calledOff.IsSuccess && again.IsSuccess, calledOff.Error?.Message ?? again.Error?.Message);
+        Assert.Equal(1L, await Owner.RunAsync(pipeline,
+            $"select count(*) from oxbow_job j join reminders r on r.\"Job\" = j.id where r.\"Id\" = '{note}' and r.\"CalledOff\" and j.state = 'cancelled'", Ct));
     }
 
     [Fact]
@@ -51,7 +66,7 @@ public sealed class NoteJobsTests(PipelineFixture pipeline)
         var reminded = await Dispatcher.SendAsync(new RemindFollowers(note, ada.Tenant, $"note-reminder:{note}"), ada, Ct);
 
         Assert.True(notified.IsSuccess && reminded.IsSuccess);
-        Assert.DoesNotContain(pipeline.Mail.Sent, s => s.Key is { } key && key.EndsWith(note.ToString(), StringComparison.Ordinal));
+        Assert.DoesNotContain(pipeline.Mail.Sent, s => s.SendId is { } key && key.EndsWith(note.ToString(), StringComparison.Ordinal));
     }
 
     [Fact]
@@ -128,7 +143,7 @@ public sealed class NoteJobsTests(PipelineFixture pipeline)
 
         Assert.True(reviewed.IsSuccess, reviewed.Error?.Message);
         // Waited out here, so the answer queued above is this review's and no later test's.
-        await Owner.Until(() => Task.FromResult(pipeline.Mail.Sent.Any(s => s.Key == key)), Ct);
-        Assert.Contains("a year of it", pipeline.Mail.Sent.Single(s => s.Key == key).Body, StringComparison.Ordinal);
+        await Owner.Until(() => Task.FromResult(pipeline.Mail.Sent.Any(s => s.SendId == key)), Ct);
+        Assert.Contains("a year of it", pipeline.Mail.Sent.Single(s => s.SendId == key).Body, StringComparison.Ordinal);
     }
 }

@@ -75,6 +75,11 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_quota_take(text, text, text, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take(text, text, text, integer, integer) to {role}';
               end if;
+              -- An installation from before 0.11.0 has no secret to make a vendor's key under until the owner upgrades it, and a keyed
+              -- action's Host doesn't start. The table isn't the role's: it reads the secret through the function alone.
+              if to_regprocedure('{VendorKeySecretFunction(schema)}') is not null then
+                execute 'grant execute on function {VendorKeySecretFunction(schema)} to {role}';
+              end if;
               -- An installation from before 0.10.0 counts no member's value until the owner upgrades it, and such a quota's operation is refused.
               if to_regprocedure('{schema}.levee_quota_take_value(text, text, bytea, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) to {role}';
@@ -108,6 +113,11 @@ public static partial class LeveeSchema
                 execute 'grant select on {schema}.{OnceTable} to {role}';
                 execute 'grant execute on function {string.Join(", ", OnceFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.11.0 keeps no connection's OAuth grant until the owner upgrades it. Neither table is the
+              -- role's: it reaches a grant through the writers alone.
+              if to_regprocedure('{OAuthGrantFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", OAuthGrantFunctions(schema))} to {role}';
+              end if;
               -- An installation from before alpha.6.1 keeps no read until the owner upgrades it.
               if to_regprocedure('{schema}.levee_read_generations()') is not null then
                 execute 'grant execute on function {schema}.levee_read_generations() to {role}';
@@ -134,9 +144,13 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.10.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)') is not null then
+              -- An installation from before 0.11.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
+              if to_regprocedure('{InboundPollFanOut(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
+              end if;
+              -- An installation from before 0.11.0 holds no vendor's socket until the owner upgrades it.
+              if to_regprocedure('{InboundSocketFunctions(schema)[^1]}') is not null then
+                execute 'grant execute on function {string.Join(", ", InboundSocketFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
               if to_regprocedure('{schema}.levee_membership_pin()') is not null then

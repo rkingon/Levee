@@ -150,7 +150,8 @@ public sealed partial class TenantConnection
 
 The registration names the slots and the member that's the key, each a selection, never computed; `where` is which roots
 take deliveries (one it leaves out answers 401); `text` is how the member's text is the key's bytes (`Utf8`, the default,
-for an HMAC secret; `Base64` for a key issued encoded, an Ed25519 public key; `StandardWebhooks` for a `whsec_` secret):
+for an HMAC secret; `Base64` or `Hex` for a key issued encoded, an Ed25519 public key; `StandardWebhooks` for a `whsec_`
+secret):
 
 <!-- snippet: inbound-scope-registration -->
 ```csharp
@@ -494,6 +495,87 @@ A key the app's settings hold, not a connection's, stays `o.Connect`'s: read fro
 its `InboundConnection` where the app composes. Switching a source from `Connect` to `ConnectFrom` changes its
 deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first.
 
+## Signed with Ed25519
+
+Some vendors sign with a key pair rather than a shared secret: Telnyx signs `{timestamp}|{body}` with Ed25519, Discord's
+interactions `{timestamp}{body}`. The connection keeps the vendor's public key as it would a secret, sealed in its slots
+and opened by Levee, `InboundKeyText.Base64` for a key issued base64 (Telnyx's), `Hex` for one issued as hex (Discord's),
+and the source verifies with `InboundSignatures.Ed25519`: the timestamp's header and its window (5 minutes unless it's
+given another), the signature's header and how the vendor writes it, and what separates the timestamp from the raw body.
+Any of the keys verifies it, so a key rotates as a secret does; a key that isn't one (a key's text read as `Utf8`)
+verifies nothing, so the delivery answers 401.
+
+<!-- snippet: inbound-ed25519-source -->
+```csharp
+// The platform's number on Telnyx, which signs "{timestamp}|{body}" with Ed25519: verified with the account's public keys, either
+// while one rotates, and named by the event id the signed body carries. Its texts are routed as the short code's are.
+public sealed class TelnyxInbound : IInboundSource<TelnyxMessage>
+{
+    public string? EventId(InboundEnvelope envelope)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty("data", out var data) && data.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
+        InboundSignatures.Ed25519(envelope, material, now, "telnyx-signature-ed25519", InboundSignatureText.Base64, "telnyx-timestamp", separator: "|");
+
+    public async Task<Result<Unit>> DeliverAsync(TelnyxMessage message, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        // Telnyx posts an outbound text's status to the same webhook, in the same shape: only a received one is a text to route.
+        if (message.Data.EventType != "message.received")
+        {
+            return Unit.Value;
+        }
+        var text = message.Data.Payload;
+        var route = await send.DecideAsync("route", new RouteShortCodeText(text.Text.Split(' ', 2)[0]), r => r.Project is not null, ct);
+        if (!route.IsSuccess)
+        {
+            return route.Error;
+        }
+        var project = route.Value.Project!;
+        var handed = await send.HandToAsync(project, ct);
+        if (!handed.IsSuccess)
+        {
+            return handed.Error;
+        }
+        var received = await send.WriteAsync("receive",
+            new ReceiveShortCodeText(WorkScope.Partitioned(project, "live"), delivery.Connection, delivery.EventId, text.From.PhoneNumber, text.Text), ct);
+        return received.IsSuccess ? Unit.Value : received.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-ed25519-registration -->
+```csharp
+// The platform's Telnyx account, another row of the accounts every scope shares: its keys are Telnyx's public keys, issued
+// base64, sealed and opened as any webhook key is. Telnyx names members snake_case.
+public static IServiceCollection AddTelnyxInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<TelnyxInbound, TelnyxMessage>("telnyx", o =>
+    {
+        o.ConnectFrom<PlatformAccount, PlatformWebhookKey>([a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.Base64,
+            where: a => a.Vendor == "telnyx" && a.Enabled);
+        o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
+    });
+```
+<!-- end-snippet -->
+
+.NET has no Ed25519 of its own, so Levee verifies with its own, verification alone, held to RFC 8032's vectors and to
+Wycheproof's corpus, and as strict as libsodium: no signature that can be altered and still verify, no key of small order.
+`InboundSignatures.Ed25519(publicKey, signature, parts)` is the same check over a message a vendor builds otherwise.
+Discord wants an interaction's response in the answer to it, so an interaction is a hand-written route
+([A webhook](clients.md#a-webhook)), its caller made by the same check.
+
 ## Answered once it's kept
 
 The route reads the body once, under the source's cap (`MaxBytes`, 413 over it, as it arrives too), reads the connection
@@ -525,12 +607,15 @@ a new namespace, so an event id its last owner's vendor account used is another 
 
 Every operation the hook sends through its `InboundSender` is held to the binding the delivery was accepted under,
 before its handler reads anything: its scope, a scope of its partition, a partition of its parent, which the unit of work pins, or, bound to the
-platform, no tenant's scope until its hook hands it to one partition, and that partition's scopes after; so is every job
-its handlers enqueue and every stream they open, what its items send included, whatever the policy would let the caller
-reach. A payload naming another tenant is refused `scope.violation`.
-Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, and the hook itself,
-a Composition service it calls that dispatches as its own included. A send or a stream opened there as anyone else, in
-the same scope or not, is refused before it runs.
+platform, no tenant's scope until its hook hands it to one partition, and that partition's scopes after; so is every
+stream its handlers open, what its items send included, and every job they enqueue or process they start, as it's
+enqueued and again as it runs later: what its handler or its steps send, a job it enqueues next and a discard of its end
+included, whatever the policy would let the caller reach. A payload naming another tenant is refused `scope.violation`,
+by the delivery or by its job as it runs.
+Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, a job or a process
+it enqueued or started, the hook itself, and a task any of these left running, a Composition service one calls that
+dispatches as its own included. A send or a stream opened there as anyone else, in the same scope or not, is refused
+before it runs. A job or a process a delivery enqueued before 0.11.0 carries no binding, and runs as it did.
 
 - **`WriteAsync(step, write)`**: a write, kept under the delivery, the step and what it is, in the write's own transaction,
   so a run that dies after it committed is answered what it committed on the next attempt, its handler not run again. Its
@@ -744,7 +829,8 @@ A test posts what the vendor would, through the Host's own route, so the signatu
 processed as in production: `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` (`Levee.Testing`) for a Standard
 Webhooks source, `secret` the `whsec_` text its connection is given, sent with the Host's test client; then it waits for what processing committed, as a job's test does
 ([Testing](testing.md#jobs-and-processes)). A source signed another way is posted as its vendor documents, its `Verify`
-held to a vector the vendor publishes, never one signed by the code under test.
+held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
+Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
 
 A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule, since a poll would take the answers
 another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, with
@@ -768,7 +854,8 @@ the key its webhook's delivery would be, in the connection's namespace, so what 
 
 The poll, in a Projection, reads the connection's events since its cursor and answers them with the next cursor. Its one
 way to the vendor is a read sent as the connection, held to where its deliveries are bound, so a billed read is the
-connection's scope's:
+connection's scope's. The poll is held as the hook is, so a Composition service it calls that sends as its own is refused
+before that send runs:
 
 <!-- snippet: inbound-poll -->
 ```csharp
@@ -836,7 +923,8 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 - **A fan-out per source**, every `every`, as the platform, on the source's `Queue`: it finds each root `where` takes and
   enqueues a poll of each that's due, never while another is still to run. A cursor no root names any longer (the row
   gone, left out by `where`, or moved to another owner, another namespace) is dropped, so a root moved starts again with
-  none, as its webhook's deliveries start a new namespace.
+  none, as its webhook's deliveries start a new namespace. A fan-out or a poll left running by a node that died holds back
+  the next only for its `every` or its lease, not until Oxbow rescues it.
 - **A lease, then the vendor, then the page.** A poll takes its connection's lease in a short transaction of its own, reads
   the vendor in none, and is cancelled before the lease ends. Then one transaction holds the root for share, checks it's
   still the connection the poll read for (its row, its owner, `where`), that the lease is still this poll's and the cursor
@@ -851,7 +939,141 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 
 A source that connects from settings (`o.Connect`) has no row to enumerate, bind and keep a cursor for, and one that names
 deliveries by their body (`IdentifyByBody`) would name a polled event re-encoded as another: neither is polled, and both
-stop the app as it composes. A connection held open (a socket a vendor pushes over) is [not here](#not-here).
+stop the app as it composes. A connection held open (a socket a vendor pushes over) is [held](#a-held-socket).
+
+## A held socket
+
+A vendor that pushes over a socket its account holds open (Slack's Socket Mode, Discord's gateway) sends into the same inbox:
+each envelope is kept, under the connection's namespace and the vendor's id for it, before the vendor is acknowledged, and
+processed by the source's hook as a webhook's delivery is. One node holds a connection's socket at a time, for a bounded
+term; then another takes over, as one does a holder that died.
+
+The app's port, in Application, over Levee's `IInboundSocket`, marked to run long:
+
+<!-- snippet: held-socket-port -->
+```csharp
+// Acme's chat pushes a tenant's messages over a socket its account holds open: the app's own port over Levee's, marked to run
+// long, so its adapter runs as a long step, outside any transaction.
+[Port(RunsLong = true)]
+public interface IAcmeChatSocket : IInboundSocket;
+```
+<!-- end-snippet -->
+
+Its adapter, marked for the credential it's handed ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)):
+it opens the connection's credential in its own call, connects with it, hands each envelope to `socket.AcceptAsync`, whose
+acknowledgement runs only once the envelope is kept, and connects again when the vendor ends the socket, until its token ends.
+`AcceptAsync` answers false once the hold has ended, and the adapter returns:
+
+<!-- snippet: held-socket-adapter -->
+```csharp
+// The tenant's account opened in this adapter's own call, the socket connected with it and held there: each envelope kept by
+// its event's id, then acknowledged by its envelope's, and a socket Acme ends (to refresh it) connected again, until the term ends.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeChatSocket(ICredentialHandover handover, AcmeChatSettings settings) : IAcmeChatSocket
+{
+    public Task<Result<Unit>> HoldAsync(InboundSocket socket, CancellationToken ct) =>
+        handover.OpenAsync<TenantConnection, AcmeAccount, Unit>(this, socket.Connection, c => c.Account, [a => a.Key], async (account, t) =>
+        {
+            while (!t.IsCancellationRequested)
+            {
+                using var ws = new ClientWebSocket();
+                ws.Options.SetRequestHeader("Authorization", $"Bearer {account.Of(a => a.Key)}");
+                await ws.ConnectAsync(settings.Gateway, t);
+                // Acme caps a message at 256 KiB; one may come in several frames, so it's read whole before it's framed.
+                var frame = new byte[256 * 1024];
+                while (true)
+                {
+                    var (length, read) = (0, default(ValueWebSocketReceiveResult));
+                    do
+                    {
+                        read = await ws.ReceiveAsync(frame.AsMemory(length), t);
+                        length += read.Count;
+                    }
+                    while (!read.EndOfMessage && length < frame.Length);
+                    if (read is not { MessageType: WebSocketMessageType.Text, EndOfMessage: true })
+                    {
+                        break;
+                    }
+                    using var envelope = JsonDocument.Parse(frame.AsMemory(0, length));
+                    var id = envelope.RootElement.GetProperty("envelope_id").GetString()!;
+                    var body = Encoding.UTF8.GetBytes(envelope.RootElement.GetProperty("payload").GetRawText());
+                    var acknowledged = await socket.AcceptAsync(envelope.RootElement.GetProperty("event_id").GetString()!, body, cursor: null,
+                        a => ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string> { ["envelope_id"] = id }), WebSocketMessageType.Text, true, a), t);
+                    if (!acknowledged)
+                    {
+                        return Unit.Value;
+                    }
+                }
+            }
+            return Unit.Value;
+        }, ct);
+}
+```
+<!-- end-snippet -->
+
+The hook, in a Projection: no signature to verify, since the socket is the vendor's own authenticated channel, and the adapter
+names each event. Its registration holds it from the connection's root, for a term, on a queue of its holders' own:
+
+<!-- snippet: held-socket-hook -->
+```csharp
+// Acme's chat messages, pushed over the socket Levee holds: no signature to verify, since the socket is Acme's own channel,
+// authenticated with the account's key. Each is kept in the tenant's scope, as its connection, as a webhook's would be.
+public sealed class AcmeChatInbound : IInboundHook<AcmeChatMessage>
+{
+    public async Task<Result<Unit>> DeliverAsync(AcmeChatMessage message, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var kept = await send.WriteAsync("keep", new KeepAcmeEvent(message.Note, message.Text), ct);
+        return kept.IsSuccess ? Unit.Value : kept.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: held-socket-registration -->
+```csharp
+// Acme's chat for each tenant's account it's enabled on, pushed over a socket one node holds at a time: an hour each, then
+// another takes over. Its holders on a queue of their own, since each takes a worker for its term.
+public static IServiceCollection AddAcmeChatInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<AcmeChatInbound, AcmeChatMessage>("acme-chat", o =>
+    {
+        o.HoldFrom<TenantConnection>(where: c => c.Enabled);
+        o.HeldBy<IAcmeChatSocket>(TimeSpan.FromHours(1), "acme-chat-sockets");
+        o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
+    });
+```
+<!-- end-snippet -->
+
+A source that takes webhooks too connects from its root's keys (`ConnectFrom`) with `HeldBy` beside it.
+
+### How a hold runs
+
+- **A supervisor per source**, every quarter of the term (from a second to 30), as the platform, on the source's `Queue`: it
+  reads the roots `where` takes and their claims in one snapshot, and gives a holder to each connection with no claim, one
+  whose claim lapsed (its node died), and one whose term ends within two of its looks (its successor). A claim no root names
+  is swept once it's released or lapsed, unless it changed since the snapshot; a live holder on a root gone, moved or left out
+  ends itself at its next renewal. One left running by a node that died keeps the next from being started for a lease at most.
+- **A holder per connection's term**, a job on the holders' queue, each taking a worker for its term: it takes the claim
+  (over the one it was started to succeed, once that one's accepts in flight commit), then runs the port's adapter as a
+  [long step](jobs.md#a-step-that-runs-for-minutes), as the connection's caller where its deliveries are bound, alive by its
+  heartbeat. Its claim is renewed a lease at a time while its root is still the connection it took, never past its term,
+  which Postgres holds from the take; a lease (a minute) is how long a dead node's connection waits to be held again.
+- **Its credential's read holds the claim**: a holder taken over, or lapsed, opens nothing, and its adapter is handed its own
+  connection's credential alone.
+- **Each envelope in a transaction of its own**, holding the root and the claim, with the cursor it carries (where a resume
+  starts: Discord's session and sequence, the adapter's own and never a credential). A superseded holder's keeps nothing
+  and is answered nothing it could acknowledge, its duplicate included; any answer but kept or kept already ends the hold,
+  so no later envelope moves the cursor past one that wasn't. So does an acknowledgement that fails, and an envelope over the
+  source's `MaxBytes`, logged at `Error`: one the vendor keeps sending ends each holder until `MaxBytes` is raised.
+- **Ended** by its term, its run cancelled (its node stopping, Oxbow's cancel), a successor, or its root changing: its
+  adapter's token is cancelled and its claim released at once.
+
+What a holder didn't acknowledge comes again only as its vendor sends it again (Slack's retry, to a socket still open) or as
+the next holder resumes from the cursor (Discord's resume, which an invalid session refuses: a gap the vendor's). No seamless
+handover is promised: one claim at a time is authorized to accept, and a succession or a replacement may land on the same
+node. Slack's Socket Mode is one socket per Slack app, its token the app's: the platform's root, shared across scopes, its
+hook handing each event to the workspace's partition ([Handed to one partition](#handed-to-one-partition)); it's named by
+`payload.event_id` and acknowledged by `envelope_id`. A root isolated under a parent isn't held: a parent's level reads only
+in a transaction that can't hold the claim.
 
 ## What holds it
 
@@ -861,31 +1083,37 @@ stop the app as it composes. A connection held open (a socket a vendor pushes ov
   partition, for a partition's; no tenant's, as the system, for the platform's, until it's handed to one partition, and only
   that partition's after), so a superseded worker's
   write rolls back. A poll's job is made by the inbox alone, and its page kept only with its lease, its cursor and its root
-  held. [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
+  held. A held socket's holder is made by the inbox's supervision alone, each envelope kept only under a claim held and live
+  and its root held, no claim live past its term, and its credential read only under its claim.
+  [LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits) refuses the inbox's functions and
   its mark (`levee.inbound`) to the app's SQL.
 - **The build:** a `Connect` that reaches Data Protection itself, opening a key the app keeps protected by hand
-  ([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)).
+  ([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)); a held socket's port held or called
+  outside the long step Levee runs ([LEVEE142](rules.md#levee142-a-port-that-runs-long-is-called-only-from-a-long-step)); its
+  credential handed anywhere but its adapter's own call (LEVEE152, LEVEE153).
 - **Startup:** a source with no `Connect`, `ConnectFrom` or `PollFrom`, or two, a `ConnectFrom` whose keys, key member or account
   aren't selections of the root's own members (or whose key member isn't `[Secret]`), a hook alone that takes webhooks, a
-  poll from settings, by body or of another record, a `PollFrom` with no poll, options out of bounds, or a source
-  registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
-  0.0.1-alpha.6.9 (0.9.0, for a poll), or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
+  poll from settings, by body or of another record, a `PollFrom` with no poll, a held socket from settings or by body, through
+  a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
+  bounds, or a source registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
+  0.0.1-alpha.6.9 (0.9.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
+  parent, or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
   Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)).
 - **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
-  and a send for a delivery (from its hook, a handler or a stream's item) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
+  and a send for a delivery (from its hook or its poll, a handler, a stream's item, or a job or a process it enqueued or started) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice
 
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
-Webhooks and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
+Webhooks, Ed25519 and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
 deliveries), or a key from settings (`Connect`), what a delivery does
-(`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`), and each
+(`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`), how a held socket
+connects, frames and acknowledges (`IInboundSocket`'s adapter), its term and its holders' queue (`HeldBy`), and each
 source's `Naming`, `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
 operation's result in its answer is a hand-written route ([A webhook](clients.md#a-webhook)), answered synchronously.
 
 ## Not here
 
-- [A vendor's connection held open](decisions/a-vendors-held-connection.md): a socket a vendor pushes over is the
-  app's own hosted service, each envelope sent through the dispatcher as the connection.
+None yet.

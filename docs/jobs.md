@@ -178,15 +178,24 @@ declares one (below).
 
 <!-- snippet: job-deadline -->
 ```csharp
-internal sealed class ScheduleReminderHandler(IJobs jobs) : IOperationHandler<ScheduleReminder, Unit>
+internal sealed class ScheduleReminderHandler(IReminders reminders, IJobs jobs) : IOperationHandler<ScheduleReminder, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(ScheduleReminder operation, OperationContext context, CancellationToken ct)
     {
+        if (await reminders.FindAsync(operation.NoteId, ct) is not null)
+        {
+            return Unit.Value;
+        }
         // A reminder that lands after the morning is no reminder: past the deadline, nothing more of it reaches the vendor.
         var morning = new DateTimeOffset(context.Now.UtcDateTime.Date, TimeSpan.Zero).AddDays(1).AddHours(8);
         var queued = await jobs.EnqueueAsync(new RemindFollowers(operation.NoteId, operation.Tenant, SendId: $"note-reminder:{operation.NoteId}"),
             new JobOptions(RunAt: morning, Queue: "mail", MaxAttempts: 5) { Deadline = morning.AddHours(2) }, ct);
-        return queued.IsSuccess ? Unit.Value : queued.Error;
+        if (!queued.IsSuccess)
+        {
+            return queued.Error;
+        }
+        reminders.Add(Reminder.Schedule(operation.NoteId, operation.Tenant, queued.Value.JobId));
+        return Unit.Value;
     }
 }
 ```
@@ -279,7 +288,8 @@ internal sealed class ReviewTheYear : IProcess<YearDue>
 - **The rescuer** takes a run it finds still running from a node that may have died: one that never heartbeat once both
   its timeout and Oxbow's `RescueStuckJobsAfter` (an hour by default) have passed; one that heartbeat once
   `RescueStuckJobsAfter` passes with no heartbeat, whatever its timeout. A step heartbeats as it starts and never again
-  on its own; a heartbeat never extends the timeout. A rescued run's writes are refused from then on, as
+  on its own, a long step ([A step that runs for minutes](#a-step-that-runs-for-minutes)) as it runs; a heartbeat never
+  extends the timeout. A rescued run's writes are refused from then on, as
   [a superseded run's](#steps) are.
 - **Sealed jobs:** the rescuer reads the timeout from the job's sealed input, so a node that may lead maintenance needs
   the key ring every node shares; one without it holds the job to the node's `JobTimeout`.
@@ -287,6 +297,50 @@ internal sealed class ReviewTheYear : IProcess<YearDue>
 
 A worker from before 0.0.1-alpha.6.8 ignores a timeout and holds the job to the node's: upgrade every process that works
 a queue, and every one that may lead maintenance, before a producer sets one.
+
+## A job cancelled by a write
+
+A write that makes a job pointless (a newer request superseding it, an undo, a stop) cancels it in its own transaction:
+`IJobs.CancelAsync` with the id its enqueue answered, kept by what the write changes, never taken from the caller:
+
+<!-- snippet: job-cancel -->
+```csharp
+internal sealed class CallOffReminderHandler(IReminders reminders, IJobs jobs) : IOperationHandler<CallOffReminder, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(CallOffReminder operation, OperationContext context, CancellationToken ct)
+    {
+        if (await reminders.FindAsync(operation.NoteId, ct) is not { CalledOff: false } reminder)
+        {
+            return Unit.Value;
+        }
+        // The job the reminder kept, cancelled with this write: if the write rolls back, the reminder still goes out.
+        await jobs.CancelAsync(reminder.Job, ct);
+        reminder.CallOff();
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Committed with the write:** nothing of the cancel is seen until the write commits, and nothing at all if it rolls
+  back. Only the handler of a write cancels, as only it enqueues.
+- **Held to its scope:** a write cancels the jobs of its own scope, as each was authorized when it was enqueued or
+  started (an operation scoped by its input, where its input points; the platform's job enqueued from a tenant's write,
+  in that tenant); the platform's write cancels any. A job of no one's scope, or of the platform's, is the platform's to
+  cancel. Another scope's job answers `None`, as one that doesn't exist.
+- **`Waiting`:** it hadn't started, or was waiting to run again after an attempt that failed (a process, after a
+  snooze): it doesn't run again, and the cancel sends no discard of its own.
+- **`Running`:** once the write commits, the run's cancellation token is signalled on whichever node runs it. A run that
+  ends on it is cancelled, or discarded if it was its last attempt, and a declared discard is sent as for any end Oxbow
+  decided (`JobEnd.Abandoned`); the cancel is cooperative, so a run that finishes anyway, its work done before it heard,
+  completes. A run holding a write of its own open (a job
+  whose operation declares a discard, for its whole run; a process, for each write it sends) is cancelled once that
+  write ends: the cancel waits for it, so work that runs for minutes is [a long step](#a-step-that-runs-for-minutes),
+  which holds no write open and is cancelled at once.
+- **`None`:** it ended, it's gone, or it isn't this scope's.
+
+A worker from before 0.11.0 can run again a job a rescue let go before its cancel committed: upgrade every process that
+works a queue before a write cancels.
 
 ## A job that ends unfinished
 
@@ -403,7 +457,10 @@ included. An unbilled read never sets it, nor a send Levee refused before the wi
 The mark commits beside the run, before the send leaves, so a crash after it still counts.
 
 A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again
-([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
+([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A job a vendor's
+delivery enqueued keeps the delivery's binding in its end, so a discard settled later is held where the delivery was
+([Processed as the connection](inbound.md#processed-as-the-connection)): a schema from before 0.11.0 keeps none, and
+stops such a Host as it starts until it's upgraded. A worker from
 before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
 that works a queue is upgraded before any producer enqueues one.
 
@@ -578,6 +635,116 @@ Steps need Oxbow's schema version 3. A fresh installation gets it from `dotnet l
 applies Oxbow's pending migrations (`OxbowSchema.GetMigrations(fromVersion: 2)`), then runs
 `dotnet levee db grants <role> --jobs-role <jobs_role>` again. A step's keys need `LeveeSchema.Upgrade` from alpha.5, which names Oxbow's
 job table for their sweep ([Postgres](postgres.md)); until it's run, a step's write is refused before its handler runs.
+
+### A step that runs for minutes
+
+Work outside the platform that runs for minutes (a CLI the platform runs, a build, a model's loop) is a port marked
+`[Port(RunsLong = true)]`, called from a long step: `context.LongStepAsync<TPort, T>(name, run, ct)`, `run` handed the
+port and the step's token. It's a step as `StepAsync` is (recorded once it succeeds, its result read back on every later
+run, a write it sends keyed by it), and what it changes in the platform is still an operation a step sends.
+
+<!-- snippet: long-step-port -->
+```csharp
+// A build runs for minutes on a CLI, outside the platform: called only from a process's long step, with its token.
+[Port(RunsLong = true)]
+public interface IBuilds
+{
+    Task<Result<BuildOutcome>> BuildAsync(string repository, string commit, CancellationToken ct);
+}
+
+public sealed record BuildOutcome(string Artifact);
+```
+<!-- end-snippet -->
+
+<!-- snippet: long-step -->
+```csharp
+internal sealed record ReleaseDue(string Tenant, string Repository, string Commit, Guid Note);
+
+internal sealed class ShipRelease : IProcess<ReleaseDue>
+{
+    public async Task RunAsync(ReleaseDue due, ProcessContext context, CancellationToken ct)
+    {
+        // Outside any transaction, its adapter the step's own, the run kept alive as it goes and the CLI cancelled with it.
+        // Recorded once it succeeds: a later run (a snooze, a rescue) gets the artifact back without building again.
+        var built = await context.LongStepAsync<IBuilds, BuildOutcome>("build",
+            (builds, t) => builds.BuildAsync(due.Repository, due.Commit, t), ct);
+        if (!built.IsSuccess)
+        {
+            Fail(built.Error, context);
+        }
+        // What it changes in the platform is still an operation it sends.
+        var noted = await context.StepAsync("note the release",
+            t => context.SendAsync(new PostNote(due.Note, due.Tenant, $"Released {built.Value.Artifact}"), t), ct);
+        if (!noted.IsSuccess)
+        {
+            Fail(noted.Error, context);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
+    }
+}
+```
+<!-- end-snippet -->
+
+The adapter runs the work, and stops it on the step's token:
+
+<!-- snippet: long-step-adapter -->
+```csharp
+// The CLI lives as long as the step: cancelled with the run, its whole tree is killed and reaped before the step ends.
+[Adapter]
+internal sealed class CliBuilds : IBuilds
+{
+    public async Task<Result<BuildOutcome>> BuildAsync(string repository, string commit, CancellationToken ct)
+    {
+        using var build = new Process
+        {
+            StartInfo = new ProcessStartInfo("make", ["release", $"REPOSITORY={repository}", $"COMMIT={commit}"]) { RedirectStandardOutput = true },
+        };
+        build.Start();
+        try
+        {
+            var artifact = await build.StandardOutput.ReadToEndAsync(ct);
+            await build.WaitForExitAsync(ct);
+            return build.ExitCode == 0
+                ? new BuildOutcome(artifact.Trim())
+                : Error.Unavailable("builds.failed", $"make release exited {build.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            build.Kill(entireProcessTree: true);
+            await build.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+- **Outside any transaction.** The step resolves the port's adapter in a scope of its own, for the step alone, and
+  disposes it as the step ends: no operation's unit of work is open while it runs, and nothing else reaches the adapter
+  (LEVEE142). Started where an operation's call runs (a handler handed the context), it's refused before it acts.
+- **Kept alive.** It tells the queue the run is alive as it goes, as often as Oxbow writes a heartbeat (a tenth of
+  `RescueStuckJobsAfter`, at most every 30 seconds), from before its adapter is made until after it's disposed. A node
+  that dies mid-step stops telling it, and the rescuer takes the run once `RescueStuckJobsAfter` passes.
+- **Cancelled with the run.** Its token is the run's, linked with the one the process passes: the run's timeout
+  (`JobOptions.Timeout`, which a long step doesn't extend: give the run one that outlasts it), the node's shutdown and
+  the run's cancellation reach the port, which takes the token and is passed the one it was handed (LEVEE142).
+- **Run again, maybe twice at once.** A run that ends before the step's result is recorded runs it again. A rescued run
+  may run it while the first, on a node that lost touch but still runs, does too, and either's result may be the one
+  recorded. A write either sends is keyed and its attempt's lock refuses the superseded one's, but what the port does
+  outside isn't: key it (a build's commit, a machine's name) or make it harmless to do twice.
+- **Its result carries no secret.** What a long step answers is kept with its job, sealed process or not; a result
+  declaring a `[Secret]` is refused (LEVEE144). A credential its adapter needs is handed to the adapter, never answered
+  to the process ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)), and a result that carries it is
+  refused before it's recorded.
 
 ## Scheduled work
 
@@ -813,12 +980,13 @@ sends the reads, refusals and streams it observes, and the worker drains what co
 Oxbow works the queue as a role of its own, never the app's: the jobs role, a login on its own data source
 (`LeveeDataSource.Create(configuration, environment, "jobs")`, from `Postgres:Logins:jobs`), handed to `AddLeveeOxbow`. It claims, runs and finishes jobs and records a process's steps,
 and reaches none of the app's tables: the operation a job runs goes through the pipeline as the app's role, in its scope,
-as any operation does. The app's role only enqueues, in its operation's transaction: it inserts one of Levee's jobs,
+as any operation does. The app's role only enqueues and cancels, in its operation's transaction: it inserts one of Levee's jobs,
 which names the caller that operation runs as (subject, whether it's the system, and its scope), through the columns
 Oxbow's insert names, waiting to run in no batch, sequence or partition, and sees only the jobs its own transaction
 inserted. So an operation's SQL reads no other tenant's queued work, and queues none that runs as someone else; a sealed
 job, whose envelope Postgres can't read, is held to the same by the worker, which cancels one naming anyone but who its
-row says enqueued it.
+row says enqueued it. It changes no queued job but through `levee_oxbow_cancel_job`, which cancels one
+of its transaction's scope and nothing else.
 
 A unique key is partitioned by who enqueued the job, so a key one caller writes never meets another's job, and a
 duplicate the app is told of is its caller's own, named by its id alone. A job queued before the upgrade still blocks its
@@ -841,7 +1009,8 @@ prints after them, in the same migration.
   write of its scope kind (LEVEE123); what a job keeps, a process's input and a step's result, is
   in the contract language (LEVEE115); a check (an access policy, an admission) holds no `IJobs` (LEVEE117); and Oxbow's
   transaction accessor is Levee's to read, and Oxbow's client no app code's (LEVEE018); SQL that notifies or listens on
-  Oxbow's channels is refused (LEVEE022), since Postgres grants no channel. A process's input that wouldn't read back as
+  Oxbow's channels, or calls Levee's cancel of a job, is refused (LEVEE022), since Postgres grants no channel; a port that runs long is called only from a
+  long step, with its token (LEVEE142), through an adapter of the step's own (LEVEE143), and answers no secret (LEVEE144). A process's input that wouldn't read back as
   written:
 
 <!-- snippet: levee115-wrong -->
@@ -866,17 +1035,19 @@ internal sealed class Charge : IProcess<ChargeDue>
   Levee's on Oxbow's tables, and a queue without Levee's guard or with row-level security forced on it
   ([Startup checks](reference/startup-checks.md#jobs)); a job's discard that isn't an internal write of its scope kind, and
   one whose installation has no record of a job's end or whose guard doesn't hold an operation's job's attempt.
-- **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process anywhere but a running handler (a
-  check, a task left running after the handler returned); enqueuing an operation that declares `Idempotency.None` or
+- **At run time,** each a bug, thrown with its fix ([Run-time checks](reference/run-time-checks.md#jobs)): enqueuing or starting a process or cancelling a job anywhere but a running handler (a
+  check, a task left running after the handler returned), or cancelling from an operation that declares no write; enqueuing an operation that declares `Idempotency.None` or
   streams; a `[Secret]` in a stored input, a step's result or a step's write's input while jobs don't seal; a process's input or a step's result that
   doesn't read back as written, or a step answering null; starting a process from an operation that declares only reads;
-  a process sending what may not run again; a process started with a deadline; a discard that sends a write; a backfill's
+  a process sending what may not run again; a process started with a deadline; a long step started inside an operation's
+  call, calling a port not marked to run long, or answering a `[Secret]`; a discard that sends a write; a backfill's
   page that isn't done and doesn't move its cursor; an effect done once outside an External operation's handler, from a
   discard, or from a marker's read; a marker settled outside a platform write.
 - **The database:** the job's row is inserted in the operation's transaction, held by Levee's policies to the caller and
   scope the unit of work set (whose settings SQL of the app's can't set, LEVEE004), and a process's write commits only
   under its attempt's lock, taken in its own transaction; so does a job's success, and a job's end is recorded once, through
-  Levee's functions alone.
+  Levee's functions alone. A cancel is held to the jobs of the scope the unit of work set, and a job runs only
+  in the scope its row says it was authorized in.
 
 ## Your choice
 

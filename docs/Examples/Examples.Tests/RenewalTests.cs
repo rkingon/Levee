@@ -55,5 +55,7 @@ public sealed class RenewalTests
 
         public Task<Enqueued> StartAsync<TInput>(TInput input, JobOptions? options, CancellationToken ct)
             where TInput : notnull => throw new NotSupportedException();
+
+        public Task<JobCancelled> CancelAsync(long jobId, CancellationToken ct) => throw new NotSupportedException();
     }
 }

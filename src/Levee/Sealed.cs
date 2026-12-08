@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text.Json;
 
@@ -33,8 +34,8 @@ public static class Sealed
 /// the send names the row it came from.
 /// </summary>
 /// <typeparam name="TCredential">The credential's record, marked <see cref="CredentialAttribute"/>.</typeparam>
-[Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header or several together, the query, or a segment of the URL's path",
-    Shape = "A tenant's own: a [Credential] sealed partial record of strings, secrets [property: Secret], held on the app's connection aggregate as Sealed<TCredential>, set by its methods with Sealed.Of(credential) from an operation taking it [property: Secret]; the port takes the Sealed<TCredential>, the adapter sends it as ProviderCredential.Bearer(sealed, c => c.<YourKey>) (any shape above, or .ClientCredentials with AddLeveeConnectionClientCredentials). The first send after it's set is a job loading the connection. Each open is told, off the send's path, to an ICredentialOpenings registered in Composition. Never a credential in a plain column or handed to the adapter as text.",
+[Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
+    Shape = "A tenant's own: a [Credential] sealed partial record of strings (secrets [property: Secret]), Sealed<TCredential> on the app's connection aggregate, set by its methods with Sealed.Of(credential) from an operation taking it [property: Secret]; the port takes the Sealed<TCredential>, the adapter sends ProviderCredential.Bearer(sealed, c => c.<YourKey>) (any shape above, or .ClientCredentials with AddLeveeConnectionClientCredentials). Its first send: a job loading the connection. Each open is told, off the send's path, to an ICredentialOpenings registered in Composition. Never in a plain column or passed as text.",
     Index = "a tenant's own: `Sealed<TCredential>` on the app's aggregate",
     Doc = "docs/connections.md")]
 public sealed class Sealed<TCredential> : ISealed
@@ -194,6 +195,21 @@ internal static class SealedPayload
             values[name] = json.TokenType == JsonTokenType.Null ? null : json.GetString();
         }
         return values;
+    }
+
+    /// <summary>
+    /// The member a selection names, one of the record's positional parameters, by its name: what's read from the sealed
+    /// payload, so no code of the app's runs as it's opened.
+    /// </summary>
+    public static string Member<TCredential>(Expression<Func<TCredential, string?>> selection)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        if (selection.Body is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on }
+            && on == selection.Parameters[0] && Members(typeof(TCredential)).Any(m => m.Name == property.Name))
+        {
+            return property.Name;
+        }
+        throw new ArgumentException(SealedChecks.SealedSelectionNotAMember.Format(typeof(TCredential).Name, selection), nameof(selection));
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, IReadOnlyList<(string Name, PropertyInfo Property)>> Positional = new();

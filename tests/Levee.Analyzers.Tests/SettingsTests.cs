@@ -219,7 +219,7 @@ public sealed class SettingsTests
             """);
 
         Assert.Equal(3, output.Errors.Count(e => e.Id == "LEVEE020" && Message(e).Contains("binds settings by hand", StringComparison.Ordinal)
-            && Message(e).Contains("Fix: mark the record [Settings(\"<YourSection>\")]", StringComparison.Ordinal)));
+            && Message(e).Contains("Fix: mark the sealed record [Settings(\"<YourSection>\")]", StringComparison.Ordinal)));
     }
 
     [Fact]

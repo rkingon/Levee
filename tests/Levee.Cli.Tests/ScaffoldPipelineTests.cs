@@ -148,7 +148,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
         var granted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
             "-class", "Acme.Billing.Tests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
         Assert.True(granted.Code == 0, granted.Output);
-        Assert.Equal(5, XDocument.Load(policy).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
+        Assert.Equal(6, XDocument.Load(policy).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
 
         // The policy is the app's, so no rule sees a member's grant lose its tenant comparison: its own tests do.
         await Edit(Path.Combine(app, "src", "Acme.Billing.Host", "AccessPolicy.cs"),

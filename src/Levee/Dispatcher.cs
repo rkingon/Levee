@@ -13,8 +13,8 @@ namespace Levee;
 /// In-process callers (the host, jobs) reach internal operations; clients reach them only through the <c>FromClient</c>
 /// methods, which refuse them.
 /// </summary>
-[Brief("A record that outlives the operation's rollback (an attempt kept when what it tried fails)",
-    Shape = "An internal operation, sent through the Dispatcher by a Composition class implementing an Application interface the handler takes, as a SystemPrincipal it makes there, who caused it (context.Principal.Subject) a field of its input: it commits in its own unit of work, whether or not its caller does. A billed vendor send's record is Levee's (Billed = true), never this.",
+[Brief("A record that outlives the operation's rollback (an attempt kept when it fails)",
+    Shape = "An internal operation, sent through the Dispatcher by a Composition class implementing an Application interface the handler takes, as a SystemPrincipal made there, who caused it (context.Principal.Subject) in its input: it commits in its own unit of work, whatever its caller does. A billed send's record is Levee's (Billed = true), never this.",
     Index = "an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes",
     Doc = "docs/operations.md#A record that outlives its operation's rollback")]
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,
@@ -229,6 +229,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
     }
 
+    /// <summary>A failure as its contract holds it: one it doesn't declare is logged, or answered as the bug it is where a test refuses them.</summary>
+    private Error HeldToContract(OperationDescriptor descriptor, Error error)
+    {
+        if (descriptor.Declares(error.Code))
+        {
+            return error;
+        }
+        if (options.RefuseUndeclaredErrors)
+        {
+            // A test switch: the answer names what to declare, where production would only log it.
+            var undeclared = Unexpected(new InvalidOperationException($"{descriptor.Name} failed with {error.Code}, which its contract doesn't declare."), descriptor);
+            return undeclared with
+            {
+                Message = $"{descriptor.Name} failed with '{error.Code}', which it doesn't declare: add it to [Operation(..., Errors = [...])]. ({undeclared.Trace})",
+            };
+        }
+        LogUndeclaredError(log, descriptor.Name, error.Code);
+        return error;
+    }
+
     private Error Unexpected(Exception exception, OperationDescriptor descriptor)
     {
         var trace = Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString();
@@ -265,6 +285,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// caller elsewhere. A process started by the platform isn't confined: it may act in any scope, as the platform could.
     /// </summary>
     internal static void Confine(Principal principal, WorkScope scope) => Confined.AddOrUpdate(principal, scope);
+
+    /// <summary>The scope <paramref name="principal"/>'s process holds it to; null when it runs for none, or the platform's.</summary>
+    internal static WorkScope? ConfinedTo(Principal principal) => Confined.TryGetValue(principal, out var to) ? to : null;
+
+    /// <summary>
+    /// Where a long step reads a credential it's handed: where its process is held (the platform's, where it isn't), refused
+    /// where its caller may never act there, its credential's limits don't reach, or its process wasn't confined there.
+    /// </summary>
+    internal static Result<WorkScope> HandoverScope(string what, Principal caller, WorkScope? held)
+    {
+        var at = held is null ? new WorkScope(null, ReadOnly: false) : held with { ReadOnly = false };
+        if ((CallerRefused(what, caller, at) ?? CredentialLimits.RefusesScope(what, caller, at)) is { } refused)
+        {
+            return refused;
+        }
+        var confined = Confined.TryGetValue(caller, out var to);
+        return confined != (held is not null) || (confined && (to!.Key != at.Key || to.Unscoped != at.Unscoped || to.Parent != at.Parent))
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} would be read outside the scope its process was started in.")
+            : at;
+    }
 
     // A process's run, by its own principal, as its confinement is: a helper it hands the principal to sends through the same
     // lock, and under the same keys, as its context does.
@@ -372,11 +412,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
         }
         var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
-        // A discard records its job's end where the job was authorized, never where its input now points.
+        // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
         if (scoped.IsSuccess && job?.Target is { } target
             && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped))
         {
-            scoped = Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in.");
+            scoped = Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
+                ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
+                : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.");
         }
         if (scoped.IsSuccess)
         {
@@ -664,7 +706,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             Result<object?> result;
             using (AmbientOperation.Enter(context, caller))
             {
-                result = await handle(operation, context, ct);
+                try
+                {
+                    result = await handle(operation, context, ct);
+                }
+                // A failure no result could carry (a vendor's stream that broke off as the handler read it): held as one returned.
+                catch (OperationFailedException e)
+                {
+                    result = e.Error;
+                }
             }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
             {
@@ -672,20 +722,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (!result.IsSuccess)
             {
-                if (!descriptor.Declares(result.Error.Code))
-                {
-                    if (options.RefuseUndeclaredErrors)
-                    {
-                        // A test switch: the answer names what to declare, where production would only log it.
-                        var undeclared = Unexpected(new InvalidOperationException($"{descriptor.Name} failed with {result.Error.Code}, which its contract doesn't declare."), descriptor);
-                        return undeclared with
-                        {
-                            Message = $"{descriptor.Name} failed with '{result.Error.Code}', which it doesn't declare: add it to [Operation(..., Errors = [...])]. ({undeclared.Trace})",
-                        };
-                    }
-                    LogUndeclaredError(log, descriptor.Name, result.Error.Code);
-                }
-                return result;
+                return HeldToContract(descriptor, result.Error);
             }
             // Written once and read back, before the commit: a result its own contract can't read is a bug the write rolls back
             // with. A keyed write's first answer and every replay are that one wire, however the handler's result enumerates or

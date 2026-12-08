@@ -210,8 +210,13 @@ public sealed class LiveTests
         Assert.Empty(platform.Sent);
     }
 
-    /// <summary>A stream held open as <paramref name="caller"/>, rechecked every 50 ms, and what it has written so far.</summary>
-    private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held)> Held(ClaimsPrincipal caller, string awaited)
+    /// <summary>
+    /// A stream held open as <paramref name="caller"/>, rechecked every 50 ms, and what it has written so far. Its first recheck
+    /// is answered as <paramref name="answer"/> as it's written, as a browser answers it: a test thread answering it later
+    /// can miss the next recheck under load, which ends the stream unanswered.
+    /// </summary>
+    private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held)> Held(ClaimsPrincipal caller, string awaited,
+        ClaimsPrincipal? answer = null)
     {
         var held = new System.IO.Pipelines.Pipe();
         await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Following), TestContext.Current.CancellationToken);
@@ -221,7 +226,7 @@ public sealed class LiveTests
         var client = platform.Client(LeveeCatalog.Catalog);
         var http = Http.Context(services: s => s.AddSingleton(client).AddOptions<LeveeWebOptions>().Configure(o => o.LiveRecheck = TimeSpan.FromMilliseconds(50)));
         http.User = caller;
-        var body = new Heard(awaited);
+        var body = new Heard(awaited, answer is null ? null : said => LiveCaller.Answer(Token(said), answer));
         http.Response.Body = body;
         Showed(NotesJson)(http.Request);
         var ended = new CancellationTokenSource();
@@ -236,11 +241,9 @@ public sealed class LiveTests
     [Fact]
     public async Task Rechecked_the_browser_signed_in_as_someone_else_ends_the_stream_saying_why()
     {
-        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck", answer: Member("bea"));
         using var _ = ended;
-        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        LiveCaller.Answer(Token(Said(body)), Member("bea"));
         await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await held.Writer.CompleteAsync();
 
@@ -254,7 +257,7 @@ public sealed class LiveTests
     [Fact]
     public async Task A_busy_stream_is_rechecked_on_time_and_sends_nothing_once_its_caller_changed()
     {
-        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck", answer: Member("bea"));
         using var _ = ended;
         using var busy = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         var writing = Task.Run(async () =>
@@ -265,10 +268,7 @@ public sealed class LiveTests
                 await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat(Note("busy"), 64))), CancellationToken.None);
             }
         }, CancellationToken.None);
-        await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        var asked = Said(body);
-        LiveCaller.Answer(Token(asked), Member("bea"));
         await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         await busy.CancelAsync();
         await writing;
@@ -283,11 +283,10 @@ public sealed class LiveTests
     [Fact]
     public async Task Rechecked_as_the_same_caller_it_goes_on_and_asks_again()
     {
-        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck");
+        var (streaming, body, ended, held) = await Held(Member("ada"), "event: levee:recheck", answer: Member("ada"));
         await body.Written.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         var first = Token(Said(body));
 
-        LiveCaller.Answer(first, Member("ada"));
         await Until(() => Regex.Count(Said(body), "event: levee:recheck") >= 2);
         await ended.CancelAsync();
         await held.Writer.CompleteAsync();
@@ -482,8 +481,8 @@ public sealed class LiveTests
         }))).ToHtmlString());
     }
 
-    /// <summary>A response's body that says when <paramref name="awaited"/> has been written to it.</summary>
-    private sealed class Heard(string awaited) : MemoryStream
+    /// <summary>A response's body that says when <paramref name="awaited"/> has been written to it, and tells <paramref name="heard"/> before the write returns.</summary>
+    private sealed class Heard(string awaited, Action<string>? heard = null) : MemoryStream
     {
         private readonly TaskCompletionSource _written = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Lock _gate = new();
@@ -497,9 +496,10 @@ public sealed class LiveTests
             lock (_gate)
             {
                 base.Write(buffer.ToArray(), 0, buffer.Length);
-                if (System.Text.Encoding.UTF8.GetString(GetBuffer(), 0, (int)Length).Contains(awaited, StringComparison.Ordinal))
+                var said = System.Text.Encoding.UTF8.GetString(GetBuffer(), 0, (int)Length);
+                if (said.Contains(awaited, StringComparison.Ordinal) && _written.TrySetResult())
                 {
-                    _written.TrySetResult();
+                    heard?.Invoke(said);
                 }
             }
         }

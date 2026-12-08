@@ -122,6 +122,11 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
                 o.Queue = queue;
                 o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
             });
+            builder.Services.AddLeveeInbound<TelnyxHooks, HookBody>("telnyx", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
+            });
             builder.Services.AddLeveeInbound<CmsHooks, HookBody>("cms", o =>
             {
                 o.Queue = queue;
@@ -143,6 +148,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         {
             app.MapLeveeWebhook<ProjectHooks>("/webhooks/projects/{connection}");
             app.MapLeveeWebhook<OrgHooks>("/webhooks/orgs/{connection}");
+            app.MapLeveeWebhook<TelnyxHooks>("/webhooks/telnyx/{connection}");
             app.MapLeveeWebhook<CmsHooks>("/webhooks/cms/{connection}");
             app.MapLeveeWebhook<SchedulerHooks>("/webhooks/scheduler/{connection}");
             app.MapLeveeWebhook<ModeHooks>("/webhooks/modes/{connection}");
@@ -277,6 +283,36 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "orgs", b, bytes, "x1", new HookBody("comet", "profile-a", "A's")));
 
         Assert.Equal(0, await KeptAsync(db, "x1"));
+    }
+
+    [Fact]
+    public async Task An_ed25519_delivery_verifies_with_the_lines_sealed_public_key_and_only_on_the_line_whose_profile_it_names()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        // Signed apart from Levee, by OpenSSL (`openssl pkeyutl -sign -rawin`), over "1765132200|" and the body.
+        const string Key = "Eb132kc3te/21Xgp2YRt2U3jBvqchqpkQ3iX7TSC8lM=";
+        const string Body = """{"id":"t1","project":"rocket","account":"profile-a","text":"hi"}""";
+        const string Signature = "wUy/NbY5InKgZEb4J8dT0yZU5iqMZpJfG+lxwVv+dZBp8eNgefApxvNagJE/Tp0dlm6APAVqBqffBuFSxIPNBQ==";
+        var (a, b) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("org", a, "connect", "org-a", Key, Account: "profile-a"));
+        await ChangeAsync(host, new ChangeHookLine("org", b, "connect", "org-b", Key, Account: "profile-b"));
+
+        async Task<HttpStatusCode> PostAsync(Guid line)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/webhooks/telnyx/{line:D}") { Content = new StringContent(Body, System.Text.Encoding.UTF8, "application/json") };
+            request.Headers.Add("telnyx-signature-ed25519", Signature);
+            request.Headers.Add("telnyx-timestamp", "1765132200");
+            return (await host.Http.SendAsync(request, Ct)).StatusCode;
+        }
+
+        // A's delivery, replayed to B's route: B's key is the same, its profile isn't.
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(b));
+        Assert.Equal(0, await KeptAsync(db, "t1"));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(a));
+        Assert.Equal("processed", await SettledAsync(db, "t1"));
+        Assert.Equal("rocket:telnyx:t1", await HooksAsync(db));
     }
 
     [Fact]

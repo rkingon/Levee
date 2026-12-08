@@ -28,7 +28,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_credential_in_several_headers_sends_every_part_on_every_attempt_names_one_connection_and_is_never_told()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         var ledger = new Ledger(_transport);
         var arrived = new ConcurrentQueue<(string? Sid, string? Token)>();
         _transport.Then(Keeping(arrived, HttpStatusCode.ServiceUnavailable)).Then(Keeping(arrived)).Then(Keeping(arrived));
@@ -42,7 +42,7 @@ public sealed partial class ProviderTests
         Assert.Equal([("sid-mark", "token-mark"), ("sid-mark", "token-mark"), ("sid-mark", "token-mark")], arrived);
         Assert.Equal("conn-acme", Assert.Single(ledger.Started).Send.Connection);
         Assert.Equal("conn-acme's credential", Account().ToString());
-        var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        var told = _logs.Written.Concat(heard.Spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
         Assert.All(told, t => Assert.DoesNotContain("-mark", t, StringComparison.Ordinal));
     }
 

@@ -252,6 +252,49 @@ public sealed class DevCheckoutTests : IDisposable
     }
 
     [Fact]
+    public async Task A_test_project_carries_the_image_the_Hosts_name_into_its_run_and_none_where_the_app_names_none()
+    {
+        string Project(string name, string role)
+        {
+            var project = Path.Combine(_dir, name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(project)!);
+            File.WriteAllText(project, $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup><TargetFramework>net10.0</TargetFramework><LeveeRole>{role}</LeveeRole></PropertyGroup>
+                  <Import Project="{BriefTests.Repo}/src/Levee/build/Levee.targets" />
+                </Project>
+                """);
+            return project;
+        }
+        var host = Project("Server", "Host");
+        var tests = Project("Server.Tests", "Test");
+        async Task<string?> Carried()
+        {
+            // The target the build runs before the runtimeconfig's inputs are hashed, so its items are what the run gets.
+            var ran = await Child.RunAsync(Child.Dotnet(["msbuild", tests, "-nologo", .. Child.NoNodeReuse, "-t:_LeveeDevPostgresImage", "-getItem:RuntimeHostConfigurationOption"]),
+                Child.Evaluate, Ct);
+            Assert.True(ran.Code == 0, ran.Said);
+            using var evaluated = System.Text.Json.JsonDocument.Parse(ran.Output);
+            return evaluated.RootElement.GetProperty("Items").GetProperty("RuntimeHostConfigurationOption").EnumerateArray()
+                .Where(o => o.GetProperty("Identity").GetString() == "Levee.DevPostgresImage").Select(o => o.GetProperty("Value").GetString()).SingleOrDefault();
+        }
+
+        Assert.Null(await Carried());
+        Assert.Equal(DevDatabase.DefaultImage, DevPostgresImage.Of(null));
+
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.props"), """
+            <Project><PropertyGroup><LeveeDevPostgresImage>postgres:16-alpine</LeveeDevPostgresImage></PropertyGroup></Project>
+            """);
+        // Imported after Levee.targets, as a package's are: the value evaluation ends with is the one carried.
+        File.WriteAllText(Path.Combine(_dir, "Directory.Build.targets"), """
+            <Project><PropertyGroup><LeveeDevPostgresImage> pgvector/pgvector:pg17 </LeveeDevPostgresImage></PropertyGroup></Project>
+            """);
+
+        Assert.Equal("pgvector/pgvector:pg17", await Carried());
+        Assert.Equal("pgvector/pgvector:pg17", await DevDatabase.ImageAsync([new Dev.Runnable("Server", host, Web: false)], Ct));
+    }
+
+    [Fact]
     public void Hosts_naming_different_images_or_one_docker_cant_pull_are_refused()
     {
         var different = Assert.Throws<CliException>(() => DevDatabase.Image([(Host("Server"), "pgvector/pgvector:pg17"), (Host("Worker"), "postgres:17-alpine")]));

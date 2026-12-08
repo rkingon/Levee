@@ -129,6 +129,9 @@ internal sealed class MeterWire : HttpMessageHandler
     /// <summary>Each request's Authorization, where its credential is a bearer token or HTTP Basic.</summary>
     public ConcurrentQueue<string?> Authorizations { get; } = new();
 
+    /// <summary>Each request's idempotency key, where it's keyed.</summary>
+    public ConcurrentQueue<string?> Keys { get; } = new();
+
     public MeterWire Answers(string point, decimal value) => Then(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
     {
         Content = new StringContent($$"""{"point":"{{point}}","value":{{value}}}""", Encoding.UTF8, "application/json"),
@@ -146,6 +149,7 @@ internal sealed class MeterWire : HttpMessageHandler
         Accounts.Enqueue((request.Headers.TryGetValues("X-Meter-Account", out var accounts) ? accounts.Single() : null,
             request.Headers.TryGetValues("X-Meter-Key", out var keys) ? keys.Single() : null));
         Authorizations.Enqueue(request.Headers.TryGetValues("Authorization", out var authorizations) ? authorizations.Single() : null);
+        Keys.Enqueue(request.Headers.TryGetValues("Idempotency-Key", out var keyed) ? keyed.Single() : null);
         return _answers.TryDequeue(out var answer) ? answer(cancellationToken) : throw new InvalidOperationException("No answer.");
     }
 }

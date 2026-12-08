@@ -14,7 +14,7 @@ This project uses Levee but … Fix: set <LeveeRole> in the project file to the 
 ## LEVEE002: A role references only what it may
 
 ```text wrap
-A … project may not reference … (…); it may reference only …. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); if the application needs something from outside, declare a port in Application and let an Adapter implement it; a Client or a Web reaches the application only by sending its operations through the LeveeClient
+A … project may not reference … (…); it may reference only …. Fix: move the shared type inward (Kernel for ids and values, Contracts for what clients see); what the application needs from outside is a port in Application an Adapter implements; a Client or a Web sends its operations through the LeveeClient
 ```
 
 ```text wrap
@@ -22,7 +22,7 @@ A … project may not reference Levee.Testing, which runs code as an operation's
 ```
 
 ```text wrap
-A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, and implement it in an Adapter project over a typed provider client (in an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes that port
+A … project may not reference Levee.Http, the provider client: a vendor is reached by an adapter, behind a port, never by the core, a client or a web. Fix: remove the reference; declare a port in Application named for what the application needs from the vendor, implemented in an Adapter project over a typed provider client (an Infrastructure project when several adapters share the vendor); a Client or a Web sends the operation whose handler takes the port
 ```
 
 ```text wrap
@@ -30,25 +30,25 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
-… is …'s, a … project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call only the Composition's registration, its extension on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>()) or a Projection's; a process that serves routes is a Host, and one that calls the app over the wire is a Client. A Composition that maps a Projection is still the Tool's to reference: what the Tool names is what's held
+… is …'s, a … project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call only the Composition's registration on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>()) or a Projection's, even where the Composition maps one; a process serving routes is a Host, one calling the app over the wire a Client
 ```
 
 ## LEVEE003: Time comes from TimeProvider
 
 ```text wrap
-… reads the wall clock. Fix: in an operation's handler, use OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id, never a clock of its own; a subscription's handler reads time through the operations it sends. In an adapter or a process, take a TimeProvider (or NodaTime's IClock) through the constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System
+… reads the wall clock. Fix: an operation's handler uses OperationContext.Now (the operation's one time) and OperationContext.NewId() for a new id; a subscription's handler reads time through the operations it sends; an adapter or a process takes a TimeProvider (or NodaTime's IClock) by constructor. Only Composition, a Host, a Tool or a Web uses TimeProvider.System
 ```
 
 ```text wrap
-… reads the wall clock in a web. Fix: a web's own time comes from TimeProvider, which a web may use: a new id is Guid.CreateVersion7(TimeProvider.System.GetUtcNow()), or Guid.CreateVersion7(<yourTimeProvider>.GetUtcNow()) with a TimeProvider taken through the constructor so a test can fix it; a form's id is rendered by the server with the form (a hidden input) and kept across a 422, so a resubmit conflicts rather than writes twice; what the platform records is timed by its operation's handler, with OperationContext.Now
+… reads the wall clock in a web. Fix: a web's time is TimeProvider's: a new id is Guid.CreateVersion7(TimeProvider.System.GetUtcNow()), or Guid.CreateVersion7(<yourTimeProvider>.GetUtcNow()) with a TimeProvider taken by constructor for a test to fix; a form's id is rendered with the form (a hidden input) and kept across a 422, so a resubmit conflicts, never writes twice; what the platform records is timed by its handler's OperationContext.Now
 ```
 
 ```text wrap
-… is a handler holding a …, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time and no port that tells it; in an operation's handler, use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) through the constructor is for an adapter or a process, never a handler
+… is a handler holding a …, a clock of its own: whatever it wraps, in production it's the wall clock, not the operation's one time (a port that answers a time without being handed one is the wall clock too, whatever it wraps). Fix: take nothing for time, nor a port that tells it: use OperationContext.Now (and OperationContext.NewId() for a new id); a subscription's handler reads time through the operations it sends. A TimeProvider (or NodaTime's IClock) by constructor is an adapter's or a process's, never a handler's
 ```
 
 ```text wrap
-… holds a … in Application, where only a process keeps a clock: every handler that takes … reads the wall clock through it, not its operation's one time. Fix: hand it the time instead, context.Now from the handler as an argument (a static helper: ….<YourMethod>(context.Now)); a process takes its TimeProvider itself, and an adapter's clock is the adapter's
+… holds a … in Application, where only a process keeps a clock: every handler that takes … reads the wall clock through it, not its operation's one time. Fix: hand it the time, context.Now from the handler as an argument (a static helper: ….<YourMethod>(context.Now)); a process takes its own TimeProvider, an adapter's clock is the adapter's
 ```
 
 ## LEVEE004: Only the dispatcher saves and commits
@@ -58,7 +58,7 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) and let the dispatcher set it; read it with current_setting; claim through IPartitionClaims; every write is audited, and a retried one keyed, by the dispatcher; a job's end is recorded by Levee's jobs (IDiscardedAs<TDiscard>); a vendor's delivery is kept and processed by Levee's inbox (AddLeveeInbound); a person joins a partition by their own write (Joins = Join.Found or Join.Invited), and memberships and invitations change through IMemberships and IInvitations
+This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -70,23 +70,23 @@ This SQL sets what row-level security trusts (levee.scope, levee.platform, levee
 ## LEVEE006: Levee rules are suppressed only with a reason
 
 ```text wrap
-Suppressing …: …. Fix: change the code to follow the rule. While an app migrates onto Levee (<LeveeAllowSuppressions>true</LeveeAllowSuppressions>), a suppression beside the code, with a reason (#pragma warning disable … // <your-reason>, or [SuppressMessage("Levee", "…", Justification = "<your-reason>")]), lets it build while the code still breaks the rule, but dotnet levee check stays red until it's gone; where Levee can't express what the code needs, report that as a gap in Levee
+Suppressing …: …. Fix: follow the rule. While an app migrates onto Levee (<LeveeAllowSuppressions>true</LeveeAllowSuppressions>), a suppression beside the code with a reason (#pragma warning disable … // <your-reason>, or [SuppressMessage("Levee", "…", Justification = "<your-reason>")]) builds, but dotnet levee check stays red until it's gone; what Levee can't express, report as Levee's gap
 ```
 
 ## LEVEE007: Aggregates change only through their own methods
 
 ```text wrap
-… can be changed from outside aggregate root …. Fix: make its setter private (or init), expose a collection as IReadOnlyList<T> over a private List<T>, and change state through a method on … that enforces its invariants
+… can be changed from outside aggregate root …. Fix: make its setter private (or init), a collection IReadOnlyList<T> over a private List<T>, and change state through a method on … that enforces its invariants
 ```
 
 ## LEVEE008: The core and a web reference only the packages they may
 
 ```text wrap
-A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes the data through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler reach the data through the unit of work, or the queue through IJobs
+A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs
 ```
 
 ```text wrap
-A Web project may not reference …: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application, implemented by an Adapter, and the web sends the operation whose handler takes it through the LeveeClient; a pure library of values and functions (no I/O, like Markdig or Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule
+A Web project may not reference …: a web is ASP.NET Core, Microsoft.Extensions, OpenTelemetry and Levee.Client, and reaches the platform only through Levee.Client. Fix: a vendor capability a page needs is a port in Application an Adapter implements, and the web sends the operation whose handler takes it through the LeveeClient; a pure library (no I/O: Markdig, Humanizer) goes in <LeveeAllowedReferences>; a browser script (Stripe.js) is the page's, outside this rule
 ```
 
 ```text wrap
@@ -118,19 +118,19 @@ Port … is declared in a … project. Fix: move it to Application; a port is wh
 ## LEVEE012: The core and a web do no I/O of their own
 
 ```text wrap
-… does I/O in a … project. Fix: declare a port in Application named for what the application needs (not for the vendor or the transport), take it through the handler's constructor, and implement it in an Adapter project
+… does I/O in a … project. Fix: declare a port in Application named for what the application needs (not the vendor or transport), take it in the handler's constructor, and implement it in an Adapter project
 ```
 
 ```text wrap
-… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), the browser's credentials forwarded by a DelegatingHandler added to what that returns), and let its handler do the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
+… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
 ```
 
 ```text wrap
-… is Levee's port to the database or the queue, taken in a … project, which decides from what it's handed. Fix: take … in the Application handler, and hand the aggregate what it read (a value, a list) or decide there
+… is Levee's port to the database or the queue, taken in a … project, which decides from what it's handed. Fix: take … in the Application handler, handing the aggregate what it read (a value, a list), or decide there
 ```
 
 ```text wrap
-ProcessContext sends a process's operations through the dispatcher, taken in a … project, which decides from what it's handed. Fix: send from the process's own RunAsync(input, context, ct) in Application, and hand the aggregate what it read (a value, a list)
+ProcessContext sends a process's operations through the dispatcher, taken in a … project, which decides from what it's handed. Fix: send from the process's RunAsync(input, context, ct) in Application, handing the aggregate what it read (a value, a list)
 ```
 
 ## LEVEE013: The Host reaches the application only through the dispatcher
@@ -142,19 +142,19 @@ ProcessContext sends a process's operations through the dispatcher, taken in a �
 ## LEVEE014: Composition exposes only registration
 
 ```text wrap
-… is public in a Composition project. Fix: make it internal, and expose an extension method that registers or maps it (on IServiceCollection, an endpoint builder), taking and returning only framework, Kernel and Contracts types
+… is public in a Composition project. Fix: make it internal, exposing an extension method that registers or maps it (on IServiceCollection, an endpoint builder), taking and returning only framework, Kernel and Contracts types
 ```
 
 ## LEVEE015: Composition wires the application, never drives it
 
 ```text wrap
-… calls into the application from Composition. Fix: construct, bind and register it here, and drive it by sending an operation through the Dispatcher; an adapter's own setup (its options, an HttpClient) is one IServiceCollection extension in its Adapter project, which Composition calls
+… calls into the application from Composition. Fix: construct, bind and register it here, and drive it by sending an operation through the Dispatcher; an adapter's own setup (its options, an HttpClient) is an [AdapterSetup] method in its Adapter project, which the generated registration calls
 ```
 
 ## LEVEE016: Application is reached only through operations
 
 ```text wrap
-… implements or derives from … from …, so whatever holds a … calls the application around the dispatcher. Fix: keep the logic in a handler, and implement … in Composition by sending operations through the Dispatcher, as a principal it makes there
+… implements or derives from … from …, so whatever holds a … calls the application around the dispatcher. Fix: keep the logic in a handler, and implement … in Composition, sending operations through the Dispatcher as a principal it makes there
 ```
 
 ## LEVEE017: A Tool is a process
@@ -166,19 +166,19 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ## LEVEE018: Data is reached only through the operation's unit of work
 
 ```text wrap
-… opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation a Composition class sends through the Dispatcher as the system, behind an interface the handler takes, the caller's subject in its input (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; work as the database's owner is a Tool's
+… opens a connection of its own, outside the operation's transaction: it isn't read-only when declared, isn't rolled back, isn't audited, and can set its own scope. Fix: use the unit of work's DbContext, its SqlQuery or ExecuteSql for SQL; a write that must outlive the operation is an internal operation a Composition class sends through the Dispatcher as the system, behind an interface the handler takes, the caller's subject in its input (LEVEE021); to hear what changed (LISTEN), raise and watch IChangeSignals; owner work is a Tool's
 ```
 
 ```text wrap
-… takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the DbContext the unit of work holds, and its SqlQuery or ExecuteSql for SQL; a job is enqueued through IJobs, which joins the operation's transaction itself
+… takes the operation's connection past the context the unit of work holds: SQL on it skips the aggregate rules and the versions the context holds its writes to. Fix: use the unit of work's DbContext, its SqlQuery or ExecuteSql for SQL; enqueue a job through IJobs, which joins the operation's transaction itself
 ```
 
 ```text wrap
-… reaches …, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave … to the library it serves, and name it only as a registration's type argument in Composition or the Host (AddDbContext<…>, UseDbContext<…>), never as a parameter, field, property or local, nor resolved from the container; what the app needs of that context is an operation of its own, or a port the context's adapter serves through the unit of work
+… reaches …, a separate bounded context's store ([SeparateContext]), from the app's own code: its data is outside every operation, unscoped and unaudited. Fix: leave … to the library it serves, named only as a registration's type argument in Composition or the Host (AddDbContext<…>, UseDbContext<…>), never a parameter, field, property or local, nor resolved from the container; what the app needs of it is an operation of its own, or a port its adapter serves through the unit of work
 ```
 
 ```text wrap
-… reaches Oxbow's client (…), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process), in the operation's transaction; what a job does is an operation, run through the pipeline as whoever enqueued it; the queue's own administration is a Tool's
+… reaches Oxbow's client (…), which reads, cancels and inserts any tenant's jobs as the jobs role, outside the operation's transaction and scope, where a job is an operation run through the pipeline as whoever enqueued it. Fix: enqueue through IJobs from the handler (EnqueueAsync an operation, StartAsync a process, CancelAsync a job), in its transaction; administering the queue is a Tool's
 ```
 
 ```text wrap
@@ -188,7 +188,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ## LEVEE019: Aggregate roots live in Domain
 
 ```text wrap
-… is an aggregate root in a … project, where nothing guards its state. Fix: move it to a Domain project, where LEVEE007 holds it to changing only through its own methods
+… is an aggregate root in a … project, where nothing guards its state as LEVEE007 does in Domain, holding it to changing only through its own methods. Fix: move it to a Domain project
 ```
 
 ## LEVEE020: The catalog is the generator's
@@ -198,11 +198,11 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-… reaches types of …, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps …'s answer can't be said, and the catalog would guess. Fix: rebuild … with Levee 0.0.1-alpha.4 (update its Levee package reference and build it again; for a package, take its release built on alpha.4)
+… reaches types of …, which a Levee before 0.0.1-alpha.4 built: it doesn't publish whether the members its reference assembly hides hold a [Secret], so whether a key keeps …'s answer can't be said, and the catalog would guess. Fix: rebuild … with Levee 0.0.1-alpha.4 (update its Levee package reference; for a package, take its release built on alpha.4)
 ```
 
 ```text wrap
-… binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the record [Settings("<YourSection>")], a sealed record of its settings, and let its project's generated registration bind it; whatever needs it takes it by constructor
+… binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the sealed record [Settings("<YourSection>")] and let its project's generated registration bind it; whatever needs it takes it by constructor
 ```
 
 ```text wrap
@@ -210,7 +210,7 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-… reflects into …, one of Levee's own types: what Levee keeps internal is its own, and what it makes public is called, not looked up. Fix: call the public API; to send by name, MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the surface, and in-process code sends the operation it holds through Dispatcher.SendAsync
+… reflects into …, one of Levee's own types: what Levee keeps internal is its own, and what it makes public is called, not looked up. Fix: call the public API; by name, MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the surface, and in-process code sends the operation it holds through Dispatcher.SendAsync
 ```
 
 ## LEVEE021: Who an operation runs as is decided where the app composes
@@ -220,35 +220,39 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
-… makes a principal in a … project, deciding there who an operation runs as and so what it may reach. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there, never handing it to Application or an adapter
+… makes a principal in a … project, deciding there who an operation runs as and so what it may reach. Fix: act as the caller your context names: OperationContext.Principal, SubscriptionContext.Principal, or a process's ProcessContext.SendAsync. Only the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface) acts as the system, making the principal and sending through the Dispatcher there, never handing it to Application or an adapter
 ```
 
 ```text wrap
-… in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: the Map extension takes the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: <YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct). The delegate, in Composition, reads what the request carries (a bearer token, the route's own link token) and makes the principal scoped to what it opens: a principal of the app's own for that one link (<YourLinkPrincipal>), never an AnonymousPrincipal and a token in the input
+… in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: take the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: <YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct); the delegate, in Composition, makes from what the request carries (a bearer token, a link's token) a principal scoped to what it opens (<YourLinkPrincipal> for a link), never an AnonymousPrincipal with the token in the input
 ```
 
 ```text wrap
-… holds a … in a … project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller, the one the context you're given names: a handler's OperationContext.Principal, a subscription's SubscriptionContext.Principal, a process's ProcessContext.SendAsync; a helper that sends takes the principal as a method's argument, never holds it. Acting as the system is the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface), which makes the principal and sends through the Dispatcher there
+… holds a … in a … project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller your context names: OperationContext.Principal, SubscriptionContext.Principal, or a process's ProcessContext.SendAsync; a helper that sends takes the principal as an argument, never holds it. Only the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface) acts as the system, making the principal and sending through the Dispatcher there
 ```
 
 ## LEVEE022: Change signals go only through IChangeSignals
 
 ```text wrap
-This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's. Fix: raise the signal with IChangeSignals.RaiseAsync in the operation, which sends it with the operation's transaction, in its scope; watch with IChangeSignals.WatchAsync in a subscription's handler
+This SQL names levee_signals, the channel IChangeSignals raises change signals on, whose watchers trust the scope its payload names: a pg_notify, NOTIFY or LISTEN of the app's own reaches, or hears, any tenant's, where IChangeSignals sends one with the operation's transaction, in its scope. Fix: raise it with IChangeSignals.RaiseAsync in the operation; watch with IChangeSignals.WatchAsync in a subscription's handler
 ```
 
 ```text wrap
-This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue. Fix: enqueue through IJobs, which notifies Oxbow with the operation's transaction; what changed for a subscription is raised with IChangeSignals.RaiseAsync and watched with IChangeSignals.WatchAsync
+This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, oxbow_leadership, oxbow_sequence), which its workers act on as they read them: a control message cancels, pauses or resumes any tenant's jobs, and a listener hears every tenant's queue, where IJobs notifies Oxbow with the operation's transaction. Fix: enqueue through IJobs; raise what changed for a subscription with IChangeSignals.RaiseAsync, watched with IChangeSignals.WatchAsync
+```
+
+```text wrap
+This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from a write's handler. Fix: await jobs.CancelAsync(<yourJobId>, ct) in the handler of the write that makes the job pointless
 ```
 
 ## LEVEE023: A vendor is called only through its typed provider client
 
 ```text wrap
-… in a … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare the vendor's API as a typed provider client, a class marked [Provider("<your-vendor>")] that takes ProviderClient<itself>, each of the vendor's actions a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey that sends through it; register it in the adapter's registration with services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), its authentication a DelegatingHandler added to what that returns; and have the adapter take the typed client
+… in a … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
 ```
 
 ```text wrap
-… sends through ProviderClient<…> outside one of …'s actions, so nothing declares what it does at the vendor. Fix: send only from a method of … marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling SendAsync directly so the compiler names the action (never pass it by hand), and have the adapter call that method
+… sends through ProviderClient<…> outside one of …'s actions, so nothing declares what it does at the vendor: a send's action is the method it's in, named by the compiler, never passed by hand. Fix: send only from a method of … marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey, calling … directly; the adapter calls that method
 ```
 
 ```text wrap
@@ -264,7 +268,11 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-…'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation("<your-area>.<your-reason>", "<your-message>"); the call's credential refused (a key revoked, a client disabled), reply.CredentialRefused("<your-reason>"); an answer of the vendor's the platform didn't expect, reply.Unexpected("<your-reason>"); a wait the vendor names, Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>)
+…'s read answers Error.Unavailable, which says the same call may succeed later, and every answer the read is handed came after Levee answered what's transient itself (a rate limit, a 408, a 5xx): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: input the vendor can't serve, Error.Validation("<your-area>.<your-reason>", "<your-message>"); a credential it refused (a key revoked, a client disabled), reply.CredentialRefused("<your-reason>"); an answer the platform didn't expect, reply.Unexpected("<your-reason>"); a wait the vendor names, Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>)
+```
+
+```text wrap
+…'s read of an event answers Error.Unavailable, which no operation declares, and an event comes after its stream's first byte, so nothing within the call sends it again: a vendor breaking its answer off is Levee's own failure, provider.unavailable, transient as a connection broken off is. Fix: the vendor breaking its stream off, saying so, <yourEvent>.BrokeOff("<your-reason>"); an event the action doesn't read, <yourEvent>.Unexpected("<your-reason>"); one the vendor documents as a refusal of the input, Error.Validation("<your-area>.<your-reason>", "<your-message>")
 ```
 
 ```text wrap
@@ -288,15 +296,15 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ```
 
 ```text wrap
-… sends an idempotency key made of …, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId)): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also be made of the action's other parameters, their members, constants, and + or interpolation of those
+… sends an idempotency key made of …, which isn't what the action was handed: anything but its parameters (a local, a call, a field of its own class, a static, Guid.NewGuid()) may be made where it's sent, another each run, and every send a new act at the vendor. Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId), or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever; the key may also take the action's other parameters, their members, constants, and + or interpolation of those
 ```
 
 ```text wrap
-… sends an idempotency key made of its parameter …, which it …: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; put anything computed in a parameter's place in the caller, and keep the key made of the parameters as handed (WithIdempotencyKey(…))
+… sends an idempotency key made of its parameter …, which it …: a parameter the action writes (an assignment, ++, a deconstruction, passing it or a member of it by ref or out, a ref to it), or takes by ref, out or in, may no longer be what the operation was asked, another each run, and every send a new act at the vendor. Fix: take a key's parameters by value and never write them or their members in the action; compute anything in the caller, in a parameter's place, the key made of the parameters as handed (WithIdempotencyKey(…), or SendAsync(<yourSdkCall>, …, ct) for an SDK's call)
 ```
 
 ```text wrap
-… sends an idempotency key made of …, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string sendId), or read it through members that keep what they were made with: a record's positional members (public sealed record …(string …)), get-only or init auto-properties, readonly fields, so … reads one (WithIdempotencyKey(…))
+… sends an idempotency key made of …, which may read another each run: a member that can be set, a getter (computed, or over storage the build can't see), one an override can replace, an array's element, or one read through what another reference to the same object can change, every send a new act at the vendor. Fix: take the stable key as a parameter (string sendId), or read it through members that keep what they were made with: a record's positional members (public sealed record …(string …)), get-only or init auto-properties, readonly fields, so … reads one (WithIdempotencyKey(…), or SendAsync(<yourSdkCall>, …, ct) for an SDK's call)
 ```
 
 ```text wrap
@@ -307,24 +315,40 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 … sends an idempotency key made of …, which reads no parameter marked as a send id, so nothing holds its callers to carry one made where the send is decided. Fix: mark the parameter the key is made of, …, and the port's the adapter passes it from
 ```
 
+```text wrap
+… keeps or uses the transport ProviderClient<…>.Transport() makes, which is its vendor's SDK's alone: kept, it's an HttpClient of the adapter's own, and whatever it sends is sent around the typed client's actions. Fix: hand it straight to the SDK: new <YourSdkClient>(<yourClient>.Transport()), or => <yourClient>.Transport() from the SDK's HTTP client factory
+```
+
+```text wrap
+… is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: ….SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads
+```
+
+```text wrap
+… acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, ….SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read
+```
+
+```text wrap
+…'s SDK call answers Error.Unavailable, which says the same call may succeed later, and whatever its SDK read came after Levee answered what's transient itself (a rate limit, a 408, a 5xx, a refused credential): a client's retry or a job's sends the same refusal again, and a billed action is billed for each. Fix: answer what the refusal is: Error.Validation("<your-area>.<your-reason>", "<your-message>") for input the vendor can't serve; Error.Unavailable("<your-area>.<your-reason>", "<your-message>", <yourRetryAfter>) for a wait the vendor names
+```
+
 ## LEVEE025: A web renders on the server, statically
 
 ```text wrap
-… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render the component statically (no @rendermode, no AddInteractive*Components or AddInteractive*RenderMode, no blazor.web.js); give what needs the browser a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), and what changes after the first paint is a fragment (a component marked [Fragment("/<your-route>")]) that <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts to
+… makes this web interactive (…), where a Levee web renders every page on the server, statically, and its scripts are elements. Fix: render statically (no @rendermode, AddInteractive*Components, AddInteractive*RenderMode or blazor.web.js); what needs the browser is a light-DOM element around the server's markup (ui/src/elements/<your-tag>.ts, export default class <YourTag> extends LeveeElement), what changes after the first paint a fragment ([Fragment("/<your-route>")] on a component) that <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches, or one marked Method = FragmentMethod.Post that <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts to
 ```
 
 ```text wrap
-… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render … at once, its stream rendering gone, and what it waits on the platform for as a region in its markup that asks for itself once it's shown, around what it says meanwhile: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"><p>Loading</p></HxRegion>, <YourFragment> a fragment that loads it (@attribute [Fragment("/<your-route>")] with @inherits Fragment<<YourData>> and its LoadAsync, the markup reading Data)
+… streams its render ([StreamRendering]): what it renders after its first await reaches the browser only as an update Blazor's script applies, and a Levee web loads none, so the page shows what it rendered before its data for good, a boosted navigation too. Fix: render … at once, its stream rendering gone, what it waits on the platform for a region that fetches itself once shown, around what shows meanwhile: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"><p>Loading</p></HxRegion>, <YourFragment> a fragment loading it (@attribute [Fragment("/<your-route>")], @inherits Fragment<<YourData>> and its LoadAsync, the markup reading Data)
 ```
 
 ```text wrap
-… is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/….razor beginning @page "/<your-route>"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a fragment, a component marked [Fragment("/<your-route>")], which MapLeveeWeb maps too
+… is a Razor Pages or MVC view in a Levee web, whose pages are Razor components. Fix: make it a component (Pages/….razor beginning @page "/<your-route>"), mapped by app.MapLeveeWeb<App>(); what htmx swaps is a fragment, [Fragment("/<your-route>")] on a component, which MapLeveeWeb maps too
 ```
 
 ## LEVEE026: A web's styles are Tailwind's, linked in the head
 
 ```text wrap
-… is scoped CSS, which Tailwind never sees and the build bundles apart from the web's stylesheet. Fix: style the component with Tailwind's classes over the theme's roles, in its markup (class="rounded-card bg-card text-card-foreground"); what a class can't say goes in ui/src/main.css, under @layer components
+… is scoped CSS, which Tailwind never sees and the build bundles apart from the web's stylesheet. Fix: style it with Tailwind's classes over the theme's roles, in its markup (class="rounded-card bg-card text-card-foreground"); what a class can't say goes in ui/src/main.css, under @layer components
 ```
 
 ```text wrap
@@ -334,7 +358,7 @@ This SQL notifies or listens on Oxbow's channels (oxbow_control, oxbow_insert, o
 ## LEVEE027: Every element's tag has its file, and every element file its tag
 
 ```text wrap
-<…> is an element's tag (its prefix, …-, is this web's elements'), but there's no ui/src/elements/….ts, in this web or a shared Web project it references, so nothing ever defines it. Fix: add ui/src/elements/….ts (in the app's shared Web project when more than one web shows it), export default class … extends LeveeElement { protected connected(): void { } }, its work in connected(signal), or correct the tag
+<…> is an element's tag (its prefix, …-, is this web's elements'), but there's no ui/src/elements/….ts, in this web or a shared Web project it references, so nothing ever defines it. Fix: add ui/src/elements/….ts (in the shared Web project when several webs show it), export default class … extends LeveeElement { protected connected(): void { } }, its work in connected(signal), or correct the tag
 ```
 
 ```text wrap
@@ -344,13 +368,13 @@ ui/src/elements/….ts is an element no markup shows (this project's, or a share
 ## LEVEE028: A web's module only declares
 
 ```text wrap
-… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone. Fix: a module holds imports, its element's class, and pure helpers and constants; do the work in the element's connected(signal), where it ends with the connection, its state a field of the element's class, and what every page needs is an element in the layout; a library's setup (its register or extend call) is work too, done in the connected hook of the element that uses the library, where registering again is a no-op; only src/main.ts imports a module for its effects (import 'levee';)
+… runs … as the module loads: a module loads once, whenever a page first needs it, so what its top level does happens at no time the page chose and is never undone; a module holds imports, its element's class, pure helpers and constants. Fix: work goes in the element's connected(signal), ending with the connection, its state a field of the class, what every page needs an element in the layout; a library's setup (its register or extend call) is work too, in the connected hook of the element using it (registering again is a no-op); only src/main.ts imports a module for its effects (import 'levee';)
 ```
 
 ## LEVEE029: Elements are defined only by Levee's loader
 
 ```text wrap
-… defines … by hand (customElements.define), which loads its module on every page and races the loader. Fix: name the file for its tag, ui/src/elements/….ts, and default-export its class: the loader defines it the first time a page shows the tag …
+… defines … by hand (customElements.define), which loads its module on every page and races the loader, which defines it the first time a page shows the tag …. Fix: name the file for its tag, ui/src/elements/….ts, and default-export its class
 ```
 
 ## LEVEE030: An element file default-exports its element, named for its tag
@@ -366,21 +390,21 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE031: An element enhances markup, never renders its own
 
 ```text wrap
-… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server, in …'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment (a component marked [Fragment("/<your-route>")], in <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)">); light DOM only, never a shadow root or an element made with document.createElement
+… …: an element enhances what the server rendered, so what the page shows has one source, styled, escaped and tested there. Fix: render it on the server in …'s markup, as a <template> the element clones in its connected hook, this.append(this.querySelector('template')!.content.cloneNode(true)), setting text with textContent; or fetch it as a fragment ([Fragment("/<your-route>")] on a component, in <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)">); light DOM only: no shadow root, no document.createElement
 ```
 
 ## LEVEE032: An element fetches only through htmx
 
 ```text wrap
-… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch what the server renders, a fragment (a component marked [Fragment("/<your-route>")]): <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> around …, kept up to date by its live page's stream (Push="@<YourEvent>"); or, where the element decides when, the URL the server rendered on it (data-url="@<YourFragment>.For(<YourRouteValues>)") and, in its connected hook, htmx.ajax('get', this.dataset.url!, { target: this }) (import { htmx } from 'levee')
+… …: an element that fetches decides what the page shows from data the server didn't render. Fix: let htmx fetch a fragment the server renders ([Fragment("/<your-route>")] on a component): <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> around …, kept current by its live page's stream (Push="@<YourEvent>"); or, where the element decides when, the URL the server rendered on it (data-url="@<YourFragment>.For(<YourRouteValues>)") and htmx.ajax('get', this.dataset.url!, { target: this }) in its connected hook (import { htmx } from 'levee')
 ```
 
 ```text wrap
-… …: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders what's so after (a component marked [Fragment("/<your-route>", Method = FragmentMethod.Post)]): <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> around …'s fields, answered in its own place, or <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> for one thing, which morphs the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url="@<YourFragment>.For(<YourRouteValues>)") and, in its connected hook, htmx.ajax('post', this.dataset.url!, { target: this }) (import { htmx } from 'levee')
+… …: an element that sends decides what the page shows after from data the server didn't render. Fix: let htmx post to a fragment that does it and renders the result ([Fragment("/<your-route>", Method = FragmentMethod.Post)] on a component): <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> around …'s fields, answered in its place, or <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> for one thing, morphing the <HxRegion> it's in; or, where the element decides when, the URL the server rendered on it (data-url="@<YourFragment>.For(<YourRouteValues>)") and htmx.ajax('post', this.dataset.url!, { target: this }) in its connected hook (import { htmx } from 'levee')
 ```
 
 ```text wrap
-… …: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, what it sends rendered on the server: <HxLive Stream="@<YourStreamUrl>"> around the page, the path of the web's stream endpoint, and inside it <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> around …, which morphs in the fragment the stream pushes, or <HxFeed Html="@<YourEvent>">, which adds each one's HTML to its end
+… …: an element that opens a stream decides what the page shows from data the server didn't render. Fix: let htmx follow the page's one stream, rendered on the server: <HxLive Stream="@<YourStreamUrl>"> (the web's stream endpoint) around the page, inside it <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> around …, morphing in the fragment the stream pushes, or <HxFeed Html="@<YourEvent>">, appending each one's HTML
 ```
 
 ## LEVEE033: A global listener ends with its connection
@@ -390,59 +414,59 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ```
 
 ```text wrap
-… listens on … without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the signal of the connection that calls it as a parameter (signal: AbortSignal) and pass it, ….addEventListener(…, …, { signal }), the element calling it from its connected(signal); or listen in the element itself, this.on(…, …, …)
+… listens on … without a connection's signal, outside an element, so the listener outlives the element that set it up and is added again each time it connects. Fix: take the calling connection's signal as a parameter (signal: AbortSignal) and pass it, ….addEventListener(…, …, { signal }), the element calling it from its connected(signal); or listen in the element, this.on(…, …, …)
 ```
 
 ## LEVEE034: A page's script stays within its budget
 
 ```text wrap
-… loads … KB of script, gzipped, over the web's … KB budget: …. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that has to run it in the browser raises its budget, levee({ scriptBudget: … }) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, so only that page loads it, or use a lighter library
+… loads … KB of script, gzipped, over the web's … KB budget: …. A page loads every element its markup, its layouts, the components it renders and the fragments it loads or its stream pushes show, and a web renders on the server, so script that grows is the client rendering. Fix: a web that must run it in the browser raises its budget, levee({ scriptBudget: … }) in ui/vite.config.ts; otherwise move the heavy element to a page of its own, or use a lighter library
 ```
 
 ## LEVEE035: htmx is wired by Levee.Web's components, to typed fragments
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's component for what the element does write it, to the URL the build writes for the fragment it asks for: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches a fragment into itself (its content the first paint; Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal); <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts its fields and is answered in its own place, and <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> sends one thing and morphs its region, each to a fragment marked Method = FragmentMethod.Post; <HxLive Stream="@<YourStreamUrl>"> opens the page's one stream (sse-connect) and <HxFeed Html="@<YourEvent>"> adds what it streams (sse-swap); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's component for what the element does write it, to its fragment's URL as the build writes it: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)"> fetches into itself (its content the first paint; Push="@<YourEvent>" morphs in what the stream pushes, Live="@<YourEvent>" refetches on its signal); <HxForm Post="@<YourFragment>.For(<YourRouteValues>)"> posts its fields, answered in place, <HxButton Post="@<YourFragment>.For(<YourRouteValues>)"> sends one thing and morphs its region, both to a fragment marked Method = FragmentMethod.Post; <HxLive Stream="@<YourStreamUrl>"> opens the page's one stream (sse-connect), <HxFeed Html="@<YourEvent>"> appends what it streams (sse-swap); yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxRegion> write it, which fetches …, the fragment marked [Fragment("…")], a GET, at the URL the build writes for it: <HxRegion Get="@….For(…)"> fetches into itself, its content the first paint (Push="@<YourEvent>" morphs in what its page's stream pushes, Live="@<YourEvent>" fetches again on its signal); … is fetched, never posted to: what a form or a button sends goes to a fragment marked Method = FragmentMethod.Post; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxRegion> write it, fetching … (marked [Fragment("…")], a GET): <HxRegion Get="@….For(…)"> fetches into itself, its content the first paint (Push="@<YourEvent>" morphs in what the stream pushes, Live="@<YourEvent>" refetches on its signal); … is never posted to: a form or a button posts to a fragment marked Method = FragmentMethod.Post; yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxForm> write it, in place of the <form>, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post="@….For(…)"> posts its fields and is answered in its own place, a refusal (422) as the form again, each error by its field; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxForm> write it, in place of the <form>, posting to … (marked [Fragment("…", Method = FragmentMethod.Post)]): <HxForm Post="@….For(…)"> posts its fields, answered in place, a refusal (422) as the form again, each error by its field; yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxButton> write it, in place of the <button>, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxButton Post="@….For(…)"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm="<your-question>" asks first); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxButton> write it, in place of the <button>, posting to … (marked [Fragment("…", Method = FragmentMethod.Post)]): <HxButton Post="@….For(…)"> sends one thing and morphs the <HxRegion> it's in with the answer (Confirm="<your-question>" asks first); yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, posting to …, the fragment marked [Fragment("…", Method = FragmentMethod.Post)], at the URL the build writes for it: <HxForm Post="@….For(…)"> where it sends a form's fields, answered in its own place, or <HxButton Post="@….For(…)"> where it sends one thing and morphs the <HxRegion> it's in; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components write it, posting to … (marked [Fragment("…", Method = FragmentMethod.Post)]): <HxForm Post="@….For(…)"> for a form's fields, answered in place, or <HxButton Post="@….For(…)"> for one thing, morphing the <HxRegion> it's in; yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxLive> open it, the page's one stream, around what follows it: <HxLive Stream="…">, the path of the web's stream endpoint, with <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> and <HxFeed Html="@<YourEvent>"> inside it; yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let <HxLive> open the page's one stream around what follows it: <HxLive Stream="…"> (the web's stream endpoint), with <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> and <HxFeed Html="@<YourEvent>"> inside; yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> morphs in the fragment it pushes, or <HxFeed Html="@<YourEvent>"> adds each one's HTML to its end, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new("…"); yours to write are hx-target="this" and hx-target="closest x-tag" (an element of this web's)
+… writes … by hand: htmx wired by strings is where a web breaks unseen, a URL no fragment answers, a morph that replaces the element that fetches and takes its trigger with it, a target the swap took away, a stream's event no region follows. Fix: let Levee.Web's components follow the stream's event, inside the page's <HxLive>: <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Push="@<YourEvent>"> morphs in the fragment it pushes, or <HxFeed Html="@<YourEvent>"> appends each one's HTML, <YourEvent> declared once: public static readonly SseEvent <YourEvent> = new("…"); yours to write: hx-target="this" or hx-target="closest x-tag" (this web's element)
 ```
 
 ```text wrap
-… writes … by hand, on <…>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses … as it renders). Fix: remove …; what <…> takes besides its URL is its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)
+… writes … by hand, on <…>, which writes its own request, target, trigger and swap from the fragment's URL it's given, as they work together (and refuses … as it renders). Fix: remove …; besides its URL, <…> takes its parameters (a region's Push or Live, a form's On, a button's Confirm) and the element's own attributes (class, id)
 ```
 
 ```text wrap
-… declares an HxEvent, but …, so the build can't type it for an element. Fix: declare it once, made from its name, its detail a record of what TypeScript reads as it's sent (text, a number, a Guid or a date as text, true or false, a list, a record of the same): public static readonly HxEvent<…> … = new("…"); with public sealed record …(<YourMembers>); raised with Http.Response.Trigger(….…, new …(<YourValues>)); the build writes ui/.levee/events.d.ts, so this.on(document, '…', e => e.detail.<yourMember>) type-checks
+… declares an HxEvent, but …, so the build can't type it for an element. Fix: declare it once, by name, its detail a record TypeScript reads as sent (text, a number, a Guid or date as text, true or false, a list, a record of the same): public static readonly HxEvent<…> … = new("…"); with public sealed record …(<YourMembers>); raised with Http.Response.Trigger(….…, new …(<YourValues>)); the build writes ui/.levee/events.d.ts, so this.on(document, '…', e => e.detail.<yourMember>) type-checks
 ```
 
 ```text wrap
-… is marked [Fragment("…")], but …, so the build can't write its URL. Fix: a fragment is a Razor component of no type parameters, its route a path of literal segments and {name} segments (a constraint may follow, {id:guid}), each a [Parameter] it declares, by that name, in its @code block or its code-behind: @attribute [Fragment("/{<yourValue>}/<your-path>")] with [Parameter] public string <YourValue> { get; set; } = ""; the build writes ….For(<yourValue>)
+… is marked [Fragment("…")], but …, so the build can't write its URL. Fix: a fragment is a Razor component with no type parameters, its route literal segments and {name} segments (a constraint may follow, {id:guid}), each a [Parameter] of that name in its @code block or code-behind: @attribute [Fragment("/{<yourValue>}/<your-path>")] with [Parameter] public string <YourValue> { get; set; } = ""; the build writes ….For(<yourValue>)
 ```
 
 ```text wrap
-…'s route names {…}, but …. Fix: declare it on the component itself, by that name, as a type a route carries: [Parameter] public string … { get; set; } = "" (or a Guid, a number, a date, or a value object that parses, IParsable<T>); what a route carries is text, read back as the parameter's type
+…'s route names {…}, but …. Fix: declare it on the component, by that name, as a type a route carries: [Parameter] public string … { get; set; } = "" (or a Guid, a number, a date, a value object that's IParsable<T>), read from the route's text
 ```
 
 ```text wrap
@@ -452,19 +476,19 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE036: A component loads what it shows before it renders
 
 ```text wrap
-… overrides …, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes. Fix: derive Fragment<TData> and load in LoadAsync, which ends before the one render, in …: @inherits Fragment<…> with protected override Task<Result<…>> LoadAsync(CancellationToken ct) => ….SendAsync(…, ct); the markup reads Data, never null; a failure is answered as .OrFail() is, and a post's validation failure (or return Refuse("<your-field>", "<your-message>")) is its form's Refused, 422; a component that sends nothing does its work in OnInitialized
+… overrides …, which static rendering doesn't wait for before it renders: the markup runs once before the await ends, so what it reads of the load is unloaded, a 500 against a real platform where a test whose stub answers at once passes; LoadAsync ends before the one render. Fix: load in LoadAsync: @inherits Fragment<…> in …, with protected override Task<Result<…>> LoadAsync(CancellationToken ct) => ….SendAsync(…, ct); the markup reads Data, never null; a failure answers as .OrFail() does, a post's validation failure (or return Refuse("<your-field>", "<your-message>")) as its form's Refused, 422; a component that sends nothing works in OnInitialized
 ```
 
 ## LEVEE037: A secret setting is never committed
 
 ```text wrap
-… sets …, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here ("" says the key exists); set it in the environment (…) or the secret store the configuration reads (Key Vault, Secrets Manager), and in Development with dotnet user-secrets set … <YourValue>
+… sets …, a [Secret] of the app's settings, in a file committed with the code: whoever reads the repository has it, and every environment that deploys it shares it. Fix: leave it empty here ("" says the key exists); set it in the environment (…) or the configuration's secret store (Key Vault, Secrets Manager), in Development dotnet user-secrets set … <YourValue>
 ```
 
 ## LEVEE038: A read is cached by the dispatcher
 
 ```text wrap
-… holds …, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it. Fix: declare the read cached, [Cached(Seconds = <YourSeconds>)] on its [Operation] record, and let the dispatcher keep its result, per caller and partition, until a write there commits; what a handler needs again from a vendor is a read of its own, cached so
+… holds …, a cache keyed by a string alone: what a handler read under one tenant's row-level security is answered to the next caller whose code makes the same string, and a write that commits never drops it, where the dispatcher keeps a cached read's result per caller and partition until a write there commits. Fix: declare the read [Cached(Seconds = <YourSeconds>)] on its [Operation] record; what a handler needs again from a vendor is a read of its own, cached so
 ```
 
 ## LEVEE039: A setting is read from its record, never by name
@@ -482,7 +506,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE041: A shared cached read reads nothing of its caller
 
 ```text wrap
-… answers …, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads …, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off …, so each caller's result is their own; or answer the same whoever asks, reading nothing of the caller
+… answers …, which is [Cached(Shared = true)], so one result answers every caller in its scope, but it reads …, who's asking: the first caller's answer would be every caller's. Fix: take Shared = true off …; or answer the same whoever asks, reading nothing of the caller
 ```
 
 ## LEVEE042: A component's image is shown through its member
@@ -502,7 +526,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE043: Sign-in is the Host's
 
 ```text wrap
-… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read who's calling from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), with IMemberships taken by the handler; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
+… holds …, sign-in's own, where an operation runs: a handler or an adapter that reads a user's password, tokens or roles decides who someone is past the token the Host verified, and keeps a second answer to who belongs where beside the scope's. Fix: read the caller from the operation, context.PrincipalAs<<YourMember>>(); add someone to a scope in the partition's write, memberships.GrantAsync(<yourSubject>, "<YourRole>", ct), the handler taking IMemberships; users, passwords and tokens stay the Host's, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment)
 ```
 
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
@@ -514,7 +538,7 @@ ui/src/elements/….ts declares its tag in HTMLElementTagNameMap by hand, which 
 ## LEVEE045: A link's token is turned into a principal where the app authenticates, never checked by a handler
 
 ```text wrap
-… sends …, whose input carries a secret (…), as …, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. Fix: turn the token into the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens and granted that one thing by the access policy, and send as it, without the token: <yourDispatcher>.SendAsync(new …(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); or, where … is the sign-in that establishes who its caller is, declare it so: [Operation("<your.name>", "<your-access>", Internal = true, SignsIn = true)].
+… sends …, whose input carries a secret (…), as …, a principal it makes there: its handler would check the credential, which the access policy never sees, and run as whoever the Host made for anyone holding the string. Fix: make the token the link's own principal where the app authenticates (its scheme or the [SignedIn] mapping), scoped to what the link opens, which the access policy grants it alone, and send as it, without the token: <yourDispatcher>.SendAsync(new …(<YourArguments>), LeveeSignIn.Principal(<yourHttpContext>.User), <yourCancellationToken>); or, where … is the sign-in that establishes its caller, declare it so: [Operation("<your.name>", "<your-access>", Internal = true, SignsIn = true)].
 ```
 
 ## LEVEE101: Every operation has a handler
@@ -544,23 +568,23 @@ Operation name '…' is declared by …. Fix: rename one; a name is the wire con
 ## LEVEE105: Operations with effects declare their idempotency
 
 ```text wrap
-… declares effects … but not its idempotency, and a request is retried and a job runs at least once. Fix: an edit held to the version its caller saw (IVersionedOperation) is Idempotent, since a repeat is stale; a create whose caller picks the id is Conflicts, since a repeat is refused (the conventional create); any other write whose repeat is harmless (set a status, upsert by key) is Idempotent. None is only for a write that must never run twice and is never a job, nor sent from a process: IJobs and a process refuse it
+… declares effects … but not its idempotency, and a request is retried and a job runs at least once: a versioned edit's repeat is stale, and a create's is refused. Fix: an edit held to its caller's version (IVersionedOperation) is Idempotent; a create whose caller picks the id is Conflicts (the conventional create); another write whose repeat is harmless (set a status, upsert by key) is Idempotent. None only for a write that must never run twice, never a job or a process's: IJobs and a process refuse it
 ```
 
 ```text wrap
-… acts outside the platform (Effects.External) and declares … for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (an action that only reads, one idempotent by what it is, or one held to the vendor's idempotency key taken from this operation's input); an effect reached some other way is made so by the same means before it's declared
+… acts outside the platform (Effects.External) and declares … for its idempotency, but what it does there no rollback undoes, and a request is retried, a job and a process run at least once. Fix: declare Idempotency = Idempotency.Idempotent: through Levee.Http every act at a vendor is harmless to repeat by construction (it only reads, is idempotent by what it is, or is held to the vendor's idempotency key from this operation's input); an effect reached another way is made so by the same means first
 ```
 
 ## LEVEE106: Every operation declares its scope
 
 ```text wrap
-… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or team, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) and it reads that parent's own rows; Unscoped = true when it touches no tenant's rows (a health check, a public lookup), so anyone may call it and see nothing of a tenant's; Platform = true only for an operator's operation across every tenant's rows
+… …. Fix: declare exactly one: IScopedOperation when its input names the tenant (or team, account) whose rows it touches; CallerScoped = true when the caller's credentials carry it (an API key issued to a tenant); Level = ScopeLevel.Parent when its caller is held to a parent (an organization's webhook) whose own rows it reads; Unscoped = true when it touches no tenant's rows (a health check, a public lookup); Platform = true only for an operator's, across every tenant's rows
 ```
 
 ## LEVEE107: Every port is bound
 
 ```text wrap
-Port … has no adapter among what this root references. Fix: reference the Adapter project that implements it, or write an [Adapter]; a port that may be off in some deployments gets a named null-object adapter ("none") chosen by its SelectedBy setting
+Port … has no adapter among what this root references. Fix: reference the Adapter project that implements it, or write an [Adapter]; a port some deployments leave off gets a named null-object adapter ("none") its SelectedBy setting chooses
 ```
 
 ## LEVEE108: Every port is bound one way
@@ -578,13 +602,13 @@ Port …: …
 ## LEVEE110: Handlers fail only with the errors their operation declares
 
 ```text wrap
-The handler for … fails with '…', which … doesn't declare. Fix: add it to the Errors of …'s [Operation], Errors = ["…"] beside any it declares, so every client knows to expect it, or fail with a code it declares
+The handler for … fails with '…', which … doesn't declare, so no client expects it. Fix: add it to …'s [Operation], Errors = ["…"] beside any it declares, or fail with a code it declares
 ```
 
 ## LEVEE111: Access policies and admissions refuse only with the codes they declare
 
 ```text wrap
-… refuses with '…', which it doesn't declare. Fix: add it to …'s [Refuses], [Refuses("…")] beside any it declares, so the catalog lists it for every client
+… refuses with '…', which it doesn't declare, so the catalog lists it for no client. Fix: add it to …'s [Refuses], [Refuses("…")] beside any it declares
 ```
 
 ## LEVEE112: Every process input has one process
@@ -596,13 +620,13 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE113: An access policy decides by scope
 
 ```text wrap
-… authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is <YourMember> m && request.Scope.Key == m.<YourTenant>), and, as a separate case, grant platform scope (request.Scope.Platform) only to the platform's operators; a caller held to a parent (an IParentScopedPrincipal) may be granted as a case of its own, since the database holds its work to its parent's partitions
+… authorizes without reading request.Scope.Key, but an input-scoped operation runs in whatever scope its input names, so a caller it grants in one tenant is granted every tenant's rows; asking only whether the scope is the platform's (Scope.Platform) doesn't tell one tenant from another; the database holds a caller held to a parent to its parent's partitions. Fix: grant a tenant's operation only where request.Scope.Key is what the caller may reach (request.Principal is <YourMember> m && request.Scope.Key == m.<YourTenant>); platform scope (request.Scope.Platform), a case of its own, only to the platform's operators; a caller held to a parent (an IParentScopedPrincipal) may be another
 ```
 
 ## LEVEE114: A versioned operation writes
 
 ```text wrap
-… is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, and have its handler load the root, change it through its own method, and save
+… is held to the version its caller saw (IVersionedOperation) but declares no write, so there's no change the version could be held to. Fix: an IVersionedOperation names the version of the one aggregate it changes: declare Effects = Effects.Write, its handler loading the root, changing it through its own method, and saving
 ```
 
 ```text wrap
@@ -610,7 +634,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ```
 
 ```text wrap
-… is held to the version of a root it read (IReadVersionedOperation) but declares no write, so there's nothing to hold: a read answers what it read, and lands over nothing. Fix: an IReadVersionedOperation is the write derived from that read (a summary, a recompute): declare Effects = Effects.Write and its Idempotency; an operation that only answers what it read implements none
+… is held to the version of a root it read (IReadVersionedOperation) but declares no write, so there's nothing to hold: a read answers what it read, and lands over nothing. Fix: an IReadVersionedOperation is the write derived from that read (a summary, a recompute): declare Effects = Effects.Write and its Idempotency; an operation only answering what it read implements none
 ```
 
 ## LEVEE115: What a job keeps is in the contract language
@@ -628,7 +652,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE117: A check decides, it doesn't act
 
 ```text wrap
-… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue or call at a vendor runs for a call that may be refused, retried as a read, or never run. Fix: decide from the request and what its ports read; send, enqueue and call vendors from the handler of the operation that does it, which declares those effects
+… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
 ```
 
 ```text wrap
@@ -636,17 +660,17 @@ Process input … is run by … processes (…), and a queued job names only its
 ```
 
 ```text wrap
-… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, and holds nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
+… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
 ```
 
 ## LEVEE118: An adapter's setup is its registration's to call
 
 ```text wrap
-… is marked [AdapterSetup], but …. Fix: declare it in the Adapter project whose adapter needs it, as internal static void …(IServiceCollection services, IConfiguration configuration) (returning the IServiceCollection, if you like): the project's generated registration calls it wherever the app composes, so nothing else does
+… is marked [AdapterSetup], but …: the project's generated registration calls it wherever the app composes, nothing else. Fix: declare it in the Adapter project whose adapter needs it, internal static void …(IServiceCollection services, IConfiguration configuration) (or returning the IServiceCollection)
 ```
 
 ```text wrap
-… is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call, and compose with AddLeveeOperations, which calls it once; a setup that needs another's registrations takes them from what that one registers
+… is marked [AdapterSetup], so its project's registration calls it wherever the app composes, and this call would set it up a second time. Fix: remove the call; AddLeveeOperations calls it once; a setup needing another's registrations takes them from what that one registers
 ```
 
 ## LEVEE119: A product event is declared, never improvised
@@ -664,7 +688,7 @@ ProductEvent.… is compared to "…", a name written by hand: a typo compiles, 
 ```
 
 ```text wrap
-ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, ….By(SubjectKind.Operator) (or !….By(SubjectKind.Operator)), as the principal declares it, never a flag of the app's own; to leave a kind out of a drain altogether (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)
+ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, and the filter it's in keeps or leaves out everything without a word. Fix: ask by Levee's enum, as the principal declares it: ….By(SubjectKind.Operator) (or !….By(SubjectKind.Operator)), never a flag of the app's own; to leave a kind out of a drain (the company's own staff), o.Filter.WithoutSubjects(SubjectKind.Operator)
 ```
 
 ## LEVEE120: Settings are a record the app's composition binds
@@ -686,7 +710,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ## LEVEE122: A contract's vocabulary describes its members
 
 ```text wrap
-… is written as …, which … describes as "…", but its own [Description] says "…": one wire name would mean two things in one contract. Fix: take [Description] off …, so its term describes it; where it means something else, name it for what it is, a wire name of its own
+… is written as …, which … describes as "…", but its own [Description] says "…": one wire name would mean two things in one contract. Fix: take [Description] off …; where it means something else, give it a wire name of its own
 ```
 
 ```text wrap
@@ -785,4 +809,110 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 
 ```text wrap
 … names a parent (IParentScopedOperation) but runs …, so the parent it names is never what it's held to. Fix: declare it [Operation("<your.name>", "<your-access>", Level = ScopeLevel.Parent)] with no other scope, or take IParentScopedOperation off …
+```
+
+## LEVEE142: A port that runs long is called only from a long step
+
+```text wrap
+… holds … as …, and … runs for minutes outside the platform ([Port(RunsLong = true)]): held, it's called wherever its holder runs, an operation's handler holding its transaction for the whole call, or a process outside any step. Fix: hold nothing of it; call it from a process's long step: await context.LongStepAsync<…, <YourResult>>("<your-step>", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);
+```
+
+```text wrap
+… calls ….… outside a long step, and … runs for minutes outside the platform ([Port(RunsLong = true)]). Fix: call it in the long step's lambda, on the port it hands, or in a helper the lambda hands the port to.
+```
+
+```text wrap
+… makes ….… a delegate, which whatever holds it may call outside the long step, in an operation's handler holding its transaction. Fix: call it in the long step's lambda, on the port it hands.
+```
+
+```text wrap
+….… takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
+… passes … as …'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed wherever the port goes: (port, ct) => …
+```
+
+## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
+
+```text wrap
+… is a repository marked to run long, and a repository's aggregates are loaded and saved in an operation's unit of work, never outside one. Fix: drop RunsLong from ….
+```
+
+```text wrap
+… registers … by hand, and … serves …, which runs long: the lifetime given here is the one each step resolves, a singleton shared by every step running at once. Fix: register nothing of it: the generated composition registers its [Adapter], scoped.
+```
+
+```text wrap
+… runs long step …, and … …, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. Fix: run it from the process's own RunAsync, the process sealed or internal.
+```
+
+```text wrap
+Long step … calls …, which isn't marked to run long, so its adapter is made outside the unit of work it expects. Fix: mark it [Port(RunsLong = true)] on … if its calls run for minutes outside the platform; otherwise call it from the handler of an operation a step sends.
+```
+
+```text wrap
+Long step … calls …, a repository, whose aggregates are loaded and saved in an operation's unit of work, never outside one. Fix: read or change them in the handler of an operation a step sends.
+```
+
+```text wrap
+… is a set of adapters (Many) that runs long, and a long step resolves one adapter, for itself alone. Fix: a port per adapter, [Port(RunsLong = true)] without Many.
+```
+
+```text wrap
+… serves …, which runs long, and … too, so whatever holds … calls the same adapter outside a long step. Fix: split it: an adapter for … alone, another for ….
+```
+
+```text wrap
+… serves …, which runs long, as a singleton, so every long step running at once shares it and what it holds (a process it started, a credential opened into it). Fix: drop Lifetime = AdapterLifetime.Singleton from its [Adapter].
+```
+
+```text wrap
+… makes ProcessContext.LongStepAsync a delegate, a step the catalog can't find, whose result levee diff never holds across a deploy. Fix: call context.LongStepAsync directly.
+```
+
+## LEVEE144: A long step's result carries no secret
+
+```text wrap
+Long step … answers …, which carries a secret (…), and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.
+```
+
+## LEVEE150: A user's refresh token is exchanged by Levee
+
+```text wrap
+… sends OAuth's refresh-token grant by hand (grant_type refresh_token): a retry, a job's next run or another node sends the same refresh token again, a reuse the vendor may answer by revoking the user's grant, and the token is kept wherever the app keeps it. Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes
+```
+
+## LEVEE151: A user's authorization code is exchanged by Levee
+
+```text wrap
+… sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))
+```
+
+## LEVEE152: A credential is handed only to an adapter marked for it
+
+```text wrap
+… holds ICredentialHandover as …, but …, and a credential it hands is opened for whatever holds it. Fix: take it in the constructor of the adapter that uses the credential, marked [Adapter(TakesCredentials = true)] in the Adapter project and implementing the port its caller calls; anywhere else, pass the connection's credential, or its key, down that port.
+```
+
+```text wrap
+… hands a credential to …, not to itself, and a credential is handed only to the adapter making the call, the one its opening names. Fix: handover.OpenAsync(this, <yourCredential>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct);
+```
+
+```text wrap
+… makes ICredentialHandover.OpenAsync a delegate, so whatever calls it is handed a credential as …. Fix: call it directly in …'s own method: handover.OpenAsync(this, <yourCredential>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct);
+```
+
+```text wrap
+… hands a credential to …, which isn't …'s own code, so another is handed it while its opening names …. Fix: a lambda written in the call, or a method of …'s own: (credential, ct) => <YourUse>(credential, ct).
+```
+
+## LEVEE153: What's handed stays in the call it's handed to
+
+```text wrap
+… keeps a handed credential as …, and what's handed lives only while the call it's handed to runs. Fix: take it only as a parameter, of the call it's handed to or a helper that call hands it to, and keep nothing of it.
+```
+
+```text wrap
+… … what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.
 ```

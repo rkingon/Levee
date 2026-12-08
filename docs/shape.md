@@ -5,39 +5,38 @@ page is that shape; the guides take each part in turn.
 
 ## Roles
 
-Every project that references Levee declares one, or the build fails (LEVEE001):
+Every project that references Levee, or that a Levee project references, declares one, or the build fails (LEVEE001):
 
 ```xml
 <LeveeRole>Application</LeveeRole>
 ```
 
-[The roles reference](reference/roles.md) has what each may reference and what it holds, read from the analyzer's own role graph.
+[The roles reference](reference/roles.md) has what each may reference and holds, from the analyzer's role graph.
 
-Every project in the app declares a role: one without Levee that a Levee project references fails the build.
+A Web serves pages, beside Client, one per surface (a site, the app, an admin), sharing plumbing through a Web project
+of its own. It references Kernel, Contracts, Client and other webs (LEVEE002), packages only of ASP.NET Core,
+`Levee.Client`, OpenTelemetry and pure libraries it allows by name (LEVEE008), and does no I/O (LEVEE012): what a page
+shows, the platform answered, through `Levee.Client`.
 
-A Web is a process serving pages, beside Client: an app has as many as it serves (a site, the app, an admin), sharing
-their plumbing through a Web project of its own. It references Kernel, Contracts, Client and other webs (LEVEE002),
-packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure libraries it allows by name (LEVEE008),
-and does no I/O of its own (LEVEE012): what a page shows, the platform answered, through `Levee.Client`.
-
-Outside the app's own projects, Kernel, Contracts, Domain and Application reference nothing but the BCL,
-`Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008). Configuration isn't theirs: a settings record, which the
-generated registration binds ([below](#settings)), is what Application takes. What Application's handlers share (a store holding several repositories, a calculation over ports) is
-an internal class of its own that they take in their constructors: the generated registration finds and registers it,
-scoped, so nothing registers Application's classes by hand. A package that is pure (no I/O, no framework) can be allowed by name or prefix:
+Kernel, Contracts, Domain and Application reference nothing outside the app but the BCL,
+`Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008), or a pure package (no I/O, no framework) allowed by name or
+prefix:
 
 ```xml
 <LeveeAllowedReferences>NodaTime;Vogen*</LeveeAllowedReferences>
 ```
 
+Configuration isn't theirs: Application takes a settings record ([below](#settings)). What its handlers share (a store
+over several repositories, a calculation over ports) is an internal class they take by constructor, which the generated
+registration registers, scoped: nothing registers Application's classes by hand.
+
 ## Ports and adapters
 
-Hexagonal, by construction. What the application needs from outside it (data, a vendor, a store) is a port, declared in
-Application; handlers depend on ports, and nothing in Contracts, Domain or Application does I/O of its own (LEVEE012).
-Adapters implement ports in Adapter projects and register themselves: the app's generated composition binds every
-port, or the build fails (LEVEE107–108). What an adapter needs beyond its ports (a provider's typed client, its options,
-a vendor's SDK) is an internal static method of its project marked `[AdapterSetup]`, which that registration calls
-wherever the app composes, a Host that composes itself included (LEVEE118).
+What Application needs from outside (data, a vendor, a store) is a port it declares; handlers depend on ports, and
+nothing in Contracts, Domain or Application does I/O (LEVEE012). Adapters implement ports in Adapter projects and register
+themselves: the generated composition binds every port, or the build fails (LEVEE107–108). What an adapter needs beyond
+its ports (a provider's typed client, its options, a vendor's SDK) is an internal static `[AdapterSetup]` method of its
+project, which that registration calls wherever the app composes, a Host composing itself included (LEVEE118).
 
 <!-- snippet: port -->
 ```csharp
@@ -50,91 +49,62 @@ public interface IShippingRates
 ```
 <!-- end-snippet -->
 
-<!-- snippet: adapters -->
-```csharp
-// Where it comes from: each adapter named, the setting choosing one.
-[Adapter("embedded")]
-internal sealed class EmbeddedShippingRates : IShippingRates
-{
-    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
-        Task.FromResult<Result<ShippingRate>>(new ShippingRate(area, 12.50m));
-}
+Each adapter implements it, named: `[Adapter("embedded")] internal sealed class EmbeddedShippingRates : IShippingRates`,
+and `[Adapter("fixed")]` another. `Providers:ShippingRates` names the one used, checked, naming each that's wrong, as a
+Host starts (with `AddLeveePostgres`'s checks) and by any process but a Tool before its first operation; a Tool checks
+only a port it resolves, so one reusing the app's composition needn't set what it never uses. An optional port falls back to its null object, the domain's own
+"not here": `[Port(SelectedBy = "App:Mail", Default = "none")]`. A port without `SelectedBy` has one adapter; a
+repository (`IRepository<T>`) is a port without the attribute, and only an aggregate root has one.
 
-[Adapter("fixed")]
-internal sealed class FixedShippingRates : IShippingRates
-{
-    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
-        Task.FromResult<Result<ShippingRate>>(Error.NotFound("rates.unknown", $"No rates for {area.Value}."));
-}
-```
-<!-- end-snippet -->
+`[Port(Many = true)]` is a set every adapter serves (integrations, channels), taken as `IEnumerable<TPort>`, or, its
+adapters named (`[Adapter("ecs")]`), as `IAdapters<TPort>`, giving one by name, made only when asked for (a launcher per
+workbench). A set a deployment may partly go without (a vendor it has no account with) names the setting listing what it
+offers, `[Port(Many = true, OfferedBy = "Texting:Offered")]` with `Texting:Offered` = `sandbox, acme` (or an array): an
+adapter not listed isn't registered, named by `IAdapters<TPort>` or asked for its settings; unset offers none; a name
+the set lacks refuses the Host's start. Never a dummy key for a vendor not offered, nor a setting made nullable to dodge
+the start check.
 
-`Providers:ShippingRates` names it. A Host checks every port's setting as it starts (with
-`AddLeveePostgres`'s checks), and any process but a Tool before its first operation, naming each one that's wrong; a Tool
-checks only a port it resolves, so one reusing the app's composition needn't set what it never uses. An optional port names its null object as the fallback, `[Port(SelectedBy = "App:Mail", Default = "none")]`,
-so a deployment that doesn't use it needn't say so; the null object is the domain's own answer to "not here". A port without `SelectedBy` has exactly one adapter; a repository (`IRepository<T>`) is a port without the
-attribute, and only an aggregate root has one. `[Port(Many = true)]` is a set every adapter serves (integrations,
-channels), taken as `IEnumerable<TPort>`; name its adapters (`[Adapter("ecs")]`) and it's routed too: `IAdapters<TPort>`
-gives one by name, made only when asked for (a launcher per workbench). A set whose members a deployment may go without
-(a vendor it has no account with) says which setting lists those it offers,
-`[Port(Many = true, OfferedBy = "Texting:Offered")]` with `Texting:Offered` = `sandbox, acme` (or an array): an adapter it
-doesn't list isn't registered, `IAdapters<TPort>` doesn't name it, and its settings aren't asked for; unset, the
-deployment offers none, and a name the set doesn't have refuses the Host's start. Never a dummy key for a vendor the
-deployment doesn't offer, and never a setting made nullable to dodge the start check. An adapter serving several ports is one instance. An adapter is scoped to the operation unless it says
-`[Adapter(Lifetime = AdapterLifetime.Singleton)]` (a client a vendor's SDK wants kept). A connection of its own, even
-one the container hands it (to a constructor, a minimal API handler's or an action's parameter, an injected property, `GetService`),
-is outside every operation (LEVEE018): a listener that truly needs one suppresses at that
-line, with why. The Host composes and
-drives: it names nothing of Application's or Domain's, and reaches them only through the dispatcher (LEVEE013).
+An adapter serving several ports is one instance, scoped to the operation unless
+`[Adapter(Lifetime = AdapterLifetime.Singleton)]` (a client a vendor's SDK wants kept). A connection of its own, even one
+the container hands it (a constructor's, a minimal API handler's or an action's parameter, an injected property,
+`GetService`), is outside every operation (LEVEE018): a listener that truly needs one suppresses at that line, with why.
+The Host composes and drives, naming nothing of Application's or Domain's, reaching them only through the dispatcher
+(LEVEE013).
 
-An adapter calls a vendor over HTTP through a typed provider client (`Levee.Http`): the vendor's records and
-actions, each declared by what it does at the vendor (it reads, acts idempotently, or acts by the vendor's idempotency key), mapped into the app's own types by the adapter, so none of the vendor's
-leaves it ([Vendor calls](providers.md)).
+An adapter calls a vendor over HTTP through a typed provider client (`Levee.Http`), each action declared by what it
+does there (reads, acts idempotently, or by the vendor's idempotency key), its records mapped into the app's types, so
+none of the vendor's leaves the adapter ([Vendor calls](providers.md)).
 
 ## Settings
 
-What the app is configured with is a record marked `[Settings("Section")]`, its parameters its schema: each read from
-`Section:Parameter` (`Section__Parameter` in the environment), required unless it's nullable or has a default, and
-converted to its type. It's declared where it's taken: in Application for a handler, in the Adapter project for an
-adapter, in Composition for what the app composes there.
+Settings are a record marked `[Settings("Section")]`, each parameter read from `Section:Parameter`
+(`Section__Parameter` in the environment), required unless nullable or defaulted, converted to its type. It's declared
+where it's taken: Application for a handler, the Adapter project for an adapter, Composition for what composes there.
 
 <!-- snippet: settings-record -->
 ```csharp
-// The settings a handler needs, as a record: each parameter a key under its section (Trials:Days, Trials__Days in the
-// environment), required unless it's nullable or has a default, converted to its type, and checked with every other
-// setting as the Host starts.
+// The settings a handler needs, checked as the Host starts.
 [Settings("Trials")]
 internal sealed record TrialSettings(int Days, string? Banner = null);
 ```
 <!-- end-snippet -->
 
-The project's generated registration binds it and registers it as itself, so whatever needs it takes the record:
+The generated registration binds and registers it, so whatever needs it takes the record by constructor, as a port:
+never `IConfiguration`, never `IOptions`.
 
-<!-- snippet: settings-taken -->
-```csharp
-// Taken by constructor, as a port is: never IConfiguration, never IOptions.
-internal sealed class GetTrialOfferHandler(TrialSettings trials) : IOperationHandler<GetTrialOffer, TrialOfferView>
-{
-    public Task<Result<TrialOfferView>> HandleAsync(GetTrialOffer operation, OperationContext context, CancellationToken ct) =>
-        Task.FromResult<Result<TrialOfferView>>(new TrialOfferView(trials.Days, trials.Banner));
-}
-```
-<!-- end-snippet -->
-
-A Host's start checks every record, with every port's setting, before anything listens, and refuses with one message
-naming each key that's unset or doesn't convert, in both its forms, then `Fix:`
-([startup checks](reference/startup-checks.md#settings)); a Host built but never started checks them before its first
-operation, and a Tool its own records as it composes and the rest as it resolves them. A key, a token or a password is
-`[property: Secret]`, with no default: the record is then `partial`, so the build writes how it prints with the secret left out, and a
-committed `appsettings*.json` that sets it fails the build (LEVEE037); it comes from the environment, the secret store
-the configuration reads, or in Development `dotnet user-secrets`. A vendor's record names the adapter it's for, and is
-asked for only where its port's setting chose that adapter, or its set's `OfferedBy` setting offers it
-([Vendor calls](providers.md#you-write)). LEVEE120 holds the
-shape: a sealed record, each parameter one value (text, a number, a `bool`, a `TimeSpan`, a `Guid`, an absolute `Uri`,
-an enum), one record per section. A setting read by name, outside an `[AdapterSetup]` or what a Composition, Host or Tool
-composes with (its `Program`, a method taking a builder or the service collection), fails the build (LEVEE039).
+A Host's start checks every record and port setting before anything listens, refusing with one message naming each key
+unset or unconverted, in both its forms, then `Fix:` ([startup checks](reference/startup-checks.md#settings)); a Host
+never started checks before its first operation, a Tool its own records as it composes and the rest as it resolves them.
+A key, a token or a password is `[property: Secret]`, with no default: the record is then `partial`, so the build writes
+how it prints without the secret, and a committed `appsettings*.json` setting it fails the build (LEVEE037); it comes from
+the environment, the configuration's secret store, or in Development `dotnet user-secrets`. A vendor's record names its
+adapter, asked for only where its port's setting chose it or its set's `OfferedBy` offers it
+([Vendor calls](providers.md#you-write)). LEVEE120 holds the shape: a sealed record, one per section, each parameter one
+value (text, a number, a `bool`, a `TimeSpan`, a `Guid`, an absolute `Uri`, an enum). A setting read by name outside an
+`[AdapterSetup]` or what a Composition, Host or Tool composes with (its `Program`, a method taking a builder or the
+service collection) fails the build (LEVEE039).
 
 ## An operation, end to end
 
-A contract in Contracts, its handler in Application, and the registration where the app composes taking what the generator wrote: [Operations & the
-pipeline](operations.md#you-write) has the three, and what the pipeline does with them.
+A contract in Contracts, its handler in Application, and where the app composes, the registration the generator wrote:
+[Operations & the pipeline](operations.md#you-write) has the three, and what the pipeline does with them.

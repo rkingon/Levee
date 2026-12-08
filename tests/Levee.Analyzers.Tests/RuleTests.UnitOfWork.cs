@@ -78,6 +78,9 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select levee_job_end_refuse('public.oxbow_job'::regclass, 42, null, 'x', '', true, 'ops', true, null, null, 'refused', 'x', 'Conflict', 1)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_job_" + "end_delivered('public.oxbow_job'::regclass, 42)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.job_end', 'levee', true)");""", "LEVEE004")]
+    // A job's end keeps the binding of the delivery that enqueued it as the unit of work set it: the app's SQL would unbind its discard.
+    [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.job_bound', '', true)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.job_bound', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee_job_end_refuse() refused the end");""", null)]
     // A vendor's delivery is Levee's inbox's alone: the app's SQL would accept one no signature verified, or settle one unprocessed.
     [InlineData("""Db.ExecuteSqlRaw("select levee_inbound_accept('public.oxbow_job'::regclass, gen_random_uuid(), 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5)");""", "LEVEE004")]
@@ -193,6 +196,8 @@ public sealed partial class RuleTests
     [InlineData("""const string Setting = "levee.scope"; Db.ExecuteSqlRaw("select current_setting({0}, true)", Setting);""", false)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting({0}, true)", "levee.scope");""", false)]
     [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, 'x', true)", "levee.scope");""", true)]
+    [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, '', true)", "levee.job_bound");""", true)]
+    [InlineData("""Db.ExecuteSqlRaw("select current_setting({0}, true)", "levee.job_bound");""", false)]
     [InlineData("""const string Setting = "levee.scope"; var t = "x"; Db.ExecuteSqlRaw($"select set_config('{Setting}', '{t}', true)");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("set /* why not */ levee.scope = 'x'");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("set -- a comment\n local levee.scope = 'x'");""", true)]
@@ -462,6 +467,22 @@ public sealed partial class RuleTests
 
         Assert.Equal(refused ? ["LEVEE022"] : [], output.Ids.Distinct());
         Assert.Equal(refused, output.Errors.Any(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("Oxbow's channels", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("\"select public.levee_oxbow_cancel_job(42)\"", true)]
+    [InlineData("$\"SELECT levee_queue_cancel_job ( {job} )\"", true)]
+    [InlineData("\"with c as (select \" + \"levee_oxbow_cancel_job(1)) select * from c\"", true)]
+    [InlineData("$\"select public.levee_{Prefix}cancel_job({job})\"", true)]
+    [InlineData("\"values (public.levee_oxbow_cancel_job(42))\"", true)]
+    [InlineData("\"Cancel it with levee_oxbow_cancel_job(id), from IJobs\"", false)]
+    [InlineData("\"select id from oxbow_job where state = 'cancelled'\"", false)]
+    public async Task A_job_is_cancelled_through_IJobs_not_SQL(string sql, bool refused)
+    {
+        var output = await CompileNamedByRole("Adapter", $"public static class Stop {{ private static string Prefix => \"oxbow_\"; public static string Sql(long job) => {sql}; }}");
+
+        Assert.Equal(refused ? ["LEVEE022"] : [], output.Ids.Distinct());
+        Assert.Equal(refused, output.Errors.Any(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("jobs.CancelAsync(<yourJobId>, ct)", StringComparison.Ordinal)));
     }
 
     [Theory]

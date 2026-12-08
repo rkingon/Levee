@@ -96,6 +96,9 @@ internal sealed class CatalogSource : IInboundSource<CatalogChange>
                 }
                 _ = await send.HandToAsync("comet", ct);
                 return Unit.Value;
+            // A process started at the platform's level, which writes where Name says as it runs.
+            case "start-run":
+                return Ended(await send.WriteAsync("start", new StartProbeRun(change.Id, change.Name), ct));
             case "parent-read":
                 var routed = await send.ReadAsync(new RouteProbeText("c1", "rocket"), ct);
                 return routed.IsSuccess ? Unit.Value : routed.Error;
@@ -110,12 +113,50 @@ internal sealed class CatalogSource : IInboundSource<CatalogChange>
 /// <summary>Someone who isn't the system, under the platform connection's own name.</summary>
 public sealed record CatalogEditor(string Subject) : Principal(Subject);
 
-/// <summary>The system may do anything here, so what holds a platform's delivery is its binding, not the policy.</summary>
+/// <summary>
+/// The system may do anything here, its jobs and processes too, so what holds a platform's delivery is its binding, not the
+/// policy.
+/// </summary>
 [Refuses("access.denied")]
 internal sealed class SystemAnywhere : IAccessPolicy
 {
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
-        ValueTask.FromResult(request.Principal is SystemPrincipal ? null : Error.Forbidden("access.denied", "No."));
+        ValueTask.FromResult(request.Principal is SystemPrincipal or JobPrincipal { System: true } ? null : Error.Forbidden("access.denied", "No."));
+}
+
+/// <summary>Starts, at the platform's level, a process that writes where <c>Into</c> says: a project's text, or the platform's catalog.</summary>
+[Operation("probe.catalog_start_run", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true, Internal = true)]
+public sealed record StartProbeRun(string Id, string Into) : IOperation<Unit>;
+
+internal sealed class StartProbeRunHandler(IJobs jobs) : IOperationHandler<StartProbeRun, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(StartProbeRun operation, OperationContext context, CancellationToken ct)
+    {
+        await jobs.StartAsync(new ProbeRun(operation.Id, operation.Into), null, ct);
+        return Unit.Value;
+    }
+}
+
+public sealed record ProbeRun(string Id, string Into);
+
+/// <summary>Writes into a project, or publishes to the catalog, as the system's process: how each send ended, by its run's id.</summary>
+internal sealed class ProbeRunProcess(Dispatcher dispatcher) : IProcess<ProbeRun>
+{
+    private static readonly SystemPrincipal Another = new("another");
+
+    public static readonly ConcurrentDictionary<string, string> Ended = new();
+
+    public async Task RunAsync(ProbeRun input, ProcessContext context, CancellationToken ct)
+    {
+        var sent = input.Into switch
+        {
+            "platform" => await context.SendAsync(new PublishProbePlan(Guid.Parse(input.Id), "from a process"), ct),
+            // What a Composition service the process calls does when it sends as its own: the platform's work, at its level.
+            "as-another" => await dispatcher.SendAsync(new PublishProbePlan(Guid.Parse(input.Id), "as another"), Another, ct),
+            _ => await context.SendAsync(new WriteHandedText(input.Into, "from a process"), ct),
+        };
+        Ended[input.Id] = sent.IsSuccess ? "ok" : sent.Error.Code;
+    }
 }
 
 /// <summary>The platform's catalog: a table every scope shares, which only the platform writes.</summary>
@@ -423,6 +464,56 @@ public sealed class InboundPlatformTests(PostgresFixture postgres) : IClassFixtu
 
         Assert.Equal($"refused|{LeveeErrors.InboundBindingChanged}", await SettledAsync(db, eventId));
         Assert.False(CatalogSource.Ran.ContainsKey(eventId));
+    }
+
+    /// <summary>
+    /// A process a platform's delivery starts runs at the platform's level, which confines it nowhere: held all the same as the
+    /// delivery was, so it publishes to the catalog and writes into no project, whatever the policy lets the system's process do.
+    /// </summary>
+    [Fact]
+    public async Task A_process_a_platforms_delivery_starts_reaches_no_tenants_scope_as_it_runs()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var (into, publish) = (Guid.CreateVersion7().ToString(), Guid.CreateVersion7().ToString());
+        var (intoEvent, publishEvent) = (Event(), Event());
+
+        await http.SendAsync(Signed(intoEvent, new CatalogChange(into, "rocket", "start-run")), Ct);
+        await http.SendAsync(Signed(publishEvent, new CatalogChange(publish, "platform", "start-run")), Ct);
+
+        Assert.Equal("processed", await SettledAsync(db, intoEvent));
+        Assert.Equal("processed", await SettledAsync(db, publishEvent));
+        Assert.Equal(LeveeErrors.ScopeViolation, await RanAsync(into));
+        Assert.Equal("ok", await RanAsync(publish));
+        Assert.Equal("0|1", await OwnerAsync(db.Owner, $"select (select count(*) from texts) || '|' || (select count(*) from plans where id = '{publish}')"));
+    }
+
+    /// <summary>A process a delivery starts sends only as its caller: a send as another principal, at its own level, is refused before it runs.</summary>
+    [Fact]
+    public async Task A_process_a_platforms_delivery_starts_that_sends_as_another_caller_is_refused_before_that_send_runs()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var run = Guid.CreateVersion7().ToString();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(run, "as-another", "start-run")), Ct);
+
+        Assert.Equal("processed", await SettledAsync(db, eventId));
+        Assert.Equal(LeveeErrors.Internal, await RanAsync(run));
+        Assert.Equal("0", await OwnerAsync(db.Owner, $"select count(*)::text from plans where id = '{run}'"));
+    }
+
+    private static async Task<string> RanAsync(string run)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!ProbeRunProcess.Ended.ContainsKey(run) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(100, Ct);
+        }
+        return ProbeRunProcess.Ended.GetValueOrDefault(run, "");
     }
 
     [Fact]

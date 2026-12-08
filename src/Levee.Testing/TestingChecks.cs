@@ -21,6 +21,11 @@ internal static class TestingChecks
         + "owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name "
         + "the database as current_database(): do $$ begin execute format('grant connect on database %I to {1}', current_database()); end $$.");
 
+    internal static readonly RunTimeCheck PostgresTooOld = new(Area,
+        "{0} runs Postgres {1}, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later (postgres:17-alpine; with pgvector, "
+        + "pgvector/pgvector:pg17) where the fixture's comes from: its LeveePostgresOptions.Image where it sets one, else the app's <LeveeDevPostgresImage>, "
+        + "which dotnet levee dev runs too.");
+
     internal static readonly RunTimeCheck WireUnanswered = new(Area,
         "{0}'s wire was sent {1} with no answer left for it: a test answers each send it means, and a retry is a send. "
         + "Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt, or the last answer for every attempt after it "
@@ -32,6 +37,14 @@ internal static class TestingChecks
     internal static readonly RunTimeCheck WireAfterEveryTime = new(Area,
         "{0}'s wire gives its last answer every time (EveryTime()), so an answer queued after it would come before that answer's repeats, not after. "
         + "Fix: queue every other answer first, and EveryTime() on the last.");
+
+    internal static readonly RunTimeCheck SocketHoldUnstarted = new(Area,
+        "{0} was held through a fake vendor socket before the Host it's registered in started, so there's no Host to hold it in. "
+        + "Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourSocket>.HoldAsync(\"{0}\", <yourConnection>, ct).");
+
+    internal static readonly RunTimeCheck SocketHoldUnknown = new(Area,
+        "No inbound source {0} holds a socket in this Host; those that do: {1}. Fix: name one registered with o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
+        + "<yourSocket>.HoldAsync(\"<your-source>\", <yourConnection>, ct).");
 
     internal static readonly RunTimeCheck WirePollUnstarted = new(Area,
         "{1} was polled through {0}'s wire before the Host it's faked in started, so there's no Host to poll in. "

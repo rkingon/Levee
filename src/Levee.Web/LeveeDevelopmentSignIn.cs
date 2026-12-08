@@ -111,7 +111,7 @@ public static class LeveeDevelopmentSignIn
     private static IResult Form(HttpContext http, IReadOnlyList<DevelopmentSignInField> fields, string? returnUrl, string? error)
     {
         var token = http.RequestServices.GetRequiredService<IAntiforgery>().GetAndStoreTokens(http);
-        var signedIn = http.User.Identity?.IsAuthenticated == true
+        var signedIn = http.User.SignedIn()
             ? "<p>Signed in as " + string.Join(", ", fields.Where(f => http.User.FindFirstValue(f.Name) is not null)
                 .Select((f, i) => (i == 0 ? "" : Encode(f.Label) + " ") + Encode(http.User.FindFirstValue(f.Name))))
                 + $""". <form method="post" action="{SignOutPath}" style="display:inline"><input type="hidden" name="{Encode(token.FormFieldName)}" value="{Encode(token.RequestToken)}" /><button type="submit">Sign out</button></form></p>"""

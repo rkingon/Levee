@@ -124,7 +124,8 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
         var caller = new JobEndCaller(Text("subject") ?? "", Flag("system"), Text("caller_scope"),
             Enum.TryParse<CredentialKind>(Text("credential"), out var credential) ? credential : null, Member: Flag("member"),
             Access: row.TryGetProperty("access", out var access) && access.ValueKind == JsonValueKind.Array ? [.. access.EnumerateArray().Select(a => a.GetString() ?? "")] : null,
-            Guest: Flag("guest"));
+            Guest: Flag("guest"),
+            Bound: row.TryGetProperty("bound", out var bound) && bound.ValueKind == JsonValueKind.Object ? bound.Deserialize<DeliveryBound>() : null);
         return new JobEndRow(new JobLink(table, row.GetProperty("job_id").GetInt64()), Text("state")!, discarded, Text("discard"), Text("discard_input"),
             Flag("sealed"), caller, target);
     }
@@ -152,6 +153,8 @@ internal static class JobEndChecksAtStart
                 then 'missing'
               when exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
                 then 'unreached'
+              when not exists (select 1 from pg_attribute where attrelid = to_regclass('{{schema}}.{{LeveeSchema.JobEndTable}}') and attname = 'bound' and not attisdropped)
+                then 'unbound'
               when exists (select 1 from unnest({0}::text[] || {1}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
@@ -161,6 +164,8 @@ internal static class JobEndChecksAtStart
         {
             "missing" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.JobEndTable} or its functions (an installation from before 0.0.1-alpha.6.6)"),
             "unreached" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema is from before 0.9.0, which marks a job whose run may have reached a vendor with an unbilled send"),
+            // Its decide would keep no delivery's binding, so a discard settled later would run unheld.
+            "unbound" => JobEndChecksAtStart.NotInstalled.Format(named, $"{schema}'s Levee schema is from before 0.11.0, which keeps the binding of the vendor's delivery that enqueued a job"),
             "ungranted" => JobEndChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.JobEndTable}'s functions"),
             _ => null,
         };

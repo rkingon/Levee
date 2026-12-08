@@ -7,6 +7,7 @@
     <ProjectReference Include="../../src/Levee.Http/Levee.Http.csproj" />
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
+    <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
@@ -14,5 +15,9 @@
     <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
     <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
     <PackageReference Include="Microsoft.AspNetCore.HeaderPropagation" />
+    <!-- A vendor's SDK handed a provider's pipeline (ProviderTests.Sdk): AWS's shape, its requests faked at the wire. -->
+    <PackageReference Include="AWSSDK.S3" />
+    <!-- Wycheproof's Ed25519 corpus (Apache-2.0), C2SP/wycheproof at a3d5d1423f2592d6646836a45a21a1b209da9f4d. -->
+    <None Include="Vectors/wycheproof-ed25519.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

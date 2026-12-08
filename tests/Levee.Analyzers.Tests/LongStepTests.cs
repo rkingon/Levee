@@ -1,0 +1,257 @@
+using System.Globalization;
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>
+/// LEVEE142: a port marked to run long is called only from a process's long step, with its token, and held nowhere. LEVEE143:
+/// a long step calls such a port, through an adapter of its own, from its process's own type. LEVEE144: what a long step
+/// answers carries no secret. And the catalog publishes a long step's result as it does a step's.
+/// </summary>
+public sealed class LongStepTests
+{
+    private const string Port = """
+        [Port(RunsLong = true)]
+        public interface IBuilds
+        {
+            Task<Result<string>> BuildAsync(string repository, CancellationToken ct);
+        }
+
+        public sealed record Due(string Repository);
+        """;
+
+    private static Task<Probe.Output> Application(string source, string assembly = "App.Application", params MetadataReference[] more) =>
+        Probe.CompileAsync("Application", "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\nnamespace App;\n" + source,
+            assembly, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
+
+    private static string Process(string body, string declaration = "public sealed class Ship : IProcess<Due>") => $$"""
+        {{declaration}}
+        {
+            public async Task RunAsync(Due due, ProcessContext context, CancellationToken ct)
+            {
+                {{body}}
+            }
+        }
+        """;
+
+    private static void Holds(Probe.Output output, string? id, string? saying)
+    {
+        if (id is null)
+        {
+            Assert.Empty(output.Errors);
+            return;
+        }
+        // Levee's rules alone, the code otherwise sound; another may say so too (a handler holding the port calls it too).
+        Assert.All(output.Errors, e => Assert.StartsWith("LEVEE14", e.Id, StringComparison.Ordinal));
+        Assert.Contains(output.Errors, e => e.Id == id && e.GetMessage(CultureInfo.InvariantCulture).Contains(saying!, StringComparison.Ordinal));
+    }
+
+    public static TheoryData<string, string?, string?> Applications => new()
+    {
+        // The shape: the port called in the step's lambda, or in a helper the lambda hands it to, with the step's token.
+        { Port + Process("""var built = await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t), ct);"""), null, null },
+        { Port + Process("""var built = await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, t), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) => builds.BuildAsync(repository, ct);\n    public async Task RunAsync", StringComparison.Ordinal),
+            null, null },
+        // A lambda in the step that captures nothing of the port.
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t).ContinueWith(r => r.Result, t), ct);"""), null, null },
+        { Port + """
+            internal sealed class ShipInternal : IProcess<Due>
+            {
+                public async Task RunAsync(Due due, ProcessContext context, CancellationToken ct) =>
+                    await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t), ct);
+            }
+            """, null, null },
+
+        // LEVEE142: held, made a delegate, called outside the step, or handed a token that never fires.
+        { Port + """
+            [Operation("builds.run", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true, Internal = true)]
+            public sealed record RunBuild(string Repository) : IOperation<string>;
+            internal sealed class RunBuildHandler(IBuilds builds) : IOperationHandler<RunBuild, string>
+            {
+                public Task<Result<string>> HandleAsync(RunBuild operation, OperationContext context, CancellationToken ct) => builds.BuildAsync(operation.Repository, ct);
+            }
+            """, "LEVEE142", "RunBuildHandler holds IBuilds as a constructor's parameter, builds" },
+        { Port + Process("await Task.CompletedTask;", "public sealed class Ship(IBuilds builds) : IProcess<Due>"), "LEVEE142", "Ship holds IBuilds as a constructor's parameter, builds" },
+        { Port + "internal sealed class Router(IAdapters<IBuilds> builds) { }", "LEVEE142", "Router holds IBuilds" },
+        { Port + "internal sealed class Holder { private IBuilds? _builds; }", "LEVEE142", "Holder holds IBuilds as a field, _builds" },
+        { Port + "[Port] public interface IBuildMaker { IBuilds Make(); }", "LEVEE142", "what Make answers" },
+        { Port + Process("""
+            IBuilds? kept = null;
+            await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { kept = builds; return builds.BuildAsync(due.Repository, t); }, ct);
+            """), "LEVEE142", "a local, kept" },
+        // Captured, the port outlives the step that handed it: the delegate runs once the step has ended and been recorded.
+        { Port + Process("""
+            Func<Task<Result<string>>>? later = null;
+            await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { later = () => builds.BuildAsync(due.Repository, t); return Task.FromResult(Result<string>.Success("")); }, ct);
+            await later!();
+            """), "LEVEE142", "Ship holds IBuilds as a lambda's capture, builds" },
+        { Port + Process("""
+            Func<Task<Result<string>>>? later = null;
+            await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { later = Later(builds, due.Repository, t); return Task.FromResult(Result<string>.Success("")); }, ct);
+            await later!();
+            """).Replace("    public async Task RunAsync", "    private static Func<Task<Result<string>>> Later(IBuilds builds, string repository, CancellationToken ct) { return Build; Task<Result<string>> Build() => builds.BuildAsync(repository, ct); }\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "Ship holds IBuilds as Build's capture, builds" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Later(builds.BuildAsync)(due.Repository, t), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Func<string, CancellationToken, Task<Result<string>>> Later(Func<string, CancellationToken, Task<Result<string>>> build) => build;\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "makes IBuilds.BuildAsync a delegate" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, CancellationToken.None), ct);"""),
+            "LEVEE142", "passes CancellationToken.None as IBuilds.BuildAsync's token" },
+        { Port + Process("""
+            await context.LongStepAsync<IBuilds, string>("build", async (builds, t) =>
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+                return await builds.BuildAsync(due.Repository, deadline.Token);
+            }, ct);
+            """), "LEVEE142", "passes deadline.Token as IBuilds.BuildAsync's token, not the one it was handed" },
+        // Handed to a helper, the port goes with the step's token: the helper passes on the one it's handed.
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, CancellationToken.None), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) => builds.BuildAsync(repository, ct);\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "passes CancellationToken.None as Build's token, not the one it was handed" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct = default) => builds.BuildAsync(repository, ct);\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "passes nothing as Build's token" },
+        { "[Port(RunsLong = true)] public interface IBuilds { Task<Result<string>> BuildAsync(string repository); }", "LEVEE142", "IBuilds.BuildAsync takes no CancellationToken" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, ct), ct);"""),
+            "LEVEE142", "passes ct as IBuilds.BuildAsync's token, not the one it was handed" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { t = CancellationToken.None; return builds.BuildAsync(due.Repository, t); }, ct);"""),
+            "LEVEE142", "passes t as IBuilds.BuildAsync's token, not the one it was handed" },
+
+        // A member the port inherits from an interface that isn't marked is the port's all the same.
+        { "public interface IRuns { Task<Result<string>> BuildAsync(string repository); }\n[Port(RunsLong = true)] public interface IBuilds : IRuns;", "LEVEE142", "IBuilds.BuildAsync takes no CancellationToken" },
+        { "public interface IRuns { Task<Result<string>> BuildAsync(string repository, CancellationToken ct); }\n[Port(RunsLong = true)] public interface IBuilds : IRuns;\npublic sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Later(builds.BuildAsync)(due.Repository, t), ct);""")
+                .Replace("    public async Task RunAsync", "    private static Func<string, CancellationToken, Task<Result<string>>> Later(Func<string, CancellationToken, Task<Result<string>>> build) => build;\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "makes IBuilds.BuildAsync a delegate" },
+
+        // A held socket's base is held as its marked port is; its port is the app's, marked, and only Levee's holder calls it.
+        { "[Port(RunsLong = true)] public interface IChatSocket : IInboundSocket;", null, null },
+        { "internal sealed class Holder { private IInboundSocket? _socket; }", "LEVEE142", "Holder holds IInboundSocket as a field, _socket" },
+        { "[Port(RunsLong = true)] public interface IChatSocket : IInboundSocket;\n"
+            + "internal sealed class Holder(IChatSocket socket) { }", "LEVEE142", "Holder holds IChatSocket as a constructor's parameter, socket" },
+
+        // LEVEE143: what a long step calls, and where it's called from.
+        { "[Port] public interface IQuotes { Task<Result<string>> QuoteAsync(CancellationToken ct); }\npublic sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IQuotes, string>("quote", (quotes, t) => quotes.QuoteAsync(t), ct);"""),
+            "LEVEE143", "Long step quote calls IQuotes, which isn't marked to run long" },
+        { "[Port(RunsLong = true, Many = true)] public interface IBuilds { Task<Result<string>> BuildAsync(CancellationToken ct); }", "LEVEE143", "IBuilds is a set of adapters (Many)" },
+        { Port + Process("""Func<string, Func<IBuilds, CancellationToken, Task<Result<string>>>, CancellationToken, Task<Result<string>>> step = context.LongStepAsync; await Task.CompletedTask;"""),
+            "LEVEE143", "makes ProcessContext.LongStepAsync a delegate" },
+        { Port + """
+            internal static class Steps
+            {
+                public static Task<Result<string>> BuildAsync(ProcessContext context, string repository, CancellationToken ct) =>
+                    context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(repository, t), ct);
+            }
+            """, "LEVEE143", "Steps isn't a process" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t), ct);""", "public class Ship : IProcess<Due>"),
+            "LEVEE143", "Ship is a public process another project may derive from" },
+
+        { "public sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IInboundSocket, Unit>("hold", (socket, t) => Task.FromResult(Result<Unit>.Success(Unit.Value)), ct);"""),
+            "LEVEE143", "Long step hold calls IInboundSocket, which isn't marked to run long" },
+
+        // LEVEE144: a secret answered, sealed process or not.
+        { Port + "public sealed record Built(string Artifact, [property: Secret] string Token);\n"
+            + Process("""await context.LongStepAsync<IBuilds, Built>("build", async (builds, t) => { var built = await builds.BuildAsync(due.Repository, t); if (!built.IsSuccess) { return built.Error; } return new Built(built.Value, "b"); }, ct);"""),
+            "LEVEE144", "Long step build answers Built, which carries a secret" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Applications))]
+    public async Task A_port_that_runs_long_is_called_from_a_long_step(string source, string? id, string? saying) =>
+        Holds(await Application(source), id, saying);
+
+    [Theory]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }", null, null)]
+    [InlineData("[Adapter(Lifetime = AdapterLifetime.Singleton)] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }",
+        "LEVEE143", "CliBuilds serves IBuilds, which runs long, as a singleton")]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds, IMachines { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); public Task<Result<string>> StartAsync(CancellationToken ct) => Task.FromResult(Result<string>.Success(\"\")); }",
+        "LEVEE143", "CliBuilds serves IBuilds, which runs long, and IMachines too")]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds, IQuotes { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); public Task<Result<string>> QuoteAsync(CancellationToken ct) => Task.FromResult(Result<string>.Success(\"\")); }",
+        "LEVEE143", "CliBuilds serves IBuilds, which runs long, and IQuotes too")]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }\n"
+        + "[Adapter] internal sealed class EfQuotes : IQuotes { public Task<Result<string>> QuoteAsync(CancellationToken ct) => new CliBuilds().BuildAsync(\"\", ct); }",
+        "LEVEE142", "EfQuotes holds IBuilds as a CliBuilds it makes")]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }\n"
+        + "internal static class Setup { [AdapterSetup] internal static void AddBuilds(IServiceCollection services, IConfiguration configuration) => services.AddSingleton<CliBuilds>(); }",
+        "LEVEE143", "Setup registers CliBuilds by hand")]
+    [InlineData("[Adapter] internal sealed class CliBuilds : IBuilds { public Task<Result<string>> BuildAsync(string repository, CancellationToken ct) => Task.FromResult(Result<string>.Success(repository)); }\n"
+        + "internal static class Setup { [AdapterSetup] internal static void AddBuilds(IServiceCollection services, IConfiguration configuration) => services.Replace(ServiceDescriptor.Singleton<CliBuilds, CliBuilds>()); }",
+        "LEVEE143", "Setup registers CliBuilds by hand")]
+    public async Task A_port_that_runs_long_has_an_adapter_of_each_steps_own(string adapter, string? id, string? saying)
+    {
+        var application = await Application(Port + "\n[Port] public interface IQuotes { Task<Result<string>> QuoteAsync(CancellationToken ct); }"
+            + "\n[Port(RunsLong = true)] public interface IMachines { Task<Result<string>> StartAsync(CancellationToken ct); }");
+        Assert.Empty(application.Errors);
+
+        var adapters = await Probe.CompileAsync("Adapter", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using App;
+            using Microsoft.Extensions.Configuration;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Extensions.DependencyInjection.Extensions;
+            namespace App.Adapters;
+
+            """ + adapter, "App.Adapters", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, application.Reference()]);
+
+        Holds(adapters, id, saying);
+    }
+
+    [Fact]
+    public async Task A_held_sockets_adapter_serves_the_apps_own_port_over_levees()
+    {
+        var application = await Application("[Port(RunsLong = true)] public interface IChatSocket : IInboundSocket;\n"
+            + "[Port(RunsLong = true)] public interface IGatewaySocket : IInboundSocket;");
+        Assert.Empty(application.Errors);
+
+        var adapters = await Probe.CompileAsync("Adapter", """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using App;
+            namespace App.Adapters;
+
+            [Adapter(TakesCredentials = true)]
+            internal sealed class ChatSocket : IChatSocket
+            {
+                public Task<Result<Unit>> HoldAsync(InboundSocket socket, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+            }
+
+            [Adapter]
+            internal sealed class GatewaySocket : IGatewaySocket
+            {
+                public Task<Result<Unit>> HoldAsync(InboundSocket socket, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+            }
+            """, "App.Adapters", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, application.Reference()]);
+
+        Holds(adapters, null, null);
+    }
+
+    [Fact]
+    public async Task A_repository_marked_to_run_long_is_refused_where_its_declared()
+    {
+        var domain = await Probe.CompileAsync("Domain", "using System;\nusing Levee;\nnamespace App.Domain;\npublic sealed class Build : IAggregateRoot { public Guid Id { get; private set; } }",
+            "App.Domain", [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
+        Assert.Empty(domain.Errors);
+
+        var output = await Application("[Port(RunsLong = true)] public interface IBuilds : IRepository<App.Domain.Build>;", "App.Application", domain.Reference());
+
+        Holds(output, "LEVEE143", "IBuilds is a repository marked to run long");
+    }
+
+    [Fact]
+    public async Task The_catalog_publishes_what_a_long_step_answers()
+    {
+        var output = await Application(Port + "public sealed record Built(string Artifact);\n" + Process(
+            """await context.LongStepAsync<IBuilds, Built>("build", async (builds, t) => { var built = await builds.BuildAsync(due.Repository, t); if (!built.IsSuccess) { return built.Error; } return new Built(built.Value); }, ct);"""));
+
+        Assert.Empty(output.Errors);
+        var published = output.Generated("Levee.Assembly.g.cs");
+        Assert.Contains("LeveeProcess(typeof(global::App.Due)", published, StringComparison.Ordinal);
+        Assert.Contains("build", published, StringComparison.Ordinal);
+        Assert.Contains("artifact", published, StringComparison.Ordinal);
+    }
+}

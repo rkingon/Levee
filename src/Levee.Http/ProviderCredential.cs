@@ -11,17 +11,17 @@ namespace Levee.Http;
 /// the vendor reads it, on every attempt, and nowhere else. It prints as its connection alone, so no log, exception or
 /// record that writes it holds the credential; a billed send's record names the connection.
 /// </summary>
-[Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header or several together, the query, or a segment of the URL's path",
-    Shape = "The action takes a ProviderCredential made at the adapter's edge from the chosen connection, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), .Basic(<yourConnectionId>, <yourUsername>, <yourPassword>), .Header(...), .Query(...), or .Path(<yourConnectionId>, <yourKey>) into the path's ProviderCredential.InPath segment (ProviderRequest.Get($\"{ProviderCredential.InPath}/<your-path>\")), sent WithCredential(credential): to the wire alone, escaped in a path, in no log, span, exception or VendorSend; a billed send's record names the connection. A vendor's refusal is reply.CredentialRefused() in the action's read. Never a key put in the path by hand, or set by WithHeader or WithQuery.",
+[Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
+    Shape = "The action takes a ProviderCredential the adapter makes of the chosen connection, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), .Basic(<yourConnectionId>, <yourUsername>, <yourPassword>), .Header(...), .Query(...), or .Path(<yourConnectionId>, <yourKey>) for ProviderCredential.InPath (ProviderRequest.Get($\"{ProviderCredential.InPath}/<your-path>\")), sent WithCredential(credential): to the wire alone (escaped in a path), never a log, span, exception or VendorSend; a billed record names the connection. Refused: reply.CredentialRefused() in the read. Never a key by hand in the path, WithHeader or WithQuery.",
     Index = "`WithCredential(ProviderCredential.Bearer(connection, token))`, `.Header`, `.Query`, or `.Path`",
     Doc = "docs/providers.md#Which connection it was made with")]
-[Brief("A vendor credential chosen per call (a tenant's own key, the platform's), where the vendor reads it: a bearer token, a header or several together, the query, or a segment of the URL's path",
-    Shape = "ProviderCredential.Headers(<yourConnectionId>, (\"<Your-Account-Header>\", <yourAccountId>), (\"<Your-Key-Header>\", <yourKey>)): one connection, every part sent each attempt, refused and renewed whole (reply.CredentialRefused(), a ProviderCredentialExchange). Never a part set by WithHeader beside it.",
+[Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
+    Shape = "ProviderCredential.Headers(<yourConnectionId>, (\"<Your-Account-Header>\", <yourAccountId>), (\"<Your-Key-Header>\", <yourKey>)): one connection, every part sent each attempt, refused and renewed whole (reply.CredentialRefused(), a ProviderCredentialExchange); never a part by WithHeader beside it.",
     Index = "`.Headers(connection, (name, value), ...)`",
     Doc = "docs/providers.md#A credential in several headers")]
-[Brief("A vendor token the app exchanges itself, per connection (its connections in its own database, so not one registration's client credentials), had again when the vendor refuses it",
-    Shape = "The action takes a ProviderCredentialExchange and sends WithCredential(exchange), its read answering reply.CredentialRefused() on the vendor's 401: Levee gets the credential from the exchange before the send, and again on that refusal (the refused one handed in, never back), sending once more: the second billed send a retry (BilledSend.RetryOf) of the first, whose Failure is provider.credential_refused. The adapter passes (refused, ct) => <yourTokens>.TokenAsync(<yourConnectionId>, refused, ct), answering ProviderCredential.Bearer(<yourConnectionId>, <yourToken>). No 401 loop, second send or retry link of the app's.",
-    Index = "`WithCredential(exchange)` and `reply.CredentialRefused()`: Levee refetches and resends once, linked",
+[Brief("A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused",
+    Shape = "The action takes a ProviderCredentialExchange, sends WithCredential(exchange), its read answering reply.CredentialRefused() on a 401: Levee gets the credential before the send and again on that refusal (the refused one handed in, never back), resending once, a retry (BilledSend.RetryOf) of the first, whose Failure is provider.credential_refused. The adapter passes (refused, ct) => <yourTokens>.TokenAsync(<yourConnectionId>, refused, ct), answering ProviderCredential.Bearer(<yourConnectionId>, <yourToken>). No 401 loop, resend or retry link of the app's.",
+    Index = "`WithCredential(exchange)`, `reply.CredentialRefused()`: Levee refetches and resends once",
     Doc = "docs/providers.md#A token the app exchanges itself")]
 public sealed class ProviderCredential
 {
@@ -84,6 +84,14 @@ public sealed class ProviderCredential
         Parts = [];
     }
 
+    private ProviderCredential(OAuthGrant grant)
+    {
+        Grant = grant;
+        Connection = grant.Slot?.Connection ?? "an OAuth grant from no row";
+        Place = CredentialPlace.Grant;
+        Parts = [];
+    }
+
     private ProviderCredential(IReadOnlyList<ISealed> sources, string member, Type credential)
     {
         Sources = sources;
@@ -96,6 +104,9 @@ public sealed class ProviderCredential
 
     /// <summary>A signed send's live slots, each a key it's signed with; none where no secret was ever set.</summary>
     internal IReadOnlyList<ISealed> Sources { get; } = [];
+
+    /// <summary>The connection's OAuth grant, its token Levee's to have and send; null for every other credential.</summary>
+    internal OAuthGrant? Grant { get; }
 
     /// <summary>The app's id for the connection the credential is kept under, which a billed send's record names.</summary>
     internal string Connection { get; }
@@ -225,6 +236,17 @@ public sealed class ProviderCredential
         where TCredential : class => new(credential, CredentialPlace.Client, []);
 
     /// <summary>
+    /// The connection's OAuth grant, a user's consent at the vendor: Levee has its access token from where it keeps the grant,
+    /// refreshes it on whichever node needs it, and sends it as a bearer token, on a provider registered with
+    /// <c>AddLeveeAuthorizationCode</c>.
+    /// </summary>
+    public static ProviderCredential Granted(OAuthGrant grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        return new(grant);
+    }
+
+    /// <summary>
     /// A send signed as Standard Webhooks signs it (standardwebhooks.com), the outbound twin of
     /// <see cref="InboundSignatures.StandardWebhooks"/>: <c>webhook-id</c>, <c>webhook-timestamp</c> and
     /// <c>webhook-signature</c>, <c>v1,</c> and the base64 HMAC-SHA256 of <c>id.timestamp.body</c> under each live slot of
@@ -251,20 +273,7 @@ public sealed class ProviderCredential
         return new([.. slots.OfType<ISealed>()], member, typeof(TCredential));
     }
 
-    /// <summary>
-    /// The member a selection names, one of the record's positional parameters, by its name: what's read from the sealed
-    /// payload, so no code of the app's runs as it's opened.
-    /// </summary>
-    internal static string Member<TCredential>(Expression<Func<TCredential, string?>> selection)
-    {
-        ArgumentNullException.ThrowIfNull(selection);
-        if (selection.Body is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on } && on == selection.Parameters[0]
-            && SealedPayload.Members(typeof(TCredential)).Any(m => m.Name == property.Name))
-        {
-            return property.Name;
-        }
-        throw new ArgumentException(SealedChecks.SealedSelectionNotAMember.Format(typeof(TCredential).Name, selection), nameof(selection));
-    }
+    internal static string Member<TCredential>(Expression<Func<TCredential, string?>> selection) => SealedPayload.Member(selection);
 
     /// <summary>
     /// The credential as it's sent: opened with the key ring, its parts read from the payload by name and held to what the
@@ -465,6 +474,9 @@ internal enum CredentialPlace
 
     /// <summary>Standard Webhooks' signature, computed per attempt at the wire from each part's key: nothing of it is sent as it is.</summary>
     Signed,
+
+    /// <summary>A connection's OAuth grant: the access token Levee has for it is what's sent, by the registration's rules.</summary>
+    Grant,
 }
 
 /// <summary>

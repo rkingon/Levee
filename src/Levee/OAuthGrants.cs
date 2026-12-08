@@ -1,0 +1,630 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee;
+
+/// <summary>
+/// The app's row a connection's OAuth grant is kept for, named as a sealed credential's row is (<see cref="SealedSlot"/>):
+/// its database, the schema its table resolves to, its table and its one-UUID key, made by Levee from the model, never by a
+/// string of the app's; and the grant's own UUID, made as the row was, so a row made again under the same key starts with none.
+/// </summary>
+internal sealed record OAuthConnectionRow(string Database, string Schema, string Table, Guid Key, Guid Grant)
+{
+    /// <summary>The row, as a send's record and span name it.</summary>
+    public string Connection => $"{Schema}.{Table}/{Key:D}";
+
+    /// <summary>The grant, as the ledger keys it.</summary>
+    public string Kept => $"{Connection}/{Grant:D}";
+}
+
+/// <summary>Which grant: the provider, and the connection's row. The scope is the operation's, never part of what's passed.</summary>
+internal sealed record OAuthGrantKey
+{
+    private OAuthGrantKey(string provider, OAuthConnectionRow row)
+    {
+        Provider = provider;
+        Row = row;
+    }
+
+    public string Provider { get; }
+
+    public OAuthConnectionRow Row { get; }
+
+    public string Connection => Row.Kept;
+
+    public static OAuthGrantKey Of(string provider, OAuthConnectionRow row)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(provider);
+        ArgumentNullException.ThrowIfNull(row);
+        return new(provider, row);
+    }
+
+    public override string ToString() => $"{Provider} {Connection}";
+}
+
+/// <summary>
+/// Tokens as a ledger is handed them, sealed. <paramref name="AccessLeft"/> is what's left of the access token's life (null
+/// where the vendor gave none), asked by the ledger as it submits the write, so time spent reaching the store isn't kept as life.
+/// </summary>
+internal sealed record OAuthSealedTokens(byte[]? Access, Func<TimeSpan?> AccessLeft, byte[]? Refresh);
+
+/// <summary>A consent's turn, taken as its code was recorded, and the home its tokens are sealed under.</summary>
+internal sealed record OAuthConsentTurn(long Turn, string Home);
+
+/// <summary>What a send asks the store as it has a grant's token.</summary>
+internal abstract record OAuthAsk
+{
+    private OAuthAsk()
+    {
+    }
+
+    /// <summary>A call's first: it holds no consent yet.</summary>
+    public sealed record Fresh : OAuthAsk;
+
+    /// <summary>The consent the call holds, after a wait or the vendor's 401, and the issuance the vendor refused where it did.</summary>
+    public sealed record Held(long Generation, long? Refused) : OAuthAsk;
+}
+
+/// <summary>How a claimed refresh ended at the vendor, as its end is written: tokens sealed.</summary>
+internal abstract record OAuthEnd
+{
+    private OAuthEnd()
+    {
+    }
+
+    /// <summary>The vendor answered tokens: kept, a refresh token it didn't rotate kept as it was.</summary>
+    public sealed record Refreshed(OAuthSealedTokens Tokens) : OAuthEnd;
+
+    /// <summary>Nothing reached the vendor, or the wire's own answer refused the client: the refresh token is the next claim's.</summary>
+    public sealed record Unsent : OAuthEnd;
+
+    /// <summary>It may have reached the vendor with no answer that could be kept, or the vendor refused it.</summary>
+    public sealed record Spent : OAuthEnd;
+}
+
+/// <summary>
+/// The store's decision, as a ledger decodes it: one variant per <c>levee_oauth_verdict</c>, each with exactly what it carries,
+/// tokens as ciphertext under <c>Home</c>. Consumed only through <see cref="Match{T}"/>, so a variant added is one every
+/// consumer is made to handle.
+/// </summary>
+internal abstract record OAuthDecided
+{
+    private OAuthDecided()
+    {
+    }
+
+    /// <summary>Send this token now: the consent stands, and it's live.</summary>
+    public sealed record Send(string Home, long Generation, long Issuance, byte[] Access, TimeSpan? AccessFor) : OAuthDecided;
+
+    /// <summary>The caller's refresh, committed before anything is exchanged: its refresh token, and how it's ended.</summary>
+    public sealed record Claimed(string Home, long Generation, Guid Claim, byte[] Refresh, IOAuthGrantEnd End) : OAuthDecided;
+
+    /// <summary>Another's refresh is under way under consent <paramref name="Generation"/>: nothing is sent until it ends.</summary>
+    public sealed record Wait(long Generation) : OAuthDecided;
+
+    /// <summary>A refresh's end with nothing the call can send now: its exchange sent nothing, its token ended, or another's claim holds the grant.</summary>
+    public sealed record Released : OAuthDecided;
+
+    /// <summary>The consent the call holds changed (a reconnect, a disconnect): nothing of the call's goes to it.</summary>
+    public sealed record Superseded : OAuthDecided;
+
+    /// <summary>No consent to send under: never consented, disconnected, spent or retired.</summary>
+    public sealed record Required : OAuthDecided;
+
+    /// <summary>The database's names for the variants, as <c>levee_oauth_verdict</c> declares them.</summary>
+    public static readonly IReadOnlyList<string> Labels = ["send", "claimed", "wait", "released", "superseded", "required"];
+
+    public T Match<T>(Func<Send, T> send, Func<Claimed, T> claimed, Func<Wait, T> wait, Func<Released, T> released, Func<Superseded, T> superseded,
+        Func<Required, T> required) => this switch
+        {
+            Send s => send(s),
+            Claimed c => claimed(c),
+            Wait w => wait(w),
+            Released r => released(r),
+            Superseded x => superseded(x),
+            Required q => required(q),
+            _ => throw new UnreachableException($"{GetType().Name} is no store's decision."),
+        };
+}
+
+/// <summary>Whether a token's consent still stands as it's handed to the wire.</summary>
+internal enum OAuthHanded
+{
+    Stands,
+
+    Superseded,
+
+    Required,
+}
+
+/// <summary>
+/// How a claimed refresh is handed to the wire and ended, held from the operation as it's claimed: nothing of the operation's
+/// unit or transaction is used after, so a refresh its caller stopped waiting for still ends.
+/// </summary>
+internal interface IOAuthGrantEnd : IAsyncDisposable
+{
+    /// <summary>The refresh form's handoff to the wire: its claim the live one, under the consent it was claimed in.</summary>
+    Task<OAuthHanded> HandAsync(CancellationToken ct);
+
+    /// <summary>
+    /// The claim's end, written once under it (one sent again after its answer was lost applies nothing again); then what may
+    /// be sent now: <see cref="OAuthDecided.Send"/>, <see cref="OAuthDecided.Released"/>, <see cref="OAuthDecided.Superseded"/>
+    /// or <see cref="OAuthDecided.Required"/>.
+    /// </summary>
+    Task<OAuthDecided> EndAsync(OAuthEnd end, CancellationToken ct);
+}
+
+/// <summary>
+/// Where connections' OAuth grants are kept between nodes, each change committed in a transaction of its own beside the
+/// operation's (a disconnect, in the operation's own), held to the operation's scope. What it keeps of a token is
+/// ciphertext: <see cref="OAuthGrants"/> seals before it's handed anything. Levee.EntityFrameworkCore's, registered by
+/// <c>AddLeveePostgres</c>; one in memory, for tests.
+/// </summary>
+internal interface IOAuthGrantLedger
+{
+    /// <summary>Whether what it keeps outlives a restart and is the same on every node: a rotated refresh token lost is a grant lost.</summary>
+    bool Durable { get; }
+
+    /// <summary>The code's digest recorded and a consent's turn taken, in one commit: the turn, or null when the code was recorded before.</summary>
+    Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct);
+
+    /// <summary>
+    /// The consent's tokens kept, as generation <paramref name="turn"/>, only while that turn is the one pending: true when
+    /// written now, or already (an answer lost); false when a newer consent or a disconnect came since.
+    /// </summary>
+    Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct);
+
+    /// <summary>
+    /// Whether the grant's token may be sent now: <see cref="OAuthDecided.Send"/>, <see cref="OAuthDecided.Claimed"/> (for
+    /// <paramref name="lease"/> by the store's clock), <see cref="OAuthDecided.Wait"/>, <see cref="OAuthDecided.Superseded"/> or
+    /// <see cref="OAuthDecided.Required"/>. A token is sent only while it lives past <paramref name="skew"/>.
+    /// </summary>
+    Task<OAuthDecided> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct);
+
+    /// <summary>Whether consent <paramref name="generation"/> still stands as a token of it is handed to the wire; nothing written.</summary>
+    Task<OAuthHanded> HandAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct);
+
+    /// <summary>The grant forgotten, in the operation's own transaction: committed, or rolled back, with its write.</summary>
+    Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct);
+}
+
+/// <summary>Seals and opens a grant's tokens under purposes: the app's Data Protection key ring, in the package that references it.</summary>
+internal interface IOAuthGrantSeal
+{
+    byte[] Seal(string[] purposes, byte[] plain);
+
+    byte[] Open(string[] purposes, byte[] ciphertext);
+}
+
+/// <summary>A provider whose connections are consented to and refreshed through Levee's grants: what the start checks key on.</summary>
+internal sealed record OAuthGrantUse(string Provider);
+
+/// <summary>A vendor's token, which prints as nothing.</summary>
+internal sealed class OAuthToken(string value)
+{
+    public string Value { get; } = value;
+
+    public override string ToString() => "[oauth token]";
+}
+
+/// <summary>
+/// What the vendor answered: <paramref name="AnsweredAt"/> is <see cref="TimeProvider.GetTimestamp"/> as it answered, so a
+/// write made later keeps what's left of <paramref name="Lifetime"/>, never all of it.
+/// </summary>
+internal sealed record OAuthIssued(OAuthToken Access, TimeSpan? Lifetime, OAuthToken? Refresh, long AnsweredAt);
+
+/// <summary>A refresh claimed: its refresh token, to hand to the wire once, under the consent it was claimed in, and how it's ended.</summary>
+internal sealed record OAuthRefreshClaim(OAuthGrantKey Key, Guid Claim, long Generation, string Home, OAuthToken Refresh, IOAuthGrantEnd End);
+
+/// <summary>
+/// The store's decision as a send acts on it, tokens opened: the only source of a grant's token a send carries. Consumed only
+/// through <see cref="Match{T}"/>.
+/// </summary>
+internal abstract record OAuthVerdict
+{
+    private OAuthVerdict()
+    {
+    }
+
+    /// <summary>
+    /// Send <paramref name="Access"/> now. <paramref name="AccessFor"/> is its life left as the store answered, from
+    /// <paramref name="AskedAt"/> (<see cref="TimeProvider.GetTimestamp"/>), so it ages by elapsed time.
+    /// </summary>
+    public sealed record Send(OAuthToken Access, long Generation, long Issuance, TimeSpan? AccessFor, long AskedAt) : OAuthVerdict;
+
+    /// <summary>The caller's refresh: its refresh token, to hand to the wire once.</summary>
+    public sealed record Claimed(OAuthRefreshClaim Claim) : OAuthVerdict;
+
+    /// <summary>The token the store chose, or the caller's claimed refresh token, didn't open: nothing sent, answered as <paramref name="Opened"/>.</summary>
+    public sealed record Unopened(SealedOutcome Opened) : OAuthVerdict;
+
+    /// <summary>Another's refresh under consent <paramref name="Generation"/> is under way: asked again once it may have ended.</summary>
+    public sealed record Wait(long Generation) : OAuthVerdict;
+
+    /// <summary>A refresh's end with nothing the call can send now.</summary>
+    public sealed record Released : OAuthVerdict;
+
+    public sealed record Superseded : OAuthVerdict;
+
+    public sealed record Required : OAuthVerdict;
+
+    /// <summary>The store never answered: nothing proves the consent stands, so nothing is sent.</summary>
+    public sealed record Unanswered : OAuthVerdict;
+
+    public T Match<T>(Func<Send, T> send, Func<Claimed, T> claimed, Func<Unopened, T> unopened, Func<Wait, T> wait, Func<Released, T> released,
+        Func<Superseded, T> superseded, Func<Required, T> required, Func<Unanswered, T> unanswered) => this switch
+        {
+            Send s => send(s),
+            Claimed c => claimed(c),
+            Unopened u => unopened(u),
+            Wait w => wait(w),
+            Released r => released(r),
+            Superseded x => superseded(x),
+            Required q => required(q),
+            Unanswered n => unanswered(n),
+            _ => throw new UnreachableException($"{GetType().Name} is no verdict of the store's."),
+        };
+}
+
+/// <summary>
+/// Connections' OAuth grants as a send has them: every token a send carries had by the store's decision
+/// (<see cref="DecideAsync"/>), every handoff of one to the wire checked by it (<see cref="HandsAsync"/>), every refresh ended
+/// through it. Tokens are sealed before the ledger is handed them, under purposes binding each to its database, row, home,
+/// provider, consent and part, so ciphertext copied anywhere else doesn't open; the scope the operation's, refused for a
+/// platform operation (every tenant's) and at a parent's level.
+/// </summary>
+internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal, TimeProvider time)
+{
+    public const string Purpose = "Levee.OAuthGrant.v1";
+
+    /// <summary>How long one of the grant's writes in a refresh's claim may take: never the caller's, which may stop waiting mid-claim.</summary>
+    public static readonly TimeSpan StoreTimeout = TimeSpan.FromSeconds(15);
+
+    // Disconnected in a unit not yet ended: its row is locked by that unit's own transaction, so a beside read would see the
+    // grant as it was, and a beside write would wait on the unit that's waiting on it.
+    private static readonly ConditionalWeakTable<object, HashSet<(string Scope, OAuthGrantKey Key)>> Disconnected = [];
+
+    /// <summary>The code recorded as spent before it's handed over: the consent's turn, or null when it was recorded before.</summary>
+    public Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, string code, OperationContext call, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(code);
+        if (DisconnectedHere(call, Scope(key, call), key))
+        {
+            throw new InvalidOperationException(OAuthGrantChecks.ConsentAfterDisconnect.Format(call.Descriptor.Name, key.Provider));
+        }
+        return ledger.BeginConsentAsync(key, SHA256.HashData(Encoding.UTF8.GetBytes(code)), call, ct);
+    }
+
+    /// <summary>The consent's tokens kept as its turn's generation: false when a newer consent or a disconnect came since.</summary>
+    public Task<bool> EndConsentAsync(OAuthGrantKey key, OAuthConsentTurn turn, OAuthIssued issued, OperationContext call)
+    {
+        ArgumentNullException.ThrowIfNull(turn);
+        ArgumentNullException.ThrowIfNull(issued);
+        var scope = Scope(key, call);
+        return KeepAsync(call, scope, key, false, false, store => ledger.EndConsentAsync(key, turn.Turn, Sealed(key, turn.Home, turn.Turn, issued), call, store));
+    }
+
+    /// <summary>
+    /// Whether the grant's token may be sent now, and what: the one way a send has one. A unit's own disconnect answers as the
+    /// store would, since its transaction holds the row: a call holding no consent finds none, one holding one finds it superseded.
+    /// </summary>
+    public async Task<OAuthVerdict> DecideAsync(OAuthGrantKey key, OAuthAsk ask, TimeSpan lease, TimeSpan skew, OperationContext call, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(ask);
+        var scope = Scope(key, call);
+        if (DisconnectedHere(call, scope, key))
+        {
+            return ask is OAuthAsk.Fresh ? new OAuthVerdict.Required() : new OAuthVerdict.Superseded();
+        }
+        var at = time.GetTimestamp();
+        var decided = await ledger.DecideAsync(key, ask, lease, skew, call, ct);
+        return await decided.Match<Task<OAuthVerdict>>(
+            send: s => Task.FromResult(Sent(key, s, at)),
+            claimed: async c =>
+            {
+                var (refresh, opened) = Open(key, c.Home, c.Generation, Part.Refresh, c.Refresh);
+                if (refresh is not null)
+                {
+                    return new OAuthVerdict.Claimed(new OAuthRefreshClaim(key, c.Claim, c.Generation, c.Home, refresh, c.End));
+                }
+                // Never handed to the wire, so not spent: the next claim's, once its ring reaches the key.
+                await using (c.End)
+                {
+                    using var store = new CancellationTokenSource(StoreTimeout);
+                    await c.End.EndAsync(new OAuthEnd.Unsent(), store.Token);
+                }
+                return new OAuthVerdict.Unopened(opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened);
+            },
+            wait: w => Task.FromResult<OAuthVerdict>(new OAuthVerdict.Wait(w.Generation)),
+            released: _ => throw Unanswerable(key, "released", "a send's decision"),
+            superseded: _ => Task.FromResult<OAuthVerdict>(new OAuthVerdict.Superseded()),
+            required: _ => Task.FromResult<OAuthVerdict>(new OAuthVerdict.Required()));
+    }
+
+    /// <summary>Whether consent <paramref name="generation"/> still stands as a token of it is handed to the wire.</summary>
+    public Task<OAuthHanded> HandsAsync(OAuthGrantKey key, long generation, OperationContext call, CancellationToken ct) =>
+        DisconnectedHere(call, Scope(key, call), key) ? Task.FromResult(OAuthHanded.Superseded) : ledger.HandAsync(key, generation, call, ct);
+
+    /// <summary>A claimed refresh the vendor answered tokens to, ended: then what may be sent now.</summary>
+    public Task<OAuthVerdict> RefreshedAsync(OAuthRefreshClaim claim, OAuthIssued issued, OperationContext call)
+    {
+        ArgumentNullException.ThrowIfNull(issued);
+        return EndAsync(claim, new OAuthEnd.Refreshed(Sealed(claim.Key, claim.Home, claim.Generation, issued)), call);
+    }
+
+    /// <summary>A claimed refresh that reached no vendor, or whose client the wire refused: its refresh token the next claim's.</summary>
+    public Task<OAuthVerdict> UnsentAsync(OAuthRefreshClaim claim, OperationContext call) => EndAsync(claim, new OAuthEnd.Unsent(), call);
+
+    /// <summary>A claimed refresh that may have reached the vendor with no answer that could be kept: never sent again.</summary>
+    public Task<OAuthVerdict> SpentAsync(OAuthRefreshClaim claim, OperationContext call) => EndAsync(claim, new OAuthEnd.Spent(), call);
+
+    /// <summary>
+    /// Whether <paramref name="unit"/> disconnected <paramref name="row"/>'s grant at every one of <paramref name="providers"/>:
+    /// the row and the grant both, since one grant value may have been given to two rows.
+    /// </summary>
+    public static bool DisconnectedIn(object unit, OAuthConnectionRow row, IReadOnlyList<string> providers)
+    {
+        if (!Disconnected.TryGetValue(unit, out var keys))
+        {
+            return providers.Count == 0;
+        }
+        lock (keys)
+        {
+            return providers.All(p => keys.Any(k => k.Key.Row == row && k.Key.Provider == p));
+        }
+    }
+
+    public async Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
+    {
+        var scope = Scope(key, call);
+        await ledger.DisconnectAsync(key, call, ct);
+        var keys = Disconnected.GetOrCreateValue(call.Unit!);
+        lock (keys)
+        {
+            keys.Add((scope, key));
+        }
+    }
+
+    /// <summary>
+    /// A claim's end, written on no caller's time, and then what may be sent; never one this unit disconnected, whose row its own
+    /// transaction holds. Unanswered, never a guess, where neither try reached the store.
+    /// </summary>
+    private async Task<OAuthVerdict> EndAsync(OAuthRefreshClaim claim, OAuthEnd end, OperationContext call)
+    {
+        var at = time.GetTimestamp();
+        var scope = Scope(claim.Key, call);
+        var decided = await KeepAsync<OAuthDecided?>(call, scope, claim.Key, new OAuthDecided.Superseded(), null, async store => await claim.End.EndAsync(end, store));
+        if (decided is null)
+        {
+            return new OAuthVerdict.Unanswered();
+        }
+        return decided.Match<OAuthVerdict>(
+            send: s => Sent(claim.Key, s, at),
+            claimed: _ => throw Unanswerable(claim.Key, "claimed", "a refresh's end"),
+            wait: _ => throw Unanswerable(claim.Key, "wait", "a refresh's end"),
+            released: _ => new OAuthVerdict.Released(),
+            superseded: _ => new OAuthVerdict.Superseded(),
+            required: _ => new OAuthVerdict.Required());
+    }
+
+    private OAuthVerdict Sent(OAuthGrantKey key, OAuthDecided.Send send, long at)
+    {
+        var (access, opened) = Open(key, send.Home, send.Generation, Part.Access, send.Access);
+        return access is null
+            ? new OAuthVerdict.Unopened(opened == SealedOutcome.Opened ? SealedOutcome.Unreadable : opened)
+            : new OAuthVerdict.Send(access, send.Generation, send.Issuance, send.AccessFor, at);
+    }
+
+    private static InvalidOperationException Unanswerable(OAuthGrantKey key, string verdict, string asked) =>
+        new($"{key}'s grant store answered {verdict} to {asked}, which it never answers so.");
+
+    /// <summary>
+    /// A write after the vendor answered, sealed again on each attempt so what's left of the token's lifetime is what's kept;
+    /// tried once more when it throws, since a first that failed before its commit wrote nothing, and one whose commit's
+    /// answer was lost is acknowledged by the second without being applied again. <paramref name="changed"/> where this unit
+    /// disconnected the grant, <paramref name="unkept"/> where neither write answered.
+    /// </summary>
+    [SuppressMessage("Design", "CA1031", Justification = "Whatever the first write threw, the second under the same fence decides.")]
+    private static async Task<T> KeepAsync<T>(OperationContext call, string scope, OAuthGrantKey key, T changed, T unkept, Func<CancellationToken, Task<T>> write)
+    {
+        if (DisconnectedHere(call, scope, key))
+        {
+            return changed;
+        }
+        try
+        {
+            using var first = new CancellationTokenSource(StoreTimeout);
+            return await write(first.Token);
+        }
+        catch (Exception)
+        {
+            // Disconnected meanwhile, by the same unit: its row is locked by that unit's transaction.
+            if (DisconnectedHere(call, scope, key))
+            {
+                return changed;
+            }
+            try
+            {
+                using var second = new CancellationTokenSource(StoreTimeout);
+                return await write(second.Token);
+            }
+            catch (Exception)
+            {
+                return unkept;
+            }
+        }
+    }
+
+    private OAuthSealedTokens Sealed(OAuthGrantKey key, string home, long generation, OAuthIssued issued)
+    {
+        TimeSpan? Left() => issued.Lifetime is { } lifetime ? lifetime - time.GetElapsedTime(issued.AnsweredAt) : null;
+        // Ended while its write was recovered: kept as none, so the next send refreshes rather than send one that's ended.
+        var access = Left() is { } left && left <= TimeSpan.Zero ? null : Seal(key, home, generation, Part.Access, issued.Access);
+        return new OAuthSealedTokens(access, Left, issued.Refresh is { } refresh ? Seal(key, home, generation, Part.Refresh, refresh) : null);
+    }
+
+    private byte[] Seal(OAuthGrantKey key, string home, long generation, Part part, OAuthToken token)
+    {
+        var plain = Encoding.UTF8.GetBytes(token.Value);
+        try
+        {
+            return seal.Seal(Purposes(key, home, generation, part), plain);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(plain);
+        }
+    }
+
+    private (OAuthToken? Token, SealedOutcome Opened) Open(OAuthGrantKey key, string home, long generation, Part part, byte[] ciphertext)
+    {
+        byte[]? plain = null;
+        try
+        {
+            plain = seal.Open(Purposes(key, home, generation, part), ciphertext);
+            return (new OAuthToken(Encoding.UTF8.GetString(plain)), SealedOutcome.Opened);
+        }
+        catch (CryptographicException e)
+        {
+            return (null, SealedOpen.Unreachable(e) ? SealedOutcome.Unreachable : SealedOutcome.Unreadable);
+        }
+        finally
+        {
+            if (plain is not null)
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+        }
+    }
+
+    // Each its own purpose, never joined: a schema or a home with a separator in it would otherwise name another's.
+    internal static string[] Purposes(OAuthGrantKey key, string home, long generation, Part part) =>
+    [
+        Purpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), home, key.Provider,
+        generation.ToString(System.Globalization.CultureInfo.InvariantCulture), part == Part.Access ? "access" : "refresh",
+    ];
+
+    internal enum Part
+    {
+        Access,
+        Refresh,
+    }
+
+    private static bool DisconnectedHere(OperationContext call, string scope, OAuthGrantKey key)
+    {
+        if (call.Unit is not { } unit || !Disconnected.TryGetValue(unit, out var keys))
+        {
+            return false;
+        }
+        lock (keys)
+        {
+            return keys.Contains((scope, key));
+        }
+    }
+
+    /// <summary>The scope the operation runs in: its whole key, <c>""</c> for an unscoped one's.</summary>
+    private static string Scope(OAuthGrantKey key, OperationContext call)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(call);
+        var name = call.Descriptor.Name;
+        if (call.Scope.Parent is not null)
+        {
+            throw new InvalidOperationException(OAuthGrantChecks.AtParentLevel.Format(name, key.Provider));
+        }
+        if (call.Scope.Platform)
+        {
+            throw new InvalidOperationException(OAuthGrantChecks.Platform.Format(name, key.Provider));
+        }
+        if (call.Unit is null)
+        {
+            throw new InvalidOperationException(OAuthGrantChecks.NoUnit.Format(name, key.Provider));
+        }
+        return call.Scope.Key ?? "";
+    }
+}
+
+internal static class OAuthGrantChecks
+{
+    private const string Area = "Vendor calls";
+
+    public static readonly RunTimeCheck Platform = new(Area,
+        "{0} reached {1}'s OAuth grant for a connection, but it's a platform operation, whose scope is every tenant's, and a grant is kept "
+        + "in one scope. Fix: send it from an operation in the connection's own scope (an IScopedOperation whose ScopeKey is the connection's "
+        + "tenant), or Unscoped = true for a connection no tenant owns.");
+
+    public static readonly RunTimeCheck AtParentLevel = new(Area,
+        "{0} reached {1}'s OAuth grant for a connection at a parent's level (Level = ScopeLevel.Parent), where no partition's grant is kept. "
+        + "Fix: send it from an operation in the connection's own partition.");
+
+    public static readonly RunTimeCheck NoUnit = new(Area,
+        "{0} reached {1}'s OAuth grant for a connection from where no unit of work keeps it (a subscription's). Fix: send it from an "
+        + "operation's handler, declared Effects.External.");
+
+    public static readonly RunTimeCheck ConsentAfterDisconnect = new(Area,
+        "{0} took a consent for {1}'s OAuth grant for a connection after disconnecting it in the same operation, whose transaction holds "
+        + "the grant until it ends. Fix: take the consent in an operation of its own, the callback's, once the disconnect has committed.");
+
+    public static readonly StartupCheck GrantTwice = new(Area,
+        "{0} keeps two OAuth grants, {1} and {2}, and a row's grant at a provider is one. Fix: one OAuthGrant on the connection, "
+        + "public OAuthGrant Grant {{ get; private set; }}, consented to once for each provider that sends with it.");
+
+    public static readonly RunTimeCheck GrantLeftConnected = new(Area,
+        "{0}.{1}, an OAuth grant, was {2} without being disconnected, so a node that loaded the connection before would still send "
+        + "with its consent. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), "
+        + "through the adapter's port.");
+
+    public static readonly RunTimeCheck GrantBeforeSaved = new(Area,
+        "{0} {1} was handed {2}'s OAuth grant before it was saved, so no row names it yet. Fix: make the connection in an operation of its "
+        + "own (the consent's start), and consent and send from the operations that load it after it commits.");
+
+    public static readonly RunTimeCheck GrantOutsideItsOperation = new(Area,
+        "{0} {1} was handed the OAuth grant of {2} outside the operation that loaded it. Fix: load the connection in the operation that "
+        + "sends, and hand its Grant down the port as it is.");
+
+    public static readonly RunTimeCheck GrantWhereItWasMade = new(Area,
+        "{0} {1} was handed the OAuth grant of {2} in the operation that made it, which may still roll back. Fix: consent and send from an "
+        + "operation that loads the connection after this one commits.");
+
+    public static readonly RunTimeCheck GrantOnUnisolatedRoot = new(Area,
+        "{0} reached {1}'s OAuth grant on {2}, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row "
+        + "one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.");
+
+    public static readonly RunTimeCheck GrantKeptElsewhere = new(Area,
+        "{0} reached {1}'s OAuth grant on {2} from scope '{3}', and the grant is kept under the scope its row was first consented in, spelled "
+        + "another way. Fix: name the operation's scope as the row's owner column holds it.");
+
+    public static readonly StartupCheck NoStore = new(Area,
+        "{0} by each connection's OAuth grant, and no store of Levee's keeps grants between nodes here. Fix: compose the app's database "
+        + "with AddLeveePostgres<<YourDbContext>>() in every Host that sends to {1}.");
+
+    public static readonly StartupCheck NotDurable = new(Area,
+        "{0} by each connection's OAuth grant, kept here in a store that a restart loses (one in memory, a test's), and a rotated refresh "
+        + "token lost is a grant lost. Fix: compose the app's database with AddLeveePostgres<<YourDbContext>>(); keep the in-memory store to tests.");
+}
+
+/// <summary>A Host whose providers authenticate by connections' grants has a ledger that keeps them between nodes, and across restarts.</summary>
+internal sealed class OAuthGrantStoreAtStart : IStartCheck
+{
+    public static readonly OAuthGrantStoreAtStart Instance = new();
+
+    public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
+    {
+        var providers = services.GetServices<OAuthGrantUse>().Select(u => u.Provider).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (providers.Count == 0)
+        {
+            return Task.FromResult<IReadOnlyList<string>>([]);
+        }
+        var named = providers.Count == 1 ? $"{providers[0]} authenticates" : $"{string.Join(", ", providers)} authenticate";
+        return Task.FromResult<IReadOnlyList<string>>(services.GetService<IOAuthGrantLedger>() switch
+        {
+            null => [OAuthGrantChecks.NoStore.Format(named, string.Join(", ", providers))],
+            IOAuthGrantLedger { Durable: false } => [OAuthGrantChecks.NotDurable.Format(named)],
+            _ => [],
+        });
+    }
+}

@@ -75,6 +75,108 @@ The … whose inputs are fingerprinted isn't tracked, so the version it was read
 
 ## Connections
 
+### Handed after its call
+
+```text wrap
+A … handed from … was read after its call ended (its use returned, or its long step ended): what's handed lives only while it's used. Fix: use it inside the call it's handed to, and keep nothing of it.
+```
+
+### Handed another connection
+
+```text wrap
+… asked for the credential of … … while it holds the socket of … …: a held socket's adapter is handed its own connection's alone. Fix: hand it the connection it holds, handover.OpenAsync(this, socket.Connection, (<YourRoot> r) => r.<YourColumn>, ...).
+```
+
+### Handed before saved
+
+```text wrap
+… was handed a … that hasn't been saved, so it names no row and may never commit. Fix: hand it from a job the operation that sets it enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Handed column not sealed
+
+```text wrap
+A …'s credential was asked for by …, which isn't a property of … keeping a Sealed<…>. Fix: name the property itself, (<YourRoot> r) => r.<YourColumn>.
+```
+
+### Handed from no row
+
+```text wrap
+… was handed a … read from no row (a query that selected the column alone), so what it is can't be told. Fix: load the entity that keeps it (await connections.FindAsync(id, ct)) and hand its credential.
+```
+
+### Handed held to an endpoint
+
+```text wrap
+… was handed …'s credential, which is held to the tenant's endpoint on its row, and only a provider's send to that endpoint holds it there. Fix: send it with the provider, ProviderCredential.Bearer(connection.<YourColumn>, c => c.<YourMember>), to the endpoint.
+```
+
+### Handed member unselected
+
+```text wrap
+… read … of a handed …, which it didn't select, so it wasn't judged before it was handed. Fix: select it with the others, [c => c.…], in the handover's call.
+```
+
+### Handed nothing selected
+
+```text wrap
+… was handed a sealed … with no member selected, so nothing of it is judged before it's handed. Fix: select what it uses, [c => c.<YourMember>], each one of …'s positional parameters.
+```
+
+### Handed outside a long step
+
+```text wrap
+… asked for a …'s credential by its key outside a long step that's running (an operation's call, detached work, or a step that has ended or was cancelled). Fix: call its port from a process's long step, and hand it within that call: handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct); in an External operation's handler, pass the connection's Sealed<TCredential> down the port instead.
+```
+
+### Handed outside external
+
+```text wrap
+… was handed …'s credential in …, which isn't External, and a credential handed to an adapter goes outside the platform. Fix: declare … Effects = Effects.External, Idempotency = Idempotency.Idempotent; or hand it in a process's long step.
+```
+
+### Handed outside its operation
+
+```text wrap
+… was handed …'s credential outside the operation that loaded it (kept past its operation, carried into another, or handed from a check). Fix: load the connection in the External operation whose handler calls …'s port, and pass its credential down within that handler; in a process's long step, hand it by its row's key: handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct).
+```
+
+### Handed root unmapped
+
+```text wrap
+A …'s credential was asked for by its key, but … doesn't map … to one table of its own with … a column of it. Fix: map … in …, its own table, keyed by the Guid its credential is sealed to, … a column of that table.
+```
+
+### Handed table unisolated
+
+```text wrap
+A …'s credential was asked for by its key, but its table … isn't held by one of Levee's isolations (…), so the caller's read may find another's row. Fix: isolate it in its migration with Levee's own (EnableScopeIsolation, ShareAcrossScopes or EnablePlatformOnly), and no policy of the app's beside it.
+```
+
+### Handed to an unmarked adapter
+
+```text wrap
+… was handed a sealed …, but isn't an adapter marked for it, so nothing says it's trusted with what it opens to. Fix: [Adapter(TakesCredentials = true)] on …, in the Adapter project, implementing the port its caller calls.
+```
+
+### Handed to another step
+
+```text wrap
+… asked for a …'s credential in long step …, whose adapter is another (…): a credential is handed only to the adapter resolved for its step. Fix: hand it in that adapter's own call, handover.OpenAsync(this, ...), from the port the step calls.
+```
+
+### Handed where it was sealed
+
+```text wrap
+… was handed …'s credential in the operation that sealed it, which may still roll back. Fix: hand it from a job the operation enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.
+```
+
+### Handed with no key ring
+
+```text wrap
+… was handed …'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
+```
+
 ### Sealed credential moved
 
 ```text wrap
@@ -185,6 +287,42 @@ A vendor's delivery bound to a tenant's scope, a partition or a parent was hande
 A vendor's delivery's hook handed it to a partition while it sent …: what a send opens (a stream) would go on where it was opened, on either side of the handoff. Fix: await each send and the handoff in turn: await send.HandToAsync(<yourPartition>, ct), then the sends that write there.
 ```
 
+### Held by body
+
+```text wrap
+The inbound source … is held open, but tells deliveries apart by their body's hash (IdentifyByBody): a socket's envelope is named by the vendor's id for it, so the one it sends again after a holder ends is the same delivery. Fix: drop IdentifyByBody, and name each envelope by the vendor's id in socket.AcceptAsync.
+```
+
+### Held by unmarked
+
+```text wrap
+The inbound source … is held by …, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for minutes outside any transaction, as a long step, bound by the generated composition. Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>").
+```
+
+### Held from settings
+
+```text wrap
+The inbound source … is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.
+```
+
+### Held out of bounds
+
+```text wrap
+The inbound source …'s held socket is out of bounds: its term from a minute to a day, and its holders on a queue named and apart from the source's Queue (…), since each holder takes a worker for its term. Fix: o.HeldBy<…>(TimeSpan.FromHours(1), "<your-socket-queue>"), that queue worked with a worker for each connection a node may hold.
+```
+
+### Held queue shared
+
+```text wrap
+The inbound sources … and … share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>"), apart from every source's Queue.
+```
+
+### Held under parent
+
+```text wrap
+The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+```
+
 ### Key unreachable
 
 ```text wrap
@@ -266,7 +404,7 @@ The inbound source … is polled by …, which isn't an IInboundPoll<…>: what 
 ### Polled by nothing
 
 ```text wrap
-The inbound source … polls from …, but names no poll: nothing would read its connections. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record.
+The inbound source … polls or holds from …, but names no poll and no socket: nothing would read its connections. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; or o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>") beside HoldFrom, for a vendor that pushes over a socket.
 ```
 
 ### Read writes
@@ -314,7 +452,7 @@ The inbound source … connects from …, but no store of Levee's reads it here.
 ### Sent as another
 
 ```text wrap
-…, run for a vendor's delivery, sent … as a …, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a handler or a stream with its context.Principal; or keep the write in its handler's own transaction.
+…, run for a vendor's delivery, sent … as a …, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a poll with InboundPoll.ReadAsync(...), from a handler, a stream, or a job or process the delivery enqueued or started with its context.Principal; or keep the write in its handler's own transaction.
 ```
 
 ### Twice
@@ -349,6 +487,18 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 … is done once, and was done from …, which runs at its caller's parent's level: a marker is kept under a partition's scope, and this has none. Fix: do it from the partition's write the route hands the work to.
 ```
 
+### Cancel ungranted
+
+```text wrap
+… cancels job …, and the app's role can't call …: the installation's grants don't include it. Fix: as the owner, run what dotnet levee db grants <app_role> --jobs-role <jobs_role> prints.
+```
+
+### Cancelled without write
+
+```text wrap
+… cancels job … and declares no write, and a cancel commits with the write that makes the job pointless. Fix: cancel it from an operation that declares Effects.Write.
+```
+
 ### Discard null
 
 ```text wrap
@@ -379,6 +529,12 @@ Step … sends … as a write, but it only reads. Fix: ReadAsync for a read, or 
 Job … runs as …, but was enqueued by …, so it isn't run. Fix: enqueue through IJobs, which stores who enqueues as the transaction's unit of work runs; a job's row is never written by hand.
 ```
 
+### Forged target
+
+```text wrap
+Process … runs in …, but its row says it was started in …, so it isn't run. Fix: start it through IJobs.StartAsync, which keeps where it was started as its row is inserted; a job's row is never written by hand.
+```
+
 ### From discard
 
 ```text wrap
@@ -389,6 +545,42 @@ IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard
 
 ```text wrap
 A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
+```
+
+### Long step handed
+
+```text wrap
+Long step …'s result carries the … of a credential handed in it, and what a long step answers is kept for every later run. Fix: use the credential inside the handover's call, and answer what it did (an id, an outcome), never a value it was handed.
+```
+
+### Long step in call
+
+```text wrap
+Long step …, calling …, was started where an operation's call runs (its handler, a check, or a task one left running), whose transaction and connection it would hold for the whole run. Fix: call context.LongStepAsync from the process's own RunAsync, never from what it sends.
+```
+
+### Long step many
+
+```text wrap
+Long step … calls …, a set of adapters (Many), and a long step's adapter is one, resolved for it alone. Fix: a port of its own for each adapter a long step runs, [Port(RunsLong = true)] without Many.
+```
+
+### Long step repository
+
+```text wrap
+Long step … calls …, a repository, whose aggregates are loaded and saved in an operation's unit of work, never outside one. Fix: read or change them in an operation's handler, which a step sends (context.StepAsync).
+```
+
+### Long step secret
+
+```text wrap
+Long step …'s result … is a secret, and what a long step answers is kept for every later run, sealed or not, beside the adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.
+```
+
+### Long step unmarked
+
+```text wrap
+Long step … calls …, which isn't a port marked to run long, so it's resolved and run outside the unit of work its adapter expects. Fix: mark it [Port(RunsLong = true)] if its calls run for minutes outside the platform; otherwise call it from an operation's handler, which a step sends (context.StepAsync).
 ```
 
 ### Member unrestored
@@ -613,10 +805,22 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
 ```
 
+### Hold factories
+
+```text wrap
+… has more than one design-time factory (…), so which configures the model its aggregates are held from is unknown. Fix: keep one IDesignTimeDbContextFactory<…> in its assembly, configured as AddDbContext configures it.
+```
+
+### Hold model unbuilt
+
+```text wrap
+…'s model couldn't be built to hold its aggregates. EF says: … With no design-time factory in its assembly, it's built on UseNpgsql() alone, not as the app configures its provider. Fix: where the mapping EF refuses needs a provider plugin (pgvector's Vector), beside … the factory dotnet ef makes it with, configured as AddDbContext configures it, plugins included: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost", o => o.UseVector()).Options); }; otherwise, the mapping EF names, in …'s OnModelCreating.
+```
+
 ### Hold unbuildable
 
 ```text wrap
-… has no constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: migrationBuilder.Sql(LeveeSchema.HoldAggregates(<yourContext>.Model)) with a … made as the app makes it.
+… has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: beside …, the factory dotnet ef makes it with, configured as AddDbContext configures it and calling the constructor … has, with what else it takes: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost").Options, <YourOtherArguments>); }
 ```
 
 ### Membership not installed
@@ -999,6 +1203,12 @@ Jobs is set, but Oxbow's tables aren't held to who enqueues after Migrate. Fix: 
 Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchema on, or install them in the app's migrations (OxbowSchema.GetMigrations, then what dotnet levee db jobs-guard prints).
 ```
 
+### Postgres too old
+
+```text wrap
+… runs Postgres …, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later (postgres:17-alpine; with pgvector, pgvector/pgvector:pg17) where the fixture's comes from: its LeveePostgresOptions.Image where it sets one, else the app's <LeveeDevPostgresImage>, which dotnet levee dev runs too.
+```
+
 ### Resolver unanswered
 
 ```text wrap
@@ -1009,6 +1219,18 @@ Jobs is set, but Oxbow's tables aren't there after Migrate. Fix: leave JobsSchem
 
 ```text wrap
 Shared gives each start a database of its own, named by Levee.Testing, and Database names it "…". Fix: where the app's owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name the database as current_database(): do $$ begin execute format('grant connect on database %I to …', current_database()); end $$.
+```
+
+### Socket hold unknown
+
+```text wrap
+No inbound source … holds a socket in this Host; those that do: …. Fix: name one registered with o.HeldBy<<YourSocketPort>>(<YourTerm>, "<your-socket-queue>"), <yourSocket>.HoldAsync("<your-source>", <yourConnection>, ct).
+```
+
+### Socket hold unstarted
+
+```text wrap
+… was held through a fake vendor socket before the Host it's registered in started, so there's no Host to hold it in. Fix: start the Host first (a WebApplicationFactory's Services or CreateClient()), then <yourSocket>.HoldAsync("…", <yourConnection>, ct).
 ```
 
 ### Wire after every time
@@ -1087,6 +1309,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … changes the vendor's state (Acts.…), and …: what an operation does outside the platform is declared in the catalog. Fix: send it from the handler of an operation declared [Operation(..., Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent)]; or, if it changes nothing at the vendor (a lookup, a quote), declare it [ProviderAction(..., Acts.Reads)].
 ```
 
+### At parent level
+
+```text wrap
+… reached …'s OAuth grant for a connection at a parent's level (Level = ScopeLevel.Parent), where no partition's grant is kept. Fix: send it from an operation in the connection's own partition.
+```
+
 ### Billed at parent level
 
 ```text wrap
@@ -1111,6 +1339,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Call entered twice
+
+```text wrap
+… … was handed to Levee's retries twice, by a handler put before them: each is a run of attempts of its own, of one send under one record. Fix: send each request once from the handler (base.SendAsync once); Levee's retries are the ones that send again.
+```
+
 ### Connection client from an exchange
 
 ```text wrap
@@ -1133,6 +1367,18 @@ A … written to the wire is default(…), never made by its own parse, and its 
 
 ```text wrap
 … … was sent with a connection's own client (ProviderCredential.ClientCredentials), but … has no token endpoint for one. Fix: register it where the provider is, .AddLeveeConnectionClientCredentials<<YourSettings>, <YourClient>>(s => s.TokenUrl, c => c.ClientId, c => c.Secret).
+```
+
+### Consent after disconnect
+
+```text wrap
+… took a consent for …'s OAuth grant for a connection after disconnecting it in the same operation, whose transaction holds the grant until it ends. Fix: take the consent in an operation of its own, the callback's, once the disconnect has committed.
+```
+
+### Consent outside external
+
+```text wrap
+…'s consent was exchanged …: it spends the user's code at the vendor. Fix: exchange it from the handler of the callback's operation, declared Effects.External, through the adapter's port.
 ```
 
 ### Credential changed
@@ -1174,6 +1420,12 @@ A credential's connection is named by the credential itself, which a billed send
 ### Credential of its own
 
 ```text wrap
+… … carries a credential of its own beside its OAuth grant (an Authorization header by WithHeader): the grant's token is Levee's to send. Fix: send the request without it.
+```
+
+### Credential of its own
+
+```text wrap
 … … carries a credential of its own (WithCredential, or an Authorization header by WithHeader), and … authenticates by client credentials: its token is Levee's to send. Fix: send the request without it.
 ```
 
@@ -1199,6 +1451,12 @@ A credential's connection is named by the credential itself, which a billed send
 
 ```text wrap
 A request was given …'s credential after …'s: a request is authenticated by one connection, the one its billed send's record names. Fix: send it WithCredential(<yourCredential>) once, the connection chosen for this call.
+```
+
+### Disconnect outside a write
+
+```text wrap
+…'s grant was disconnected …, and a disconnect is written in the operation's own transaction. Fix: disconnect it from an operation that writes (Effects.Write), the one that replaces the connection's grant or removes the connection.
 ```
 
 ### Elsewhere
@@ -1273,6 +1531,60 @@ A billed send's record would be written somewhere else than the operation's own 
 … …'s credential exchange answered success with no credential: there's nothing to authenticate the send with. Fix: answer the connection's credential, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), or the failure that kept it from being had.
 ```
 
+### Grant before saved
+
+```text wrap
+… … was handed …'s OAuth grant before it was saved, so no row names it yet. Fix: make the connection in an operation of its own (the consent's start), and consent and send from the operations that load it after it commits.
+```
+
+### Grant kept elsewhere
+
+```text wrap
+… reached …'s OAuth grant on … from scope '…', and the grant is kept under the scope its row was first consented in, spelled another way. Fix: name the operation's scope as the row's owner column holds it.
+```
+
+### Grant left connected
+
+```text wrap
+….…, an OAuth grant, was … without being disconnected, so a node that loaded the connection before would still send with its consent. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), through the adapter's port.
+```
+
+### Grant missing
+
+```text wrap
+… … carries no OAuth grant, and … authenticates by its users' grants. Fix: send it WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)), the connection loaded by the operation that sends.
+```
+
+### Grant on unisolated root
+
+```text wrap
+… reached …'s OAuth grant on …, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.
+```
+
+### Grant outside its operation
+
+```text wrap
+… … was handed the OAuth grant of … outside the operation that loaded it. Fix: load the connection in the operation that sends, and hand its Grant down the port as it is.
+```
+
+### Grant unregistered
+
+```text wrap
+… … carries an OAuth grant, and … isn't registered to send with one. Fix: register it .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(...)) on what AddLeveeProvider returns.
+```
+
+### Grant where it was made
+
+```text wrap
+… … was handed the OAuth grant of … in the operation that made it, which may still roll back. Fix: consent and send from an operation that loads the connection after this one commits.
+```
+
+### Handed twice
+
+```text wrap
+… … is never sent again once it may have reached the vendor, and a handler of the provider's sent one attempt of it to the vendor twice: nothing holds the vendor to acting on it once (no key, or what it carries spent by the first). Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.
+```
+
 ### Key header set by hand
 
 ```text wrap
@@ -1291,6 +1603,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … … is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.
 ```
 
+### Key missing
+
+```text wrap
+… … is held to its key, and its SDK call was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. Fix: hand Levee the send id, and the SDK the key its call is handed as its idempotency key, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked (its job's input).
+```
+
 ### Key query set by hand
 
 ```text wrap
@@ -1303,10 +1621,28 @@ A billed send's record would be written somewhere else than the operation's own 
 … … acts …, and was sent with an idempotency key, which it has no place for. Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.
 ```
 
+### No keyring
+
+```text wrap
+… … is keyed, and its key is made under the installation's secret, which nothing registered here reads, so it isn't sent. Fix: compose the app with its store, AddLeveePostgres<<YourDbContext>>(...); in a test of an adapter alone, register its wire, services.AddLeveeVendorWire("…").
+```
+
+### No unit
+
+```text wrap
+… reached …'s OAuth grant for a connection from where no unit of work keeps it (a subscription's). Fix: send it from an operation's handler, declared Effects.External.
+```
+
 ### No unit
 
 ```text wrap
 … … is billed, and was sent from …'s handler, which runs in no unit of work Levee records beside (a subscription's). Fix: send it from an operation's handler: a subscription reads, and a lookup it needs is an operation it sends.
+```
+
+### Once
+
+```text wrap
+… … acts once (Acts.Once), and was sent through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind. Fix: if the SDK sends the vendor's idempotency key, declare it [ProviderAction("…", Acts.ByKey)] and hand Levee the send id and the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its read, SendAsync(ProviderRequest.Post("<your-path>", <yourBody>).WithIdempotencyKey(<yourSendId>), ct => <yourLandedRead>(<yourSendId>, ct), ct).
 ```
 
 ### Once handed twice
@@ -1327,10 +1663,22 @@ A billed send's record would be written somewhere else than the operation's own 
 … … acts once, and was sent from …'s handler where nothing keeps its marker: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(); a test of the adapter alone registers services.AddLeveeOnceRecorder() (Levee.Testing).
 ```
 
+### Origin moved
+
+```text wrap
+…'s token endpoint was at … as the Host started, and its settings now put it at …: the client's secret and every user's code and refresh token would go there. Fix: keep the token endpoint's origin as the Host started with it, and restart the Host to move it.
+```
+
 ### Path to endpoint provider
 
 ```text wrap
 … … was sent to a path, and … sends only to tenants' endpoints. Fix: send it to the endpoint on the connection the operation loaded, ProviderRequest.Post(<yourConnection>.Endpoint, <yourBody>).
+```
+
+### Platform
+
+```text wrap
+… reached …'s OAuth grant for a connection, but it's a platform operation, whose scope is every tenant's, and a grant is kept in one scope. Fix: send it from an operation in the connection's own scope (an IScopedOperation whose ScopeKey is the connection's tenant), or Unscoped = true for a connection no tenant owns.
 ```
 
 ### Primary propagates
@@ -1348,7 +1696,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Read outside operation
 
 ```text wrap
-IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
+IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads: an admission's ListsAsync is no operation's. Fix: read it in an operation's handler, or an IAdmission's AdmitAsync of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
 ### Reserved for signing
@@ -1369,10 +1717,28 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 … … sends its send id in …, and was sent with that header set by WithHeader: the id is the one its record is kept under. Fix: take the WithHeader off; Levee sends the id.
 ```
 
+### Sent again
+
+```text wrap
+… …'s SDK sent a second request in one call of the action, which isn't sent: a call is one send of its action, and Levee's retries are its attempts, so an SDK's own retry would send it again past what the action declares. Fix: set the SDK's own retries off (AWS: MaxErrorRetry = 0); an operation the SDK sends in several requests is one action per request.
+```
+
 ### Sent from discard
 
 ```text wrap
 … … …, and is sent from a job's discard (…): a discard records what became of its job, and what it does is its own unit's, so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the discard's handler enqueues.
+```
+
+### Sent outside its attempt
+
+```text wrap
+… … was handed to the wire by a handler of the provider's after its attempt ended (a send it started and didn't await, or one it kept and sent later): the call's answer, record and retries are its attempts', and one sent past them reaches the vendor unrecorded and untimed. Fix: await base.SendAsync(request, cancellationToken) within the handler's SendAsync, and send nothing of the request after it returns.
+```
+
+### Sent synchronously
+
+```text wrap
+… … was sent synchronously through the provider's handlers (base.Send, or HttpClient.Send): a provider's sends are asynchronous, held at the wire as each attempt leaves. Fix: send it with await base.SendAsync(request, cancellationToken) from the handler, or the action's SendAsync.
 ```
 
 ### Signed by an unmarked member
@@ -1399,6 +1765,24 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 … … is signed and acts …: a signed write's webhook-id is the id the tenant deduplicates on, so it's the action's key, the same on every send of one act. Fix: declare it [ProviderAction("…", Acts.ByKey)] and send WithIdempotencyKey(<yourSendId>), the send id the operation that decided to send made.
 ```
 
+### Stream dropped
+
+```text wrap
+… …'s read opened its answer's events and answered something else: nothing reads them, and the call can't end as they do. Fix: answer what reply.Events(...) answers, and map its events in the adapter, outside the read: (await <yourApi>.<YourAction>(<yourArguments>, ct)).Map(stream => stream.Select(<yourMapping>)).
+```
+
+### Stream sent again
+
+```text wrap
+… …'s answer is streamed, and was sent to the vendor again after its first bytes arrived: the vendor has begun answering it, and would take the second as a request of its own. Fix: send each attempt once from the provider's handlers (base.SendAsync once); a streamed answer that opened is never sent again, by Levee's retries or after its credential is refused.
+```
+
+### Taken key other
+
+```text wrap
+… … is held to its key, and the request its vendor's SDK built carries another in … than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.
+```
+
 ### Tenants sent across scopes
 
 ```text wrap
@@ -1411,10 +1795,22 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 … …'s client-credentials token was changed or added to by a handler of the provider's before it was sent: the token is Levee's. Fix: take the authentication handler off the provider's registration; AddLeveeClientCredentials sends its token.
 ```
 
+### Transport unheld
+
+```text wrap
+…'s exchanges went through …, which isn't Levee's own transport for a token endpoint: one that reuses a connection, or answers a challenge, may write a refresh token twice. Fix: leave the token endpoint's transport to Levee; a test fakes it with AddLeveeVendorWire("…").
+```
+
 ### Unacknowledged
 
 ```text wrap
 … …'s record, send …, wasn't acknowledged by the database, so it isn't sent: something between Levee and its writer answered for it. Fix: let nothing intercept Levee's billed-send writer (levee_billed_send_begin), and run Levee's schema and grants as released.
+```
+
+### Undeclared
+
+```text wrap
+…'s SDK sent a … request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. Fix: make each SDK call in an action of its typed client, [ProviderAction("<your-action>", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) public Task<Result<<YourSdkResult>>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(t), ct); enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.
 ```
 
 ## Webs

@@ -9,8 +9,8 @@ namespace Levee.EntityFrameworkCore;
 /// </summary>
 /// <param name="library">The library whose store it is, as its assemblies are named: <c>OpenIddict</c>.</param>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
-[Brief("A library that keeps tables of its own (OpenIddict, an identity store)",
-    Shape = "A separate context marked [SeparateContext(\"Library\")], registered with AddLeveeSeparateContext<T>: outside every operation, mapping only that library's entities, so two libraries (OpenIddict's, ASP.NET Core Identity's) are two contexts. The app's code never holds one: what it needs of the store is a port.",
+[Brief("A library with tables of its own (OpenIddict, an identity store)",
+    Shape = "A context marked [SeparateContext(\"Library\")], registered with AddLeveeSeparateContext<T>: outside every operation, mapping one library's entities, so two libraries (OpenIddict's, ASP.NET Core Identity's) are two contexts. The app's code never holds one, reaching the store through a port.",
     Index = "`[SeparateContext(\"Library\")]`, registered with `AddLeveeSeparateContext<T>`",
     Doc = "docs/postgres.md#Outside an operation")]
 public sealed class SeparateContextAttribute(string library) : Attribute

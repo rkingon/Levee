@@ -244,8 +244,45 @@ public sealed class HttpTests : IAsyncDisposable
         Assert.Equal("internal", problem.GetProperty("code").GetString());
     }
 
-    /// <summary>The catalog over HTTP as <c>agent</c>, granted <c>probe.echo</c>, behind a host that may set its own caching first.</summary>
-    private static async Task<WebApplication> Listing(IAccessPolicy policy, string? cacheControl = null)
+    [Fact]
+    public async Task The_catalog_lists_a_caller_the_apps_admission_refuses_nothing_and_one_it_admits_what_the_policy_lists()
+    {
+        await using var suspended = await Listing(new ListingAccess(), subject: "suspended-1",
+            more: s => s.AddSingleton<ListingLog>().AddScoped<IAdmission, SuspendedAdmission>());
+        await using var standing = await Listing(new ListingAccess(), more: s => s.AddSingleton<ListingLog>().AddScoped<IAdmission, SuspendedAdmission>());
+        using var refusedHttp = suspended.GetTestClient();
+        using var admittedHttp = standing.GetTestClient();
+
+        using var refused = await refusedHttp.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var called = await refusedHttp.PostAsync(new Uri("/ops/probe.echo", UriKind.Relative), Json("""{"text":"hi"}"""), TestContext.Current.CancellationToken);
+        using var admitted = await admittedHttp.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Empty(JsonDocument.Parse(await refused.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.EnumerateArray());
+        Assert.True(refused.Headers.CacheControl?.Private);
+        Assert.Equal(HttpStatusCode.Forbidden, called.StatusCode);
+        Assert.Equal(["probe.echo"], JsonDocument.Parse(await admitted.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement
+            .EnumerateArray().Select(o => o.GetProperty("name").GetString()));
+    }
+
+    [Fact]
+    public async Task An_operation_only_an_admission_hides_is_left_out_of_the_catalog_and_still_runs_when_called()
+    {
+        await using var app = await Listing(new GrantingAccess(), more: s => s.AddSingleton<ListingLog>().AddScoped<IAdmission, HidesEcho>());
+        using var http = app.GetTestClient();
+
+        using var listed = await http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+        using var called = await http.PostAsync(new Uri("/ops/probe.echo", UriKind.Relative), Json("""{"text":"hi"}"""), TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(JsonDocument.Parse(await listed.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement.EnumerateArray(),
+            o => o.GetProperty("name").GetString() == "probe.echo");
+        Assert.Equal(HttpStatusCode.OK, called.StatusCode);
+    }
+
+    private static StringContent Json(string body) => new(body, System.Text.Encoding.UTF8, "application/json");
+
+    /// <summary>The catalog over HTTP as <paramref name="subject"/>, granted <c>probe.echo</c>, behind a host that may set its own caching first.</summary>
+    private static async Task<WebApplication> Listing(IAccessPolicy policy, string? cacheControl = null, string subject = "agent",
+        Action<IServiceCollection>? more = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -254,6 +291,7 @@ public sealed class HttpTests : IAsyncDisposable
             .AddSingleton(policy)
             .AddScoped<IUnitOfWorkFactory, FakeUnitOfWorkFactory>()
             .AddLeveeOperations(builder.Configuration);
+        more?.Invoke(builder.Services);
         var app = builder.Build();
         if (cacheControl is not null)
         {
@@ -263,7 +301,7 @@ public sealed class HttpTests : IAsyncDisposable
                 return next(http);
             });
         }
-        app.MapLeveeOperations(_ => new Granted("agent", "probe.echo"));
+        app.MapLeveeOperations(_ => new Granted(subject, "probe.echo"));
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
     }

@@ -293,7 +293,7 @@ describe('LEVEE034: a page over its budget', () => {
     const many = ['x-a', 'x-b', 'x-c', 'x-d'].map((tag, i) => ({ fileName: `assets/${tag}.js`, size: (4 + i) * 1024, imports: [], tag, entry: false }));
     const [problem] = checkBudget([chunks[0], chunks[1], ...many], [{ file: 'P.razor', tags: many.map((c) => ({ tag: c.tag, via: [] })) }], 40);
     assert.equal(problem.args[3], 'the entry 32.0 KB, <x-d> 7.0 KB (its own markup), <x-c> 6.0 KB (its own markup), <x-b> 5.0 KB (its own markup), 1 more');
-    assert.match(format(problem), /^P\.razor\(1,1\): error LEVEE034: P\.razor loads 54\.0 KB of script, gzipped, over the web's 40 KB budget: the entry 32\.0 KB, <x-d> .*Fix: a web that has to run it in the browser raises its budget/);
+    assert.match(format(problem), /^P\.razor\(1,1\): error LEVEE034: P\.razor loads 54\.0 KB of script, gzipped, over the web's 40 KB budget: the entry 32\.0 KB, <x-d> .*Fix: a web that must run it in the browser raises its budget/);
   });
 });
 
@@ -406,7 +406,7 @@ export default class XTicket extends LeveeElement {
 
   it('LEVEE029 names the element file its tag is', () => {
     const problem = module(`import XTicket from '../elements/x-ticket';\ncustomElements.define('x-ticket', XTicket);`).find((p) => p.rule === 'WebDefine');
-    assert.match(fix(problem), /ui\/src\/elements\/x-ticket\.ts, and default-export its class: the loader defines it the first time a page shows the tag x-ticket/);
+    assert.match(format(problem), /the loader, which defines it the first time a page shows the tag x-ticket\. Fix: name the file for its tag, ui\/src\/elements\/x-ticket\.ts, and default-export its class/);
   });
 
   it('LEVEE026 imports the stylesheet from main.css by the path main.css reads it by', () => {

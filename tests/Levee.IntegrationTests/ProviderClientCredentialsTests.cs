@@ -234,6 +234,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         var services = new ServiceCollection();
         services.AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         more?.Invoke(services);
+        services.TryAddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         var registered = services.AddLeveeProvider<LedgerApi>(http => http.BaseAddress = new Uri(api), o => o.RetryDelay = TimeSpan.Zero);
         client?.Invoke(registered);
         registered.AddLedgerClientCredentials(options, endpoint);
@@ -423,7 +424,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.True(posted.IsSuccess);
         var calls = _wire.Calls.ToList();
         Assert.Equal(2, calls.Count);
-        Assert.All(calls, c => Assert.Equal("send-1", c.Key));
+        Assert.All(calls, c => Assert.Equal(VendorKey.Of(FixedVendorKeyring.Testing.Secret, new WorkScope(null, ReadOnly: false) { Unscoped = true }, "send-1"), c.Key));
         Assert.Equal(calls[0].Body, calls[1].Body);
         Assert.Equal(2, recorder.Sends.Select(s => s.Id).Distinct().Count());
         Assert.Equal([(int?)401, 200], recorder.Sends.Select(s => s.Status));

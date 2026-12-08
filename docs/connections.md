@@ -242,6 +242,237 @@ included, so one that no longer opens is never sent; the client's id and secret 
 aren't kept with the token. `ClientCredentialsOptions.Connections` bounds how many connections' tokens a process
 keeps. A provider authenticates by its own client or by each connection's, never both.
 
+## A user's consent
+
+A vendor that acts for each of the app's users by their consent (their mail, their drive: OAuth 2.0's authorization code,
+RFC 6749 §4.1) is registered with `AddLeveeAuthorizationCode`, the app's client there read from its settings. The
+connection keeps an `OAuthGrant`, made with the row; its tokens are Levee's, sealed in Levee's own store under the row and
+the grant, never on the row:
+
+<!-- snippet: consent-root -->
+```csharp
+// A tenant member's Acme Drive, by their consent: the grant is Levee's, its tokens kept sealed in Levee's store, never on this
+// row. It's the member's alone, and each authorization request is an attempt of theirs, so a callback finishes only the one it began.
+public sealed class DriveConnection : IAggregateRoot
+{
+    private DriveConnection(Guid id, string tenant, string member)
+    {
+        Id = id;
+        Tenant = tenant;
+        Member = member;
+        Grant = OAuthGrant.New();
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string Member { get; private set; }
+
+    public Guid? Attempt { get; private set; }
+
+    public OAuthGrant Grant { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static DriveConnection Start(Guid id, string tenant, string member, Guid attempt) => new(id, tenant, member) { Attempt = attempt };
+
+    public bool Belongs(string member) => Member == member;
+
+    // Another authorization request, for the same consent: the one before can no longer finish.
+    public void Restart(Guid attempt) => Attempt = attempt;
+
+    // The callback's attempt, by the member it belongs to, once.
+    public bool Finish(Guid attempt, string member)
+    {
+        if (Attempt != attempt || !Belongs(member))
+        {
+            return false;
+        }
+        Attempt = null;
+        return true;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: consent-setup -->
+```csharp
+// The vendor's addresses and the app's client there: Levee exchanges each member's code, keeps and refreshes the grant.
+[Settings("AcmeDrive")]
+internal sealed partial record AcmeDriveSettings(Uri Url, Uri TokenUrl, string ClientId, [property: Secret] string ClientSecret, Uri RedirectUrl);
+
+internal static class AcmeDriveSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeDrive(IServiceCollection services, IConfiguration configuration) =>
+        services.AddLeveeProvider<AcmeDriveApi, AcmeDriveSettings>(settings => settings.Url)
+            .AddLeveeAuthorizationCode<AcmeDriveSettings>(settings => new AuthorizationCodeClient(settings.TokenUrl, settings.ClientId, settings.ClientSecret, settings.RedirectUrl));
+}
+```
+<!-- end-snippet -->
+
+The port takes the grant as it is; the adapter consents and disconnects through `AuthorizationCode<TClient>`, and its
+actions send the grant:
+
+<!-- snippet: consent-port -->
+```csharp
+// What's needed of the member's Drive: the port takes the connection's grant as it is, which only the adapter sends with.
+[Port]
+public interface IDrive
+{
+    Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct);
+
+    Task DisconnectAsync(OAuthGrant grant, CancellationToken ct);
+
+    Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: consent-adapter -->
+```csharp
+// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
+{
+    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+
+    public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
+
+    public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: consent-client -->
+```csharp
+// Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+{
+    [ProviderAction("files.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
+        drive.SendAsync<AcmeFiles>(ProviderRequest.Get("files").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal sealed record AcmeFiles(int Count);
+```
+<!-- end-snippet -->
+
+The authorization request is the app's: its URL, scopes, `state` and PKCE's verifier. One operation makes the connection (or
+begins another attempt on it) before the vendor is asked; the browser that began it carries the attempt, the verifier and
+a nonce in a protected, time-limited `state`, the nonce in a cookie of its own, so a callback it didn't start finishes
+nothing; and the callback's operation, as the member who started it and for that attempt, hands the code to Levee:
+
+<!-- snippet: consent-web -->
+```csharp
+// The attempt, PKCE's verifier and a nonce go in the state, protected and time-limited; the nonce in a cookie of this browser's,
+// so a callback this browser didn't start (a code another member's flow made) finishes nothing.
+public static IEndpointRouteBuilder MapDriveConsent(this IEndpointRouteBuilder app)
+{
+    app.MapGet("/{tenant}/drive/{connection:guid}/connect", async (string tenant, Guid connection, HttpContext http, LeveeClient platform,
+        IDataProtectionProvider keys, IConfiguration configuration, TimeProvider time, CancellationToken ct) =>
+    {
+        var started = new ConsentState(connection, tenant, Guid.CreateVersion7(time.GetUtcNow()), Random(), Random());
+        if (!(await platform.SendAsync(new ConnectDrive(connection, tenant, started.Attempt), ct)).IsSuccess)
+        {
+            return Results.Problem("The connection couldn't be started.");
+        }
+        http.Response.Cookies.Append(Correlation, started.Nonce, new CookieOptions
+        {
+            HttpOnly = true, Secure = true, SameSite = SameSiteMode.Lax, Path = "/", MaxAge = Lifetime,
+        });
+        var state = Protector(keys).Protect(JsonSerializer.Serialize(started), Lifetime);
+        var challenge = Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(started.Verifier)));
+        return Results.Redirect($"{configuration["AcmeDrive:AuthorizeUrl"]}?response_type=code&client_id={Uri.EscapeDataString(configuration["AcmeDrive:ClientId"]!)}"
+            + $"&redirect_uri={Uri.EscapeDataString(configuration["AcmeDrive:RedirectUrl"]!)}&scope=files.read%20offline_access"
+            + $"&state={Uri.EscapeDataString(state)}&code_challenge={challenge}&code_challenge_method=S256");
+    });
+
+    app.MapGet("/drive/callback", async (string code, string state, HttpContext http, LeveeClient platform, IDataProtectionProvider keys, CancellationToken ct) =>
+    {
+        var nonce = http.Request.Cookies[Correlation];
+        http.Response.Cookies.Delete(Correlation, new CookieOptions { Secure = true, Path = "/" });
+        if (Opened(keys, state) is not { } started || nonce is null
+            || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(nonce), Encoding.ASCII.GetBytes(started.Nonce)))
+        {
+            return Results.BadRequest();
+        }
+        var consented = await platform.SendAsync(new ConsentDrive(started.Connection, started.Tenant, started.Attempt, code, started.Verifier), ct);
+        return consented.IsSuccess ? Results.Redirect($"/{started.Tenant}/drive/{started.Connection}") : Results.Problem("The Drive wasn't connected.");
+    });
+    return app;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: consent-contract -->
+```csharp
+// The consent's start, as the member asks: the connection made (or its attempt begun again) before the vendor is ever asked.
+[Operation("drive.connect", "member", Summary = "Starts connecting the member's Acme Drive: the attempt the authorization request carries.",
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["drive.unknown_connection"])]
+public sealed record ConnectDrive(Guid Connection, string Tenant, Guid Attempt) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// The callback's: the code the vendor sent the member back with, and PKCE's verifier, taken once, never answered back or audited.
+[Operation("drive.consent", "member", Summary = "Finishes connecting the member's Acme Drive with the code it sent them back with.",
+    Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent, Errors = ["drive.unknown_attempt"])]
+public sealed record ConsentDrive(Guid Connection, string Tenant, Guid Attempt, [property: Secret] string Code, [property: Secret] string Verifier)
+    : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: consent-handler -->
+```csharp
+// The callback, as the member who started it and for the attempt their browser began: only then is the code exchanged.
+internal sealed class ConsentDriveHandler(IDriveConnections connections, IDrive drive) : IOperationHandler<ConsentDrive, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ConsentDrive operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { } connection && connection.Finish(operation.Attempt, context.Principal.Subject)
+            ? await drive.ConsentAsync(connection.Grant, operation.Code, operation.Verifier, ct)
+            : Error.NotFound("drive.unknown_attempt", "No connection of this member's is waiting for that consent.");
+}
+```
+<!-- end-snippet -->
+
+Levee records the code as spent before it leaves, across every scope, so a callback delivered twice exchanges it once
+(the second answers `provider.consent_superseded`), and keeps what it got only if no newer consent or disconnect came
+meanwhile. From then on whether a token may be sent is one decision of the store's, made with the grant held: no token is
+kept in the process, a send carries only one the store chose under the consent the call holds, and each attempt is asked
+again as it's handed to the wire, a retry's included, so a reconnect or a disconnect committed before then holds for it on
+every node (`provider.consent_superseded`, or after a 401 the first answer standing). An access token within a minute of its
+end (`AuthorizationCodeOptions.ExpirySkew`), or one the vendor answers 401 to, is refreshed by one node at a time, its
+claim committed before the form leaves and ended on no caller's time: a call whose time runs out answers
+`provider.unavailable` and the refresh is still kept for the next. The others wait for it, and the send after a 401 is
+one more, as a retry of the first, under the same consent or not at all. What a refresh had is sent only as the store's
+answer to its end; an end the store never answered sends nothing. A refresh that may have reached the vendor with
+no answer it could keep (none, one cut off, a 5xx, a 200 that isn't a token, `invalid_grant`) leaves its token spent: never
+sent again, by a retry, a job or another node, since a reuse is one the vendor may answer by revoking the grant. The
+connection then answers `provider.consent_required` until the member consents again. Only a form never written (a
+connection never made) or the vendor's refusal of the app's client (`invalid_client`, `provider.credential_refused`) puts
+the refresh token back. A vendor that issues no refresh token is sent its token until it ends or is refused.
+
+The token endpoint is `<provider>_authorization_code`, its pipeline Levee's alone: no handler or configuration of the
+app's reaches it, its transport reuses no connection and answers no challenge, so a form is written once and what's read
+is the wire's own answer. Its client is read from the settings once for each exchange, and held to the origin the Host
+started with: settings that move it are refused before anything is spent. A test fakes it with `AddLeveeVendorWire("<provider>_authorization_code")`.
+
+A connection's grant is its row's, from a row the operation loaded, never one it made, on a root isolated by scope or by
+partition (`EnableScopeIsolation`, `EnableScopePartitionIsolation`; any other is refused): kept under the operation's
+scope, or for a root every subscope of a partition shares, the partition, so one consent is sent from every subscope and
+a disconnect in any holds in all. A scope spelled other than the row's owner is refused, never a grant of its own; a
+platform operation or one at a parent's level holds none. A grant replaced (`Grant = OAuthGrant.New()`) or its row
+removed is disconnected in the same operation (`DisconnectAsync`, in its own transaction), or the save is refused: a
+node that loaded the connection before then sends nothing with it, and a row made again under the same key starts with
+no consent. An operation that loaded the row before the change committed may still consent with that handle and send;
+none after can load it. A platform operation may remove such a row; only an operation that loaded it before can still
+send with its grant.
+
 ## A tenant's endpoint
 
 The mirror of [inbound from a connection](inbound.md#from-a-connection): the platform sends to a URL the tenant gives (its
@@ -404,8 +635,8 @@ public async Task An_event_reaches_the_webhooks_endpoint_signed_by_its_secret()
 
     Assert.True(pointed.IsSuccess, pointed.Error?.Message);
     Assert.True(sent.IsSuccess, sent.Error?.Message);
-    var delivered = Assert.Single(pipeline.Webhooks.Sent, s => s.Header("webhook-id") == sendId);
-    Assert.Equal("{endpoint}", delivered.Path);
+    var delivered = Assert.Single(pipeline.Webhooks.Sent, s => s.SendId == sendId);
+    Assert.Equal(("{endpoint}", delivered.Key), (delivered.Path, delivered.Header("webhook-id")));
     Assert.True(delivered.SignedWith(Secret));
 }
 ```
@@ -426,7 +657,8 @@ A sealed credential opens only as it's sent: before the billed send's record, an
 - **to its provider's origin:** the https base address the provider was registered with; a later configuration of its
   named client that moves it is refused.
 
-A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way.
+A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way; one that goes
+to what isn't an HTTP send is handed to an adapter marked for it ([Handed to what isn't HTTP](#handed-to-what-isnt-http)).
 
 A webhook key the connection keeps is opened by Levee alone, as a vendor's delivery is accepted, never as it's processed:
 in a read-only transaction of its own, under its own row's slot, its bytes handed only to the source's `Verify`
@@ -455,8 +687,9 @@ of the plaintext by the app's code ([held](decisions/a-sealed-credential-judged-
 ## Who opened it
 
 Every credential Levee opens, or tries to, is told to the app's `ICredentialOpenings`: at a send, with its provider,
-action, operation, scope and caller, and as a vendor's delivery is accepted, with its source and the connection's own
-caller, before its signature is verified. Each says the row and column it's kept in and how it came out (`Opened`,
+action, operation, scope and caller; as a vendor's delivery is accepted, with its source and the connection's own
+caller, before its signature is verified; and as it's handed, with the adapter, and the operation or the long step, its
+scope and caller. Each says the row and column it's kept in and how it came out (`Opened`,
 `Unreadable`, `Unavailable`), never the credential:
 
 <!-- snippet: credential-openings -->
@@ -487,6 +720,138 @@ It's told after the open is judged, off the send's path: never awaited by the se
 DI scope of its own, every hook in turn within `LeveeOptions.CredentialOpeningTimeout` together. A hook that throws or
 overruns is logged and the send stands, so an access log is never what stops a send, and an opening told as a process
 stops may be lost.
+
+## Handed to what isn't HTTP
+
+A credential that goes to what isn't an HTTP send (a CLI the platform runs, with the key in its environment; a socket's
+handshake; a grant minted for a machine) is handed to the adapter that uses it, marked `[Adapter(TakesCredentials = true)]`,
+through `ICredentialHandover`: trusted with it, as a provider's handlers are with what's on the wire, and nothing else of the
+app's is ever handed it ([LEVEE152](rules.md#levee152-a-credential-is-handed-only-to-an-adapter-marked-for-it)). Work that runs
+for minutes is a process's long step ([A step that runs for minutes](jobs.md#a-step-that-runs-for-minutes)), whose port takes
+the connection's id:
+
+<!-- snippet: handover-port -->
+```csharp
+// A deploy runs for minutes on Acme's CLI as the tenant's own account: the port takes the connection's id, never its key.
+[Port(RunsLong = true)]
+public interface IAcmeDeploys
+{
+    Task<Result<Deployed>> DeployAsync(Guid connection, string commit, CancellationToken ct);
+}
+
+public sealed record Deployed(string Release);
+```
+<!-- end-snippet -->
+
+<!-- snippet: handover-process -->
+```csharp
+internal sealed record DeployDue(Guid Connection, string Commit);
+
+internal sealed class DeployRelease : IProcess<DeployDue>
+{
+    public async Task RunAsync(DeployDue due, ProcessContext context, CancellationToken ct)
+    {
+        // The step hands its port the connection's id; the adapter is handed its key, and answers what it deployed.
+        var deployed = await context.LongStepAsync<IAcmeDeploys, Deployed>("deploy",
+            (deploys, t) => deploys.DeployAsync(due.Connection, due.Commit, t), ct);
+        if (!deployed.IsSuccess)
+        {
+            throw new InvalidOperationException($"{deployed.Error.Code}: {deployed.Error.Message}");
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The adapter asks for the connection's credential by its key, the members it uses selected, and is handed it in a call of its
+own:
+
+<!-- snippet: handover-adapter -->
+```csharp
+// Marked for what it's handed: the tenant's account, read as the step's caller and opened into this adapter's own call, which
+// puts it in the CLI's environment and answers what it deployed, never the key.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploys
+{
+    public Task<Result<Deployed>> DeployAsync(Guid connection, string commit, CancellationToken ct) =>
+        handover.OpenAsync(this, connection, (TenantConnection c) => c.Account, [a => a.Account, a => a.Key],
+            (account, t) => RunAsync(account, commit, t), ct);
+
+    private static async Task<Result<Deployed>> RunAsync(HandedCredential<AcmeAccount> account, string commit, CancellationToken ct)
+    {
+        using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["deploy", commit]) { RedirectStandardOutput = true } };
+        cli.StartInfo.Environment["ACME_ACCOUNT"] = account.Of(a => a.Account);
+        cli.StartInfo.Environment["ACME_KEY"] = account.Of(a => a.Key);
+        cli.Start();
+        try
+        {
+            var release = await cli.StandardOutput.ReadToEndAsync(ct);
+            await cli.WaitForExitAsync(ct);
+            return cli.ExitCode == 0 ? new Deployed(release.Trim()) : Error.Unavailable("deploys.failed", $"acme deploy exited {cli.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            cli.Kill(entireProcessTree: true);
+            await cli.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+- **As the step's caller.** It's read as the process runs, in its scope, held as a call the process sends is (its credential's
+  limits, its confinement, its membership), in a short transaction of its own that holds the run's attempt and the table's
+  isolation, and has ended before the adapter is handed anything. A row the caller doesn't reach, or none, is
+  `provider.credential_unreadable`.
+- **Only to the step's adapter.** The adapter resolved for the step, handing it to itself (`this`), while the step runs: a
+  task it left running, or the step ending or cancelled while the read waits, is handed nothing, and a rescued run's superseded
+  attempt is refused. What the adapter does outside may run twice, as a long step's may.
+- **Judged before it's handed.** Each selected member there and more than whitespace, or `provider.credential_unreadable`;
+  a key the ring can't reach, `provider.credential_unavailable`; told once, as the adapter's, before any of its code runs.
+  One held to a tenant's endpoint is never handed: only a provider's send to that endpoint holds it there.
+- **Kept nowhere.** What's handed (`HandedCredential<T>`, and each member `Of` reads) lives only while the call runs: never
+  returned, kept, handed to a delegate the adapter didn't make, or put in an error
+  ([LEVEE153](rules.md#levee153-whats-handed-stays-in-the-call-its-handed-to)); a long step's result that carries a handed
+  secret is refused before it's recorded.
+
+An HTTP handshake inside the call (a socket's URL fetched first) goes through the provider as any send does, with the plain
+form, `ProviderCredential.Bearer(credential.Connection, credential.Of(c => c.<YourToken>))`, which names the connection.
+
+Work of seconds an `External` operation's handler does itself, with the credential it loaded, handed down the port as it is,
+judged as a send's is (in the operation that loaded it, never one that sealed it); its transaction stays open while the
+adapter runs:
+
+<!-- snippet: handover-handler-port -->
+```csharp
+// An export Acme's CLI makes in seconds, within an External operation: the port takes the credential the operation loaded.
+[Port]
+public interface IAcmeExports
+{
+    Task<Result<string>> ExportAsync(Sealed<AcmeAccount> account, string ledger, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: handover-handler-adapter -->
+```csharp
+// In the External operation that loaded the connection, its transaction open while the CLI runs: work for seconds, not minutes.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExports
+{
+    public Task<Result<string>> ExportAsync(Sealed<AcmeAccount> account, string ledger, CancellationToken ct) =>
+        handover.OpenAsync<AcmeAccount, string>(this, account, [a => a.Key], async (key, t) =>
+        {
+            using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["export", ledger]) { RedirectStandardOutput = true } };
+            cli.StartInfo.Environment["ACME_KEY"] = key.Of(a => a.Key);
+            cli.Start();
+            var exported = await cli.StandardOutput.ReadToEndAsync(t);
+            await cli.WaitForExitAsync(t);
+            return cli.ExitCode == 0 ? exported.Trim() : Error.Unavailable("exports.failed", $"acme export exited {cli.ExitCode}.");
+        }, ct);
+}
+```
+<!-- end-snippet -->
 
 ## The key ring
 
@@ -525,13 +890,25 @@ transactions that proved it, and the next one sees it.
 - **The build:** a credential record is a sealed partial record of text with a secret, printed without it, and a
   `Sealed<T>`'s `T` is one, printed by Levee where it's declared ([LEVEE125](rules.md#levee125-a-sealed-credential-is-a-record-of-secrets));
   a read answers no `[Secret]` ([LEVEE116](rules.md#levee116-a-read-answers-no-secret)).
-- **At start:** a sealed credential in a complex value, on an entity of no table of its own, or keyed by anything but one
-  UUID the app assigns; no key ring, or one that doesn't seal and open; a provider with both its own client and each
-  connection's ([startup checks](reference/startup-checks.md#connections)).
+- **At start:** a sealed credential or a grant in a complex value, on an entity of no table of its own, or keyed by anything
+  but one UUID the app assigns; two grants on one entity; no key ring, or one that doesn't seal and open; a provider with
+  both its own client and each connection's, or with users' grants and a client; grants with no durable store
+  ([startup checks](reference/startup-checks.md#connections)).
+- **A user's consent:** a refresh token or code exchanged by hand ([LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee),
+  [LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)); as it runs, a grant sent or consented to
+  outside the operation that loaded it, in the one that made it, without one where the provider takes grants, a consent
+  outside an External operation, a grant replaced or removed without its disconnect, a token endpoint's transport that
+  isn't Levee's ([run-time checks](reference/run-time-checks.md#vendor-calls)).
 - **As it runs:** a credential not yet sealed reaching the database, set from another row or from no row, sent before it's
   saved, outside the operation that loaded it or in the one that sealed it, to an address that isn't https, or without a
   key ring; a selection that isn't one of the record's members; a connection's client sent
   to a provider without a token endpoint for one, or sealed as another record ([run-time checks](reference/run-time-checks.md#connections)).
+- **A handover:** taken only by a marked adapter, handed to itself, kept nowhere
+  ([LEVEE152](rules.md#levee152-a-credential-is-handed-only-to-an-adapter-marked-for-it),
+  [LEVEE153](rules.md#levee153-whats-handed-stays-in-the-call-its-handed-to)); as it runs, an adapter not marked or not the
+  step's own, one asked for outside a running step or an `External` operation, a table whose isolation isn't Levee's, a
+  credential held to an endpoint, and a long step's result that carries what was handed
+  ([run-time checks](reference/run-time-checks.md#connections)).
 - **A tenant's endpoint:** two on one entity refused at start; as it runs, one sent before it's saved, from no row, outside
   the operation that loaded it or in the one that set it, to a vendor's registration, with a credential not held to it, or
   through a transport, handler or header of anyone else's; a credential held to an endpoint sent anywhere else; a token on
@@ -546,7 +923,8 @@ The aggregate: who owns a connection, whether it's on, what else it holds (the v
 it's linked to), and which one a call uses, a router over [`IAdapters<TPort>`](decisions/adapter-chosen-per-call.md) where
 a tenant's own falls back to the platform's. The platform's own key stays a [setting](shape.md#settings), a send made with
 it naming no connection. Where the ring lives and what protects its keys, and how many connections' tokens a process keeps.
-What `provider.credential_unreadable` and `provider.credential_unavailable` say to the tenant, and what's kept of each
+What `provider.credential_unreadable`, `provider.credential_unavailable` and `provider.consent_required` say to the tenant; a
+user's consent's authorization request (its scopes, `state`, PKCE); and what's kept of each
 opening (an `ICredentialOpenings`). For a tenant's endpoint: which capabilities a tenant may point elsewhere, the action and
 envelope it's sent as, and what's done with an endpoint that keeps failing.
 
@@ -558,7 +936,5 @@ envelope it's sent as, and what's done with an endpoint that keeps failing.
   its configuration reads from the vault.
 - [A sealed credential judged before its send](decisions/a-sealed-credential-judged-before-its-send.md): held; the send
   answers `provider.credential_unreadable` or `provider.credential_unavailable`, which is the judgement.
-- [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md):
-  held; the adapter's, its token sent per call as a `ProviderCredential`.
 - [An organization's own connection](decisions/a-scope-at-the-parent-level.md): held; a parent's rows are the platform's,
   and a member's writes a partition's.

@@ -64,6 +64,26 @@ public sealed class JobReachUpgradeTests(PostgresFixture postgres) : IClassFixtu
         Assert.Null(after);
     }
 
+    /// <summary>
+    /// One from before 0.11.0, whose ends keep no delivery's binding: a discard settled from the row alone would run unheld, so
+    /// a Host whose jobs declare one says so until the owner upgrades it.
+    /// </summary>
+    [Fact]
+    public async Task An_installation_whose_ends_keep_no_deliverys_binding_is_named_until_upgraded()
+    {
+        var name = $"bound_{Guid.CreateVersion7():N}";
+        var app = await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerSetup.ExecuteAsync(owner, $"alter table public.{LeveeSchema.JobEndTable} drop column bound", Ct);
+
+        var before = await MissingAsync(app);
+        await OwnerSetup.ExecuteAsync(owner, $"{LeveeSchema.Upgrade()}\n{LeveeSchema.Grants("app")}", Ct);
+        var after = await MissingAsync(app);
+
+        Assert.Contains("public's Levee schema is from before 0.11.0, which keeps the binding of the vendor's delivery that enqueued a job", before, StringComparison.Ordinal);
+        Assert.Null(after);
+    }
+
     [Fact]
     public async Task The_apps_role_writes_no_mark_but_through_levees_own_function()
     {

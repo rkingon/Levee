@@ -231,7 +231,7 @@ internal static partial class GenerateAdapter
                         {{{selection}}
                             ["{{name}}:Url"] = "https://{{AdapterName.Replace('_', '-')}}.test/",
                             ["{{name}}:Key"] = "key-1",
-                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",{{(acts == Acting.Once ? $"\n            // Short, as a send again waits it out from the first's hand-off.\n            [\"{name}:Calls:TotalTimeout\"] = \"00:00:00.2\",\n            [\"{name}:Calls:AttemptTimeout\"] = \"00:00:00.2\"," : "")}}
+                            ["{{name}}:Calls:RetryDelay"] = "00:00:00",{{(acts == Acting.Once ? $"\n            // A send again waits it out from the first's hand-off: long enough that the one asked right after lands inside it on a\n            // loaded machine, short enough to wait out.\n            [\"{name}:Calls:TotalTimeout\"] = \"00:00:02\",\n            [\"{name}:Calls:AttemptTimeout\"] = \"00:00:02\"," : "")}}
                         }).Build();
                         var services = new {{Q("Microsoft.Extensions.DependencyInjection.ServiceCollection")}}().AddLogging();
                         // On its own line, so the wire's receiver is a ServiceCollection before the build has generated AddLeveeOperations.
@@ -273,7 +273,7 @@ internal static partial class GenerateAdapter
             var sendId = id is null ? "" : $"\n        var sendId = {(id.Clr == "System.String" ? "\"send-1\"" : $"{Q("System.Guid")}.CreateVersion7()")};";
             var enter = acts == Acting.Reads ? ""
                 : $"\n        // Sent from an External operation's handler, as production sends it.\n        using var handler = {Q("Levee.Testing.AdapterOperation")}.Enter();";
-            var asserted = (acts == Acting.ByKey ? $"\n        Assert.Equal({Text(id!, "sendId")}, sent.Key);" : "")
+            var asserted = (acts == Acting.ByKey ? $"\n        Assert.Equal({Text(id!, "sendId")}, sent.SendId);" : "")
                 + (billed ? "\n        Assert.Equal(BilledOutcome.Answered, Assert.Single(_billed.Sends).Outcome);" : "")
                 + (acts == Acting.Once ? $"\n        var mark = Assert.Single(_once.Marks);\n        Assert.Equal(({Text(id!, "sendId")}, \"landed\"), (mark.Key, mark.State));" : "");
             var acted = $$"""
@@ -310,7 +310,7 @@ internal static partial class GenerateAdapter
 
                         var unanswered = {{ask}};
                         var early = {{ask}};
-                        await {{task}}.Delay({{Q("System.TimeSpan")}}.FromMilliseconds(300), Ct);
+                        await {{task}}.Delay({{Q("System.TimeSpan")}}.FromSeconds(2.1), Ct);
                         var resent = {{ask}};
 
                         Assert.False(unanswered.IsSuccess);

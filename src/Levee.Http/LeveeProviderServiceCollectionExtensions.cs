@@ -75,6 +75,10 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             services.AddSingleton(new OnceActions(provider.Name, once));
         }
+        if (!provider.Options.UnscopedKeys && ProviderActions<TClient>.Keyed() is { Count: > 0 } keyed)
+        {
+            services.AddSingleton(new KeyedActions(provider.Name, keyed));
+        }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHttpMessageHandlerBuilderFilter, ProviderPipeline>());
         services.AddTransient(s =>
@@ -87,7 +91,8 @@ public static class LeveeProviderServiceCollectionExtensions
             return new ProviderClient<TClient>(http, provider, s.GetRequiredService<ILoggerFactory>().CreateLogger("Levee.Http"), s.GetRequiredService<TimeProvider>(),
                 s.GetService<IBilledSendLedger>(), tokens, s.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>(),
                 s.GetKeyedService<ConnectionClients>(provider.ClientName), () => provider.Address?.Invoke(s), s.GetService<CredentialOpeningsTold>(),
-                ObservedEvents.In(s), once: s.GetService<IOnceLedger>(), reach: s.GetService<IJobReach>());
+                ObservedEvents.In(s), once: s.GetService<IOnceLedger>(), reach: s.GetService<IJobReach>(),
+                grants: s.GetKeyedService<ProviderGrants>(provider.ClientName), keyring: s.GetService<IVendorKeyring>());
         });
         services.TryAddTransient<TClient>();
         return services.AddHttpClient(provider.ClientName, configure).RemoveAllLoggers();
@@ -202,6 +207,57 @@ public static class LeveeProviderServiceCollectionExtensions
         return builder;
     }
 
+    /// <summary>
+    /// The provider's calls authenticated by each connection's OAuth grant, a user's consent (OAuth 2.0's authorization-code
+    /// grant, RFC 6749 §4.1, and its refresh tokens, §6), the app's client at the vendor read from its <typeparamref name="TSettings"/>
+    /// record: <c>AddLeveeAuthorizationCode&lt;AcmeSettings&gt;(s =&gt; new AuthorizationCodeClient(s.TokenUrl, s.ClientId,
+    /// s.ClientSecret, s.RedirectUrl))</c>. The adapter takes <see cref="AuthorizationCode{TClient}"/> to consent and
+    /// disconnect, and sends <c>WithCredential(ProviderCredential.Granted(connection.Grant))</c>; Levee keeps each grant
+    /// sealed in its own store (<c>AddLeveePostgres</c>'s), refreshes it on whichever node needs it, one exchange at a time
+    /// across nodes, and never sends a refresh token or code twice. Call it on what <c>AddLeveeProvider</c> returns, in place of
+    /// an authentication handler.
+    /// </summary>
+    public static IHttpClientBuilder AddLeveeAuthorizationCode<TSettings>(this IHttpClientBuilder builder, Func<TSettings, AuthorizationCodeClient> client,
+        Action<AuthorizationCodeOptions>? configure = null)
+        where TSettings : class
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        ArgumentNullException.ThrowIfNull(client);
+        var provider = builder.Services.Select(d => d.ImplementationInstance).OfType<ProviderRegistration>().FirstOrDefault(p => p.ClientName == builder.Name)
+            ?? throw new InvalidOperationException(
+                $"AddLeveeAuthorizationCode is called on {builder.Name}, which isn't a typed provider client's. Fix: call it on what AddLeveeProvider returns, services.AddLeveeProvider<<YourApi>, <YourSettings>>(...).AddLeveeAuthorizationCode<<YourSettings>>(...).");
+        if (builder.Services.Any(d => d.ImplementationInstance is AuthorizationCodeRegistration { ClientName: var named } && named == provider.ClientName))
+        {
+            throw new InvalidOperationException($"{provider.Name}'s authorization code is registered twice. Fix: call AddLeveeAuthorizationCode once, where its typed client is registered.");
+        }
+        if (provider.Endpoint)
+        {
+            throw new InvalidOperationException(ProviderChecks.EndpointTokened.Format(provider.Client.Name));
+        }
+        if (builder.Services.Any(d => d.ImplementationInstance is ClientCredentialsRegistration { ClientName: var named } && named == provider.ClientName)
+            || builder.Services.Any(d => d.ImplementationInstance is ConnectionClientsRegistration { ClientName: var connected } && connected == provider.ClientName))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.GrantsBeside.Format(provider.Name));
+        }
+        var options = new AuthorizationCodeOptions();
+        configure?.Invoke(options);
+        options.Checked(provider.Name);
+        var endpoint = new ProviderRegistration(typeof(AuthorizationCodeEndpoint), $"{provider.Name}_authorization_code", $"{provider.ClientName}:authorization_code",
+            provider.Options, ClientCredentialsEndpoint.Wire()) { Grant = true };
+        NamedOnce(builder.Services, endpoint.Name, $"{provider.Name}'s token endpoint");
+        builder.Services.AddSingleton(endpoint);
+        builder.Services.AddSingleton(new AuthorizationCodeRegistration(provider.ClientName, provider.Name));
+        builder.Services.AddSingleton(new OAuthGrantUse(provider.Name));
+        builder.Services.AddKeyedSingleton(provider.ClientName, (s, _) => new ProviderGrants(provider, options, endpoint, services => client(services.GetRequiredService<TSettings>()), s));
+        builder.Services.TryAdd(ServiceDescriptor.Transient(typeof(AuthorizationCode<>).MakeGenericType(provider.Client), s => Activator.CreateInstance(
+            typeof(AuthorizationCode<>).MakeGenericType(provider.Client), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic, null,
+            [s.GetRequiredKeyedService<ProviderGrants>(provider.ClientName)], null)!));
+        StartChecks.Add(builder.Services, AuthorizationCodeAtStart.Instance);
+        StartChecks.Add(builder.Services, OAuthGrantStoreAtStart.Instance);
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, ProviderStartChecks>());
+        return builder;
+    }
+
     private static void Unconnected(IServiceCollection services, ProviderRegistration provider)
     {
         if (provider.Endpoint)
@@ -211,6 +267,10 @@ public static class LeveeProviderServiceCollectionExtensions
         if (services.Any(d => d.ImplementationInstance is ConnectionClientsRegistration { ClientName: var named } && named == provider.ClientName))
         {
             throw new InvalidOperationException(ProviderChecks.ClientsOfBothKinds.Format(provider.Name));
+        }
+        if (services.Any(d => d.ImplementationInstance is AuthorizationCodeRegistration { ClientName: var granted } && granted == provider.ClientName))
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.GrantsBeside.Format(provider.Name));
         }
     }
 

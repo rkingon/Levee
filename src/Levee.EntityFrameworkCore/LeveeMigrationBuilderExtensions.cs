@@ -1,10 +1,12 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Design;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace Levee.EntityFrameworkCore;
 
-[Brief("Rows that belong to something above the tenant (an organization's members and vendor connections, read by each of its projects)",
-    Shape = "The scope stays the partition's (project:mode). One table names each partition's parent: EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"), after its own EnableScopeParentIsolation. Each parent's table is EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"): that parent's partitions alone read its rows, only platform operations write them, so a query needs no filter. Never ShareAcrossScopes for one organization's rows, nor each handler filtering by its id.",
+[Brief("Rows belonging above the tenant (an organization's members, read by each of its projects)",
+    Shape = "The scope stays the partition's (project:mode). One table names each partition's parent, EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"), after its own EnableScopeParentIsolation; each parent's table is EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"): only its partitions read its rows, only platform operations write them, no query filters. Never ShareAcrossScopes for one organization's rows, nor a handler filtering by its id.",
     Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
     Doc = "docs/postgres.md#Setup, as the owner")]
 public static class LeveeMigrationBuilderExtensions
@@ -111,19 +113,69 @@ public static class LeveeMigrationBuilderExtensions
 
     /// <summary>
     /// <see cref="LeveeSchema.HoldAggregates"/> for every aggregate <typeparamref name="TContext"/> maps, read from the context's
-    /// own model: built with its constructor that takes its options, as EF's tools do, and no connection. In the migration that
-    /// creates an aggregate's tables, or a child table, or renames one of their columns.
+    /// own model, made with no connection: by the design-time factory in its assembly (<c>CreateDbContext</c>, given no
+    /// arguments), configured as the app configures its provider, its plugins included; or else by its constructor that takes
+    /// its options, on the bare provider. In the migration that creates an aggregate's tables, or a child table, or renames one
+    /// of their columns.
     /// </summary>
     public static MigrationBuilder HoldAggregates<TContext>(this MigrationBuilder migrationBuilder, string schema = "public")
         where TContext : DbContext
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
-        var options = new DbContextOptionsBuilder<TContext>().UseNpgsql().Options;
-        using var db = typeof(TContext).GetConstructor([typeof(DbContextOptions<TContext>)]) is { } made
-            ? (TContext)made.Invoke([options])
-            : throw new InvalidOperationException(PostgresChecks.HoldUnbuildable.Format(typeof(TContext).Name));
-        migrationBuilder.Sql(LeveeSchema.HoldAggregates(db.Model, schema));
+        IModel model;
+        if (DesignTime<TContext>() is { } factory)
+        {
+            using var made = factory.CreateDbContext([]);
+            model = made.Model;
+        }
+        else
+        {
+            model = Bare<TContext>();
+        }
+        migrationBuilder.Sql(LeveeSchema.HoldAggregates(model, schema));
         return migrationBuilder;
+    }
+
+    private static IModel Bare<TContext>()
+        where TContext : DbContext
+    {
+        var options = new DbContextOptionsBuilder<TContext>().UseNpgsql().Options;
+        using var db = typeof(TContext).GetConstructor([typeof(DbContextOptions<TContext>)]) is { } constructor
+            ? (TContext)constructor.Invoke([options])
+            : throw new InvalidOperationException(PostgresChecks.HoldUnbuildable.Format(typeof(TContext).Name));
+        try
+        {
+            return db.Model;
+        }
+        // A bare provider maps no type a plugin does (pgvector's Vector).
+        catch (InvalidOperationException unbuilt)
+        {
+            throw new InvalidOperationException(PostgresChecks.HoldModelUnbuilt.Format(typeof(TContext).Name, unbuilt.Message), unbuilt);
+        }
+    }
+
+    /// <summary>The context's own design-time factory, in its assembly: one for a context derived from it makes another model.</summary>
+    private static IDesignTimeDbContextFactory<TContext>? DesignTime<TContext>()
+        where TContext : DbContext
+    {
+        Type?[] types;
+        try
+        {
+            types = typeof(TContext).Assembly.GetTypes();
+        }
+        catch (System.Reflection.ReflectionTypeLoadException partly)
+        {
+            types = partly.Types;
+        }
+        var found = types.OfType<Type>()
+            .Where(t => t is { IsClass: true, IsAbstract: false, ContainsGenericParameters: false } && t.GetInterfaces().Contains(typeof(IDesignTimeDbContextFactory<TContext>)))
+            .ToList();
+        return found switch
+        {
+            [] => null,
+            [var one] => (IDesignTimeDbContextFactory<TContext>)Activator.CreateInstance(one, nonPublic: true)!,
+            _ => throw new InvalidOperationException(PostgresChecks.HoldFactories.Format(typeof(TContext).Name, string.Join(", ", found.Select(t => t.Name)))),
+        };
     }
 
     public static MigrationBuilder MakeAppendOnly(this MigrationBuilder migrationBuilder, string table, string schema = "public")

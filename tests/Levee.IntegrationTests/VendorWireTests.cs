@@ -57,6 +57,9 @@ internal sealed class PartsApi(ProviderClient<PartsApi> parts)
         parts.SendAsync<PartRecord>(ProviderRequest.Post("orders", order).WithIdempotencyKey(sendId), _ => throw new InvalidOperationException("The read's bug."),
             c => OrderedAsync(sendId, c), ct);
 
+    [ProviderAction("parts.feed", Acts.Reads)]
+    public Task<Result<ProviderStream<PartRecord>>> FeedAsync(CancellationToken ct) => parts.StreamAsync<PartRecord>(ProviderRequest.Get("parts/feed"), ct);
+
     [ProviderAction("parts.ordered", Acts.Reads)]
     public Task<Result<Landing<PartRecord>>> OrderedAsync(string sendId, CancellationToken ct) =>
         parts.SendAsync<Landing<PartRecord>>(ProviderRequest.Get($"orders/{Uri.EscapeDataString(sendId)}"), reply => reply.Status switch
@@ -168,6 +171,62 @@ public sealed class VendorWireTests
         }
     }
 
+    private static async Task<List<string>> Read(ProviderStream<PartRecord> stream)
+    {
+        var seen = new List<string>();
+        await foreach (var part in stream.WithCancellation(Ct))
+        {
+            seen.Add($"{part.PartNumber}:{part.UnitPrice}");
+        }
+        return seen;
+    }
+
+    /// <summary>The key the vendor is sent for <paramref name="sendId"/> in an adapter's test, in no one's scope, under the test's fixed secret.</summary>
+    private static string Unscoped(string sendId) => VendorKey.Of(FixedVendorKeyring.Testing.Secret, new WorkScope(null, ReadOnly: false) { Unscoped = true }, sendId);
+
+    [Fact]
+    public async Task A_streamed_answer_is_its_events_as_the_providers_wire_writes_them_each_send_reading_them_afresh()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        wire.Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).EventData("{\"part_number\":\n\"p-2\",\"unit_price\":3}", "part")).EveryTime();
+        var parts = services.GetRequiredService<PartsApi>();
+
+        await using var first = (await parts.FeedAsync(Ct)).Value;
+        await using var second = (await parts.FeedAsync(Ct)).Value;
+
+        Assert.Equal(["p-1:2", "p-2:3"], await Read(first));
+        Assert.Equal(["p-1:2", "p-2:3"], await Read(second));
+        Assert.Equal("text/event-stream", wire.Sent[0].Header("Accept"));
+    }
+
+    [Fact]
+    public async Task A_streamed_answer_that_breaks_off_or_goes_quiet_hands_over_its_whole_events_first()
+    {
+        var (services, wire) = Compose(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(200));
+        await using var _ = services;
+        wire.Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).BreaksOff())
+            .Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).GoesIdle());
+        var parts = services.GetRequiredService<PartsApi>();
+
+        foreach (var ending in new[] { "breaks off", "goes quiet" })
+        {
+            await using var stream = (await parts.FeedAsync(Ct)).Value;
+            var seen = new List<string>();
+            var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+            {
+                await foreach (var part in stream.WithCancellation(Ct))
+                {
+                    seen.Add(part.PartNumber);
+                }
+            });
+
+            Assert.Equal(["p-1"], seen);
+            Assert.True(failed.Error.Code == LeveeErrors.ProviderUnavailable, ending);
+        }
+        Assert.Equal(2, wire.Sent.Count);
+    }
+
     [Fact]
     public async Task A_header_a_handler_filled_in_or_added_to_is_compared_never_read()
     {
@@ -231,7 +290,7 @@ public sealed class VendorWireTests
         var sent = Assert.Single(wire.Sent);
         Assert.Equal("""{"part_number":"p-1","quantity":3}""", sent.Body);
         Assert.Equal(new PartReservation("p-1", 3), sent.Read<PartReservation>());
-        Assert.Equal(("order-7:p-1", "order-7:p-1", AdapterOperation.Name), (sent.Key, sent.Header("Idempotency-Key"), sent.Operation));
+        Assert.Equal(("order-7:p-1", Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), AdapterOperation.Name), (sent.SendId, sent.Key, sent.Header("Idempotency-Key"), sent.Operation));
     }
 
     [Fact]
@@ -247,7 +306,7 @@ public sealed class VendorWireTests
 
             Assert.True(reserved.IsSuccess, reserved.Error?.Message);
         }
-        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-7:p-1"], wire.Sent.Select(s => s.Key));
+        Assert.Equal([Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), Unscoped("order-7:p-1")], wire.Sent.Select(s => s.Key));
     }
 
     [Fact]
@@ -356,9 +415,10 @@ public sealed class VendorWireTests
             Assert.True(queried.IsSuccess, queried.Error?.Message);
             Assert.True(membered.IsSuccess, membered.Error?.Message);
         }
-        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-8:p-1", "order-8:p-1"], wire.Sent.Select(s => s.Key));
-        Assert.Equal(["order-7:p-1", "order-7:p-1", null, null], wire.Sent.Select(s => s.Query("idempotency_key")));
-        Assert.Equal(["order-8:p-1", "order-8:p-1"], wire.Sent.Skip(2).Select(s => s.Read<KeyedReservation>().ReservationId));
+        Assert.Equal([Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), Unscoped("order-8:p-1"), Unscoped("order-8:p-1")], wire.Sent.Select(s => s.Key));
+        Assert.Equal(["order-7:p-1", "order-7:p-1", "order-8:p-1", "order-8:p-1"], wire.Sent.Select(s => s.SendId));
+        Assert.Equal([Unscoped("order-7:p-1"), Unscoped("order-7:p-1"), null, null], wire.Sent.Select(s => s.Query("idempotency_key")));
+        Assert.Equal([Unscoped("order-8:p-1"), Unscoped("order-8:p-1")], wire.Sent.Skip(2).Select(s => s.Read<KeyedReservation>().ReservationId));
         Assert.All(wire.Sent, s => Assert.Null(s.Header("Idempotency-Key")));
     }
 

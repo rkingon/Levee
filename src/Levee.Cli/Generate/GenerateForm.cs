@@ -12,7 +12,7 @@ namespace Levee.Cli;
 /// refusal and its keys.
 /// </summary>
 [Brief("A form whose input may be refused",
-    Shape = "Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment<TResult>), sending the operation as the page's caller, its input from the route, --set and a field per member the reader types (refused beside it if it doesn't parse), each named by the platform's key for its member; refused, it answers its form again, 422, input kept, each error beside its field, <levee-focus> on the first; done, it raises NewNoteEvents.Sent (an HxEvent<NewNoteSent> for an element) and a toast, and answers a fresh form. The page holds <NewNoteForm Tenant=\"@Tenant\" />.",
+    Shape = "Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment<TResult>), sending the operation as the page's caller from the route, --set and a field per member the reader types (named by the platform's key, refused beside it unparsed); refused, the form again, 422, input kept, errors beside fields, <levee-focus> on the first; done, NewNoteEvents.Sent (an HxEvent<NewNoteSent>), a toast, a fresh form. The page: <NewNoteForm Tenant=\"@Tenant\" />.",
     Doc = "docs/web.md#Failures and 422")]
 internal static partial class GenerateForm
 {
@@ -276,7 +276,7 @@ internal static partial class GenerateForm
                 "DateOnly" => ("date", null),
                 "TimeOnly" => ("time", null),
                 "DateTimeOffset" or "DateTime" => ("datetime", null),
-                // The form's own id, rendered with it and kept across a 422: sent twice, the operation's own conflict.
+                // The form's own id, rendered with it and kept across a 422: sent again under another key, the operation's own conflict.
                 "Guid" when member.Name == "Id" && !member.Type.EndsWith('?') => ("id", null),
                 _ when declared?.Kind == "enum" && declared.Values.Count > 0 => ("enum", null),
                 _ when declared is not null && TextValue().IsMatch(declared.Attributes)
@@ -579,7 +579,7 @@ internal static partial class GenerateForm
             if (f.Hidden)
             {
                 return $"""
-                        @* Its own id, kept across a 422: sent twice, it's the operation's own conflict rather than a second write. *@
+                        @* Its own id, kept across a 422: sent again under another key, it's the operation's own conflict rather than a second write. *@
                         <input type="hidden" name="{f.Name}" value="@{f.Member.Name}" />
 
                     """;

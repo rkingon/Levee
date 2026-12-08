@@ -23,6 +23,12 @@ public sealed class ProviderRequest
     private TenantEndpoint? _endpoint;
     private OpenedEndpoint? _opened;
     private OnceRun? _once;
+    private TakenMessage? _taken;
+    private long? _streamed;
+    private WireSeen? _seen;
+    private Func<CancellationToken, Task<OAuthHanded>>? _holding;
+    private long? _started;
+    private SdkCall? _sdk;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -53,6 +59,12 @@ public sealed class ProviderRequest
         _endpoint = _endpoint,
         _opened = _opened,
         _once = _once,
+        _taken = _taken,
+        _streamed = _streamed,
+        _seen = _seen,
+        _holding = _holding,
+        _started = _started,
+        _sdk = _sdk,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -138,6 +150,96 @@ public sealed class ProviderRequest
     /// <summary>The call of an <see cref="Acts.Once"/> action it's sent in, or null.</summary>
     internal OnceRun? OnceRun => _once;
 
+    /// <summary>
+    /// A request someone else built (a vendor's SDK, handed the provider's pipeline), as a request of the provider's: its
+    /// method, its address, its headers as they're set, and its body read once, its bytes and content headers kept as they
+    /// are. Sent through <c>ProviderClient</c>'s entry as the declared action it's made in, so it's
+    /// held to everything a typed send is before anything leaves; its address to the provider's origin, its key read from
+    /// where its action declares it.
+    /// </summary>
+    internal static async Task<ProviderRequest> TakenAsync(HttpRequestMessage message, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(message);
+        var address = message.RequestUri is { IsAbsoluteUri: true } uri ? uri
+            : throw new InvalidOperationException("A request handed to a provider's pipeline names its whole address: its client's base address and the path it's sent to.");
+        ProviderBody? body = null;
+        if (message.Content is { } content)
+        {
+            body = new ProviderBody(await content.ReadAsByteArrayAsync(ct), content.Headers.ContentType?.MediaType ?? "application/octet-stream")
+            {
+                Headers = [.. Each(content.Headers.NonValidated)],
+            };
+        }
+        return new(message.Method, address.AbsoluteUri)
+        {
+            _headers = [.. Each(message.Headers.NonValidated)],
+            _taken = new TakenMessage(address, body, message.Version, message.VersionPolicy),
+        };
+    }
+
+    private static IEnumerable<KeyValuePair<string, string>> Each(System.Net.Http.Headers.HttpHeadersNonValidated headers) =>
+        headers.SelectMany(h => h.Value.Select(v => new KeyValuePair<string, string>(h.Key, v)));
+
+    /// <summary>
+    /// The request with its answer streamed: its first bytes read within the attempt, the rest as they arrive, up to
+    /// <paramref name="cap"/> bytes (<see cref="AnswerRead.Stream"/>), its 2xx's body taken by the action's read as
+    /// <see cref="ProviderReply.Open"/>.
+    /// </summary>
+    internal ProviderRequest Streamed(long cap)
+    {
+        var streamed = Copy();
+        streamed._streamed = cap;
+        return streamed;
+    }
+
+    /// <summary>The cap its answer is streamed to, or null for one read whole.</summary>
+    internal long? StreamCap => _streamed;
+
+    /// <summary>The request with what each of its sends did at the wire told to <paramref name="seen"/> as the send ends, however it ends.</summary>
+    internal ProviderRequest Watched(WireSeen seen)
+    {
+        var watched = Copy();
+        watched._seen = seen;
+        return watched;
+    }
+
+    internal WireSeen? Seen => _seen;
+
+    /// <summary>
+    /// The request with the consent its credential is under asked of the store as each attempt is handed to the wire: a grant's
+    /// token, or a refresh form under its claim, leaves only while that still stands.
+    /// </summary>
+    internal ProviderRequest Holding(Func<CancellationToken, Task<OAuthHanded>> holding)
+    {
+        var held = Copy();
+        held._holding = holding;
+        return held;
+    }
+
+    internal Func<CancellationToken, Task<OAuthHanded>>? Held => _holding;
+
+    /// <summary>The request with its call begun at <paramref name="timestamp"/>, before it was sent: an SDK's, whose upload was read first.</summary>
+    internal ProviderRequest Since(long timestamp)
+    {
+        var since = Copy();
+        since._started = timestamp;
+        return since;
+    }
+
+    /// <summary>When its call began, on the provider's clock, where that was before it was sent; null for a call begun as it's sent.</summary>
+    internal long? Started => _started;
+
+    /// <summary>The request an SDK made in <paramref name="call"/>, which it leaves within, and is cancelled by the end of.</summary>
+    internal ProviderRequest Within(SdkCall call)
+    {
+        var within = Copy();
+        within._sdk = call;
+        return within;
+    }
+
+    /// <summary>The SDK call it was made in; null for a request of Levee's own making (a typed one, a token's exchange).</summary>
+    internal SdkCall? Sdk => _sdk;
+
     /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
     internal string? Key => _key;
 
@@ -158,15 +260,17 @@ public sealed class ProviderRequest
     }
 
     /// <summary>
-    /// The same request carrying <paramref name="key"/>, the vendor's idempotency key, where its <see cref="Acts.ByKey"/>
-    /// action names: its header, or its query parameter, which this adds; or its body's member, which the body carries
-    /// itself and this is held to; for an <see cref="Acts.Once"/> action, its marker's, sent nowhere. What makes every send of
-    /// it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made
-    /// where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
+    /// The same request sent under <paramref name="key"/>, its send id: what makes every send of it one act at the vendor.
+    /// For an <see cref="Acts.ByKey"/> action the vendor is sent a key Levee makes of the send id and the operation's scope
+    /// under the installation's secret (the send id itself under <see cref="ProviderOptions.UnscopedKeys"/>), where the action
+    /// names: its header, or its query parameter, which this adds; or its body's member, where the body carries the send id
+    /// and Levee writes the key in its place. For an <see cref="Acts.Once"/> action, its marker's, sent nowhere. Taken from
+    /// what the operation was asked (an order's id, the operation's own key), never made where it's sent: one made afresh is
+    /// a new act each run. Well-formed text. The request it's called on is unchanged: send what it returns.
     /// </summary>
     public ProviderRequest WithIdempotencyKey(string key)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        VendorKey.Hold(key, nameof(key));
         return Copy(key: key);
     }
 
@@ -219,12 +323,14 @@ public sealed class ProviderRequest
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>
@@ -264,8 +370,17 @@ public sealed class ProviderRequest
     /// <param name="sendId">A billed send's id, sent in its action's <c>SendIdHeader</c> where it names one.</param>
     /// <param name="token">The client-credentials token Levee had for it, where its provider authenticates by one: sent as its one Authorization.</param>
     /// <param name="written">Its body as written once already (<see cref="Written"/>), so a send made again after a 401 sends the same bytes.</param>
+    /// <param name="vendorKey">The key the vendor is sent in place of the one it was handed (<see cref="VendorKey"/>), or null to send that one.</param>
     internal ProviderSnapshot Snapshot(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId = null, string? token = null,
-        ProviderBody? written = null)
+        ProviderBody? written = null, string? vendorKey = null)
+    {
+        var snapshot = Snapshotted(baseAddress, wire, action, provider, sendId, token, written, vendorKey);
+        snapshot.Streamed = _streamed is not null && _taken is null;
+        return snapshot;
+    }
+
+    private ProviderSnapshot Snapshotted(Uri baseAddress, JsonSerializerOptions wire, ProviderAction action, string provider, Guid? sendId, string? token,
+        ProviderBody? written, string? vendorKey)
     {
         if (token is not null && Authenticated)
         {
@@ -276,7 +391,12 @@ public sealed class ProviderRequest
         {
             throw new InvalidOperationException(ProviderChecks.CredentialSetByHand.Format(provider, action.Name, byHand));
         }
-        var key = Keyed(action, provider);
+        if (_taken is { } taken)
+        {
+            return Taken(taken, baseAddress, action, provider, sendId, token, vendorKey);
+        }
+        var handed = Keyed(action, provider);
+        var key = handed is not null && vendorKey is not null ? handed with { Value = vendorKey } : handed;
         if (_credential is { } credential && Clash(credential, action, key) is { } clash)
         {
             throw new InvalidOperationException(ProviderChecks.CredentialInActionsPlace.Format(provider, action.Name, credential.Connection, clash.Where, clash.What));
@@ -304,12 +424,8 @@ public sealed class ProviderRequest
             {
                 throw new InvalidOperationException(EndpointChecks.EndpointQueried.Format(provider, action.Name, added));
             }
-            var aimedBody = written ?? Written(wire);
-            if (key is { At.Place: KeyPlace.Member } inBody && Unheld(aimedBody, inBody) is { } unheldKey)
-            {
-                throw new InvalidOperationException(ProviderChecks.KeyMemberUnheld.Format(provider, action.Name, inBody.At.Name, unheldKey));
-            }
-            return new(_method, aimed.Target, baseAddress, headers, key, aimedBody, sent, _credential, null, aimed.Shown, _connection ?? aimed.Slot.Connection, aimed);
+            var aimedBody = InBody(written ?? Written(wire), handed, key, action, provider);
+            return new(_method, aimed.Target, baseAddress, headers, key, aimedBody, sent, _credential, null, aimed.Shown, _connection ?? aimed.Slot.Connection, aimed, handed: _key);
         }
         var queried = new List<KeyValuePair<string, string>>(_query);
         if (key is { At.Place: KeyPlace.Query } inQueryKey)
@@ -328,11 +444,7 @@ public sealed class ProviderRequest
             throw new InvalidOperationException(
                 $"An action's path leads away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: escape what's put into a path (Uri.EscapeDataString).");
         }
-        var body = written ?? Written(wire);
-        if (key is { At.Place: KeyPlace.Member } member && Unheld(body, member) is { } unheld)
-        {
-            throw new InvalidOperationException(ProviderChecks.KeyMemberUnheld.Format(provider, action.Name, member.At.Name, unheld));
-        }
+        var body = InBody(written ?? Written(wire), handed, key, action, provider);
         KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
         Uri? shown = null;
         if (_credential is { Place: CredentialPlace.Path } inPath)
@@ -346,7 +458,134 @@ public sealed class ProviderRequest
                 throw new InvalidOperationException(ProviderChecks.CredentialPathUnplaced.Format(provider, action.Name, inPath.Connection));
             }
         }
-        return new(_method, target, baseAddress, headers, key, body, sent, _credential, bearer, shown, _connection);
+        return new(_method, target, baseAddress, headers, key, body, sent, _credential, bearer, shown, _connection, handed: _key);
+    }
+
+    /// <summary>
+    /// The body a key in its member is sent in: held to carry the key the action was handed, once, then carrying the vendor's
+    /// key there instead, every other byte as written; <paramref name="written"/> itself untouched, so a send made again after
+    /// a 401 starts from the same bytes.
+    /// </summary>
+    private static ProviderBody? InBody(ProviderBody? written, HeldKey? handed, HeldKey? sent, ProviderAction action, string provider)
+    {
+        if (handed is not { At.Place: KeyPlace.Member } member)
+        {
+            return written;
+        }
+        if (Unheld(written, member) is { } unheld)
+        {
+            throw new InvalidOperationException(ProviderChecks.KeyMemberUnheld.Format(provider, action.Name, member.At.Name, unheld));
+        }
+        return sent!.Value == member.Value ? written : Rekeyed(written!, member.At.Name, sent.Value);
+    }
+
+    /// <summary>The body with its one occurrence of <paramref name="member"/> carrying <paramref name="key"/>: a form's field, or a JSON object's text.</summary>
+    private static ProviderBody Rekeyed(ProviderBody body, string member, string key)
+    {
+        if (body.MediaType == "application/x-www-form-urlencoded")
+        {
+            var fields = System.Text.Encoding.UTF8.GetString(body.Bytes).Split('&');
+            for (var i = 0; i < fields.Length; i++)
+            {
+                if (ProviderSnapshot.Queried(fields[i], member).Length > 0)
+                {
+                    fields[i] = $"{fields[i].Split('=', 2)[0]}={Escaped(key)}";
+                }
+            }
+            return body with { Bytes = System.Text.Encoding.UTF8.GetBytes(string.Join('&', fields)) };
+        }
+        var reader = new Utf8JsonReader(body.Bytes);
+        reader.Read();
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            var named = reader.ValueTextEquals(member);
+            reader.Read();
+            if (named && reader.TokenType == JsonTokenType.String)
+            {
+                var (start, end) = ((int)reader.TokenStartIndex, (int)reader.BytesConsumed);
+                return body with { Bytes = [.. body.Bytes.AsSpan(0, start), .. JsonSerializer.SerializeToUtf8Bytes(key), .. body.Bytes.AsSpan(end)] };
+            }
+            reader.Skip();
+        }
+        throw new System.Diagnostics.UnreachableException($"A body held to carry its key in {member} carries none there.");
+    }
+
+    /// <summary>
+    /// A taken request as <paramref name="action"/> sends it: held to the provider's origin before any handler sees it, its
+    /// key read from where the action declares it, a billed one's send id added, and nothing else of the typed path's
+    /// added (no <c>Accept</c>, no credential: its handlers authenticate it).
+    /// </summary>
+    private ProviderSnapshot Taken(TakenMessage taken, Uri baseAddress, ProviderAction action, string provider, Guid? sendId, string? token, string? vendorKey)
+    {
+        if (!ProviderSnapshot.OnOrigin(taken.Address, baseAddress))
+        {
+            throw new InvalidOperationException(
+                $"{provider} {action.Name} was handed a request for {taken.Address.GetLeftPart(UriPartial.Authority)}, away from its provider's origin, {baseAddress.GetLeftPart(UriPartial.Authority)}: a provider's pipeline sends only to its own vendor.");
+        }
+        if (action.Acts == Acts.Once)
+        {
+            throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(provider, action.Name));
+        }
+        string?[] found = action.Key switch
+        {
+            { Place: KeyPlace.Header, Name: var header } => [.. _headers.Where(h => string.Equals(h.Key, header, StringComparison.OrdinalIgnoreCase)).Select(h => h.Value)],
+            { Place: KeyPlace.Query, Name: var parameter } => [.. ProviderSnapshot.Queried(taken.Address, parameter)],
+            { Place: KeyPlace.Member, Name: var member } => Member(taken.Body, member),
+            _ => [],
+        };
+        // Held to the stable key the app hands it, as the vendor is sent it, never the one the maker happened to send: an SDK's
+        // key made per invocation is a new act on every run.
+        HeldKey? key = (action.Key, vendorKey ?? _key, found) switch
+        {
+            (null, null, _) => null,
+            (null, { }, _) => throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(provider, action.Name, action.Acts)),
+            ({ }, null, _) or ({ }, _, []) => throw new InvalidOperationException(ProviderChecks.KeyMissing.Format(provider, action.Name)),
+            ({ } at, { } stable, [{ } only]) when string.Equals(only, stable, StringComparison.Ordinal) => new(at, only),
+            ({ } at, _, _) => throw new InvalidOperationException(ProviderChecks.TakenKeyOther.Format(provider, action.Name, at.Where)),
+        };
+        var headers = key is { At.Place: KeyPlace.Header } carried
+            ? [.. _headers.Where(h => !string.Equals(h.Key, carried.At.Name, StringComparison.OrdinalIgnoreCase))]
+            : _headers;
+        KeyValuePair<string, string>? sent = null;
+        if (action.SendIdHeader is { } named)
+        {
+            if (_headers.Any(h => string.Equals(h.Key, named, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException(ProviderChecks.SendIdHeaderSetByHand.Format(provider, action.Name, named));
+            }
+            if (sendId is { } id)
+            {
+                sent = new(named, id.ToString());
+            }
+        }
+        KeyValuePair<string, string>? bearer = token is null ? null : new("Authorization", $"Bearer {token}");
+        return new(_method, taken.Address, baseAddress, headers, key, taken.Body, sent, null, bearer, taken: taken, handed: _key);
+    }
+
+    /// <summary>
+    /// Every occurrence of a body's top-level <paramref name="member"/>, a form's field or a JSON object's member, each its
+    /// text, or null where it isn't text: a vendor that reads another occurrence than the one held reads another key.
+    /// </summary>
+    private static string?[] Member(ProviderBody? body, string member)
+    {
+        if (body is null)
+        {
+            return [];
+        }
+        if (body.MediaType == "application/x-www-form-urlencoded")
+        {
+            return [.. ProviderSnapshot.Queried(System.Text.Encoding.UTF8.GetString(body.Bytes), member)];
+        }
+        try
+        {
+            using var json = JsonDocument.Parse(body.Bytes);
+            return json.RootElement.ValueKind != JsonValueKind.Object ? []
+                : [.. json.RootElement.EnumerateObject().Where(m => m.Name == member).Select(m => m.Value.ValueKind == JsonValueKind.String ? m.Value.GetString() : null)];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
@@ -454,6 +693,10 @@ public sealed class ProviderRequest
     /// <summary>Its body, one of the vendor's records, as the provider's wire writes it: held to the rule for a body, then written once.</summary>
     internal ProviderBody? Written(JsonSerializerOptions wire)
     {
+        if (_taken is { } taken)
+        {
+            return taken.Body;
+        }
         if (_bodyType is not null)
         {
             VendorRecords.Hold(_bodyType);
@@ -527,4 +770,39 @@ public sealed class ProviderRequest
 }
 
 /// <summary>A request's body as it's sent on every attempt: its bytes, and what they are.</summary>
-internal sealed record ProviderBody(byte[] Bytes, string MediaType);
+internal sealed record ProviderBody(byte[] Bytes, string MediaType)
+{
+    /// <summary>The content headers of a body taken as another built it, put back as they were; null for one an action wrote.</summary>
+    public KeyValuePair<string, string>[]? Headers { get; init; }
+}
+
+/// <summary>A request someone else built, as it was taken: its address and its body.</summary>
+internal sealed record TakenMessage(Uri Address, ProviderBody? Body, Version Version, HttpVersionPolicy VersionPolicy);
+
+/// <summary>
+/// What a send did at the wire, told as each of its calls ends, however it ends (an answer, a failure, the caller's
+/// cancellation): whether any attempt was handed over, and what the vendor itself answered last. Two failures that answer
+/// alike (an authentication handler's before the wire, a connection lost after it) are told apart here, which an exchange
+/// that spends what it sends needs to know whether it was spent.
+/// </summary>
+internal sealed class WireSeen
+{
+    private int _reached;
+    private int _status;
+
+    public bool Reached => Volatile.Read(ref _reached) == 1;
+
+    public int? Status => Volatile.Read(ref _status) is var status and > 0 ? status : null;
+
+    internal void Saw(ProviderCall call)
+    {
+        if (call.EverReached)
+        {
+            Volatile.Write(ref _reached, 1);
+        }
+        if (call.WireStatus is { } status)
+        {
+            Volatile.Write(ref _status, status);
+        }
+    }
+}

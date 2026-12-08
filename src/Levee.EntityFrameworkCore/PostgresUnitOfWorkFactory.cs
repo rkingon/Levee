@@ -71,11 +71,14 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
-    IEnumerable<OnceActions>? once = null) : IUnitOfWorkFactory
+    IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
+    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
     private readonly OneContext _one = one.Value;
+
+    private readonly IReadOnlyList<string> _grantProviders = [.. (grants ?? []).Select(g => g.Provider).Distinct(StringComparer.Ordinal)];
 
     /// <summary>
     /// Row-level security holds everything the context reads and writes: a migration that forgot a policy, or a view that reads
@@ -191,13 +194,23 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.Add(unmarked);
         }
+        // Only where the secret is this database's: a test's keyring is fixed.
+        if (keyring is PostgresVendorKeyring && await VendorKeyStartChecks.MissingAsync(db, keyed ?? [], ct) is { } unkeyed)
+        {
+            refusals.Add(unkeyed);
+        }
+        // Only where the grants are this database's to keep: a test's in-memory ledger keeps them elsewhere.
+        if (grantLedger is PostgresOAuthGrantLedger && await OAuthGrantStoreChecks.MissingAsync(db, grants ?? [], ct) is { } ungranted)
+        {
+            refusals.Add(ungranted);
+        }
         if (await JobEndChecksAtStart.MissingAsync(db, [.. (ending?.Discarding ?? []).Order(StringComparer.Ordinal)], ct,
                 [.. (ending?.Processes ?? []).Order(StringComparer.Ordinal)]) is { } unending)
         {
             refusals.Add(unending);
         }
         if (await InboxChecksAtStart.MissingAsync(db, [.. (inbound ?? []).Select(s => s.Name).Order(StringComparer.Ordinal)],
-                inbound?.Any(s => s.Options.Poll is not null) == true, ct) is { } unkept)
+                inbound?.Any(s => s.Options.Poll is not null) == true, inbound?.Any(s => s.Options.Socket is not null) == true, ct) is { } unkept)
         {
             refusals.Add(unkept);
         }
@@ -614,14 +627,14 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// and in the same round trip says where it resolves names.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "") => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "") => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
-          set_config('levee.joining', {joining}, true)) as scoped
+          set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true)) as scoped
         """).SingleAsync(ct);
 
     /// <summary>
@@ -793,6 +806,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
             }
+            else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
+            {
+                problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
+            }
         }
         return problems;
     }
@@ -854,7 +871,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             var target = await ScopeAsync(scope.Key ?? "", scope.Platform ? "on" : "off", Enqueuer.Of(principal),
                 principal is IMemberPrincipal && !(scope.Parent is not null && principal is IParentScopedPrincipal),
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
-                join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited");
+                join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited",
+                DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "");
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.
@@ -893,7 +911,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined };
             var tables = await SealedTablesAsync(target, ct);
-            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, await PlatformAsync(tables, witness, ct), work, target));
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, await PlatformAsync(tables, witness, ct), work, target)
+            {
+                GrantProviders = _grantProviders,
+            });
             return work;
         }
         catch

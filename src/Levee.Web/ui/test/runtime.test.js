@@ -455,4 +455,37 @@ describe("a live page's stream", () => {
       document.removeEventListener('levee:failed', heard);
     }
   });
+
+  it('signs in again and back to the page once its session ended, told by its stream or by a recheck', async () => {
+    configureHtmx();
+    render('<div id="live"></div>');
+    const live = document.getElementById('live');
+    const opened = () => {
+      const source = new EventTarget();
+      source.close = () => { source.closed = true; };
+      live.dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+      return source;
+    };
+    const fetch = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(new Response(null, { status: 401, headers: { 'Levee-Sign-In': '/_levee/sign-in' } }));
+    const assign = location.assign;
+    const went = [];
+    location.assign = (url) => { went.push(String(url)); };
+    history.replaceState(null, '', '/acme/notes?tab=2');
+    try {
+      const told = opened();
+      told.dispatchEvent(new MessageEvent('levee:sign-in', { data: 'https://elsewhere.test/_levee/sign-in' }));
+      told.dispatchEvent(new MessageEvent('levee:sign-in', { data: '/_levee/sign-in' }));
+      const rechecked = opened();
+      rechecked.dispatchEvent(new MessageEvent('levee:recheck', { data: '/_levee/live/recheck?token=t1' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      const back = new URL('/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2', document.baseURI).href;
+      assert.deepEqual([...new Set(went)], [back]);
+      assert.deepEqual([told.closed, rechecked.closed], [true, true]);
+    } finally {
+      globalThis.fetch = fetch;
+      location.assign = assign;
+    }
+  });
 });

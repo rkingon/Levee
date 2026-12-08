@@ -41,6 +41,14 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public EndpointResolver Endpoints { get; private set; } = null!;
 
+    /// <summary>Acme Drive's API and its token endpoint, faked apart: a member's consent is exchanged at one, sent with at the other.</summary>
+    public VendorWire Drive { get; private set; } = null!;
+
+    public VendorWire DriveTokens { get; private set; } = null!;
+
+    /// <summary>Acme's chat gateway, faked on loopback: the socket adapter connects to it as its setting names it, and a test plays Acme there.</summary>
+    public VendorSocket Chat { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -66,8 +74,11 @@ public sealed class PipelineFixture : IAsyncLifetime
             await using var grants = owner.CreateCommand(LeveeIdentitySetup.Grants("identity"));
             await grants.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
+        // Listening before the Host is built, so the adapter's setting names where it is.
+        Chat = await VendorSocket.StartAsync(TestContext.Current.CancellationToken);
         Host = _app.WithWebHostBuilder(host =>
         {
+            host.UseSetting("AcmeChat:Gateway", Chat.Url.ToString());
             host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
             foreach (var (key, value) in _postgres.Settings)
@@ -75,7 +86,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 host.UseSetting(key, value);
             }
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
@@ -83,6 +94,9 @@ public sealed class PipelineFixture : IAsyncLifetime
             {
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
+                Drive = services.AddLeveeVendorWire("acme_drive");
+                DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
+                services.AddLeveeVendorSocket(Chat);
                 Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());
@@ -315,7 +329,7 @@ public async Task A_charge_is_sent_once_under_its_send_id()
         Assert.True(charged.IsSuccess, charged.Error?.Message);
     }
     var sent = Assert.Single(_acme.Sent);
-    Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.Key));
+    Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.SendId));
 }
 ```
 <!-- end-snippet -->
@@ -354,12 +368,12 @@ public async Task A_digest_interrupted_at_its_mail_resumes_there_and_reads_nothi
     pipeline.Mail.Answers(HttpStatusCode.ServiceUnavailable, retryAfter: TimeSpan.FromSeconds(1)).Answers(HttpStatusCode.Accepted);
 
     Assert.True((await dispatcher.SendAsync(new RerunDigest(ada.Tenant, day), ada, Ct)).IsSuccess);
-    await Until(() => Task.FromResult(pipeline.Mail.Sent.Any(s => s.Key == key)));
+    await Until(() => Task.FromResult(pipeline.Mail.Sent.Any(s => s.SendId == key)));
     // Written between the runs: a resumed run that read the notes again would mail it.
     Assert.True((await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), ada.Tenant, "between the runs"), ada, Ct)).IsSuccess);
     await Until(async () => (await dispatcher.SendAsync(new DigestSent(ada.Tenant, day), ada, Ct)).Value);
 
-    var mails = pipeline.Mail.Sent.Where(s => s.Key == key).ToList();
+    var mails = pipeline.Mail.Sent.Where(s => s.SendId == key).ToList();
     // Two runs, one mail: the second resumed at the step that failed, under its key, with what the first run read.
     Assert.Equal(2, mails.Count);
     Assert.Equal(mails[0].Body, mails[1].Body);
@@ -394,6 +408,42 @@ A suite that wants the schedule itself (a poll every second, its page answered `
 composition, `services.AddLeveeVendorWire("acme").PollsInBackground()`, in a fixture of its own ([Several fixtures, one
 server](#several-fixtures-one-server)), so its polls take no other fixture's answers.
 
+A socket a vendor pushes over ([A held socket](inbound.md#a-held-socket)) is faked on loopback, `VendorSocket` (`Levee.Testing`),
+started before the Host is built so the adapter's setting names its `Url`, and registered in the Host
+(`services.AddLeveeVendorSocket(socket)`): the Host's holders are held then, as its polls are, and a test holds a connection's
+term when it means to, plays the vendor on what the adapter opens, then ends the term and waits for what processing commits:
+
+<!-- snippet: held-socket-test -->
+```csharp
+[Fact]
+public async Task A_message_Acme_pushes_is_kept_as_the_tenants_connection_before_its_acknowledged()
+{
+    var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+    var connection = Guid.CreateVersion7();
+    Assert.True((await Dispatcher.SendAsync(new ConnectAcme(connection, ada.Tenant, "acct-1", "key-1"), ada, Ct)).IsSuccess);
+
+    // One holder's term, held by the test: the adapter connects to the fake as it would to Acme, and the test plays Acme.
+    using var term = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+    var holding = pipeline.Chat.HoldAsync("acme-chat", connection, term.Token);
+    var acme = await pipeline.Chat.ConnectedAsync(Ct);
+    Assert.Equal("Bearer key-1", acme.Header("Authorization"));
+    var note = Guid.CreateVersion7();
+    await acme.SendAsync($$$"""{"envelope_id":"env-1","event_id":"evt-1","payload":{"note":"{{{note}}}","text":"Hello"}}""", Ct);
+
+    // Acknowledged only once it's kept: then processed on the Host's worker, as the tenant's connection.
+    Assert.Equal("""{"envelope_id":"env-1"}""", await acme.ReceiveAsync(Ct));
+    await term.CancelAsync();
+    Assert.Equal(InboundHoldEnd.Ended, await holding);
+    var deadline = DateTime.UtcNow.AddSeconds(30);
+    while (!(await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).IsSuccess && DateTime.UtcNow < deadline)
+    {
+        await Task.Delay(100, Ct);
+    }
+    Assert.Equal("Hello", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
+}
+```
+<!-- end-snippet -->
+
 ## What holds it
 
 - **The build:** `Levee.Testing` in any project but a Test or TestSupport one fails the build (LEVEE002), so what ships
@@ -413,10 +463,15 @@ server](#several-fixtures-one-server)), so its polls take no other fixture's ans
 
 ## Your choice
 
-`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's; an app whose `dotnet levee dev` names
-another, `<LeveeDevPostgresImage>`, gives its fixture the same), the role, the database's name,
+`LeveePostgresOptions`: the image (by default the one `dotnet levee dev` runs, below), the role, the database's name,
 where the schema comes from, a container of the fixture's own or a server the run shares. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
+
+The image is the app's `<LeveeDevPostgresImage>` (an extension's, `pgvector/pgvector:pg17`), named once in its
+`Directory.Build.props`: each Test project carries it into its run, so a fixture that names no `Image` runs on the
+Postgres development does, and `postgres:17-alpine` where the app names none. A property one Host's project names alone
+reaches dev, not the tests. A fixture's own `Image` is used over it (production's, where that differs). An image on
+Postgres before 16, which Levee's schema doesn't run on, is refused as the container starts, naming where it was named.
 
 A Test project beside the app's own (its domain's unit tests) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
 held to no declared outcome, since the app's pipeline tests hold them, and read for the catalog all the same.

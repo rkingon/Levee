@@ -783,6 +783,21 @@ notifies Oxbow with the operation's transaction (Oxbow's own trust in a control 
 await db.Database.ExecuteSqlAsync($"select pg_notify('public.oxbow_control', {pause})", ct);
 ```
 
+A job is cancelled the same way, through what Levee holds: `levee_oxbow_cancel_job` (at whatever table prefix) cancels a
+job of the transaction's scope and notifies Oxbow when it commits, and only `IJobs.CancelAsync` calls it, from the handler
+of the write that makes the job pointless. Called from SQL of the app's, the database still holds it to the scope, but
+nothing holds it to a write's handler: a check, a read, or a task left running after its handler returned would cancel a
+job for a write that never made it pointless.
+
+```csharp
+// Wrong: a reminder's job cancelled by hand
+await db.Database.SqlQuery<string>($"select public.levee_oxbow_cancel_job({reminder.Job}) as \"Value\"").SingleAsync(ct);
+
+// Right: cancelled by the write that calls it off, committed with it
+await jobs.CancelAsync(reminder.Job, ct);
+reminder.CallOff();
+```
+
 ## LEVEE023: A vendor is called only through its typed provider client
 
 A vendor's call is where an app loses money and data the quiet way: a charge sent again after a timeout runs twice, a
@@ -925,8 +940,9 @@ public Task<Result<AcmeTransfer>> TransferAsync(string account, decimal amount, 
     acme.SendAsync<AcmeTransfer>(ProviderRequest.Post("transfers", new AcmeTransferRequest(account, amount, sendId)).WithIdempotencyKey(sendId), ct);
 ```
 
-A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, or the 2xx body
-`SendAsync<T>(request, ct)` reads), is a record class of the vendor's, in every role: a record's members are its
+A vendor's body, sent (`ProviderRequest.Post`, `Put`, `Patch`, `PostForm`) or read (`ProviderReply.Read<T>`, the 2xx body
+`SendAsync<T>(request, ct)` reads, or a streamed answer's events: `StreamAsync<T>(request, ct)`, `reply.Events<T>()`,
+`ProviderEvent.Read<T>`), is a record class of the vendor's, in every role: a record's members are its
 constructor's, required as declared, so the provider's strict wire holds the vendor to them, and the record is the
 vendor's schema, written as an object of them. A `string`, a `JsonElement`, a collection, a record that's enumerable
 (the wire writes it as an array) or names its own `[JsonConverter]`, a class with settable members or a record struct
@@ -970,7 +986,8 @@ rate limit, a 408, a 5xx), so it's the vendor's answer, and the same answer next
 `Error.Unavailable(code, message)` (or `Error.Of(ErrorKind.Unavailable, ...)`) calls it transient, so a client's retry
 and a job's send it again, and a billed action is billed for each. Only a wait the vendor names is transient, the
 overload with one. A key or a client the vendor refuses is `reply.CredentialRefused(why)` (`provider.credential_refused`),
-told apart from an answer the platform didn't expect, `reply.Unexpected(why)`.
+told apart from an answer the platform didn't expect, `reply.Unexpected(why)`. An event's read is held the same: a vendor
+that breaks its stream off, saying so in an event, is `e.BrokeOff(why)` (`provider.unavailable`, Levee's own).
 
 ```csharp
 // Wrong: Acme refused the key; a retry is refused again, and billed again
@@ -982,8 +999,39 @@ HttpStatusCode.UnprocessableEntity => Error.Validation("acme.unserved", "Acme ca
 HttpStatusCode.Accepted => Error.Unavailable("acme.pending", "Acme is still pricing it.", TimeSpan.FromSeconds(5)),
 ```
 
-A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this; one that asks to be
-handed an `HttpClient` is refused, since the client would be one of its own. The rule doesn't hold a vendor's types inside
+A vendor's SDK that builds its own transport isn't seen, so it isn't refused, and has none of this. One that takes an
+`HttpClient` is handed its typed client's transport, `ProviderClient<T>.Transport()`, and nothing looser: the call written
+as the argument of a vendor's own parameter of exactly `HttpClient` (the SDK's constructor), or as what's returned by a
+member overriding or implementing a vendor's that returns exactly one (AWS's `HttpClientFactory.CreateHttpClient`). A
+vendor's is a referenced assembly that isn't the app's (built with Levee), Levee's or .NET's. Kept anywhere (a field, a
+local, a lambda, a sink taking `object`, a helper of the app's) it's an `HttpClient` of the adapter's own, and refused. Each
+SDK call is a send, made in an action (`SendAsync(t => <the SDK's call>, ct)`), held as one: a keyed action's hands Levee
+one key in the key language and the SDK the key its call is handed (`SendAsync((key, t) => ..., sendId, ct)`), an action
+done once makes none, and its call
+answers `Error.Unavailable` only with the vendor's wait, as a read does
+([a vendor reached by its SDK](providers.md#a-vendor-reached-by-its-sdk)).
+
+```csharp
+// Wrong: the transport kept, an HttpClient of the adapter's own that anything can send through
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    private readonly HttpClient _kept = s3.Transport();
+
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => _kept;
+}
+
+// Right: handed to the SDK as it asks, and each SDK call made in an action
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => s3.Transport();
+}
+
+[ProviderAction("objects.put", Acts.Idempotently, Billed = true)]
+public Task<Result<PutObjectResponse>> PutAsync(PutObjectRequest put, CancellationToken ct) =>
+    s3.SendAsync<PutObjectResponse>(async t => await sdk.PutObjectAsync(put, t), ct);
+```
+
+The rule doesn't hold a vendor's types inside
 its adapter: Application can't reference an adapter (LEVEE002), so they can't leave it. Nor does it refuse a record that
 gathers what the vendor sent beyond its members (`[JsonExtensionData]`): no log holds a body, so what it gathers goes
 nowhere but the adapter's mapping. Nor a key interpolated into a path by hand (`$"{apiKey}/info.json"`): a key is a
@@ -1443,9 +1491,7 @@ Right: the record, and the handler taking it.
 
 <!-- snippet: settings-record -->
 ```csharp
-// The settings a handler needs, as a record: each parameter a key under its section (Trials:Days, Trials__Days in the
-// environment), required unless it's nullable or has a default, converted to its type, and checked with every other
-// setting as the Host starts.
+// The settings a handler needs, checked as the Host starts.
 [Settings("Trials")]
 internal sealed record TrialSettings(int Days, string? Banner = null);
 ```
@@ -2243,7 +2289,7 @@ The catalog holds the same where it's made, so one built from an assembly the bu
 An access policy or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
-dispatcher, `IJobs` (a job or a process started), Oxbow's client, or a vendor's typed provider client, in its
+dispatcher, `IJobs` (a job or a process started, or one cancelled), Oxbow's client, or a vendor's typed provider client, in its
 constructor, a field or a property, alone or inside another type (`Func<IJobs>`, `Lazy<Dispatcher>`). Nor anything that
 resolves services as it runs (`IServiceProvider`, `IServiceScopeFactory`, a keyed provider, an `ObjectFactory`, a class
 of the app's that is one): what that reaches is whatever is asked for, which the build can't follow.
@@ -3038,5 +3084,345 @@ public sealed record AcceptOrganizationInvitation(string Organization) : IOperat
 [Operation("organizations.create", "system", Summary = "Creates an organization, its first owner with it.", Platform = true, Internal = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+## LEVEE142: A port that runs long is called only from a long step
+
+A port marked `[Port(RunsLong = true)]` runs for minutes outside the platform: a CLI the platform runs, a build, a
+model's loop. Called from an operation's handler, it holds the handler's transaction and connection open for the whole
+run; called from a process outside a step, it's unrecorded, done again on every run, and nothing tells the queue the run
+is alive. So it's called only from a process's long step (`context.LongStepAsync`), which resolves its adapter for the
+step alone, outside any transaction, keeps the run alive and records what it answers
+([A step that runs for minutes](jobs.md#a-step-that-runs-for-minutes)).
+
+Its value travels only as a parameter, by value: the one the step hands its lambda, or a helper's that lambda hands it
+to. Nothing holds it or anything made of it (`IAdapters<IBuilds>`, `Func<IBuilds>`, a list): no field, property,
+constructor's parameter, local, `ref` or `out` parameter, nor what a method answers (a factory port); no lambda or local
+function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. Each of its methods takes a `CancellationToken`,
+and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
+`CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
+deadline of the adapter's own is linked to that token inside the adapter.
+
+A held socket's base, `IInboundSocket`, is held the same: its port is the app's, marked, and only Levee's holder calls it
+([A held socket](inbound.md#a-held-socket)).
+
+Wrong: the build in the handler, its transaction held open for minutes.
+
+<!-- snippet: levee142-wrong -->
+```csharp
+// Wrong: the build runs inside the handler, its transaction and connection held open for the minutes it takes.
+internal sealed class RunBuildHandler(IBuilds builds) : IOperationHandler<RunBuild, string>
+{
+    public Task<Result<string>> HandleAsync(RunBuild operation, OperationContext context, CancellationToken ct) =>
+        builds.BuildAsync(operation.Repository, ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the port marked, called from the process's long step with the token it hands.
+
+<!-- snippet: long-step-port -->
+```csharp
+// A build runs for minutes on a CLI, outside the platform: called only from a process's long step, with its token.
+[Port(RunsLong = true)]
+public interface IBuilds
+{
+    Task<Result<BuildOutcome>> BuildAsync(string repository, string commit, CancellationToken ct);
+}
+
+public sealed record BuildOutcome(string Artifact);
+```
+<!-- end-snippet -->
+
+<!-- snippet: long-step -->
+```csharp
+internal sealed record ReleaseDue(string Tenant, string Repository, string Commit, Guid Note);
+
+internal sealed class ShipRelease : IProcess<ReleaseDue>
+{
+    public async Task RunAsync(ReleaseDue due, ProcessContext context, CancellationToken ct)
+    {
+        // Outside any transaction, its adapter the step's own, the run kept alive as it goes and the CLI cancelled with it.
+        // Recorded once it succeeds: a later run (a snooze, a rescue) gets the artifact back without building again.
+        var built = await context.LongStepAsync<IBuilds, BuildOutcome>("build",
+            (builds, t) => builds.BuildAsync(due.Repository, due.Commit, t), ct);
+        if (!built.IsSuccess)
+        {
+            Fail(built.Error, context);
+        }
+        // What it changes in the platform is still an operation it sends.
+        var noted = await context.StepAsync("note the release",
+            t => context.SendAsync(new PostNote(due.Note, due.Tenant, $"Released {built.Value.Artifact}"), t), ct);
+        if (!noted.IsSuccess)
+        {
+            Fail(noted.Error, context);
+        }
+    }
+
+    [DoesNotReturn]
+    private static void Fail(Error error, ProcessContext context)
+    {
+        if (error.Kind == ErrorKind.Unavailable)
+        {
+            context.Snooze(error.RetryAfter ?? TimeSpan.FromMinutes(5));
+        }
+        throw new InvalidOperationException($"{error.Code}: {error.Message}");
+    }
+}
+```
+<!-- end-snippet -->
+
+## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
+
+A long step resolves its port's adapter in a scope of its own, for the step alone, and disposes it as the step ends.
+So what it calls is a port marked `[Port(RunsLong = true)]`: an ordinary port's adapter expects the unit of work an
+operation's handler runs in, and a repository's aggregates are loaded and saved only in one. The adapter is the step's
+own: one per step, never a set (`Many`), a singleton, an adapter that serves another port too, nor registered by hand
+(an `[AdapterSetup]`'s `AddSingleton` or `Replace`), each of which would hand two steps running at once, or a handler,
+the same instance and what it holds (a process it started, a credential opened into it).
+
+A long step is called directly, from a process's own type that no other project derives from (sealed, or not public):
+the catalog publishes each process's steps from its own source, so a step made a delegate, or run from a helper type or
+another project, is a result `dotnet levee diff` never holds across a deploy.
+
+Wrong: an ordinary port in a long step.
+
+<!-- snippet: levee143-wrong -->
+```csharp
+// Wrong: an ordinary port in a long step, its adapter made outside the unit of work it expects.
+var quoted = await context.LongStepAsync<IQuotes, decimal>("quote", (quotes, t) => quotes.QuoteAsync(due.Sku, t), ct);
+```
+<!-- end-snippet -->
+
+Right: the port marked to run long, its adapter scoped, serving it alone.
+
+<!-- snippet: long-step-adapter -->
+```csharp
+// The CLI lives as long as the step: cancelled with the run, its whole tree is killed and reaped before the step ends.
+[Adapter]
+internal sealed class CliBuilds : IBuilds
+{
+    public async Task<Result<BuildOutcome>> BuildAsync(string repository, string commit, CancellationToken ct)
+    {
+        using var build = new Process
+        {
+            StartInfo = new ProcessStartInfo("make", ["release", $"REPOSITORY={repository}", $"COMMIT={commit}"]) { RedirectStandardOutput = true },
+        };
+        build.Start();
+        try
+        {
+            var artifact = await build.StandardOutput.ReadToEndAsync(ct);
+            await build.WaitForExitAsync(ct);
+            return build.ExitCode == 0
+                ? new BuildOutcome(artifact.Trim())
+                : Error.Unavailable("builds.failed", $"make release exited {build.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            build.Kill(entireProcessTree: true);
+            await build.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+## LEVEE144: A long step's result carries no secret
+
+What a long step answers is kept with its job and read back by every later run, sealed process or not, and its adapter
+is where a credential is opened. A result whose type declares a `[Secret]` would keep that credential for as long as the
+job's row is kept, and hand it to the process's code on every run. So a long step answers a reference (the row its secret
+is kept in, the machine's id), never the value; the adapter keeps what it opened to itself. The runtime refuses the same
+before the step runs. What declares no `[Secret]` (a `string` that happens to hold one) the build can't see; a credential
+handed in the step is never answered from its adapter ([LEVEE153](#levee153-whats-handed-stays-in-the-call-its-handed-to)),
+and the runtime refuses a result that carries it all the same.
+
+Wrong: the machine's access token kept as the step's result.
+
+<!-- snippet: levee144-wrong -->
+```csharp
+// Wrong: the machine's access token kept as the step's result, read back by every later run.
+var started = await context.LongStepAsync<IMachines, Machine>("start", (machines, t) => machines.StartAsync(due.Image, t), ct);
+```
+<!-- end-snippet -->
+
+Right: the machine's id, its access token the adapter's own.
+
+```csharp
+public sealed record Machine(string Id);
+```
+
+## LEVEE150: A user's refresh token is exchanged by Levee
+
+A refresh token is spent as it's sent: rotated by the vendor, and sent again (a retry after the wire, a job's next run,
+another node refreshing at the same moment) a reuse the vendor may answer by revoking the user's grant (RFC 9700 §4.14.2).
+Levee exchanges it once across nodes, its claim committed before the form leaves, and never sends one that may have
+reached the vendor without an answer it could keep ([A user's consent](connections.md#a-users-consent)). A form of the
+app's that sends `grant_type=refresh_token` has none of that, and keeps the token wherever the app keeps it.
+
+The rule reads a form made where it's sent: its `grant_type` member (by `[JsonPropertyName]`, or the member's own name)
+given the constant `refresh_token`. A grant Levee doesn't make (an assertion, a vendor's own) is the app's form
+([A grant Levee doesn't make](providers.md#a-grant-levee-doesnt-make)).
+
+Wrong: the member's refresh token sent by the adapter's own form.
+
+<!-- snippet: levee150-wrong -->
+```csharp
+// The member's refresh token, exchanged by hand: a retry, a job's next run or another node sends it again, and the vendor
+// may revoke the grant for the reuse.
+[ProviderAction("token.refresh", Acts.Reads)]
+public Task<Result<DriveToken>> RefreshAsync(string refreshToken, CancellationToken ct) =>
+    auth.SendAsync<DriveToken>(ProviderRequest.PostForm("oauth/token", new DriveRefresh("refresh_token", refreshToken)), ct);
+```
+<!-- end-snippet -->
+
+Right: the provider registered with the users' grants, and the action sending the connection's grant.
+
+<!-- snippet: consent-client -->
+```csharp
+// Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
+{
+    [ProviderAction("files.list", Acts.Reads)]
+    public Task<Result<AcmeFiles>> FilesAsync(OAuthGrant grant, CancellationToken ct) =>
+        drive.SendAsync<AcmeFiles>(ProviderRequest.Get("files").WithCredential(ProviderCredential.Granted(grant)), ct);
+}
+
+internal sealed record AcmeFiles(int Count);
+```
+<!-- end-snippet -->
+
+## LEVEE151: A user's authorization code is exchanged by Levee
+
+A consent's code is spent once: Levee records it before it leaves, so a callback delivered twice exchanges it once, and
+keeps what it's exchanged for only while no newer consent or disconnect came. A form of the app's that sends
+`grant_type=authorization_code` exchanges the code as often as the callback arrives, and keeps the refresh token it got
+wherever the app keeps it. The rule reads the form as LEVEE150 does, for `authorization_code`.
+
+Wrong: the member's code exchanged by the adapter's own form.
+
+<!-- snippet: levee151-wrong -->
+```csharp
+// The member's code, exchanged by hand: a callback delivered twice exchanges it twice, and the tokens are the app's to keep.
+[ProviderAction("token.code", Acts.Reads)]
+public Task<Result<DriveToken>> ExchangeAsync(string code, CancellationToken ct) =>
+    auth.SendAsync<DriveToken>(ProviderRequest.PostForm("oauth/token", new DriveCode("authorization_code", code, "https://app.example/drive/callback")), ct);
+```
+<!-- end-snippet -->
+
+Right: the adapter consents through `AuthorizationCode<TClient>`.
+
+<!-- snippet: consent-adapter -->
+```csharp
+// The consent exchanged and let go through Levee, which keeps the grant; the sends carry it.
+internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveApi> consents) : IDrive
+{
+    public Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string verifier, CancellationToken ct) => consents.ConsentAsync(grant, code, ct, verifier);
+
+    public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
+
+    public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE152: A credential is handed only to an adapter marked for it
+
+A sealed credential that goes to what isn't an HTTP send (a CLI's environment, a socket's handshake) is handed to the
+adapter that uses it, through `ICredentialHandover` ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)):
+opened in that adapter's call, told to `ICredentialOpenings` as that adapter's, and judged as a send's is. So only an adapter
+marked `[Adapter(TakesCredentials = true)]`, in an Adapter project and serving a port, takes it, in its constructor; a
+handler, a process, an adapter nothing marks, or a resolution from the container that takes it would open any connection
+for anything, which is the hole sealing closes. It hands the credential to itself (`this`), into a lambda written in the
+call or a method of its own, and never makes `OpenAsync` a delegate: anything else is another's code handed the key while
+the opening names the adapter. The runtime refuses an adapter that isn't marked, or isn't the long step's own.
+
+Wrong: an adapter nothing marks takes the handover.
+
+<!-- snippet: levee152-wrong -->
+```csharp
+// Wrong: an adapter nothing marks as trusted with the key takes the handover, so what it's handed is opened for whatever it is.
+[Adapter]
+internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExports
+```
+<!-- end-snippet -->
+
+Right: the adapter marked for it, handing it to its own call.
+
+<!-- snippet: handover-handler-adapter -->
+```csharp
+// In the External operation that loaded the connection, its transaction open while the CLI runs: work for seconds, not minutes.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExports
+{
+    public Task<Result<string>> ExportAsync(Sealed<AcmeAccount> account, string ledger, CancellationToken ct) =>
+        handover.OpenAsync<AcmeAccount, string>(this, account, [a => a.Key], async (key, t) =>
+        {
+            using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["export", ledger]) { RedirectStandardOutput = true } };
+            cli.StartInfo.Environment["ACME_KEY"] = key.Of(a => a.Key);
+            cli.Start();
+            var exported = await cli.StandardOutput.ReadToEndAsync(t);
+            await cli.WaitForExitAsync(t);
+            return cli.ExitCode == 0 ? exported.Trim() : Error.Unavailable("exports.failed", $"acme export exited {cli.ExitCode}.");
+        }, ct);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE153: What's handed stays in the call it's handed to
+
+What a handover hands (`HandedCredential<TCredential>`, and every member read from it) lives only while the call it's
+handed to runs: the adapter puts it where the vendor reads it (the environment of the process it starts, a header of the
+socket it opens) and answers what it did. So a handed credential is only ever a parameter, and nothing read from it,
+directly, through a local it was put in, or inside an object or a collection it was written into, is returned, kept anywhere
+but that body's own locals (a field, a property, a captured local), handed to a delegate the body didn't make, or put in an
+`Error` or an exception: each would answer the key to code that was never handed it. A helper of the adapter's own it's passed to is the adapter's use, trusted as the adapter
+is. A long step's result that carries a handed secret is refused at run time before it's recorded, whatever its type.
+
+Wrong: the key answered back to the handler that called the port.
+
+<!-- snippet: levee153-wrong -->
+```csharp
+// Wrong: the key answered back, to the handler that called the port and whatever it answers.
+handover.OpenAsync<AcmeAccount, string>(this, account, [a => a.Key], (key, t) => Task.FromResult(Result<string>.Success(key.Of(a => a.Key))), ct);
+```
+<!-- end-snippet -->
+
+Right: the key in the CLI's environment, the deploy's release answered.
+
+<!-- snippet: handover-adapter -->
+```csharp
+// Marked for what it's handed: the tenant's account, read as the step's caller and opened into this adapter's own call, which
+// puts it in the CLI's environment and answers what it deployed, never the key.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploys
+{
+    public Task<Result<Deployed>> DeployAsync(Guid connection, string commit, CancellationToken ct) =>
+        handover.OpenAsync(this, connection, (TenantConnection c) => c.Account, [a => a.Account, a => a.Key],
+            (account, t) => RunAsync(account, commit, t), ct);
+
+    private static async Task<Result<Deployed>> RunAsync(HandedCredential<AcmeAccount> account, string commit, CancellationToken ct)
+    {
+        using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["deploy", commit]) { RedirectStandardOutput = true } };
+        cli.StartInfo.Environment["ACME_ACCOUNT"] = account.Of(a => a.Account);
+        cli.StartInfo.Environment["ACME_KEY"] = account.Of(a => a.Key);
+        cli.Start();
+        try
+        {
+            var release = await cli.StandardOutput.ReadToEndAsync(ct);
+            await cli.WaitForExitAsync(ct);
+            return cli.ExitCode == 0 ? new Deployed(release.Trim()) : Error.Unavailable("deploys.failed", $"acme deploy exited {cli.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            cli.Kill(entireProcessTree: true);
+            await cli.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}
 ```
 <!-- end-snippet -->

@@ -36,12 +36,19 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IApiKeyStore, PostgresApiKeyStore<TContext>>();
         services.AddScoped<IRegisteredClientStore, PostgresRegisteredClientStore<TContext>>();
         services.TryAddSingleton<IBilledSendLedger, PostgresBilledSendLedger>();
+        services.TryAddSingleton<IVendorKeyring, PostgresVendorKeyring>();
         services.TryAddSingleton<IJobReach, PostgresJobReach>();
         services.TryAddSingleton<IOnceLedger, PostgresOnceLedger>();
+        services.TryAddSingleton<IOAuthGrantLedger, PostgresOAuthGrantLedger>();
+        services.TryAddSingleton<IOAuthGrantSeal>(provider => new DataProtectionOAuthGrantSeal(provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
+        services.TryAddSingleton(provider => new OAuthGrants(provider.GetRequiredService<IOAuthGrantLedger>(), provider.GetRequiredService<IOAuthGrantSeal>(),
+            provider.GetService<TimeProvider>() ?? TimeProvider.System));
         services.AddScoped<IJobEnds, PostgresJobEnds<TContext>>();
         services.AddScoped<IInbox, PostgresInbox<TContext>>();
         services.AddScoped<IInboundDeliveries, PostgresInboundDeliveries<TContext>>();
         services.AddScoped<IInboundRoots, PostgresInboundRoots<TContext>>();
+        services.AddScoped<ISealedRows, PostgresSealedRows<TContext>>();
+        services.TryAddSingleton<ISealedKeyRing>(provider => new DataProtectionSealedKeyRing(provider.GetService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>()));
         // A [Cached] read's results, in this process and the app's IDistributedCache where it registers one.
         services.AddHybridCache();
         services.TryAddSingleton<IReadCache, HybridReadCache>();
@@ -67,6 +74,8 @@ public static class LeveePostgresServiceCollectionExtensions
         StartChecks.Add(services, new TlsAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
         StartChecks.Add(services, new SealedAtStart<TContext>());
+        StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
+        StartChecks.Add(services, OAuthKeyRingAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
         return services;
     }

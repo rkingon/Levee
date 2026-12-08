@@ -68,7 +68,7 @@ How one drain reads the audit and its share of what's observed.
 | `ConnectionString` | `string?` |  | The drain role's connection string, verified TLS outside Development as every data source is; `DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time. |
 | `DataSource` | `Func<IServiceProvider, NpgsqlDataSource>?` |  | The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `ConnectionString`, never both. |
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
-| `BatchSize` | `int` | `500` | How many audit records one read takes. |
+| `BatchSize` | `int` | `500` | How many audit records one read takes: at least one. |
 | `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
 | `RunFor` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout. |
 | `Queue` | `string?` |  | The queue the drain's job is enqueued on: one some process works. |
@@ -100,7 +100,7 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 | `Retries` | `int` | `2` | How many times a transient failure (`Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`External`) is harmless to repeat, as it declares (`Idempotent`, LEVEE105). |
 | `RetryDelay` | `TimeSpan` | `TimeSpan.FromMilliseconds(200)` | The wait before the first retry, doubled each time, unless the failure says when to come back. |
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
-| `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. |
+| `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. A web (Levee.Web) whose visitors may sign in leaves it on: a signed-out visitor's write goes with no key, and once. |
 
 ## Levee.Web
 
@@ -132,6 +132,15 @@ A web's settings. Each has the conventional default: a web sets none of them unl
 
 ## Levee.Http
 
+### AuthorizationCodeOptions
+
+How a provider's users' grants are exchanged, as the app's code decides it.
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+| `Authentication` | `TokenEndpointAuthentication` | `TokenEndpointAuthentication.Basic` | How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise. |
+| `ExpirySkew` | `TimeSpan` | `TimeSpan.FromMinutes(1)` | How long before an access token ends it's refreshed, so none is sent as it runs out: a minute. One the vendor issued no refresh token for is sent until it ends, since nothing would be had in its place. |
+
 ### ClientCredentialsOptions
 
 How a provider's OAuth 2.0 client-credentials tokens are asked for, as the app's code decides it: the scope, how the client authenticates at the token endpoint, and how long before a token expires it's had again.
@@ -154,6 +163,9 @@ A provider's timeouts and retries: how a deployment tunes its calls. What the ve
 | `Retries` | `int` | `3` | How many times an action is sent again within its call after a transient failure that names no wait: every action, since each is harmless to repeat by what it does (`Acts`), a keyed one with its one key; a billed one (`Billed`) only after an attempt that failed before the wire. |
 | `RetryDelay` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | The wait before the first retry, doubled for each one after it, with jitter. |
 | `MaxAnswerBytes` | `long` | `4 * 1024 * 1024` | The most of an answer's body Levee reads, from 1 KiB to 256 MiB: past it, the send is `ProviderUnexpectedResponse`, never read whole, never tried again. |
+| `StreamIdleTimeout` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | The longest a streamed answer goes, once its first bytes are read, with nothing reaching its reader: a vendor gone quiet, or a reader that let go. Past it, the stream is `ProviderUnavailable`. |
+| `MaxStreamBytes` | `long` | `16 * 1024 * 1024` | The most of a streamed answer read, from 1 KiB to 1 GiB, in place of `MaxAnswerBytes`: past it, the stream is `ProviderUnexpectedResponse`. |
+| `UnscopedKeys` | `bool` |  | Whether a keyed action's key goes to the vendor as the send id itself, as before 0.11.0, rather than made of it and its scope. For the deploy that upgrades alone: a send made before it and sent again after would otherwise carry a new key, a new act at the vendor. Set off once nothing sent under the send id can be sent again (docs/providers.md). |
 
 ## Levee.Mcp
 
@@ -163,7 +175,7 @@ How the catalog is projected as MCP tools.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Principal` | `Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>?` |  | Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `Send` is set. Where the access policy answers `ListsAsync`, it's who a `tools/list` is for too, asked with that request and no `Params`. |
+| `Principal` | `Func<RequestContext<CallToolRequestParams>, ValueTask<Principal?>>?` |  | Who a call runs as, in-process (the request's user, a turn's agent), or null for no one. Required unless `Send` is set. Where the access policy or an admission answers listing (`ListsAsync`), it's who a `tools/list` is for too, asked with that request and no `Params`. |
 | `Include` | `Func<OperationDescriptor, bool>?` |  | Narrows the tools further, by an operation's metadata, say. |
 | `BoundInputs` | `IReadOnlyCollection<string>` | `[]` | Inputs the server supplies rather than the model (a turn's id), by their name on the wire: taken out of every tool's schema, and filled from `Bind` on each call, over anything the model sent. |
 | `Bind` | `Func<RequestContext<CallToolRequestParams>, OperationDescriptor, ValueTask<IReadOnlyDictionary<string, JsonElement>>>?` |  | The values of `BoundInputs` for a call: asynchronous, so it can look them up itself rather than rely on `Principal` having run first. |
@@ -179,7 +191,7 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Image` | `string` | `"postgres:17-alpine"` | The image, as production runs it. |
+| `Image` | `string` | `LeveeDevPostgresImage` | The image: the one `dotnet levee dev` runs, the app's `<LeveeDevPostgresImage>` as its Test project evaluates it (an extension's, `pgvector/pgvector:pg17`), else `postgres:17-alpine`. Postgres 16 or later. |
 | `Role` | `string` | `"app"` | The role the app connects as: no superuser, no bypassing row-level security, owning nothing. |
 | `Database` | `string` | `"postgres"` | The database, by the name the app's own owner SQL uses for it (`grant connect on database app`). |
 | `Shared` | `bool` |  | Whether the database is one of its own, named by Levee.Testing, on a server the run's other shared starts of the same `Image` share, rather than on a container of the fixture's own: a container started once, not once a fixture. Roles are the server's, so what a start does to one (made, granted a role, its settings, and Levee's grants taking back what it held on any database but connecting) every database on that server sees: a fixture whose roles must be its own leaves it off. The database is made from `template1`, so an image that installs what the app needs only into its own database (`POSTGRES_DB`) leaves it off too. Owner SQL names the database as `current_database()`, and `Database` is left as it is. |

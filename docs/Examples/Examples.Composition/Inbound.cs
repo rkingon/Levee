@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+using Examples.Application;
 using Examples.Domain;
 using Examples.Projection;
 using Levee;
@@ -38,6 +40,18 @@ public static class InboundComposition
         });
     // end-snippet
 
+    // begin-snippet: held-socket-registration
+    // Acme's chat for each tenant's account it's enabled on, pushed over a socket one node holds at a time: an hour each, then
+    // another takes over. Its holders on a queue of their own, since each takes a worker for its term.
+    public static IServiceCollection AddAcmeChatInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<AcmeChatInbound, AcmeChatMessage>("acme-chat", o =>
+        {
+            o.HoldFrom<TenantConnection>(where: c => c.Enabled);
+            o.HeldBy<IAcmeChatSocket>(TimeSpan.FromHours(1), "acme-chat-sockets");
+            o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
+        });
+    // end-snippet
+
     // begin-snippet: inbound-cms-registration
     // The platform's CMS account, its row of the accounts every scope shares: its deliveries run as the system, bound to the
     // platform. The CMS signs with its secret as written, so the key is its UTF-8.
@@ -60,5 +74,17 @@ public static class InboundComposition
     public static IServiceCollection AddShortCodeInbox(this IServiceCollection services) =>
         services.AddLeveeInbound<ShortCodeInbound, ShortCodeText>("short-code", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
             [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "short-code" && a.Enabled));
+    // end-snippet
+
+    // begin-snippet: inbound-ed25519-registration
+    // The platform's Telnyx account, another row of the accounts every scope shares: its keys are Telnyx's public keys, issued
+    // base64, sealed and opened as any webhook key is. Telnyx names members snake_case.
+    public static IServiceCollection AddTelnyxInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<TelnyxInbound, TelnyxMessage>("telnyx", o =>
+        {
+            o.ConnectFrom<PlatformAccount, PlatformWebhookKey>([a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.Base64,
+                where: a => a.Vendor == "telnyx" && a.Enabled);
+            o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
+        });
     // end-snippet
 }

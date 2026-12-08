@@ -147,7 +147,8 @@ An action declares what it does at the vendor, as one of four kinds:
 - **`Acts.ByKey`** changes the vendor's state, held by the vendor to the idempotency key it carries, so every send of it is
   one act there (a charge, a message). It takes the key as a parameter and sends what `.WithIdempotencyKey(key)` returns, in
   the IETF's `Idempotency-Key` header, the one it names (`KeyHeader = "X-Request-Key"`), or
-  [wherever else the vendor reads it](#where-the-key-goes).
+  [wherever else the vendor reads it](#where-the-key-goes), made of the key and the operation's scope
+  ([A vendor account tenants share](#a-vendor-account-tenants-share)).
 - **`Acts.Once`** changes the vendor's state, and the vendor holds it to no key (a letter, a call to a legacy API): Levee
   holds it to one send per key instead, by a marker of its own ([An action the vendor holds to no key](#an-action-the-vendor-holds-to-no-key)).
 
@@ -184,7 +185,8 @@ taken with, so a handler that rewrites or drops it is thrown, since each attempt
 A key goes where the vendor reads it on that endpoint, one place of three the action declares: a header
 (`Idempotency-Key`, or `KeyHeader`); a query parameter, `KeyQuery`, which `.WithIdempotencyKey(key)` adds after the
 path's own query; or a top-level member of the body, `KeyMember`, named as the wire writes it (the provider's `Naming`),
-which the body carries itself, equal to the key `.WithIdempotencyKey(key)` is handed, as JSON text or a form's field.
+which the body carries itself, equal to the key `.WithIdempotencyKey(key)` is handed, as JSON text or a form's field, and
+which Levee sends carrying the vendor's key in its place, every other byte as written.
 Name the place the vendor's reference documents for that endpoint: a vendor ignores a key where it doesn't read one,
 and every send is a new act there. More than one place fails the build
 ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)) and stops the app as it
@@ -280,6 +282,38 @@ retry under a live key gets the committed answer back, and a run rolled back too
 again, it makes another. The entity's id alone is the key only for an action meant once per entity, ever. A version the
 caller read (an `IVersionedOperation`'s `ExpectedVersion`) is one only if no edit decides two sends: two sends one edit
 decides share it, and Postgres's `xmin` wraps.
+
+### A vendor account tenants share
+
+A send id is unique in its scope, made of the app's own ids (`order-paid:{order.Id}`), so two tenants sending through one
+vendor account (the platform's) can make the same one, and the vendor would answer the second tenant's charge with the
+first's. So the key the vendor is sent is never the send id itself: it's an HMAC of the send id and the operation's scope
+(a tenant's `acme:live` and `acme:test` are two), under a secret Levee makes once with its schema
+(`levee_vendor_key_secret`) and never changes, written as a UUID. Two scopes' equal send ids are two keys; one send id in
+one scope is the same key on every node, every run and every release. The key says nothing of the scope or the send id to
+the vendor, or anyone it's shown to, and is 36 characters whatever the send id's length, within every vendor's limit and
+taken where a vendor wants a UUID.
+
+It's every `Acts.ByKey` send: to the provider's own address, with its own credentials or one chosen per call, and to a
+tenant's endpoint alike, since Levee can't tell a connection the platform holds from a tenant's own, and two tenants can
+name one endpoint. The connection isn't part of it: a tenant that connects one vendor account again, under a new
+connection, sends its retries under the same key. An `Acts.Once` action's key is its marker's, kept per scope already,
+and its `webhook-id` is the send id it's handed, which its landed read looks it up by.
+
+A keyed send reads the secret once per database, beside the operation's unit as a billed send's record is, and keeps it;
+a send whose secret can't be read isn't sent (`store.unavailable`, transient). A Host that registers a keyed action
+doesn't start against an installation from before 0.11.0, or a runtime role not granted `levee_vendor_key_secret()`, until
+its owner upgrades it ([startup checks](reference/startup-checks.md#vendor-calls)). A billed send's record keeps its scope
+and connection, as before, and no key: the vendor names a request on its invoice by `SendIdHeader`, the record's own id.
+
+#### Upgrading to scoped keys
+
+Every keyed send's key changes once, as the app upgrades: a send made under the send id and sent again under the new key
+is a new act at the vendor. `ProviderOptions.UnscopedKeys = true`, where the provider's options are set, sends the send id
+itself as before, so the upgrade's deploy changes no key. Then, to switch: pause what decides keyed sends (the jobs and
+processes that send them, an operator's reruns), let every send already started finish, reconcile or retire every intent
+already sent that could be sent again (a job that failed, a run an operator may repeat), set it off on every node, and
+resume. Rolling back past 0.11.0 is the same switch the other way.
 
 ### An action the vendor holds to no key
 
@@ -555,6 +589,68 @@ A value the app's type refuses (a rate of zero) is the vendor breaking its contr
 `Error.Conflict(LeveeErrors.ProviderUnexpectedResponse, ...)` from the adapter, not the domain's validation error, which
 would tell the caller their input was wrong. A refusal's text for people isn't the app's to repeat: map its code.
 
+## A streamed answer
+
+An answer read as it arrives (a model's tokens, server-sent events) is a send of its own, `StreamAsync`: each event's data
+is read as the vendor's record as it comes, and the action answers a `ProviderStream<T>` to enumerate once.
+
+<!-- snippet: provider-stream -->
+```csharp
+// A model's tokens, read as they arrive: a whole answer would wait out the model.
+[ProviderAction("replies.stream", Acts.Reads)]
+public Task<Result<ProviderStream<AcmeDelta>>> ReplyAsync(AcmePrompt prompt, CancellationToken ct) =>
+    acme.StreamAsync<AcmeDelta>(ProviderRequest.Post("replies", prompt), ct);
+```
+<!-- end-snippet -->
+
+A vendor whose events differ by name reads each itself, answering an `EventRead<T>`: `e.Read<T>()` its data (`.Map` it, or
+`.Bind` it to what the data says the event is), `e.Skip()` one it passes over, `e.End()` its last word
+(`e.DataIs("[DONE]")` compares a sentinel), or a failure, any `Error`: `e.BrokeOff(why)` an error it sends mid-answer,
+`e.Unexpected()` one it doesn't read. `EventRead<T>.Item(value)` is an item not read from data. With
+`endsWithEvent: true`, an answer that stops before its last word was cut off.
+
+<!-- snippet: provider-stream-events -->
+```csharp
+// An error Acme sends mid-answer is its break, and its last word ends the answer even with the connection left open.
+[ProviderAction("messages.stream", Acts.Reads)]
+public Task<Result<ProviderStream<AcmeDelta>>> MessagesAsync(AcmePrompt prompt, CancellationToken ct) =>
+    acme.StreamAsync(ProviderRequest.Post("messages", prompt), reply => reply.Status switch
+    {
+        HttpStatusCode.OK => reply.Events<AcmeDelta>(e => e.Name switch
+        {
+            "delta" => e.Read<AcmeDelta>(),
+            "error" => e.BrokeOff("Acme's model is overloaded"),
+            "stop" => e.End(),
+            _ => e.Skip(),
+        }, endsWithEvent: true),
+        _ => reply.Unexpected(),
+    }, ct);
+```
+<!-- end-snippet -->
+
+The port says only that its values arrive over time, `Task<Result<IAsyncEnumerable<T>>>`, and the adapter maps each event
+as it's read:
+
+<!-- snippet: provider-stream-adapter -->
+```csharp
+// Mapped outside the read, so the stream the action answered is the one its reader lets go of.
+[Adapter]
+internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
+{
+    public async Task<Result<IAsyncEnumerable<string>>> ReplyAsync(string prompt, CancellationToken ct) =>
+        (await acme.ReplyAsync(new AcmePrompt(prompt), ct)).Map(stream => stream.Select(delta => delta.Text));
+}
+```
+<!-- end-snippet -->
+
+The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is
+(Levee's retries, a handler of the provider's, a credential had again for a read that answers it refused), since what the
+vendor did can't be undone. A failure past the first event is thrown from the enumeration as
+`OperationFailedException` with Levee's code, and a handler that lets it go answers that error, rolled back, as if it had
+returned it. The stream's call ends once: at its last event, on a failure, or as it's let go of (an enumeration stopped
+early, the stream disposed, or nothing read for its idle timeout). An action done once (`Acts.Once`) isn't streamed: no
+read of whether it landed can answer a stream.
+
 ## Failures
 
 A read never answers `Unavailable` without the wait the vendor names: what it's handed came after Levee answered what's
@@ -565,6 +661,8 @@ transient, so a refusal is `Error.Validation`, `reply.CredentialRefused(...)` or
 | A 429 | `provider.rate_limited`, with the vendor's `Retry-After` | Unavailable | yes |
 | A 408, a 5xx, a timeout, the vendor unreached, an answer cut off, a provider's handler failing before anything left | `provider.unavailable`, with any `Retry-After` | Unavailable | yes |
 | An answer the action doesn't read (a status, a body that isn't its record, a redirect, a body past `MaxAnswerBytes`) | `provider.unexpected_response` | Conflict | no |
+| A stream that breaks off, goes quiet past `StreamIdleTimeout`, ends before its last word or is `e.BrokeOff(...)` | `provider.unavailable` | Unavailable | yes |
+| A stream past `MaxStreamBytes`, or an event its read refuses | `provider.unexpected_response` | Conflict | no |
 | The vendor refusing the call's credential (`reply.CredentialRefused`, a client-credentials client or token refused) | `provider.credential_refused` | Forbidden | no |
 | A connection's sealed credential that doesn't open under its own row, or opens to what the send can't carry (a member missing, a control character in a header), nothing sent | `provider.credential_unreadable` | Forbidden | no |
 | The key ring unable to reach the key a connection's sealed credential is sealed under, nothing sent | `provider.credential_unavailable` | Unavailable | yes |
@@ -589,7 +687,10 @@ so a body that stalls is the attempt's failure. An answer is read only so far, `
 `provider.unexpected_response`, never tried again, since sending it again gets the same answer. The cap holds for every
 provider, a tenant's endpoint's and a token endpoint's included, and for a body a handler of the app's answers itself; a
 billed send's record keeps the vendor's status, since the vendor answered. The total timeout is the call's one deadline:
-the client's own `HttpClient.Timeout` is off, whatever its registration sets. `ProviderOptions` sets them per
+the client's own `HttpClient.Timeout` is off, whatever its registration sets. A streamed answer is held to them up to its first byte; after
+it, to `StreamIdleTimeout` (30 seconds with nothing reaching its reader, a vendor's keep-alive included) and
+`MaxStreamBytes` (16 MiB) instead, so a long answer outlives the total timeout. A model slow to its first token raises
+`AttemptTimeout`. `ProviderOptions` sets them per
 deployment, checked as the client is registered.
 
 An attempt is retried for what may succeed if sent again now: a 5xx or 408 that names no wait, a transport's failure, an
@@ -597,10 +698,143 @@ attempt's timeout. A keyed action carries its one key on every attempt; a billed
 [above](#a-send-the-vendor-bills-for). A rate limit, or any answer naming its wait (`Retry-After`), isn't waited out inside
 the call: it's answered with the wait, and its caller (a job) comes back then ([Jobs & processes](jobs.md)).
 
+### What an attempt is
+
+A call is one send of an action: one span, one billed record, one `attempts` count. An attempt is one message Levee's
+retries make of it, through the provider's handlers, to the wire; it ends with its answer read whole (a streamed one's
+first bytes), so its timeout and its retry cover a body that stalls. Levee's retries are a call's only attempts. A handler
+of the app's that sends one attempt to the wire twice hands the same attempt over again: allowed where the action does nothing twice (a read, or a
+keyed action under its one key), refused at the wire where it may not be sent again once it may have reached the vendor
+(a billed action, one done once). A send after a refused credential is a call of its own, recorded as a retry of the
+first, and made only for a refusal the vendor answered at the wire; a job's next run is a call of the job's. An SDK's call is one request, so one call ([below](#a-vendor-reached-by-its-sdk)).
+
+Whether an attempt may leave is decided once, directly before the transport, past every handler and any wrapper of the
+primary handler, from what the call holds rather than what a handler passes: it leaves only within its attempt and its
+call (one a handler sends after either returned, or hands to Levee's retries a second time, never leaves), before the
+call's total timeout, the attempt's and the job's deadline on the provider's clock, uncancelled by the caller whatever
+token a handler forwards, and never once its streamed answer's first bytes arrived, which is told there too. A handler
+of the provider's sends asynchronously: a synchronous `Send` is refused. What the transport does with what it's handed
+is its own (.NET's handler resends on a new connection after a pooled one closed under it), as is a handler that keeps
+a transport of its own and sends to it.
+
 Any other resilience handler is taken out of the provider's pipeline (one added to its builder, or every client's from
 `ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())`, as Aspire's service defaults add), since it
 would wait out a vendor's `Retry-After` inside the call. No redirect is followed, since one followed would carry the
 body and every header but `Authorization` (a vendor's API key) wherever the vendor pointed.
+
+## A vendor reached by its SDK
+
+A vendor reached only by its SDK (AWS's, whose requests the SDK signs) is reached through the provider's pipeline all the
+same: the typed client hands the SDK its transport, `ProviderClient<T>.Transport()`, and each SDK call is made in one of
+its actions, `SendAsync(t => <the SDK's call>, ct)`, so the one request it sends has the provider's timeouts, retries,
+failures, records and logs, as that action ([its decision](decisions/a-vendors-sdk-on-a-providers-pipeline.md)):
+
+<!-- snippet: provider-sdk -->
+```csharp
+// Each SDK call made in an action, so what its request does at S3 is declared where it's made.
+[Provider("aws_s3")]
+internal sealed class S3Api(ProviderClient<S3Api> s3, IAmazonS3 sdk)
+{
+    // The bucket keeps no versions: the same key and bytes land the same object however often they're sent. S3 bills each
+    // request, so each is recorded, and sent again only before the wire.
+    [ProviderAction("objects.put", Acts.Idempotently, Billed = true)]
+    public Task<Result<PutObjectResponse>> PutAsync(PutObjectRequest put, CancellationToken ct) =>
+        s3.SendAsync<PutObjectResponse>(async t => await sdk.PutObjectAsync(put, t), ct);
+
+    [ProviderAction("objects.head", Acts.Reads, Billed = true)]
+    public Task<Result<GetObjectMetadataResponse?>> HeadAsync(string bucket, string key, CancellationToken ct) =>
+        s3.SendAsync<GetObjectMetadataResponse?>(async t =>
+        {
+            try
+            {
+                return await sdk.GetObjectMetadataAsync(bucket, key, t);
+            }
+            // The SDK reads the answer Levee hands it back: its 404 is no object.
+            catch (AmazonS3Exception e) when (e.StatusCode == HttpStatusCode.NotFound)
+            {
+                return Result<GetObjectMetadataResponse?>.Success(null);
+            }
+        }, ct);
+}
+```
+<!-- end-snippet -->
+
+The transport is handed straight to the SDK, the argument of its own `HttpClient` parameter or returned from its HTTP client
+factory, and nothing else holds it. It owns no connection, so an SDK that caches it or disposes it changes
+nothing; the SDK is set to the provider's origin, and its own retries off:
+
+<!-- snippet: provider-sdk-setup -->
+```csharp
+// AWS's SDK asks a factory for its HttpClient: it's handed the provider's transport, and nothing else.
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => s3.Transport();
+}
+
+// On the provider's origin (path-style, so the bucket isn't a host of its own), its own retries off: Levee's are the call's.
+internal sealed class S3Sdk(S3Transport transport, S3Address address, AWSCredentials credentials) : AmazonS3Client(credentials, new AmazonS3Config
+{
+    ServiceURL = address.Url.AbsoluteUri,
+    AuthenticationRegion = address.Region,
+    ForcePathStyle = true,
+    MaxErrorRetry = 0,
+    HttpClientFactory = transport,
+});
+
+internal sealed record S3Address(Uri Url, string Region);
+
+internal static class S3Setup
+{
+    [AdapterSetup]
+    internal static void AddS3(IServiceCollection services, IConfiguration configuration)
+    {
+        var address = new S3Address(new Uri(configuration["AwsS3:Url"] ?? "https://s3.us-east-1.amazonaws.com/"), configuration["AwsS3:Region"] ?? "us-east-1");
+        services.AddLeveeProvider<S3Api>(http => http.BaseAddress = address.Url);
+        services.AddSingleton(address);
+        services.AddSingleton<S3Transport>();
+        services.AddSingleton<IAmazonS3, S3Sdk>();
+        // AWS's own chain (the environment's, a profile's, the instance's role), signed by the SDK: no handler of the provider's.
+        services.TryAddSingleton(_ => DefaultAWSCredentialsIdentityResolver.GetCredentials());
+    }
+}
+```
+<!-- end-snippet -->
+
+Kept anywhere else, it's an `HttpClient` of the adapter's own, and the build refuses it
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)):
+
+<!-- snippet: levee023-sdk-wrong -->
+```csharp
+// Wrong: the transport kept, an HttpClient of the adapter's own that anything can send through.
+internal sealed class S3Transport(ProviderClient<S3Api> s3) : HttpClientFactory
+{
+    private readonly HttpClient _kept = s3.Transport();
+
+    public override HttpClient CreateHttpClient(IClientConfig clientConfig) => _kept;
+}
+```
+<!-- end-snippet -->
+
+Each SDK call is one call of its action, held as a typed request is before anything leaves: its request on the provider's
+origin, an action that acts sent only from an External operation's handler, a billed one recorded. Whatever Levee doesn't
+answer itself (a 2xx, a 4xx but 401) is handed back to the SDK as its answer, read whole within the attempt, and the SDK's
+reading of it, its exceptions, is the action's to map in its call. What Levee answers (a rate limit or the vendor
+unavailable, [Failures](#failures), a 401 as `provider.credential_refused`, a redirect as `provider.unexpected_response`)
+is the call's answer, whatever the SDK made of it. An answer to HEAD keeps its `Content-Length`, the object's, past
+`MaxAnswerBytes`; a body past it (a large object's GET) is `provider.unexpected_response`, since an SDK's answer isn't streamed.
+
+A keyed SDK call hands Levee the send id and the SDK the key its call is handed, `SendAsync(async (key, t) => <the SDK's
+call with key>, sendId, ct)`: Levee makes the vendor's key before the SDK builds its request, which it may sign, and the
+request must carry that key, once, where the action says, or it's refused before anything leaves. An SDK has no read of the vendor's Levee can run first, so an action done once (`Acts.Once`) is never an
+SDK's call.
+
+What the SDK sends is never sent undeclared: a request made outside any of its typed client's actions (an SDK call in the
+adapter, a paginator enumerated after its action returned, a task the SDK left running) is refused before its body is
+read, and so is a second request in one action's call (the SDK's own retry, an operation it sends in several requests,
+which is one action per request). A body is read within the call's `TotalTimeout`, a stalled one `provider.unavailable`,
+and one whose action has ended by then isn't sent. The SDK's request is sent under its action's cancellation and ends
+with its action, whatever token the SDK passes, and the answer it's handed back is to the request it made
+(`RequestMessage`).
 
 ## Authentication
 
@@ -613,9 +847,9 @@ handler that points a request away from its provider's origin, or changes its ke
 
 ### OAuth 2.0 client credentials
 
-Levee makes one OAuth 2.0 grant: client credentials (RFC 6749 §4.4), the app's own client id and secret exchanged for a
-short-lived bearer token, the shape of most server-to-server APIs. No refresh tokens, and no authorization-code or consent
-flow: a vendor that acts for each of the app's users, by their consent, isn't this, and [is held](decisions/oauth-authorization-code-and-refresh-token-grants.md).
+Client credentials (RFC 6749 §4.4) are the app's own client id and secret exchanged for a short-lived bearer token, the
+shape of most server-to-server APIs. A vendor that acts for each of the app's users, by their consent, is
+[a user's consent](connections.md#a-users-consent): an authorization code exchanged for a refresh token, kept per connection.
 
 A provider whose API takes such a token is registered with `AddLeveeClientCredentials<TSettings>` in place of an
 authentication handler: the app's client (its token endpoint, its id and its secret) as `ClientCredentials` made from the
@@ -742,8 +976,9 @@ member a converter writes has no field to be, and LEVEE023 refuses it, as the cl
 ([the rule](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)). A form's secret is a body, so
 it's held as an `Authorization` header is: no log, span or record of Levee's holds it ([below](#logs-and-events)). The
 token such an exchange answers is the adapter's to cache, and Levee's to have again when the vendor refuses it
-([below](#a-token-the-app-exchanges-itself)). So is a refresh token or an authorization code, until Levee makes those
-grants ([held](decisions/oauth-authorization-code-and-refresh-token-grants.md)).
+([below](#a-token-the-app-exchanges-itself)). A refresh token and an authorization code are Levee's to exchange
+([a user's consent](connections.md#a-users-consent)): a form of the app's that sends either is refused
+([LEVEE150](rules.md#levee150-a-users-refresh-token-is-exchanged-by-levee), [LEVEE151](rules.md#levee151-a-users-authorization-code-is-exchanged-by-levee)).
 
 ### A token the app exchanges itself
 
@@ -813,6 +1048,7 @@ adapter's own around the action, and no second call to it.
 
 - each attempt, at Information: provider, action, attempt, status, length read (or how it failed), time, the call's id
   and its operation. An attempt its authentication fails before anything leaves is an attempt too;
+- a streamed answer as it's let go of, at Information: its events and bytes read, and its time;
 - a call that failed, by its code, never its message: at Warning when the code is Levee's (the vendor failing), at
   Information when it's the action's (a refusal the vendor documents);
 - a body its record wouldn't read, at Warning: the record's name and the exception's type.
@@ -879,7 +1115,9 @@ public AcmePaymentsTests()
 Each send takes the next answer queued, in order: `Answers(status, record)`, one of the vendor's records as the
 provider's wire writes it; `AnswersJson(status, json)`, the vendor's JSON as its documentation shows it, for records the
 test can't name; `Answers(status)`, no body; the last two with a `retryAfter` or other headers; `Unreachable()`, the
-connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short). A
+connection failing; `TimesOut()`, never answered, until the attempt's timeout (set `Calls:AttemptTimeout` short);
+`Streams(status, events => ...)`, server-sent events, each `Event(record, name)` or `EventData(json, name)`, then
+`BreaksOff()` or `GoesIdle()` where the stream doesn't end. A
 retry is a send, and a send with no answer left is thrown, naming it: an answer that repeated unasked would stand in for
 a send nobody meant, a retry the test didn't count or a billed action sent twice. One that's meant to repeat says so,
 `.EveryTime()` on the last answer queued: a vendor down for the whole call is
@@ -900,15 +1138,45 @@ public async Task A_charge_Acme_failed_is_sent_again_under_its_one_key()
 
         Assert.True(charged.IsSuccess, charged.Error?.Message);
     }
-    Assert.Equal([(1, "sub-1:2026-11"), (2, "sub-1:2026-11")], _acme.Sent.Select(s => (s.Attempt, s.Key)));
+    Assert.Equal([1, 2], _acme.Sent.Select(s => s.Attempt));
+    Assert.Single(_acme.Sent.Select(s => s.Key).Distinct());
     Assert.True(_acme.Sent[1].Carries("Authorization", "Bearer key-1"));
+}
+```
+<!-- end-snippet -->
+
+A streamed answer is tested as it's read, its break included:
+
+<!-- snippet: vendor-wire-stream -->
+```csharp
+[Fact]
+public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_reader()
+{
+    _acme.Streams(HttpStatusCode.OK, events => events.Event(new AcmeDelta("Hel")).Event(new AcmeDelta("lo")))
+        .Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").BreaksOff());
+    var replies = _services.GetRequiredService<IReplies>();
+
+    var whole = new List<string>();
+    await foreach (var piece in (await replies.ReplyAsync("Hi", Ct)).Value.WithCancellation(Ct))
+    {
+        whole.Add(piece);
+    }
+    var cut = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+    {
+        await foreach (var _ in (await replies.ReplyAsync("Hi", Ct)).Value.WithCancellation(Ct))
+        {
+        }
+    });
+
+    Assert.Equal("Hello", string.Concat(whole));
+    Assert.Equal(LeveeErrors.ProviderUnavailable, cut.Error.Code);
 }
 ```
 <!-- end-snippet -->
 
 `Sent` is every attempt as it reached the wire: its `Action`, `Attempt`, `Method`, `Path` under the base address as it
 arrived (a key in the path as `{credential}`), `Query(name)`, `Header(name)`, `Body` and `Read<T>()` (the body read back as the vendor's record), its `Key`
-(wherever its action sends it), its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
+(wherever its action sends it, as the vendor read it) and the `SendId` it was made of, its `Connection`, and the `Operation` it was sent under (`AdapterOperation.Name` inside `AdapterOperation.Enter()`).
 What arrived as its action sent it is read; a value a handler of the provider's added, changed or appended to (its
 authentication, [a credential chosen per call](#which-connection-it-was-made-with)) is only compared,
 `Carries("Authorization", "Bearer key-1")` or `Carries(credential)`, so no assertion's message, and nothing the wire
@@ -925,8 +1193,8 @@ the port at the vendor's adapter, fake its wire with `AddLeveeVendorWire`, and r
 pipeline test, the tenant's sends as production keeps them, `LeveePostgres.BilledSendsAsync(tenant)` (read as the
 app's role, held to that scope); in a test of the adapter alone, `AddLeveeBilledSendRecorder()`'s `Sends`.
 
-A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials`, faked the same
-way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's
+A provider with client credentials has a token endpoint of its own, `<provider>_client_credentials` (with a user's
+consent, `<provider>_authorization_code`), faked the same way, `services.AddLeveeVendorWire("acme_ledger_client_credentials")`, and its settings record set in the test's
 configuration. An `Authorization` is only compared, whoever set it, and a token exchange's `Body` has its client secret
 written `[secret]`, so no assertion's message holds either.
 
@@ -952,6 +1220,7 @@ port's setting to the Host's `appsettings.json` when nothing of it is there and 
 ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); a method that marks none is refused, the
 mark shown. `once` writes each action's landed read too, a 404 taken for none, and its test keeps the markers
 (`AddLeveeOnceRecorder()`) and sends again one left unanswered ([its decision](decisions/scaffolding-adapters-whose-actions-act.md)).
+A port method answering a stream (`IAsyncEnumerable<T>`) is refused: its action is [written by hand](#a-streamed-answer).
 
 Each method answers `not_implemented` and each test holds the port's answer to a value left unwritten
 (`Unwritten<ShippingRate>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is
@@ -967,7 +1236,7 @@ name) is named before anything is written, with what chooses it (`--project`, `-
 
 - **The build:** only the Adapter, Infrastructure and composing roles, and tests, reference `Levee.Http`
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); in an Adapter or Infrastructure project nothing else
-  sends HTTP, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, reading its send id, in one place
+  sends HTTP, the transport a typed client hands its vendor's SDK is handed straight to it, a send is made only from an action, its body is a vendor's record (a form's, each member one value), and a keyed send's key is in the language above, reading its send id, in one place
   ([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); a send id is passed on as handed, from
   the operation's input to the key ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); an External operation declares
   `Idempotency.Idempotent` ([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)); an adapter's
@@ -984,7 +1253,9 @@ name) is named before anything is written, with what chooses it (`--project`, `-
   of its headers), one named twice or in the action's key or send id header, a path credential with no segment named for it or a segment
   with no path credential, an exchange that answers no credential, an `Acts.Once` action sent without its read or another with one, an
   action that acts sent from a marker's read ([run-time checks](reference/run-time-checks.md#vendor-calls));
-  a form whose member isn't one value; a request off its provider's origin; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
+  a form whose member isn't one value; a request off its provider's origin; an SDK's request outside its client's actions, a
+  second in one call, a keyed one without the action's key, or one done once; a handler that moves it or changes its key, or the body its key is in; a billed one whose record can't commit;
+  an attempt a handler hands to the wire twice where it may not be sent again;
   a primary `HttpClientHandler`; a `Host` naming another site; with client credentials, a credential of the action's own,
   the provider's client or its token endpoint's moved off its registered origin, a handler that changes the token; a
   tenant's credential under a read kept for every tenant. Each is thrown, or answered, before anything leaves.
@@ -998,7 +1269,7 @@ its refusal is the rule's message rather than a startup check.
 ## Your choice
 
 The vendor's contract is the typed client's: its records, its actions and their kinds, `Naming`, `KeyHeader`,
-`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`), the base address, the authentication
+`KeyQuery` or `KeyMember`, `Billed` and `SendIdHeader`. The deployment's are `ProviderOptions` (timeouts, retries, `RetryDelay`, `MaxAnswerBytes`, `StreamIdleTimeout`, `MaxStreamBytes`), the base address, the authentication
 handler or client credentials (from a settings record, and `ClientCredentialsOptions`: the scope, how the client
 authenticates, the skew) or the app's own exchange per connection (`ProviderCredentialExchange`), and which adapter serves the port (its setting). How the calls are sent again, failed and
 logged, and how a client-credentials token is had, kept and had again, is Levee's.
@@ -1014,7 +1285,3 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
-- [OAuth's authorization-code and refresh-token grants](decisions/oauth-authorization-code-and-refresh-token-grants.md)
-  (a user's consent, a connection's grant kept and refreshed): the adapter's, its token sent per call.
-- [A vendor's SDK that takes an `HttpClient`](decisions/vendor-sdk-that-takes-an-httpclient.md): the vendor's HTTP API,
-  through `Levee.Http`.

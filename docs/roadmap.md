@@ -4,77 +4,6 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md), its earlier releases in
 [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog), and the decisions.
 
-## 0.11.0
-
-What an app that drives long-running work outside the platform still writes by hand: a run it stops, a run that takes
-minutes, a credential that run needs, an answer it streams, and the vendors it reaches by SDK, by socket and by a user's
-consent. With it, what a consumer found still open that's small: three holes, and what adopting Levee with a vector
-column needs.
-
-### Jobs
-
-- **A running job cancelled by a write.** A write that makes a running job pointless (a newer request superseding it, an
-  undo, a stop) cancels it in its own transaction, on whichever node runs it. Oxbow's client is no app code's
-  (LEVEE018), so today an app polls for it from the job. `IJobs.CancelAsync`, held to the canceller's scope and
-  committed with its write ([its decision](decisions/a-running-job-cancelled-by-a-write.md)).
-- **A step that runs for minutes.** A process that drives work outside the platform (a CLI, a build, a model's loop)
-  calls it from a step, through a port, outside any transaction: cancellable, alive by `ProcessContext.HeartbeatAsync`,
-  rescued from a dead node. The only shape that compiles today is an `External` operation that holds its transaction
-  open for the whole run ([its decision](decisions/a-step-that-runs-for-minutes.md)).
-- **A drain not held back by a vendor's wait.** A handler waiting on a vendor holds its attempt's lock, and a drain
-  waits behind it. What a drain reads is committed, so it waits for nothing it needs
-  ([its decision](decisions/a-drain-not-held-back-by-a-vendors-wait.md)).
-
-### Vendor calls
-
-- **A credential handed to what isn't HTTP.** A sealed credential opened into an adapter marked for it (a process's
-  environment, a socket's handshake, a machine's grant), from an `External` operation or a step that runs for minutes,
-  told to `ICredentialOpenings`, never answered to the app's code. Today such an app writes a reader that opens any
-  connection for anything ([its decision](decisions/a-credential-handed-to-what-isnt-http.md)).
-- **A vendor's answer streamed.** A provider action whose answer is read as it arrives (server-sent events, a model's
-  tokens), held to an idle timeout and a byte cap instead of the call's total timeout and `MaxAnswerBytes`
-  ([its decision](decisions/a-vendors-answer-streamed.md)).
-- **A vendor's SDK on a provider's pipeline.** The provider's pipeline handed to an SDK as its transport, so a vendor
-  reached only by its SDK has the provider client's timeouts, retries, failures and logs
-  ([its decision](decisions/vendor-sdk-that-takes-an-httpclient.md)).
-- **A vendor's connection held open.** A socket a vendor pushes over, held by a job per connection for a bounded time,
-  started again by a supervisor, its envelopes into the inbox with their acceptance fenced, so a superseded holder's is
-  refused and never acknowledged ([its decision](decisions/a-vendors-held-connection.md)).
-- **OAuth's authorization-code and refresh-token grants.** A user's consent exchanged and its grant kept and refreshed
-  between nodes, to what [the first build's reviews](decisions/oauth-authorization-code-and-refresh-token-grants.md)
-  found it must hold.
-- **An idempotency key for a vendor account tenants share.** A key one tenant's send makes can name another's at the
-  vendor when several tenants send through one account. The key namespaced by the send's scope
-  ([its decision](decisions/an-idempotency-key-for-a-vendor-account-tenants-share.md)).
-- **Ed25519 webhook signatures.** A vendor that signs its deliveries with Ed25519 (beside the HMAC and Standard Webhooks
-  helpers), verified over the raw body ([its decision](decisions/ed25519-webhook-signatures.md)).
-
-### Inbound
-
-- **A delivery's binding held through its jobs and its poll hook.** What a delivery's handlers enqueue, and what a poll's
-  hook sends, run held to the binding the delivery was accepted under, as its handlers' own sends already are (0.10's
-  "not yet") ([its decision](decisions/a-deliverys-binding-held-through-its-jobs-and-its-poll.md)).
-
-### Webs and clients
-
-- **A fragment held by the web's sign-in.** A fragment is held as a page is: while a session exists, it's never sent as
-  no one ([its decision](decisions/a-fragment-held-by-the-webs-sign-in.md)).
-- **A catalog listed through the app's admission.** `ListsAsync` runs the app's admission too, so a caller it refuses
-  isn't shown what it can't call ([its decision](decisions/a-catalog-listed-through-the-apps-admission.md)).
-- **A web retrying a lost write.** `LeveeClient.SendAsync` takes an idempotency key, so a web resends a write whose
-  answer never came and gets the first one's ([its decision](decisions/a-web-retries-a-lost-write-by-its-key.md)).
-
-### Postgres and development
-
-- **Aggregates held on a model that needs a provider plugin.** `HoldAggregates<TContext>` builds the context's model
-  with the app's provider plugins (pgvector's `UseVector`), so a vector column doesn't stop the migration that holds
-  them ([its decision](decisions/aggregates-held-on-a-model-with-a-provider-plugin.md)).
-- **Tests on the app's own Postgres.** `LeveePostgres` runs the image the app declares for development
-  (`<LeveeDevPostgresImage>`) and its server settings (`max_connections`), so development and tests run one database
-  ([its decision](decisions/tests-on-the-apps-dev-postgres.md)).
-- **Every Host's URL in development.** `dotnet levee dev` gives each Host and the Tool every Host's URL, not only the
-  webs' ([its decision](decisions/dev-gives-each-host-every-hosts-url.md)).
-
 ## 0.12.0
 
 Organizations and identity: what a business-to-business app writes around a parent, its people and its clients, and the
@@ -121,3 +50,16 @@ inbound and data shapes a consumer found still missing.
   ([held](decisions/a-held-root-named-by-its-entity-type.md)).
 - **A kept read across scopes with a platform credential exchanged over OAuth** (0.10's "not yet").
 - **`[Unit]` published in JSON Schema, OpenAPI and MCP,** not only the catalog.
+
+### What 0.11.0's audit left
+
+Findings in areas 0.11.0's release audit reached a third time, left for a design of their own rather than a fourth patch.
+
+- **LEVEE142 held to every way a long step's port is reached:** a port handed through its base interface, a port's task
+  left unawaited, `nameof` in a capture refused by mistake, and the step's name read by position so a named argument
+  hides it from `levee diff` ([its decision](decisions/levee142-holds-every-way-a-long-steps-port-is-reached.md)).
+- **A live push held to the session as it is now:** a push past the `Recheck` interval still uses the token its stream
+  opened with ([its decision](decisions/a-live-push-held-to-the-session-as-it-is-now.md)).
+- **An authorization code exchanged exactly as registered:** the token request's path kept as configured, and the
+  redirect URI sent as registered rather than normalized
+  ([its decision](decisions/an-authorization-code-exchanged-exactly-as-registered.md)).

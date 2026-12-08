@@ -150,15 +150,15 @@ internal interface IInboundQueue
     ResultSeal? Seal { get; }
 }
 
-/// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c> or <c>poll</c>.</summary>
+/// <summary>A delivery as the inbox keeps it, and the way it came in: <c>webhook</c>, <c>poll</c> or <c>socket</c>.</summary>
 internal sealed record InboundReceipt(Guid Id, string Source, string Namespace, string KeyKind, string EventKey, string Connection, string Subject,
     string? Scope, string? Parent, string? Partition, string? Payload, string State, int Attempts, int MaxAttempts, DateTimeOffset ReceivedAt, string Via)
 {
     /// <summary>Where a platform's delivery was handed, as <see cref="InboundBinding.HandedTo"/>: what each attempt starts from.</summary>
     public string? HandedTo { get; init; }
 
-    /// <summary>A webhook's connection still needs a key to be its connection; a poll's needs only its root and <c>where</c>.</summary>
-    public bool Keyed => Via != "poll";
+    /// <summary>A webhook's connection still needs a key to be its connection; a poll's or a socket's needs only its root and <c>where</c>.</summary>
+    public bool Keyed => Via == "webhook";
 
     /// <summary>The binding it was accepted under: what its processing is held to, whatever its connection binds now.</summary>
     public InboundBinding Binding => InboundBinding.Kept(Namespace, Scope, Parent, Partition);
@@ -215,10 +215,14 @@ internal interface IInbox
 
     /// <summary>
     /// The namespaces of the source's connections due a poll, of those its roots name now, each given a poll job unless one is
-    /// still to run: a cursor no root names any longer (gone, left out by <c>where</c>, or reassigned) is swept.
+    /// still to run, or running and started within <paramref name="stale"/>: a cursor no root named as they were listed (gone,
+    /// left out by <c>where</c>, or reassigned), <paramref name="dead"/>, is swept unless it changed since.
     /// </summary>
     Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
-        CancellationToken ct);
+        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct);
+
+    /// <summary>The source's cursors, each its row's version, as this transaction's snapshot has them.</summary>
+    Task<IReadOnlyList<PollCursor>> PollCursorsAsync(string source, CancellationToken ct);
 
     /// <summary>The connection's lease, unless another poll holds it or it's backing off: null then.</summary>
     Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct);
@@ -236,7 +240,45 @@ internal interface IInbox
 
     /// <summary>A poll that ended with no page, its claim released so the next tick takes the connection.</summary>
     Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct);
+
+    /// <summary>
+    /// A connection's socket claimed for its next holder when no one holds it, or when the claim held is <paramref name="over"/>;
+    /// null otherwise. Called in the transaction that holds the connection's root. No lease is live past <paramref name="term"/>
+    /// from the take.
+    /// </summary>
+    Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, TimeSpan term, CancellationToken ct);
+
+    /// <summary>The claim kept live another <paramref name="lease"/>; null once it isn't the one held, or lapsed.</summary>
+    Task<DateTimeOffset?> SocketRenewAsync(string source, string @namespace, Guid claim, TimeSpan lease, CancellationToken ct);
+
+    /// <summary>
+    /// An envelope kept as a webhook's delivery is, while <paramref name="claim"/> is the one held and live and, when it carries
+    /// <paramref name="next"/>, the cursor kept is <paramref name="from"/>; not held, keeping nothing, otherwise.
+    /// </summary>
+    Task<(bool Held, bool Duplicate, bool Reopened)> SocketAcceptAsync(string jobs, string source, InboundBinding binding, Guid claim, string? from, string? next, Guid id,
+        string key, string payload, string connection, string subject, string queue, int maxAttempts, CancellationToken ct);
+
+    Task SocketReleaseAsync(string source, string @namespace, Guid claim, CancellationToken ct);
+
+    Task<IReadOnlyList<SocketHolder>> SocketHoldersAsync(string source, CancellationToken ct);
+
+    /// <summary>
+    /// <paramref name="claim"/> held for share to the end of this transaction, the connection's own, while it's the one held and
+    /// live; throws <see cref="AttemptSuperseded"/> otherwise.
+    /// </summary>
+    Task SocketFenceAsync(string source, string @namespace, Guid claim, CancellationToken ct);
+
+    /// <summary>
+    /// The namespaces of the source's connections given a holder, of those its roots name now; each of <paramref name="dead"/>, as
+    /// the roots' own listing saw it, swept while it's unchanged and dead still. A holder is due with no claim, a lapsed one, or
+    /// one whose term ends within <paramref name="lead"/>; a running holder counts for <paramref name="stale"/> after it began.
+    /// </summary>
+    Task<IReadOnlyList<string>> SocketDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
+        IReadOnlyList<SocketHolder> dead, TimeSpan lead, TimeSpan stale, CancellationToken ct);
 }
+
+/// <summary>A polled connection's cursor as a fan-out read it: its namespace and its row's version, what its sweep requires unchanged.</summary>
+internal sealed record PollCursor(string Namespace, string Version);
 
 /// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
 internal sealed record PollClaim(Guid Token, string? Cursor);
@@ -404,6 +446,12 @@ internal sealed class InboundAtStart : IStartCheck
                 problems.Add(InboundChecks.RootUnstoredAtStart.Format(string.Join(", ", rooted)));
             }
         }
+        // Resolved as each holder's long step starts: unbound, every holder would fail, each supervised start after the last.
+        var known = services.GetService<IServiceProviderIsService>();
+        foreach (var held in services.GetServices<InboundSource>().Where(s => s.Options.Socket is { } socket && known?.IsService(socket.Port) == false))
+        {
+            problems.Add(InboundChecks.HeldPortUnbound.Format(held.Name, held.Options.Socket!.Port.Name));
+        }
         return Task.FromResult<IReadOnlyList<string>>(problems);
     }
 }
@@ -429,8 +477,37 @@ internal static class InboundChecks
         + "with o.PolledBy<<YourPoll>>(<YourInterval>) in place of Connect or ConnectFrom.");
 
     public static readonly RunTimeCheck PolledByNothing = new(Area,
-        "The inbound source {0} polls from {1}, but names no poll: nothing would read its connections. "
-        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record.");
+        "The inbound source {0} polls or holds from {1}, but names no poll and no socket: nothing would read its connections. "
+        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PollFrom, <YourPoll> an IInboundPoll<TRecord> of the source's record; "
+        + "or o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\") beside HoldFrom, for a vendor that pushes over a socket.");
+
+    public static readonly RunTimeCheck HeldUnderParent = new(Area,
+        "The inbound source {0} holds its connections open from {1}, whose table is isolated under a parent: its holder's credential is read as the connection, "
+        + "and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, "
+        + "o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
+
+    public static readonly RunTimeCheck HeldQueueShared = new(Area,
+        "The inbound sources {0} and {1} share a queue between one's socket holders and the other's deliveries: each holder takes a worker for its term, "
+        + "so the deliveries and their supervisor would wait behind it. Fix: give the holders a queue of their own, o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\"), "
+        + "apart from every source's Queue.");
+
+    public static readonly RunTimeCheck HeldFromSettings = new(Area,
+        "The inbound source {0} is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. "
+        + "Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.");
+
+    public static readonly RunTimeCheck HeldByBody = new(Area,
+        "The inbound source {0} is held open, but tells deliveries apart by their body's hash (IdentifyByBody): a socket's envelope is named by the vendor's id for it, "
+        + "so the one it sends again after a holder ends is the same delivery. Fix: drop IdentifyByBody, and name each envelope by the vendor's id in socket.AcceptAsync.");
+
+    public static readonly RunTimeCheck HeldByUnmarked = new(Area,
+        "The inbound source {0} is held by {1}, which isn't an interface marked [Port(RunsLong = true)] (and not Many): its adapter holds the vendor's socket for "
+        + "minutes outside any transaction, as a long step, bound by the generated composition. "
+        + "Fix: [Port(RunsLong = true)] public interface <YourSocketPort> : IInboundSocket; in Application, implemented by its adapter, and o.HeldBy<<YourSocketPort>>(<YourTerm>, \"<your-socket-queue>\").");
+
+    public static readonly RunTimeCheck HeldOutOfBounds = new(Area,
+        "The inbound source {0}'s held socket is out of bounds: its term from a minute to a day, and its holders on a queue named and apart from the source's Queue ({1}), "
+        + "since each holder takes a worker for its term. Fix: o.HeldBy<{2}>(TimeSpan.FromHours(1), \"<your-socket-queue>\"), that queue worked with a worker for "
+        + "each connection a node may hold.");
 
     public static readonly RunTimeCheck PollFromSettings = new(Area,
         "The inbound source {0} is polled, but connects with Connect: a connection the app's settings hold has no row Levee enumerates, binds and keeps a cursor for. "
@@ -481,6 +558,10 @@ internal static class InboundChecks
         "The inbound sources {0} connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be "
         + "accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.");
 
+    public static readonly StartupCheck HeldPortUnbound = new(Area,
+        "The inbound source {0} is held open by {1}, but no adapter of it is bound here, so no holder could run. Fix: reference the Adapter project whose "
+        + "[Adapter(TakesCredentials = true)] class implements {1} where this Host composes, so its generated registration binds it.");
+
     public static readonly RunTimeCheck OutOfBounds = new(Area,
         "The inbound source {0}'s options are out of bounds: MaxAttempts and MaxBytes are 1 or more, Retain and ReplayFor longer than zero, Queue named, and a poll every second or longer. "
         + "Fix: set each within them, or leave it at its default.");
@@ -523,8 +604,8 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck SentAsAnother = new(Area,
         "{0}, run for a vendor's delivery, sent {1} as a {2}, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. "
-        + "Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a handler or a stream with its context.Principal; "
-        + "or keep the write in its handler's own transaction.");
+        + "Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a poll with InboundPoll.ReadAsync(...), "
+        + "from a handler, a stream, or a job or process the delivery enqueued or started with its context.Principal; or keep the write in its handler's own transaction.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "A vendor's deliveries were {0} outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. "
@@ -537,6 +618,20 @@ internal static class InboundChecks
     public static readonly StartupCheck UnsealedAtStart = new(Area,
         "The inbound sources {0} keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. "
         + "Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.");
+}
+
+/// <summary>
+/// A delivery's binding as a job or a process it enqueued or started keeps it, so the run is held where the delivery was:
+/// never handed, since a delivery handed to a partition enqueues nothing.
+/// </summary>
+internal sealed record DeliveryBound(string Namespace, string? Scope, string? Parent, string? Partition, string? HandedTo)
+{
+    public static DeliveryBound? Of(Principal principal) => Dispatcher.DeliveryBinding(principal) is { } binding
+        ? new(binding.Namespace, binding.Scope, binding.Parent, binding.Partition, binding.HandedTo)
+        : null;
+
+    public void Hold(Principal principal) =>
+        Dispatcher.BindToDelivery(principal, InboundBinding.Kept(Namespace, Scope, Parent, Partition) with { HandedTo = HandedTo });
 }
 
 public sealed partial class Dispatcher
@@ -555,8 +650,8 @@ public sealed partial class Dispatcher
     internal static InboundBinding? DeliveryBinding(Principal principal) => Bound.TryGetValue(principal, out var binding) ? binding : null;
 
     /// <summary>
-    /// What a delivery handed to a partition may not enqueue: a job runs later, as whoever the app restores, where nothing holds
-    /// it to that partition.
+    /// What a delivery handed to a partition may not enqueue: a handoff is its attempt's alone, and a job runs later, outside
+    /// that attempt.
     /// </summary>
     internal static Error? HandedOff(string operation, Principal principal) =>
         IsHanded(principal)

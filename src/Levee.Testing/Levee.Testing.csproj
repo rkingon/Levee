@@ -14,6 +14,7 @@
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
     <Compile Include="../Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
     <Compile Include="../Shared/PostgresTls.cs" Link="PostgresTls.cs" />
+    <Compile Include="../Shared/DevPostgresImage.cs" Link="DevPostgresImage.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="build/Levee.Testing.targets" Pack="true" PackagePath="build/" />

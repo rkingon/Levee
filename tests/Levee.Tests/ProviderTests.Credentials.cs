@@ -9,7 +9,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_credential_chosen_per_call_is_sent_on_every_attempt_names_its_connection_and_is_never_told()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""").Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
@@ -22,15 +22,15 @@ public sealed partial class ProviderTests
         Assert.Equal("https://vendor.test/v1/prices/p?api_key=query-mark", _transport.Sent.Last().Uri.AbsoluteUri);
         Assert.Equal(["conn-acme", "conn-platform"], ledger.Started.Select(s => s.Send.Connection));
         Assert.Equal("conn-acme's credential", tenants.ToString());
-        Assert.Equal("conn-acme", heard.Stopped.First(s => s.DisplayName == "vendor price.as").GetTagItem("levee.provider.connection"));
-        var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        Assert.Equal("conn-acme", heard.Spans.First(s => s.DisplayName == "vendor price.as").GetTagItem("levee.provider.connection"));
+        var told = _logs.Written.Concat(heard.Spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
         Assert.All(told, t => Assert.DoesNotContain("-mark", t, StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task A_credential_in_the_path_is_put_where_the_path_names_it_escaped_names_its_connection_and_is_never_told()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
@@ -51,8 +51,8 @@ public sealed partial class ProviderTests
             "https://vendor.test/v1/retried-mark/info.json", "https://vendor.test/v1/retried-mark/info.json"], _transport.Sent.Select(s => s.Uri.AbsoluteUri));
         Assert.Equal(["https://vendor.test/v1/%7Bcredential%7D/info.json"], addresses.Seen);
         Assert.Equal("conn-zip", Assert.Single(ledger.Started).Send.Connection);
-        Assert.Equal("conn-zip", heard.Stopped.First(s => s.DisplayName == "vendor info").GetTagItem("levee.provider.connection"));
-        var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        Assert.Equal("conn-zip", heard.Spans.First(s => s.DisplayName == "vendor info").GetTagItem("levee.provider.connection"));
+        var told = _logs.Written.Concat(heard.Spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
         Assert.All(told, t => Assert.DoesNotContain("mark", t, StringComparison.Ordinal));
     }
 
@@ -92,7 +92,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_credential_the_vendor_refuses_is_its_own_code_never_transient_on_its_span_and_its_record()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.Unauthorized);
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
@@ -103,14 +103,14 @@ public sealed partial class ProviderTests
         Assert.Equal("vendor price.refusing was answered 401, refusing conn-acme's credential: the token isn't the vendor's.", refused.Error?.Message);
         Assert.Single(_transport.Sent);
         Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 401, LeveeErrors.ProviderCredentialRefused, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
-        var span = heard.Stopped.Single(s => s.DisplayName == "vendor price.refusing");
+        var span = heard.Spans.Single(s => s.DisplayName == "vendor price.refusing");
         Assert.Equal((true, LeveeErrors.ProviderCredentialRefused), (span.GetTagItem("levee.provider.credential_refused"), span.GetTagItem("levee.error.code")));
     }
 
     [Fact]
     public async Task A_credential_an_exchange_has_is_had_again_once_when_its_refused_and_the_second_send_is_recorded_as_a_retry_of_the_first()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         var ledger = new Ledger(_transport);
         _transport.Then(HttpStatusCode.Unauthorized).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
@@ -130,7 +130,7 @@ public sealed partial class ProviderTests
         var (first, second) = (ledger.Started.First().Send, ledger.Started.Last().Send);
         Assert.Equal((null, first.Id), (first.RetryOf, second.RetryOf));
         Assert.Equal([(first.Id, 401, LeveeErrors.ProviderCredentialRefused), (second.Id, 200, null)], ledger.Ended.Select(e => (e.Id, e.End.Status ?? 0, e.End.Failure)));
-        var spans = heard.Stopped.Where(s => s.DisplayName == "vendor price.exchanged").ToList();
+        var spans = heard.Spans.Where(s => s.DisplayName == "vendor price.exchanged").ToList();
         Assert.Equal([true, null], spans.Select(s => s.GetTagItem("levee.provider.credential_refused")));
         Assert.Equal([null, first.Id.ToString()], spans.Select(s => s.GetTagItem("levee.provider.retry_of")));
         Assert.All(spans, s => Assert.Null(s.GetTagItem("levee.error.code")));
@@ -197,7 +197,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task Basic_is_its_username_and_password_or_none_joined_by_a_colon_as_utf8_in_base64_and_never_told()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""").Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor();
         var encoded = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("acct-mark:pä:ss-mark"));
@@ -207,7 +207,7 @@ public sealed partial class ProviderTests
         await Charging(() => vendor.PriceAsAsync(ProviderCredential.Basic("conn-stripe", "key-mark", ""), Ct));
 
         Assert.Equal([$"Basic {encoded}", $"Basic {keyOnly}"], _transport.Sent.Select(s => s.Auth));
-        var told = _logs.Written.Concat(heard.Stopped.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
+        var told = _logs.Written.Concat(heard.Spans.SelectMany(s => s.TagObjects.Select(t => $"{t.Value}").Concat(s.Events.SelectMany(e => e.Tags.Select(t => $"{t.Value}")))));
         Assert.All(told, t => Assert.DoesNotContain("-mark", t, StringComparison.Ordinal));
         Assert.All(told, t => Assert.DoesNotContain(encoded, t, StringComparison.Ordinal));
         Assert.All(told, t => Assert.DoesNotContain(keyOnly, t, StringComparison.Ordinal));

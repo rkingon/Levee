@@ -30,7 +30,7 @@ public sealed class DigestMailTests(PipelineFixture pipeline)
 
         Assert.True(first.IsSuccess, first.Error?.Message);
         Assert.True(again.IsSuccess, again.Error?.Message);
-        Assert.Equal([mail.SendId, mail.SendId], pipeline.Mail.Sent.Where(s => s.Key == mail.SendId).Select(s => s.Key));
+        Assert.Equal([mail.SendId, mail.SendId], pipeline.Mail.Sent.Where(s => s.SendId == mail.SendId).Select(s => s.SendId));
     }
 
     [Fact]

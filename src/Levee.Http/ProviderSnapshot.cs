@@ -9,8 +9,10 @@ namespace Levee.Http;
 /// </summary>
 internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin, KeyValuePair<string, string>[] headers, HeldKey? key,
     ProviderBody? body, KeyValuePair<string, string>? sendId, ProviderCredential? credential, KeyValuePair<string, string>? bearer = null, Uri? shown = null,
-    string? connection = null, OpenedEndpoint? endpoint = null)
+    string? connection = null, OpenedEndpoint? endpoint = null, TakenMessage? taken = null, string? handed = null)
 {
+    public HttpMethod Method => method;
+
     /// <summary>The tenant's endpoint it's sent to, or null for its vendor's address.</summary>
     public OpenedEndpoint? Endpoint => endpoint;
 
@@ -42,20 +44,42 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// </summary>
     public string? Connection => credential?.Connection ?? connection;
 
-    /// <summary>A keyed action's key and where it goes, or null for an action that sends none.</summary>
+    /// <summary>A keyed action's key as the vendor is sent it and where it goes, or null for an action that sends none.</summary>
     public HeldKey? Key => key;
+
+    /// <summary>The key the action was handed (<c>WithIdempotencyKey</c>), which the vendor's is made of; an <see cref="Acts.Once"/> action's marker's.</summary>
+    public string? Handed => handed;
 
     /// <summary>A billed action's send id header and the id it carries, or null where it names none.</summary>
     public KeyValuePair<string, string>? SendId => sendId;
+
+    /// <summary>Whether its answer is streamed as server-sent events, which it asks for.</summary>
+    public bool Streamed { get; set; }
 
     /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()
     {
         var message = new HttpRequestMessage(method, Shown) { Content = Content() };
-        message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        // A taken request's headers and version are as its maker set them, none added and none refused.
+        if (taken is not null)
+        {
+            message.Version = taken.Version;
+            message.VersionPolicy = taken.VersionPolicy;
+        }
+        else
+        {
+            message.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(Streamed ? "text/event-stream" : "application/json"));
+        }
         foreach (var (name, value) in headers)
         {
-            message.Headers.Add(name, value);
+            if (taken is not null)
+            {
+                message.Headers.TryAddWithoutValidation(name, value);
+            }
+            else
+            {
+                message.Headers.Add(name, value);
+            }
         }
         if (key is { At.Place: KeyPlace.Header } keyed)
         {
@@ -87,6 +111,14 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
             return null;
         }
         var content = new ByteArrayContent(body.Bytes);
+        if (body.Headers is { } taken)
+        {
+            foreach (var (name, value) in taken.Where(h => !h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)))
+            {
+                content.Headers.TryAddWithoutValidation(name, value);
+            }
+            return content;
+        }
         content.Headers.ContentType = new MediaTypeHeaderValue(body.MediaType) { CharSet = "utf-8" };
         return content;
     }
@@ -117,6 +149,15 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         {
             return true;
         }
+        if (body.Headers is { } taken)
+        {
+            if (request.Content is not { } sent || !SameHeaders(sent.Headers, taken))
+            {
+                return false;
+            }
+            await sent.LoadIntoBufferAsync(ct);
+            return (await sent.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
+        }
         if (request.Content is not { } content
             || content.Headers.ContentType is not { } type
             || !string.Equals(type.MediaType, body.MediaType, StringComparison.OrdinalIgnoreCase)
@@ -128,6 +169,16 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
         // Buffered first, so content a handler made of a stream is still there to send once it's read.
         await content.LoadIntoBufferAsync(ct);
         return (await content.ReadAsByteArrayAsync(ct)).AsSpan().SequenceEqual(body.Bytes);
+    }
+
+    /// <summary>Whether a taken body's content headers are as it was taken, its length apart (set as it's sent).</summary>
+    private static bool SameHeaders(HttpContentHeaders sent, KeyValuePair<string, string>[] taken)
+    {
+        static IEnumerable<string> Lines(IEnumerable<KeyValuePair<string, string>> headers) => headers
+            .Where(h => !h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase))
+            .Select(h => $"{h.Key.ToLowerInvariant()}: {h.Value}")
+            .Order(StringComparer.Ordinal);
+        return Lines(sent.NonValidated.SelectMany(h => h.Value.Select(v => new KeyValuePair<string, string>(h.Key, v)))).SequenceEqual(Lines(taken));
     }
 
     /// <summary>A signed send's <c>webhook-id</c> as it was taken: its key, or the id minted for the call.</summary>

@@ -9,8 +9,8 @@ namespace Levee;
 /// Host's generated composition. A repository (<see cref="IRepository{TAggregate}"/>) is a port without the attribute.
 /// </summary>
 [AttributeUsage(AttributeTargets.Interface, Inherited = false)]
-[Brief("Something from outside the application (data, a vendor, a store)",
-    Shape = "A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = \"Providers:Name\")], and [Adapter(\"name\")] on each.",
+[Brief("Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name",
+    Shape = "A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = \"Providers:Name\")], [Adapter(\"name\")] on each.",
     Index = "`[Port]` on an interface in Application, `[Adapter(\"name\")]` on each implementation",
     Doc = "docs/shape.md#Ports and adapters")]
 public sealed class PortAttribute : Attribute
@@ -40,6 +40,13 @@ public sealed class PortAttribute : Attribute
     /// have refuses the Host's start. Without it, every adapter of the set is offered everywhere.
     /// </summary>
     public string? OfferedBy { get; set; }
+
+    /// <summary>
+    /// Its calls run for minutes outside the platform (a CLI it runs, a build, a model's loop), so it's called only from a process's
+    /// long step (<see cref="ProcessContext.LongStepAsync{TPort, T}"/>), outside any transaction, never from an operation's handler
+    /// (LEVEE142). Its adapter is the step's own: resolved for the step and disposed as it ends.
+    /// </summary>
+    public bool RunsLong { get; set; }
 }
 
 public enum AdapterLifetime
@@ -63,6 +70,12 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
     public string? Name { get; } = name;
 
     public AdapterLifetime Lifetime { get; set; } = AdapterLifetime.Scoped;
+
+    /// <summary>
+    /// It's handed a sealed credential opened for what isn't an HTTP send (a CLI's environment, a socket's handshake), through
+    /// <see cref="ICredentialHandover"/>: trusted with it, as a provider's handlers are with what's on the wire (LEVEE152).
+    /// </summary>
+    public bool TakesCredentials { get; set; }
 }
 
 /// <summary>
@@ -71,8 +84,8 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 /// calls wherever the app composes (a Host, a Composition, a Tool, a test), so nothing calls it by hand (LEVEE118).
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
-[Brief("An adapter's own setup (a provider's typed client, its options, a vendor's SDK)",
-    Shape = "An internal static method in the Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration): every composition root's AddLeveeOperations calls it, so nothing registers the adapter's needs by hand.",
+[Brief("An adapter's own setup (a typed client, its options, a vendor's SDK)",
+    Shape = "An internal static method in the Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration), which every composition root's AddLeveeOperations calls: nothing registers its needs by hand.",
     Index = "an internal static `[AdapterSetup]` method in the Adapter project",
     Doc = "LEVEE118")]
 public sealed class AdapterSetupAttribute : Attribute;
@@ -81,9 +94,9 @@ public sealed class AdapterSetupAttribute : Attribute;
 /// The named adapters of a set (<see cref="PortAttribute.Many"/>), each made only when it's asked for: what a router over
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
-[Brief("One of several adapters, chosen at run time by name (a launcher per workbench)",
-    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort>, asked for one by name: never a service locator. A deployment offering only some lists them in [Port(Many = true, OfferedBy = \"<Your:Setting>\")], never a dummy key or nullable setting.",
-    Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>`",
+[Brief("Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort>, asked for one by name, never a service locator. A deployment offering only some lists them, [Port(Many = true, OfferedBy = \"<Your:Setting>\")]; never a dummy key or nullable setting.",
+    Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>` (a launcher per workbench)",
     Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>
     where TPort : class

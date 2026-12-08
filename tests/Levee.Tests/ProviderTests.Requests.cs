@@ -20,7 +20,7 @@ public sealed partial class ProviderTests
 
         Assert.Equal(new Order("o-1", "ada@example.com", null), order.Value);
         var sent = Assert.Single(_transport.Sent);
-        Assert.Equal((HttpMethod.Post, "https://vendor.test/v1/orders", "k1"), (sent.Method, sent.Uri.ToString(), sent.Key));
+        Assert.Equal((HttpMethod.Post, "https://vendor.test/v1/orders", KeyIn("acme", "k1")), (sent.Method, sent.Uri.ToString(), sent.Key));
         Assert.Equal("""{"part_number":"p-1","quantity":2,"email":"ada@example.com","card_number":"4242424242424242"}""", sent.Body);
     }
 
@@ -32,7 +32,7 @@ public sealed partial class ProviderTests
         await Charging(() => Vendor().PayAsync("pay-7", Ct));
 
         var sent = Assert.Single(_transport.Sent);
-        Assert.Equal(("pay-7", null), (sent.PayKey, sent.Key));
+        Assert.Equal((KeyIn("acme", "pay-7"), null), (sent.PayKey, sent.Key));
     }
 
     [Fact]
@@ -105,14 +105,14 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_forms_secret_reaches_no_log_or_span()
     {
-        using var heard = Spans();
+        using var heard = Traced.Start();
         _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.BadRequest, """{"error":"invalid_client"}""");
 
         await Vendor().ExchangeAsync(new TokenForm("client_credentials", "client-mark", "secret-mark"), Ct);
 
         Assert.Equal(2, _transport.Sent.Count);
         Assert.NotEmpty(_logs.Entries);
-        var call = Assert.Single(heard.Stopped, s => s.DisplayName == "vendor token.exchange");
+        var call = Assert.Single(heard.Spans, s => s.DisplayName == "vendor token.exchange");
         var told = _logs.Written.Concat(call.TagObjects.Select(t => $"{t.Key}={t.Value}"))
             .Concat(call.Events.SelectMany(e => e.Tags.Select(t => $"{t.Key}={t.Value}")));
         foreach (var mark in new[] { "secret-mark", "client-mark", "client_credentials" })
@@ -166,7 +166,7 @@ public sealed partial class ProviderTests
             return Results.Ok();
         });
         await vendorSite.StartAsync(Ct);
-        var services = new ServiceCollection().AddLogging();
+        var services = new ServiceCollection().AddLogging().AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         var registered = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri($"{vendorSite.Urls.Single()}/v1/"))
             .AddHttpMessageHandler(() => new ApiKey());
         if (sockets)

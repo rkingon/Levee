@@ -61,12 +61,22 @@ export function reopenedStreams(): (url: string) => EventSource {
   };
 }
 
+/** The session ended: to the web's sign-in, which comes back to this page once signed in again. */
+function signInAgain(source: EventSource, path: string): void {
+  const to = new URL(path, document.baseURI);
+  if (to.origin !== location.origin) return;
+  source.close();
+  to.searchParams.set('returnUrl', location.pathname + location.search);
+  location.assign(to.href);
+}
+
 /**
  * A live page's stream: one per page. Asked who the browser is signed in as now (`levee:recheck`), it answers with its
  * cookies, at the URL the server sent. Ended for good (`levee:closed`), it's closed rather than opened again: the browser's
  * caller changed since the page opened (signed out, or someone else), and the page loads again as whoever it is; or the
- * caller lost access, and the failure is shown by the layout's `<levee-failure>`. Ended otherwise, the browser opens it
- * again and the page reads it whole.
+ * caller lost access, and the failure is shown by the layout's `<levee-failure>`. Its session ended (`levee:sign-in`, or a
+ * recheck answered so), the browser signs in again and comes back to the page, as the page's own request would. Ended
+ * otherwise, the browser opens it again and the page reads it whole.
  */
 function followLive(): void {
   (htmx as unknown as { createEventSource: (url: string) => EventSource }).createEventSource = reopenedStreams();
@@ -79,8 +89,14 @@ function followLive(): void {
     source.addEventListener('levee:recheck', (message) => {
       const asked = new URL((message as MessageEvent<string>).data, document.baseURI);
       if (asked.origin !== location.origin) return;
-      void fetch(asked, { credentials: 'same-origin', cache: 'no-store' }).catch(() => undefined);
+      void fetch(asked, { credentials: 'same-origin', cache: 'no-store' })
+        .then((answer) => {
+          const signIn = answer.status === 401 ? answer.headers.get('Levee-Sign-In') : null;
+          if (signIn !== null) signInAgain(source, signIn);
+        })
+        .catch(() => undefined);
     });
+    source.addEventListener('levee:sign-in', (message) => signInAgain(source, (message as MessageEvent<string>).data));
     source.addEventListener('levee:closed', (message) => {
       source.close();
       let problem: unknown = null;

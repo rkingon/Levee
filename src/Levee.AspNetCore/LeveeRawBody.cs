@@ -3,9 +3,9 @@ using Microsoft.AspNetCore.Http;
 
 namespace Levee.AspNetCore;
 
-[Brief("A vendor's callback answered with what an operation returns (a synchronous webhook)",
-    Shape = "A Projection route in MapLeveeApi's group, its LeveeBody<T> the vendor's payload; its caller the delegate the Host or Composition supplies: it reads Request.LeveeRawBodyAsync(maxBytes, ct), looks up the connection's secret, verifies the signature over those bytes (CryptographicOperations.FixedTimeEquals for an HMAC), making the connection's principal, or null for 401. LeveeBody<T> binds the same bytes; a body over the cap is 413. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the stream read twice.",
-    Index = "the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`, the route's `LeveeBody<T>` the same bytes",
+[Brief("A vendor's callback answered with an operation's result (a synchronous webhook)",
+    Shape = "A Projection route in MapLeveeApi's group, LeveeBody<T> the vendor's payload; its caller delegate (the Host's or Composition's) reads Request.LeveeRawBodyAsync(maxBytes, ct), finds the connection's secret, verifies the signature over those bytes (CryptographicOperations.FixedTimeEquals for an HMAC), making the connection's principal, or null for 401. LeveeBody<T> binds the same bytes; over the cap, 413. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the stream read twice.",
+    Index = "the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`; `LeveeBody<T>`",
     Doc = "docs/clients.md#A webhook")]
 public static class LeveeHttpRequestExtensions
 {

@@ -51,6 +51,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 app.MapLeveeSignIn(); // POST /_levee/sign-out: the session's tokens revoked, then the provider's session ended
 app.MapNotes();
+app.MapDriveConsent();
 // The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();
 ```
@@ -188,7 +189,8 @@ once never sees. `Fragment<TData>` renders only once the load has ended, and the
   which ends the render the same way (`var notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();`).
 - **A post's refusal** is its form's `Refused`: a validation failure, the platform's or the web's own
   (`return Refuse("text", "Write something first.");`), answered 422 ([Failures and 422](#failures-and-422)).
-- **What a live page's stream pushes** renders through the same load, as the page's caller
+- **What a live page's stream pushes** renders through the same load, as the page's caller, with its session's token
+  while it holds
   ([Live pages](#live-pages)); so does a fragment a page renders inline, as its region's first paint.
 - **A fragment that sends nothing** (a form the web refuses on its own, a post that only raises an event) stays a plain
   component, its work in `OnInitialized`, which nothing renders before. The `HttpContext` is a cascading parameter, as in
@@ -332,10 +334,12 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
 variable `Levee__Platform`), each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
-at sign-in, its links, its CORS), and once every process listens, `dev` lists where to open each. A web `dev` doesn't
-run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the one its `launchSettings.json` names, unless `dev` has given that
-port to something else; with neither, `dev` sets none, and what the Host's own settings say stands
-([the decision](decisions/dev-gives-each-host-every-webs-url.md)). The scaffold's
+at sign-in, its links, its CORS) and every listening Host's, its own too, as `Levee:Hosts:<Host>` (`Levee:Hosts:Api`, for
+a gateway calling the API, a worker calling the platform), and once every process listens, `dev` lists where to open
+each. A web or Host `dev` doesn't run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the
+one its `launchSettings.json` names, unless `dev` has given that port to something else; with neither, `dev` sets none,
+and what the Host's own settings say stands ([webs'](decisions/dev-gives-each-host-every-webs-url.md),
+[Hosts'](decisions/dev-gives-each-host-every-hosts-url.md)). The scaffold's
 `applicationUrl` is `http://127.0.0.1:0`: a project run alone (`dotnet watch` on it) takes a free port and logs it, and
 a web run alone without `Levee:Platform` set refuses to start, saying to set it (`"Levee": { "Platform": "..." }` in
 `appsettings.Development.json`) or run `dotnet levee dev`.
@@ -940,6 +944,14 @@ is the first paint, and the stream pushes the list again when notes change.
   last event is `levee:closed`, `live.caller_changed`, nothing more is read or pushed for whoever it was, and the page
   loads again as whoever is signed in, or as no one. A browser that doesn't answer before the next recheck has its stream
   ended, to open again, which checks as it opens. A page rendered for no one is asked nothing: it shows what anyone may.
+- **Pushed with a token that holds.** The stream keeps the session's access token it opened with, which nothing refreshes
+  while it's open (the browser's next request does, and only that request can set the cookie). So under `AddLeveeSignIn`
+  nothing is pushed once the token is due a refresh (near its expiry, or the session's end, and with no expiry said by
+  the provider, the session's end): the stream ends there, the
+  browser opens it again, its request refreshes the session, and the page is brought up to date. A push its own `each`
+  makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
+  HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
+  as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
 - **A pushed list's rows have stable ids.** The morph matches what the push brings to what the page holds by `id`, then
   by position: a row inserted above, with no ids, is matched to the next row's place, and the button the reader focused
@@ -976,6 +988,8 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
 - **The button,** `<HxButton Post="@Archive.For(Tenant, item.Id, item.Version)" id="@($"notes-{item.Id}-archive")">`,
   at the end of each row of `NotesList`: its URL is the row's, so each push renders it with the version the row has now,
   and the next press sends that one; its id is the row's and its own, so focus on it stays on it as rows come and go.
+- **A button carries no idempotency key:** pressed again after its answer was lost, a versioned action is a stale
+  version, below; one that isn't versioned is done again.
 - **A stale version** (`store.stale`: the note changed since the reader saw it) changes nothing, and is answered as the
   list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
   returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
@@ -1003,9 +1017,10 @@ dotnet levee generate form NewNote --operation CreateNote --on Notes   # --web S
   member the reader types, by its type: text an input, a number one of `type="number"`, a date, a time or an instant
   their own (a `datetime-local` read as UTC), a `bool` a checkbox, an enum a select, a value object that parses text
   (`static bool TryParse(string? text, out T value)`, an `email` or `uri` `Format` its input's type) an input. A
-  `Guid Id` is the form's own, hidden, fresh each time it's shown and kept across a 422, so a form sent twice is the
-  operation's own conflict. A member with a default no field takes is left to it; any other member is refused, with
-  its `Fix:`, and so is an operation held to a version, which a blank form has none of (a row's action sends one).
+  `Guid Id` is the form's own, hidden, fresh each time it's shown and kept across a 422, so a note sent again under
+  another key is the operation's own conflict. A member with a default no field takes is left to it; any other member
+  is refused, with its `Fix:`, and so is an operation held to a version, which a blank form has none of (a row's action
+  sends one).
 - **Each field read as text,** then as its member's type: one that doesn't read is refused beside it, with what was
   typed kept, before anything is sent.
 - **The form,** `NewNoteForm` (an `HxForm`), each field named by the key the platform names its member by, so a
@@ -1069,7 +1084,7 @@ else
 ```razor
 @* Posts to SaveNote, and is answered in its own place: the form again, refused or fresh. *@
 <HxForm Post="@SaveNote.For(Tenant)" class="flex flex-col gap-2">
-    @* The note's id, kept across a 422: sent twice, it conflicts rather than writes a second note. *@
+    @* The note's id, kept across a 422: sent again under another key, it conflicts rather than writes a second note. *@
     <input type="hidden" name="id" value="@Id" />
     <label for="note-text" class="text-sm font-medium">Note</label>
     <textarea id="note-text" name="text" aria-invalid="@(Error is null ? "false" : "true")" aria-describedby="note-text-error"
@@ -1109,10 +1124,16 @@ else
   alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
 - **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
   answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
-- **A form sent twice is written once:** the note's id is the form's, rendered with it and kept across a 422, so a
-  second submit of the same note is the operation's own conflict. A transient failure is the `LeveeClient`'s to retry,
-  under the idempotency key it keeps across attempts ([A typed client](clients.md#a-typed-client)); a retry wrapped
-  around it sends the write again under another key.
+- **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
+  across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
+  `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`, in
+  the order the post calls them; sends of one operation started from branches that each await first aren't ordered, so
+  give those keys of their own). So the form sent again after its answer was lost (the network dropped, the reader
+  pressed again) gets the first answer, within the platform's key lifetime; edited in between, it's
+  `idempotency.mismatch` (what a key answers: [A typed client](clients.md#a-typed-client)). A visitor who isn't signed
+  in has no key the platform holds, so their write goes with none and is sent once, never retried. The note's id is the
+  form's too, so the same note sent under another key (the page loaded again) is the operation's own conflict. A
+  transient failure is the `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
 
 ## Signing in
 
@@ -1188,9 +1209,13 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
   the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
   for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh refused again ends the session, and so does a cookie that no longer holds (its session over): that
-  request is answered as signed out before anything of the app's runs, a page sent to sign in again and back, htmx told to
-  reload (401 `unauthenticated`, `HX-Refresh`), anything else 401. It's never sent on to the platform as no one.
+  sessions. A refresh refused again ends the session, and so do a cookie that no longer holds (its session over) and a
+  session that holds no access token: that request is answered before anything of the app's runs, its cookie cleared, and
+  the browser sent to sign in again and back to the page it was on, as the page's own request is. A page is sent there
+  itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to `/_levee/sign-in?returnUrl=<the page>`
+  (`LeveeSignIn.SignInPath`, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a live page's stream is
+  answered `levee:sign-in`, and its recheck 401 saying where, on whichever replica it lands; anything else is 401. A
+  fragment is never sent on to the platform as no one, nor its page reloaded as no one.
 - **A guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
   provider makes a guest with no page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
   `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An

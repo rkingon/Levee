@@ -31,7 +31,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapConnections();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
+        modelBuilder.MapDrive();
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
+        modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
         modelBuilder.Entity<OperatorAccount>(e =>
         {
@@ -90,7 +92,6 @@ internal sealed class FixedTenants : ITenants
     public Task<IReadOnlyList<TenantView>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<TenantView>>([new("acme", "Acme")]);
 }
 
-// begin-snippet: adapters
 // Where it comes from: each adapter named, the setting choosing one.
 [Adapter("embedded")]
 internal sealed class EmbeddedShippingRates : IShippingRates
@@ -105,7 +106,6 @@ internal sealed class FixedShippingRates : IShippingRates
     public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
         Task.FromResult<Result<ShippingRate>>(Error.NotFound("rates.unknown", $"No rates for {area.Value}."));
 }
-// end-snippet
 
 internal sealed class EfNoteViews(AppDbContext db) : INoteViews
 {

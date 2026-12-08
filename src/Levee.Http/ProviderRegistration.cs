@@ -20,6 +20,12 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// <summary>A tenant's endpoint may resolve to loopback: Development's alone.</summary>
     public bool Localhost { get; init; }
 
+    /// <summary>
+    /// A token endpoint Levee exchanges a user's consent at (<c>AddLeveeAuthorizationCode</c>): its pipeline Levee's own, built
+    /// apart from the factory, so its answer is the wire's and a connection never made is known as one.
+    /// </summary>
+    public bool Grant { get; init; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {
@@ -66,12 +72,42 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     }
 }
 
-/// <summary>One of a typed client's actions, as its method declares it: <paramref name="Key"/> is where a keyed one sends its key.</summary>
+/// <summary>
+/// What a call is at the vendor: one of a typed client's actions, as its method declares it (<paramref name="Key"/> is where a
+/// keyed one sends its key). The send path reads a call's contract here alone.
+/// </summary>
 internal sealed record ProviderAction(string Name, Acts Acts, ActionKey? Key, bool Billed, string? SendIdHeader = null)
 {
     /// <summary>The IETF's header for a request's idempotency key (draft-ietf-httpapi-idempotency-key-header), which most vendors take.</summary>
     public const string StandardKeyHeader = "Idempotency-Key";
+
+    /// <summary>An exchange that may never be sent twice (a refresh token or an authorization code, spent as it's sent): <see cref="UnrepeatableActionAttribute"/>.</summary>
+    public bool Unrepeatable { get; init; }
+
+    /// <summary>
+    /// Whether an attempt that may have reached the vendor may be sent again: a billed one may have been charged, one done
+    /// once may have acted, and an unrepeatable one spent what it sent.
+    /// </summary>
+    public Resend Resend => Billed || Acts == Acts.Once || Unrepeatable ? Resend.BeforeTheWire : Resend.Freely;
 }
+
+/// <summary>Whether a call's attempt is sent again (<see cref="ProviderAction.Resend"/>).</summary>
+internal enum Resend
+{
+    /// <summary>After any transient failure: sent again, it does nothing twice (by what it does, or by its key).</summary>
+    Freely,
+
+    /// <summary>Only after one that failed before it was handed to the transport: once it may have reached the vendor, never.</summary>
+    BeforeTheWire,
+}
+
+/// <summary>
+/// On an action of one of Levee's own typed clients: an exchange that may never be sent twice, since sending it spends what it
+/// carries (a refresh token rotated, an authorization code consumed). Its attempt is retried only before the wire, and the
+/// edge refuses a second hand-off of one. Levee's alone: an app's action that acts once is <see cref="Acts.Once"/>, under a marker.
+/// </summary>
+[AttributeUsage(AttributeTargets.Method, Inherited = false)]
+internal sealed class UnrepeatableActionAttribute : Attribute;
 
 /// <summary>Where a keyed action's key goes: a header's name, a query parameter's, or a top-level member of its body, as the wire names it.</summary>
 internal readonly record struct ActionKey(KeyPlace Place, string Name)
@@ -182,6 +218,31 @@ internal static class ProviderChecks
         "{0} {1} is billed, and a handler of the provider's sent one attempt of it to the vendor twice: each is a charge, and one send is recorded. "
         + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries are the ones that send again, and a billed send only after an attempt that failed before the wire.");
 
+    public static readonly RunTimeCheck StreamDropped = new("Vendor calls",
+        "{0} {1}'s read opened its answer's events and answered something else: nothing reads them, and the call can't end as they do. "
+        + "Fix: answer what reply.Events(...) answers, and map its events in the adapter, outside the read: (await <yourApi>.<YourAction>(<yourArguments>, ct)).Map(stream => stream.Select(<yourMapping>)).");
+
+    public static readonly RunTimeCheck StreamSentAgain = new("Vendor calls",
+        "{0} {1}'s answer is streamed, and was sent to the vendor again after its first bytes arrived: the vendor has begun answering it, and would take the second as a request of its own. "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); a streamed answer that opened is never sent again, by Levee's retries or after its credential is refused.");
+
+    public static readonly RunTimeCheck SentOutsideItsAttempt = new("Vendor calls",
+        "{0} {1} was handed to the wire by a handler of the provider's after its attempt ended (a send it started and didn't await, or one it kept and sent later): "
+        + "the call's answer, record and retries are its attempts', and one sent past them reaches the vendor unrecorded and untimed. "
+        + "Fix: await base.SendAsync(request, cancellationToken) within the handler's SendAsync, and send nothing of the request after it returns.");
+
+    public static readonly RunTimeCheck CallEnteredTwice = new("Vendor calls",
+        "{0} {1} was handed to Levee's retries twice, by a handler put before them: each is a run of attempts of its own, of one send under one record. "
+        + "Fix: send each request once from the handler (base.SendAsync once); Levee's retries are the ones that send again.");
+
+    public static readonly RunTimeCheck SentSynchronously = new("Vendor calls",
+        "{0} {1} was sent synchronously through the provider's handlers (base.Send, or HttpClient.Send): a provider's sends are asynchronous, held at the wire as each attempt leaves. "
+        + "Fix: send it with await base.SendAsync(request, cancellationToken) from the handler, or the action's SendAsync.");
+
+    public static readonly RunTimeCheck HandedTwice = new("Vendor calls",
+        "{0} {1} is never sent again once it may have reached the vendor, and a handler of the provider's sent one attempt of it to the vendor twice: nothing holds the vendor to acting on it once (no key, or what it carries spent by the first). "
+        + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.");
+
     public static readonly RunTimeCheck BilledUnrecordable = new("Vendor calls",
         "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");
@@ -270,6 +331,10 @@ internal static class ProviderChecks
         "{0} {1} is held to its key, and was sent with none: every send of it (a retry, a job's, a run after a crash) would be a new act at the vendor. "
         + "Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.");
 
+    public static readonly RunTimeCheck TakenKeyOther = new("Vendor calls",
+        "{0} {1} is held to its key, and the request its vendor's SDK built carries another in {2} than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. "
+        + "Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.");
+
     public static readonly RunTimeCheck KeyUnexpected = new("Vendor calls",
         "{0} {1} acts {2}, and was sent with an idempotency key, which it has no place for. "
         + "Fix: if the vendor holds it to the key, declare it [ProviderAction(..., Acts.ByKey)]; otherwise send no key.");
@@ -304,6 +369,9 @@ internal static class ProviderActions<TClient>
     /// <summary>The names of the actions done once.</summary>
     public static IReadOnlyList<string> Once() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.Once).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
+    /// <summary>The names of the actions held by the vendor to their key.</summary>
+    public static IReadOnlyList<string> Keyed() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.ByKey).Select(a => a.Name).Order(StringComparer.Ordinal)];
+
     /// <summary>The names of the actions the vendor bills for.</summary>
     public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
@@ -318,7 +386,7 @@ internal static class ProviderActions<TClient>
     {
         const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         var declared = typeof(TClient).GetMethods(all)
-            .Select(m => (Method: m.Name, Action: m.GetCustomAttribute<ProviderActionAttribute>()))
+            .Select(m => (Method: m.Name, Action: m.GetCustomAttribute<ProviderActionAttribute>(), Unrepeatable: m.IsDefined(typeof(UnrepeatableActionAttribute), inherit: false)))
             .Where(d => d.Action is not null)
             .ToList();
         if (declared.FirstOrDefault(d => string.IsNullOrWhiteSpace(d.Action!.Name)) is { Method: { } unnamed })
@@ -334,10 +402,10 @@ internal static class ProviderActions<TClient>
         {
             throw new InvalidOperationException($"{typeof(TClient).Name} declares the action '{twice.Key}' on {string.Join(" and ", twice.Select(d => d.Method))}: give each a name of its own.");
         }
-        return declared.ToDictionary(d => d.Method, d => Of(d.Method, d.Action!), StringComparer.Ordinal);
+        return declared.ToDictionary(d => d.Method, d => Of(d.Method, d.Action!, d.Unrepeatable), StringComparer.Ordinal);
     }
 
-    private static ProviderAction Of(string method, ProviderActionAttribute declared)
+    private static ProviderAction Of(string method, ProviderActionAttribute declared, bool unrepeatable)
     {
         if (!Enum.IsDefined(declared.Acts))
         {
@@ -389,7 +457,7 @@ internal static class ProviderActions<TClient>
                 throw new InvalidOperationException(ProviderChecks.KeyHeaderPropagated.Format(typeof(TClient).Name, method, header));
             }
         }
-        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader);
+        return new(declared.Name, declared.Acts, key, declared.Billed, declared.SendIdHeader) { Unrepeatable = unrepeatable };
     }
 }
 

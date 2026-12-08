@@ -8,8 +8,8 @@ using Microsoft.Extensions.Options;
 
 namespace Levee.AspNetCore;
 
-[Brief("Signing in while developing, before the app's identity provider is wired: a web, curl, an MCP client, a test over HTTP",
-    Shape = "In Development only: each web's AddAuthentication().AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\"), new(\"tenant\", \"Tenant\")) with app.MapLeveeDevelopmentSignIn(), its fields the identity provider's token claims; /_levee/sign-in asks for them, no password; the web keeps the token in its cookie, ForwardCredentials sending it as a bearer. The Host's AddAuthentication().AddLeveeDevelopment() makes each field a claim, so one MapLeveeOperations delegate serves Development and production. Both refuse to start outside Development.",
+[Brief("Signing in while developing (a web, curl, an MCP client, a test over HTTP)",
+    Shape = "Each web's AddAuthentication().AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\"), new(\"tenant\", \"Tenant\")) and app.MapLeveeDevelopmentSignIn(), the fields the identity provider's token claims: /_levee/sign-in asks for them (no password), the cookie keeps the token, ForwardCredentials sends it as a bearer. The Host's AddAuthentication().AddLeveeDevelopment() makes each a claim, so one MapLeveeOperations delegate serves Development and production. Both refuse to start outside Development.",
     Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only",
     Doc = "docs/web.md#Signing in")]
 public static class LeveeDevelopmentAuthentication

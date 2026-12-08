@@ -73,8 +73,8 @@ public sealed class VocabularyTests
 
         var refused = Assert.Single(output.Errors, e => e.Id == "LEVEE122");
         Assert.Equal("Person.LastName is written as lastName, which Terms describes as \"Surname as on record.\", but its own [Description] says \"The family's name.\": "
-            + "one wire name would mean two things in one contract. Fix: take [Description] off Person.LastName, so its term describes it; where it means something else, "
-            + "name it for what it is, a wire name of its own (dotnet levee explain LEVEE122)", refused.GetMessage(CultureInfo.InvariantCulture));
+            + "one wire name would mean two things in one contract. Fix: take [Description] off Person.LastName; where it means something else, "
+            + "give it a wire name of its own (dotnet levee explain LEVEE122)", refused.GetMessage(CultureInfo.InvariantCulture));
         Assert.Contains("Description(\"The family's name.\")", refused.Location.SourceTree!.ToString().Substring(refused.Location.SourceSpan.Start, refused.Location.SourceSpan.Length),
             StringComparison.Ordinal);
     }

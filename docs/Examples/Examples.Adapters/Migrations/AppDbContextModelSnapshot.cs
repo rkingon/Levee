@@ -228,6 +228,33 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("platform_accounts", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.Reminder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("CalledOff")
+                        .HasColumnType("boolean");
+
+                    b.Property<long>("Job")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("reminders", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.RestoreAttempt", b =>
                 {
                     b.Property<Guid>("Id")
@@ -354,6 +381,36 @@ namespace Examples.Adapters.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("tenant_connections", (string)null);
+                });
+
+            modelBuilder.Entity("Examples.Domain.DriveConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("Attempt")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Grant")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Member")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("drive_connections", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.TenantWebhook", b =>

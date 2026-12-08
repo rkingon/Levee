@@ -120,14 +120,18 @@ public sealed partial class IdentityHostTests
     private static async Task<string> AccessAsync(HttpClient browser) => await browser.GetStringAsync("https://web.test/me", Ct);
 
     /// <summary>A request to a web carrying the session's cookie as the browser had it, redirects not followed.</summary>
-    private static async Task<HttpResponseMessage> WithCookieAsync(WebApplication web, string path, string cookie, bool htmx = false)
+    private static async Task<HttpResponseMessage> WithCookieAsync(WebApplication web, string path, string? cookie, bool htmx = false)
     {
         using var client = web.GetTestClient();
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + path);
-        request.Headers.Add("Cookie", cookie);
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
         if (htmx)
         {
             request.Headers.Add("HX-Request", "true");
+            request.Headers.Add("HX-Current-URL", "https://web.test/notes?tab=2");
         }
         return await client.SendAsync(request, Ct);
     }
@@ -293,10 +297,14 @@ public sealed partial class IdentityHostTests
 
         using var fragment = await WithCookieAsync(web, "/anyone", cookie, htmx: true);
         using var page = await WithCookieAsync(web, "/anyone", cookie);
+        // Where htmx sends the browser, its cookie cleared: the provider's sign-in, then back to the fragment's page.
+        using var signIn = await WithCookieAsync(web, fragment.Headers.GetValues("HX-Redirect").Single(), cookie: null);
 
         Assert.Equal(0, ran.Count);
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("true", fragment.Headers.GetValues("HX-Refresh").Single());
+        Assert.Equal("/_levee/sign-in?returnUrl=%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.False(fragment.Headers.Contains("HX-Refresh"));
+        Assert.StartsWith("https://localhost/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         Assert.Contains(fragment.Headers.GetValues("Set-Cookie"), c => c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
         // A page is sent to sign in again, and back to itself.

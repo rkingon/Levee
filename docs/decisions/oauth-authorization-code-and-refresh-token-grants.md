@@ -36,5 +36,5 @@ as client credentials' is for theirs. A first build of it, and three reviews of 
 **Why:** a grant kept between nodes is a state machine across two systems, the vendor's and the store's, and each
 transition a review found missing (a reconnect, a lost answer, a lost write, a second callback) is a grant revoked or a
 write sent to the wrong account. Client credentials have none of it, since another token is one exchange away, so they
-shipped first and alone. Reopened by an app whose vendor acts for each of its users; slotted into
-[0.11.0](../roadmap.md#0110).
+shipped first and alone. Reopened by an app whose vendor acts for each of its users;
+built in 0.11.0: [its decision](a-users-consent-exchanged-and-its-grant-kept.md).

@@ -93,4 +93,77 @@ internal static class SealedChecks
     public static readonly RunTimeCheck SealedOfAnUnprintedRecord = new(Area,
         "A {0} was sealed, but it isn't a [Credential] record whose printing Levee's generator wrote, so its secrets may print. Fix: "
         + "[Credential] public sealed partial record {0}(string <YourAccount>, [property: Secret] string <YourKey>), in a project with its role.");
+
+    private const string Handover = "handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => <YourUse>(credential, ct), ct)";
+
+    public static readonly RunTimeCheck HandedToAnUnmarkedAdapter = new(Area,
+        "{0} was handed a sealed {1}, but isn't an adapter marked for it, so nothing says it's trusted with what it opens to. Fix: "
+        + "[Adapter(TakesCredentials = true)] on {0}, in the Adapter project, implementing the port its caller calls.");
+
+    public static readonly RunTimeCheck HandedNothingSelected = new(Area,
+        "{0} was handed a sealed {1} with no member selected, so nothing of it is judged before it's handed. Fix: select what it uses, "
+        + "[c => c.<YourMember>], each one of {1}'s positional parameters.");
+
+    public static readonly RunTimeCheck HandedOutsideExternal = new(Area,
+        "{0} was handed {1}'s credential in {2}, which isn't External, and a credential handed to an adapter goes outside the platform. "
+        + "Fix: declare {2} Effects = Effects.External, Idempotency = Idempotency.Idempotent; or hand it in a process's long step.");
+
+    public static readonly RunTimeCheck HandedBeforeSaved = new(Area,
+        "{0} was handed a {1} that hasn't been saved, so it names no row and may never commit. Fix: hand it from a job the operation that "
+        + "sets it enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.");
+
+    public static readonly RunTimeCheck HandedFromNoRow = new(Area,
+        "{0} was handed a {1} read from no row (a query that selected the column alone), so what it is can't be told. Fix: load the entity "
+        + "that keeps it (await connections.FindAsync(id, ct)) and hand its credential.");
+
+    public static readonly RunTimeCheck HandedOutsideItsOperation = new(Area,
+        "{0} was handed {1}'s credential outside the operation that loaded it (kept past its operation, carried into another, or handed from "
+        + "a check). Fix: load the connection in the External operation whose handler calls {0}'s port, and pass its credential down within "
+        + "that handler; in a process's long step, hand it by its row's key: " + RunTimeCheck.Literal(Handover) + ".");
+
+    public static readonly RunTimeCheck HandedWhereItWasSealed = new(Area,
+        "{0} was handed {1}'s credential in the operation that sealed it, which may still roll back. Fix: hand it from a job the operation "
+        + "enqueues (jobs.EnqueueAsync(new <YourFirstUse>(connection.Id), null, ct)), which loads the connection once it has committed.");
+
+    public static readonly RunTimeCheck HandedHeldToAnEndpoint = new(Area,
+        "{0} was handed {1}'s credential, which is held to the tenant's endpoint on its row, and only a provider's send to that endpoint holds "
+        + "it there. Fix: send it with the provider, ProviderCredential.Bearer(connection.<YourColumn>, c => c.<YourMember>), to the endpoint.");
+
+    public static readonly RunTimeCheck HandedWithNoKeyRing = new(Area,
+        "{0} was handed {1}'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every "
+        + "node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName(\"<your-app>\").PersistKeysTo...(...).");
+
+    public static readonly RunTimeCheck HandedOutsideALongStep = new(Area,
+        "{0} asked for a {1}'s credential by its key outside a long step that's running (an operation's call, detached work, or a step that "
+        + "has ended or was cancelled). Fix: call its port from a process's long step, and hand it within that call: " + RunTimeCheck.Literal(Handover)
+        + "; in an External operation's handler, pass the connection's Sealed<TCredential> down the port instead.");
+
+    public static readonly RunTimeCheck HandedToAnotherStep = new(Area,
+        "{0} asked for a {1}'s credential in long step {2}, whose adapter is another ({3}): a credential is handed only to the adapter "
+        + "resolved for its step. Fix: hand it in that adapter's own call, handover.OpenAsync(this, ...), from the port the step calls.");
+
+    public static readonly RunTimeCheck HandedAnotherConnection = new(Area,
+        "{0} asked for the credential of {1} {2} while it holds the socket of {3} {4}: a held socket's adapter is handed its own connection's alone. "
+        + "Fix: hand it the connection it holds, handover.OpenAsync(this, socket.Connection, (<YourRoot> r) => r.<YourColumn>, ...).");
+
+    public static readonly RunTimeCheck HandedColumnNotSealed = new(Area,
+        "A {0}'s credential was asked for by {1}, which isn't a property of {0} keeping a Sealed<{2}>. Fix: name the property itself, "
+        + "(<YourRoot> r) => r.<YourColumn>.");
+
+    public static readonly RunTimeCheck HandedRootUnmapped = new(Area,
+        "A {0}'s credential was asked for by its key, but {1} doesn't map {0} to one table of its own with {2} a column of it. Fix: map {0} "
+        + "in {1}, its own table, keyed by the Guid its credential is sealed to, {2} a column of that table.");
+
+    public static readonly RunTimeCheck HandedTableUnisolated = new(Area,
+        "A {0}'s credential was asked for by its key, but its table {1} isn't held by one of Levee's isolations ({2}), so the caller's read "
+        + "may find another's row. Fix: isolate it in its migration with Levee's own (EnableScopeIsolation, ShareAcrossScopes or EnablePlatformOnly), "
+        + "and no policy of the app's beside it.");
+
+    public static readonly RunTimeCheck HandedMemberUnselected = new(Area,
+        "{0} read {1} of a handed {2}, which it didn't select, so it wasn't judged before it was handed. Fix: select it with the others, "
+        + "[c => c.{1}], in the handover's call.");
+
+    public static readonly RunTimeCheck HandedAfterItsCall = new(Area,
+        "A {0} handed from {1} was read after its call ended (its use returned, or its long step ended): what's handed lives only while "
+        + "it's used. Fix: use it inside the call it's handed to, and keep nothing of it.");
 }

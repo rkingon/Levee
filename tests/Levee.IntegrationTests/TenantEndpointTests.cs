@@ -177,7 +177,8 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         var sent = Assert.Single(_wire.Sent);
         Assert.Equal("{endpoint}", sent.Path);
         Assert.Null(sent.Query("token"));
-        Assert.Equal("evt-1", sent.Header("webhook-id"));
+        Assert.Equal(("evt-1", sent.Key), (sent.SendId, sent.Header("webhook-id")));
+        Assert.NotEqual("evt-1", sent.Key);
         Assert.True(sent.SignedWith(Secret));
         Assert.False(sent.SignedWith(Rotated));
         Assert.Equal($"public.{HookConnectionsDb.Table}/{id:D}", sent.Connection);
@@ -232,7 +233,8 @@ public sealed class TenantEndpointTests(PostgresFixture postgres) : IClassFixtur
         Assert.True((await dispatcher.SendAsync(new DeliverHook(id, tenant, "evt-3"), ada, Ct)).IsSuccess);
 
         Assert.Equal(2, _wire.Sent.Count);
-        Assert.All(_wire.Sent, s => Assert.Equal("evt-3", s.Header("webhook-id")));
+        Assert.All(_wire.Sent, s => Assert.Equal(("evt-3", s.Key), (s.SendId, s.Header("webhook-id"))));
+        Assert.Single(_wire.Sent.Select(s => s.Key).Distinct());
         Assert.All(_wire.Sent, s => Assert.True(s.SignedWith(Secret)));
     }
 

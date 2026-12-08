@@ -30,11 +30,17 @@ internal static class StartChecks
     public static IServiceCollection Add(IServiceCollection services, IStartCheck check)
     {
         services.TryAddEnumerable(ServiceDescriptor.Singleton(check));
+        services.TryAddSingleton<Ran>();
         return services;
     }
 
     public static async Task RunAsync(IServiceProvider services, CancellationToken ct)
     {
+        // Each package that needs them registers a runner (Levee.EntityFrameworkCore's, Levee.Http's): the first runs them.
+        if (services.GetService<Ran>() is { } ran && !ran.First())
+        {
+            return;
+        }
         // A Tool's is the owner's work, on the database it's about to migrate: as its port settings are, what it reaches is
         // checked only where it runs an operation.
         if (LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly()))
@@ -57,5 +63,12 @@ internal static class StartChecks
                 throw new InvalidOperationException(string.Join(" ", problems));
             }
         }
+    }
+
+    private sealed class Ran
+    {
+        private int _ran;
+
+        public bool First() => Interlocked.Exchange(ref _ran, 1) == 0;
     }
 }

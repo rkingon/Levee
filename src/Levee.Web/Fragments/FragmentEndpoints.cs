@@ -1,4 +1,5 @@
 using System.Reflection;
+using Levee.Client;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
@@ -75,7 +76,12 @@ internal static class FragmentEndpoints
                 values[bound.Parameter.Name] = value;
             }
         }
-        await new RazorComponentResult(type, values) { PreventStreamingRendering = true }.ExecuteAsync(http);
+        var key = await PostedKey.ReadAsync(http, type, route.ToDictionary(b => b.Name, b => values[b.Parameter.Name], StringComparer.OrdinalIgnoreCase));
+        // The platform refuses a key from no one, so a visitor who isn't signed in sends as before.
+        using (key is not null && http.User.SignedIn() ? FormKey.Use(key) : null)
+        {
+            await new RazorComponentResult(type, values) { PreventStreamingRendering = true }.ExecuteAsync(http);
+        }
     }
 
     /// <summary>The web's own fragments, and those of each shared Web project it references (an assembly with Levee.Web).</summary>

@@ -389,8 +389,10 @@ public sealed partial class OperationGenerator
         {
             result.Codes.Add((traced.Type, code));
         }
-        else if (type == "Levee.Testing.VendorWire" && method.Name is "Answers" or "AnswersJson"
-            && invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "status")?.Value.ConstantValue is { HasValue: true, Value: int status }
+        // An answer queued by its status, whatever the method's name: a wire's next way of answering is credited as it's added.
+        else if (type == "Levee.Testing.VendorWire"
+            && invocation.Arguments.FirstOrDefault(a => a.Parameter is { Name: "status", Type: var statusType } && statusType.ToDisplayString() == "System.Net.HttpStatusCode")?.Value
+                .ConstantValue is { HasValue: true, Value: int status }
             && Wire(invocation.Instance, wires) is { } provider)
         {
             result.Answered.Add((provider, status));

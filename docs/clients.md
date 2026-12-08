@@ -86,7 +86,20 @@ across its retries, so what it commits in its own transaction, and each write it
 ([A record that outlives its operation's rollback](operations.md#a-record-that-outlives-its-operations-rollback)), is
 written once; with keys off, a write is sent once,
 never retried. A key is held by a caller who signs in, so a client of anonymous callers sets `IdempotencyKeys = false`:
-an anonymous caller's key is `idempotency.invalid_key`. It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
+an anonymous caller's key is `idempotency.invalid_key`. A web whose visitors may sign in leaves keys on: a signed-out
+visitor's write goes with no key, once, any key it was given dropped, and a signed-in one's with its key
+([decision](decisions/a-signed-out-visitors-write-goes-with-no-key.md)).
+
+A caller that sends a write again itself, after its answer was lost, gives the key: `SendAsync(operation, key, ct)`,
+kept across the client's own retries too. Sent again with that key by the same caller, in the same scope, with the same
+input, within the platform's `IdempotencyKeyLifetime` (24 hours), it answers what the first committed rather than
+writing twice; one whose answer carried a `[Secret]` is `idempotency.replayed`. Other input under a key that committed
+is `idempotency.mismatch` (a change only to a `[Secret]` member isn't other input); under a key whose write was refused,
+nothing was kept, so it's a new write. A key that isn't 1 to 255 visible ASCII characters, which a header carries
+intact, or any key on a client with `IdempotencyKeys` off, is `idempotency.invalid_key` before anything is sent. A web's
+form needs none of this: its post's writes go under the form's own key ([Failures and 422](web.md#failures-and-422)).
+
+It reads an answer tolerantly, skipping a member it doesn't know, so a member the platform adds strands no
 client. Anything that isn't the platform's own answer (a connection refused, a body cut off, a proxy's sign-in page) is
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).
@@ -567,8 +580,9 @@ third-party MCP client (a connector) reaches it as a member who consented to it,
   internal operation. Over stdio that's the session's one caller (above); over HTTP, each request's own, made from its
   token as `/ops` makes it ([Sign-in](sign-in.md#third-party-clients) has the server). A failure answers as a tool error holding the problem body HTTP sends.
 - **Listed by the caller's grants**: `tools/list` shows each caller the tools the access policy's `ListsAsync` lists to
-  them, so an agent holding one narrow grant isn't handed every tool it can never call. It only hides: a hidden tool
-  called anyway is refused as before ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
+  them, less what the app's admissions would refuse them whatever the input, so an agent holding one narrow grant isn't
+  handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
+  ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
   the catalog a developer reads whole is the published `catalog.json`.
 
 ### Options
@@ -609,7 +623,7 @@ LEVEE104's message, not startup checks of their own.
 
 ## Your choice
 
-Which operations a client and an agent see (`Internal`, MCP's `Include`, and per caller the policy's `ListsAsync`), the
+Which operations a client and an agent see (`Internal`, MCP's `Include`, and per caller the policy's and the admissions' `ListsAsync`), the
 client's retries and window (`LeveeClientOptions`), the authentication on each surface, and when to strand a client:
 recording a breaking change is the app's decision, made in review. A public API's routes, versions and names are a `Projection`'s, the app's own.
 

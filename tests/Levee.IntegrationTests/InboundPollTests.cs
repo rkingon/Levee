@@ -68,6 +68,23 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         return new(owner, app, new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
     }
 
+    /// <summary>An installation <paramref name="release"/> made, as its own CLI printed it, granted as it granted.</summary>
+    private async Task<Database> InstalledAsync(string release)
+    {
+        var name = $"inbound_poll_{Guid.CreateVersion7():N}";
+        await postgres.ExecuteAsync($"create database {name}");
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
+        await OwnerAsync(owner, $"""
+            {await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct)}
+            {InboundRootsDb.Sql}
+            {PostgresFixture.Held<InboundRootsDb>()}
+            {await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct)}
+            """);
+        return new(owner, new NpgsqlConnectionStringBuilder(postgres.App) { Database = name }.ConnectionString,
+            new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
+    }
+
     private static async Task<object?> OwnerAsync(string owner, string sql, bool across = false)
     {
         await using var connection = new NpgsqlConnection(owner);
@@ -92,19 +109,23 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
     /// </summary>
     /// <param name="wire">A vendor's wire faked in the Host, as a pipeline fixture fakes one: its polls are the test's to drive.</param>
     /// <param name="background">With the wire, polled on the schedule after all.</param>
-    private async Task<Host> StartAsync(Database db, bool works = true, bool keyless = false, TimeSpan? lease = null, bool wire = false, bool background = false)
+    /// <param name="proxy">The Host's way to Postgres, to be cut as a node that dies is; its connections named <c>poll-{name}</c>.</param>
+    private async Task<Host> StartAsync(Database db, bool works = true, bool keyless = false, TimeSpan? lease = null, bool wire = false, bool background = false,
+        PostgresCut? proxy = null, string name = "node")
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "none";
-        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
+        var appDb = new NpgsqlConnectionStringBuilder(proxy?.Through(db.App) ?? db.App) { ApplicationName = $"poll-{name}" }.ConnectionString;
+        var jobsDb = new NpgsqlConnectionStringBuilder(proxy?.Through(db.Jobs) ?? db.Jobs) { ApplicationName = $"poll-{name}-jobs" }.ConnectionString;
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(appDb));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddDbContext<InboundRootsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<InboundRootsDb>();
         builder.Services.RemoveAll<Microsoft.Extensions.Options.IValidateOptions<VersionedOperations>>();
         builder.Services.AddDataProtection().PersistKeysToFileSystem(_keys).SetApplicationName("levee-inbound-poll-tests");
-        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(db.Jobs), o =>
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobsDb), o =>
             {
                 if (works)
                 {
@@ -121,6 +142,7 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
             {
                 o.PollFrom<ModeLine>(where: l => l.Enabled);
                 o.PolledBy<ModePoll>(TimeSpan.FromSeconds(1));
+                o.PollLease = lease ?? o.PollLease;
             });
         }
         else
@@ -186,9 +208,9 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
     private static async Task<string> RejectionAsync(Database db, string eventId) =>
         (string)(await OwnerAsync(db.Owner, $"select coalesce(reason, '-') || '|' || reopened from levee_inbound where event_key = '{eventId}'"))!;
 
-    private static async Task<string> SettledAsync(Database db, string eventId)
+    private static async Task<string> SettledAsync(Database db, string eventId, int seconds = 30)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(30);
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
         while (true)
         {
             var state = (string)(await OwnerAsync(db.Owner,
@@ -522,6 +544,46 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal("1|0|False|", await CursorsAsync(db));
     }
 
+    /// <summary>
+    /// A poll is held as a delivery's hook is: a Composition service it calls that sends as its own (the platform's setup, whom
+    /// the policy lets turn any line off) is refused before that send runs.
+    /// </summary>
+    [Fact]
+    public async Task A_poll_that_sends_as_another_caller_is_refused_before_that_send_runs()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "s1");
+        FakeVendor.Of(line).DisablesAsSetup = true;
+
+        Assert.Equal(PollEnd.Failed, await host.PollAsync(line));
+
+        Assert.Equal("True", (await AcrossAsync(db, $"select enabled from project_lines where id = '{line}'"))!.ToString());
+        Assert.Equal("", await ReceiptsAsync(db));
+        Assert.Contains(_logs.Entries, e => e.Exception?.Message.StartsWith(
+            "HookPoll.PollAsync, run for a vendor's delivery, sent probe.hook_line as a SystemPrincipal", StringComparison.Ordinal) == true);
+    }
+
+    /// <summary>
+    /// Two fan-outs of a source may overlap: one that listed before a connection was made sweeps nothing of the cursor a later
+    /// one's poll made since.
+    /// </summary>
+    [Fact]
+    public async Task A_fan_out_that_listed_before_a_connection_was_made_leaves_the_cursor_its_poll_made_since()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var listed = await host.Poller.ListAsync(host.Source, Ct);
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "r1");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));
+
+        Assert.Empty(await host.Poller.DueAsync(host.Source, listed, Ct));
+
+        Assert.Equal("1|0|False|", await CursorsAsync(db));
+    }
+
     [Fact]
     public async Task A_connection_gone_or_left_out_by_where_is_no_longer_polled_and_its_cursor_is_swept()
     {
@@ -598,6 +660,103 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         // No webhook reaches it.
         Assert.Contains("is mapped as a webhook, but its source takes none",
             Assert.Throws<InvalidOperationException>(() => host.App.MapLeveeWebhook<PolledModeHooks>("/webhooks/modes/{connection}")).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A node that dies mid-fan-out leaves its job running until Oxbow rescues it, an hour by default: the next node's fan-outs,
+    /// one each <c>every</c>, aren't held back by it, and the source is polled on.
+    /// </summary>
+    [Fact]
+    public async Task A_fan_out_left_running_by_a_node_that_died_holds_back_no_later_one()
+    {
+        var db = await DatabaseAsync();
+        await using var proxy = PostgresCut.To(db.App);
+        var a = await StartAsync(db, keyless: true, proxy: proxy, name: "a");
+
+        // A dies mid-fan-out: held waiting on the cursors, then cut from its database, its fan-out's job left running.
+        await using (var holding = new NpgsqlConnection(db.Owner))
+        {
+            await holding.OpenAsync(Ct);
+            await using var transaction = await holding.BeginTransactionAsync(Ct);
+            await using (var hold = new NpgsqlCommand("lock table levee_inbound_cursor in share mode", holding, transaction))
+            {
+                await hold.ExecuteNonQueryAsync(Ct);
+            }
+            await StepHosts.EventuallyAsync(async () => await OwnerAsync(db.Owner, """
+                select true from pg_locks l join pg_stat_activity s using (pid) where not l.granted and s.application_name = 'poll-a'
+                """) is true);
+            proxy.Cut();
+        }
+        var stopping = a.DisposeAsync();
+        var fanOut = (long)(await OwnerAsync(db.Owner, "select id from oxbow_job where kind = 'levee_inbound_poll' and state = 'running'"))!;
+
+        await using var b = await StartAsync(db, keyless: true, name: "b");
+        var (line, _) = await LineAsync(b, project: "t1", keyed: false, kind: "mode");
+        VendorIn(line, "t1", "f1");
+
+        Assert.Equal("processed", await SettledAsync(db, "f1", seconds: 90));
+        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where id = {fanOut}"));
+        await stopping;
+    }
+
+    /// <summary>
+    /// A node that dies mid-poll leaves its connection's poll job running until Oxbow rescues it: once its lease lapses, the
+    /// connection is polled again, and never by two at once before.
+    /// </summary>
+    [Fact]
+    public async Task A_connections_poll_left_running_by_a_node_that_died_holds_back_its_next_once_its_lease_lapses()
+    {
+        var db = await DatabaseAsync();
+        await using var proxy = PostgresCut.To(db.App);
+        // Long enough that A, its read cancelled at four fifths of it, is cut while it still reads on a loaded machine.
+        var lease = TimeSpan.FromSeconds(10);
+        var a = await StartAsync(db, keyless: true, lease: lease, proxy: proxy, name: "a");
+        var (line, _) = await LineAsync(a, project: "t1", keyed: false, kind: "mode");
+        var vendor = FakeVendor.Of(line);
+        vendor.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        VendorIn(line, "t1", "c1");
+
+        // A dies mid-poll, reading the vendor under its lease: its job left running, its lease live until it lapses.
+        await vendor.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        vendor.Gate = null;
+        proxy.Cut();
+        var stopping = a.DisposeAsync();
+        var poll = (long)(await OwnerAsync(db.Owner, "select id from oxbow_job where kind = 'levee_inbound_poll_connection' and state = 'running'"))!;
+        var leased = await OwnerAsync(db.Owner, "select claimed_until from levee_inbound_cursor where claim is not null");
+        Assert.NotNull(leased);
+        Assert.Equal("", await ReceiptsAsync(db, "modes"));
+
+        await using var b = await StartAsync(db, keyless: true, lease: lease, name: "b");
+
+        Assert.Equal("processed", await SettledAsync(db, "c1", seconds: 90));
+        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where id = {poll}"));
+        // Never while A's lease was live: the poll that read it again was made only once the lease lapsed.
+        Assert.Equal(true, await OwnerAsync(db.Owner, $"""
+            select min(created_at) >= '{(DateTime)leased:O}'::timestamptz from oxbow_job where kind = 'levee_inbound_poll_connection' and id <> {poll}
+            """));
+        await stopping;
+    }
+
+    /// <summary>
+    /// 0.10.0's fan-out held a connection back behind a poll its node left running: a Host that polls doesn't start on it, and
+    /// once the owner upgrades and grants, the roles 0.10.0 made poll it.
+    /// </summary>
+    [Fact]
+    public async Task A_polled_host_starts_on_a_0_10_0_inbox_only_once_upgraded_and_polls_as_the_roles_0_10_0_made()
+    {
+        var db = await InstalledAsync("0.10.0");
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(db, keyless: true));
+        Assert.Contains("is from before 0.11.0, which polls a connection again once a poll a node left running holds its lease no longer", refused.Message,
+            StringComparison.Ordinal);
+
+        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, PostgresFixture.Grants);
+        await using var host = await StartAsync(db, keyless: true);
+        var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
+        VendorIn(line, "t1", "u1");
+
+        Assert.Equal("processed", await SettledAsync(db, "u1"));
     }
 
     /// <summary>

@@ -132,6 +132,10 @@ public sealed partial class ScaffoldDevTests : IDisposable
             other.Headers.Authorization = new("Bearer", token);
             using var refused = await http.SendAsync(other, Ct);
             Assert.Equal(403, (int)refused.StatusCode);
+            Assert.Contains("\"access.denied\"", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            // No caller is 401, not the 403 of one the policy doesn't grant.
+            using var anonymous = await http.PostAsync("/ops/health.greet", new StringContent("""{"tenant":"acme"}""", Encoding.UTF8, "application/json"), Ct);
+            Assert.Equal(401, (int)anonymous.StatusCode);
         }
         finally
         {

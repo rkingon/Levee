@@ -93,7 +93,7 @@ public sealed partial class CodeRules
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
             || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.parent" or "levee.job_end"
-                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" && !ReadOnly(operation));
+                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));
@@ -102,6 +102,11 @@ public sealed partial class CodeRules
         else if (flat.Contains("levee_signals"))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.SignalByHand, operation.Syntax.GetLocation()));
+        }
+        // The database holds a cancel to the transaction's scope; that it's a write's handler that cancels is the build's.
+        else if (CallsCancel(text))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CancelByHand, operation.Syntax.GetLocation()));
         }
         // Postgres holds no privilege on a channel: what keeps the app's SQL off Oxbow's is the build.
         else if (OxbowChannels.Any(flat.Contains) && (flat.Contains("notify") || flat.Contains("listen")))
@@ -177,6 +182,21 @@ public sealed partial class CodeRules
         return Statement.IsMatch(clean)
             && LeveeCall.IsMatch(new string(clean.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"' or '|' or '+')).ToArray()));
     }
+
+    /// <summary>
+    /// A statement calling Levee's cancel of a job, at whatever table prefix, written in or put in by a hole
+    /// (<c>levee_{prefix}cancel_job(</c>), and in a <c>VALUES</c> as in a query.
+    /// </summary>
+    private static bool CallsCancel(string text)
+    {
+        var clean = SqlComment.Replace(text, " ");
+        return (Statement.IsMatch(clean) || ValuesStatement.IsMatch(clean))
+            && CancelCall.IsMatch(new string(clean.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"' or '|' or '+')).ToArray()));
+    }
+
+    private static readonly Regex CancelCall = new("levee_[a-z0-9_" + Hole + "]*cancel_job\\(", RegexOptions.CultureInvariant);
+
+    private static readonly Regex ValuesStatement = new(@"^\s*values\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // A parent's pin, hold and claims set or write what the parent policies trust: the unit of work's and IPartitionClaims' alone.
     // A job's end is Levee's jobs' alone: a platform operation's SQL could otherwise end a job before it runs, or refuse its discard.

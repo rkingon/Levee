@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using Levee.Generated;
@@ -13,19 +12,12 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_failed_calls_span_says_its_kind_and_code_as_the_dispatchers_do_and_isnt_an_error_since_its_no_bug()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var traced = Traced.Start();
         _transport.Then(HttpStatusCode.InternalServerError);
 
         await Charging(() => Vendor(o => o.Retries = 0).OrderAsync(Ordered, "k1", Ct));
 
-        var call = Assert.Single(spans, s => s.DisplayName == "vendor order");
+        var call = traced.Span("vendor order");
         Assert.Equal(("unavailable", LeveeErrors.ProviderUnavailable, ActivityStatusCode.Unset),
             ((string?)call.GetTagItem("levee.error.kind"), (string?)call.GetTagItem("levee.error.code"), call.Status));
     }
@@ -33,14 +25,7 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task Each_attempt_is_an_event_of_its_calls_span_linked_to_the_operation_its_made_in()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var traced = Traced.Start();
         _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
         var vendor = Vendor();
         var context = new OperationContext(new Member("ada", "acme"), LeveeComposition.Catalog.Find("probe.echo")!, new WorkScope(null, ReadOnly: true),
@@ -51,7 +36,7 @@ public sealed partial class ProviderTests
             await vendor.LookupAsync("p", Ct);
         }
 
-        var call = Assert.Single(spans, s => s.DisplayName == "vendor lookup");
+        var call = traced.Span("vendor lookup");
         Assert.Equal(new object?[] { "vendor", "lookup", "probe.echo", 2, null },
             new[] { "levee.provider", "levee.provider.action", "levee.operation", "levee.provider.attempts", "levee.error.code" }.Select(call.GetTagItem));
         Assert.Equal(ActivityStatusCode.Unset, call.Status);
@@ -133,19 +118,12 @@ public sealed partial class ProviderTests
     [Fact]
     public async Task A_call_whose_read_throws_ends_its_span_as_a_bug_and_the_bug_goes_on()
     {
-        var spans = new ConcurrentQueue<Activity>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = s => s.Name == "Levee",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = spans.Enqueue,
-        };
-        ActivitySource.AddActivityListener(listener);
+        using var traced = Traced.Start();
         _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
 
         await Assert.ThrowsAsync<IOException>(() => Vendor().FaultyAsync(Ct));
 
-        var call = Assert.Single(spans, s => s.DisplayName == "vendor faulty");
+        var call = traced.Span("vendor faulty");
         Assert.Equal((ActivityStatusCode.Error, "internal", "internal", 1),
             (call.Status, (string?)call.GetTagItem("error.type"), (string?)call.GetTagItem("levee.error.kind"), (int?)call.GetTagItem("levee.provider.attempts")));
     }

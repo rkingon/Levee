@@ -25,6 +25,16 @@ namespace Levee.Web.Tests;
 /// </summary>
 public sealed class SignInTests : IAsyncDisposable
 {
+    [Fact]
+    public void A_caller_is_named_by_a_signed_in_identity_never_one_that_isnt_ahead_of_it()
+    {
+        var unsigned = new ClaimsIdentity([new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Guest))]);
+        var person = new ClaimsIdentity([new Claim(LeveeClaims.Caller, LeveeClaims.Of(Caller.Person))], "Cookies");
+
+        Assert.Equal(Caller.Person, new ClaimsPrincipal([unsigned, person]).LeveeCaller());
+        Assert.Null(new ClaimsPrincipal([unsigned]).LeveeCaller());
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-06T12:00:00Z", CultureInfo.InvariantCulture));
@@ -246,7 +256,7 @@ public sealed class SignInTests : IAsyncDisposable
 
         Assert.Equal(0, _ran);
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("true", fragment.Headers.GetValues("HX-Refresh").Single());
+        Assert.Equal("/_levee/sign-in?returnUrl=%2F", fragment.Headers.GetValues("HX-Redirect").Single());
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);

@@ -881,4 +881,168 @@ public sealed class ProviderTests
         Assert.StartsWith($"Other.ChargeAsync names its key in more than one place, {twice}", refused, StringComparison.Ordinal);
         Assert.Contains("[ProviderAction(\"charge\", Acts.ByKey, KeyHeader = \"<Your-Key-Header>\")]", refused, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_streamed_answers_events_are_the_vendors_records_where_they_are_read_and_mapped_values_are_the_adapters()
+    {
+        var output = await Compile("Adapter", """
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("tokens", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> TokensAsync(CancellationToken ct) => other.StreamAsync<string>(ProviderRequest.Post("tokens"), ct);
+
+                [ProviderAction("quotes", Acts.Reads)]
+                public Task<Result<ProviderStream<Quote>>> QuotesAsync(CancellationToken ct) => other.StreamAsync<Quote>(ProviderRequest.Post("quotes"), ct);
+
+                [ProviderAction("events", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> EventsAsync(CancellationToken ct) =>
+                    other.StreamAsync(ProviderRequest.Post("events"), reply => reply.Events<string>(), ct);
+
+                [ProviderAction("texts", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> TextsAsync(CancellationToken ct) =>
+                    other.StreamAsync(ProviderRequest.Post("texts"), reply => reply.Events(e => e.Read<string>()), ct);
+
+                [ProviderAction("parts", Acts.Reads)]
+                public Task<Result<ProviderStream<string>>> PartsAsync(CancellationToken ct) =>
+                    other.StreamAsync(ProviderRequest.Post("parts"), reply => reply.Events(e => e.Name switch
+                    {
+                        "ping" => e.Skip(),
+                        "stop" => e.End(),
+                        "error" => e.BrokeOff("overloaded"),
+                        _ => e.Read<Quote>().Map(q => q.Part),
+                    }), ct);
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(["ProviderClient.StreamAsync takes string", "ProviderEvent.Read takes string", "ProviderReply.Events takes string"],
+            Raw(output).Select(m => m[..m.IndexOf(" as a vendor's body", StringComparison.Ordinal)]).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("reply.Events(e => e.Name == \"error\" ? Error.Unavailable(\"acme.overloaded\", \"Overloaded.\") : e.Read<Quote>())", "Other.TokensAsync")]
+    [InlineData("reply.Events(Read)", "Other.Read")]
+    [InlineData("reply.Events(e => e.Name == \"error\" ? e.BrokeOff(\"overloaded\") : e.Read<Quote>())", null)]
+    public async Task An_events_read_that_answers_transient_is_refused_and_one_its_vendor_broke_off_isnt(string events, string? named)
+    {
+        var output = await Compile("Adapter", $$"""
+            [Provider("other")]
+            public sealed class Other(ProviderClient<Other> other)
+            {
+                [ProviderAction("tokens", Acts.Reads)]
+                public Task<Result<ProviderStream<Quote>>> TokensAsync(CancellationToken ct) => other.StreamAsync(ProviderRequest.Post("tokens"), reply => {{events}}, ct);
+
+                private static EventRead<Quote> Read(ProviderEvent e) => e.Name == "error" ? Error.Unavailable("acme.overloaded", "Overloaded.") : e.Read<Quote>();
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+
+        var transient = Raw(output).Where(m => m.Contains("'s read of an event answers Error.Unavailable", StringComparison.Ordinal)).ToList();
+        // The helper's own Error.Unavailable is refused wherever it's written; what each case adds is the read it hands over.
+        Assert.Contains(transient, m => m.StartsWith("Other.Read's read", StringComparison.Ordinal));
+        if (named is null)
+        {
+            Assert.Single(transient);
+            return;
+        }
+        Assert.Contains(transient, m => m.StartsWith($"{named}'s read", StringComparison.Ordinal));
+        Assert.Contains("<yourEvent>.BrokeOff(\"<your-reason>\")", transient[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_events_skip_or_end_is_no_error_so_no_error_is_taken_for_one()
+    {
+        var output = await Compile("Adapter", """
+            public static class Words
+            {
+                public static Error Skipped(ProviderEvent e) => e.Skip();
+                public static Error Ended(ProviderEvent e) => e.End();
+            }
+            """);
+
+        Assert.Equal(["CS0029", "CS0029"], output.Ids);
+    }
+
+    /// <summary>A Levee.Http with a send of another shape than today's: an answer streamed, its action named by the compiler as SendAsync's is.</summary>
+    private static readonly MetadataReference NextHttp = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create("Levee.Http",
+            [Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
+                using System;
+                using System.Runtime.CompilerServices;
+                using System.Threading;
+                using System.Threading.Tasks;
+                using Levee;
+                namespace Levee.Http
+                {
+                    public enum Acts { Reads, Idempotently, ByKey, Once }
+                    [AttributeUsage(AttributeTargets.Class)] public sealed class ProviderAttribute(string name) : Attribute { public string Name => name; }
+                    [AttributeUsage(AttributeTargets.Method)] public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute { public string Name => name; public Acts Acts => acts; }
+                    public sealed class ProviderRequest
+                    {
+                        public static ProviderRequest Get(string path) => new();
+                        public ProviderRequest WithIdempotencyKey(string key) => this;
+                    }
+                    public sealed class Streamed<TEvent>;
+                    public sealed class ProviderClient<TClient>
+                        where TClient : class
+                    {
+                        public Task<Result<TResponse>> SendAsync<TResponse>(ProviderRequest request, CancellationToken ct, [CallerMemberName] string action = "")
+                            where TResponse : notnull => throw new NotSupportedException();
+                        public Task<Result<Streamed<TEvent>>> StreamAsync<TEvent>(ProviderRequest request, CancellationToken ct, [CallerMemberName] string action = "") =>
+                            throw new NotSupportedException();
+                    }
+                }
+                """)],
+            [.. Directory.GetFiles(Path.GetDirectoryName(typeof(object).Assembly.Location)!, "System*.dll").Where(p => !p.Contains("Native", StringComparison.Ordinal))
+                .Select(p => MetadataReference.CreateFromFile(p)), MetadataReference.CreateFromFile(typeof(object).Assembly.Location), Levee],
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary))
+        .ToMetadataReference();
+
+    private static Task<Probe.Output> Streaming(string members) => Probe.CompileAsync("Adapter", $$"""
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        using Levee.Http;
+
+        [Provider("vendor")]
+        public sealed class Vendor(ProviderClient<Vendor> vendor)
+        {
+        {{members}}
+        }
+        """, "App", Levee, NextHttp, Factory, Di);
+
+    [Fact]
+    public async Task A_send_of_another_shape_is_held_as_SendAsync_is_by_the_action_the_compiler_names()
+    {
+        var output = await Streaming("""
+                [ProviderAction("tokens", Acts.Reads)]
+                public Task<Result<Streamed<string>>> TokensAsync(CancellationToken ct) => vendor.StreamAsync<string>(ProviderRequest.Get("tokens"), ct);
+
+                public Task<Result<Streamed<string>>> UndeclaredAsync(CancellationToken ct) => vendor.StreamAsync<string>(ProviderRequest.Get("tokens"), ct);
+
+                [ProviderAction("completions", Acts.ByKey)]
+                public Task<Result<Streamed<string>>> CompleteAsync(CancellationToken ct) => vendor.StreamAsync<string>(ProviderRequest.Get("completions"), ct);
+            """);
+
+        var refused = Raw(output).ToList();
+        Assert.Equal(2, refused.Count);
+        Assert.Contains(refused, m => m.StartsWith("Vendor.UndeclaredAsync sends through ProviderClient<Vendor> outside one of Vendor's actions", StringComparison.Ordinal)
+            && m.Contains("calling StreamAsync directly", StringComparison.Ordinal));
+        Assert.Contains(refused, m => m.StartsWith("Vendor.CompleteAsync is held to its key", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_send_whose_answer_is_streamed_answers_no_record_so_its_events_type_is_its_own()
+    {
+        var output = await Streaming("""
+                [ProviderAction("tokens", Acts.Reads)]
+                public Task<Result<Streamed<string>>> TokensAsync(CancellationToken ct) => vendor.StreamAsync<string>(ProviderRequest.Get("tokens"), ct);
+
+                [ProviderAction("count", Acts.Reads)]
+                public Task<Result<int>> CountAsync(CancellationToken ct) => vendor.SendAsync<int>(ProviderRequest.Get("count"), ct);
+            """);
+
+        Assert.StartsWith("ProviderClient.SendAsync takes int as a vendor's body", Assert.Single(Raw(output)), StringComparison.Ordinal);
+    }
 }

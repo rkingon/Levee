@@ -26,7 +26,7 @@ internal static class DevTool
             _ => throw new CliException(DevDatabase.SeveralTools(app.Tools)),
         };
         var all = Dev.Find(root);
-        Dev.OneWebPerName(all);
+        Dev.OneKeyPerName(all);
         var given = DevDatabase.Unset(all, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
         if (given.Count == 0)
         {
@@ -39,7 +39,7 @@ internal static class DevTool
         var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
         var started = await DevDatabase.StartKeptAsync(new DevDatabase.Cli(), names, image, moved => DevDatabase.Port(moved ?? remembered, [], DevPorts.Free), ct);
         DevPorts.Remember(root, names.Container, started.Port);
-        var webs = Webs(root, all);
+        var urls = Urls(root, all);
         var owner = DevDatabase.Connection(names, started.Port);
         await DevDatabase.KeptAsync(new DevDatabase.Npgsql(owner), roles, names, ct);
 
@@ -57,7 +57,7 @@ internal static class DevTool
         // Its output is its own, as it writes it; nothing's kept, and a stop never repeats what it was given (a secret).
         try
         {
-            var ran = await Child.RunAsync(DevDatabase.ToolStart(tool, owner, roles, forwarded, build: false, webs), Timeout.InfiniteTimeSpan, stop.Token,
+            var ran = await Child.RunAsync(DevDatabase.ToolStart(tool, owner, roles, forwarded, build: false, urls), Timeout.InfiniteTimeSpan, stop.Token,
                 line => Say(output, line), line => Say(error, line), keep: false, shown: $"dotnet run --project {tool}");
             return ran.Code;
         }
@@ -68,9 +68,9 @@ internal static class DevTool
         }
     }
 
-    /// <summary>Each web's URL, none of them run here: where dev last gave it, which a verb registering its redirects must match.</summary>
-    internal static IReadOnlyDictionary<string, string> Webs(string root, IReadOnlyList<Dev.Runnable> all) =>
-        Dev.WebUrls(all, [], DevPorts.Remembered(root), DevPorts.RememberedUrls(root), DevPorts.Settings);
+    /// <summary>Each web's and listening Host's URL, none of them run here: where dev last gave it, which a verb registering a web's redirects must match.</summary>
+    internal static IReadOnlyDictionary<string, string> Urls(string root, IReadOnlyList<Dev.Runnable> all) =>
+        Dev.Urls(all, [], DevPorts.Remembered(root), DevPorts.RememberedUrls(root), DevPorts.Settings);
 
     private static void Say(TextWriter writer, string line)
     {
