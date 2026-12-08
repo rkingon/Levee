@@ -46,6 +46,7 @@ read the code it's compiled from before inventing:
 - [A record that outlives the operation's rollback (an attempt kept when it fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-it-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-rows-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
 - [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
+- [A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)](#a-tenants-credential-handed-to-what-isnt-an-http-send-a-clis-environment-a-sockets-handshake) → `ICredentialHandover` in an `[Adapter(TakesCredentials = true)]`
 - [A test of the pipeline as production runs it, or of a vendor's webhook](#a-test-of-the-pipeline-as-production-runs-it-or-of-a-vendors-webhook) → `LeveePostgres.StartAsync` (Levee.Testing); `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` with the Host's test client
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-per-event) → `IExternalEffects`; `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever; `[SendId]` where it's carried
@@ -211,6 +212,10 @@ read the code it's compiled from before inventing:
 ### A second drain, or one whose receiver acts on what it's sent (a workflow)
 
 - `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with its own filter (o.Filter.Committed().On&lt;CreateInvoice>()): each drain its own cursor, buffer and losses, starting where told, taking what its filter selects. ([Product events: Several drains](../events.md#several-drains))
+
+### A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)
+
+- `ICredentialHandover`: An adapter marked [Adapter(TakesCredentials = true)] taking ICredentialHandover: in a long step, handover.OpenAsync(this, &lt;yourConnectionId>, (&lt;YourRoot> r) => r.&lt;YourColumn>, [c => c.&lt;YourMember>], (credential, ct) => ..., ct), credential.Of(c => c.&lt;YourMember>) used inside; in an External handler, the Sealed&lt;TCredential> it loaded. Never kept, returned or answered. ([A tenant's vendor connection: Handed to what isn't HTTP](../connections.md#handed-to-what-isnt-http))
 
 ### A test of the pipeline as production runs it, or of a vendor's webhook
 

@@ -35,6 +35,7 @@ public static class LeveeServiceCollectionExtensions
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),
                 provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true));
         services.TryAddSingleton<CredentialOpeningsTold>();
+        services.TryAddSingleton<ICredentialHandover, CredentialHandover>();
         services.TryAddScoped<IExternalEffects, ExternalEffects>();
         services.AddScoped<CurrentOperation>();
         services.AddScoped<CurrentSubscription>();

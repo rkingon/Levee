@@ -308,7 +308,9 @@ internal static class InboundRootIsolation
     private sealed record Policy(string Name, string Command, bool Permissive, bool Public, bool Plain, string? Using, string? Check, string[] Columns,
         string[] Printed, string[] Types, long[] Functions);
 
-    public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct)
+    /// <param name="platformOnly">Whether <c>EnablePlatformOnly</c>'s policy is an isolation too: a credential handed in a long step's own read is
+    /// read as its caller, whom that policy shows no row unless it's the platform; no delivery is bound to such a table.</param>
+    public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct, bool platformOnly = false)
     {
         var levee = db.LeveeSchemaName();
         await using var command = db.Database.GetDbConnection().CreateCommand();
@@ -364,10 +366,10 @@ internal static class InboundRootIsolation
                 await reader.IsDBNullAsync(6, ct) ? null : Unqualified(reader.GetString(6), quoted),
                 reader.GetFieldValue<string[]>(7), reader.GetFieldValue<string[]>(8), reader.GetFieldValue<string[]>(9), reader.GetFieldValue<long[]>(10)));
         }
-        return Judge(policies, platform, scope, parent);
+        return Judge(policies, platform, scope, parent, platformOnly);
     }
 
-    private static (RootIsolation?, string) Judge(List<Policy> policies, long platform, long scope, long parent)
+    private static (RootIsolation?, string) Judge(List<Policy> policies, long platform, long scope, long parent, bool platformOnly)
     {
         var names = string.Join(", ", policies.Select(p => p.Name));
         const string Writes = "levee_platform()";
@@ -392,6 +394,10 @@ internal static class InboundRootIsolation
                 return Is(read, "r", ["true"], []) && Is(write, "*", [Writes], [], platform)
                     ? (new(RootLevel.Platform, null), "")
                     : (null, "its levee_shared_read and levee_shared_write policies aren't the ones ShareAcrossScopes writes");
+            case [{ Name: "levee_platform_only" } only] when platformOnly:
+                return Is(only, "*", [Writes], [], platform)
+                    ? (new(RootLevel.Platform, null), "")
+                    : (null, "its levee_platform_only policy isn't the one EnablePlatformOnly writes");
             default:
                 return (null, policies.Count == 0 ? "it has no policy" : $"its policies ({names}) aren't one of Levee's isolations");
         }

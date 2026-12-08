@@ -151,7 +151,17 @@ public sealed class ProcessContext
             throw new InvalidOperationException($"Long step {name} runs in a process whose run can't resolve its port or hold it to its attempt.");
         }
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, steps.Ran);
-        return await RecordAsync(name, async token =>
+        LongStep? step = null;
+        try
+        {
+            return await RecordAsync(name, RunLongAsync, linked.Token, wire => step?.Carried(wire)).ConfigureAwait(false);
+        }
+        finally
+        {
+            step?.Forget();
+        }
+
+        async Task<Result<T>> RunLongAsync(CancellationToken token)
         {
             // Alive from before its adapter is made until after it's disposed: a slow constructor or shutdown is the step's too.
             using var beating = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -160,14 +170,15 @@ public sealed class ProcessContext
             {
                 await using var services = OwnedScope.Of(steps.Services.GetRequiredService<IServiceScopeFactory>(), steps.Log, name);
                 var adapter = services.ServiceProvider.GetRequiredService<TPort>();
-                var step = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token));
+                var entered = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token));
+                step = entered;
                 try
                 {
                     return await run(adapter, token).ConfigureAwait(false);
                 }
                 finally
                 {
-                    step.End();
+                    entered.End();
                 }
             }
             finally
@@ -175,7 +186,7 @@ public sealed class ProcessContext
                 await beating.CancelAsync().ConfigureAwait(false);
                 await heartbeats.ConfigureAwait(false);
             }
-        }, linked.Token).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Tells the queue the run is alive every <paramref name="every"/>, until <paramref name="ct"/> ends it.</summary>
@@ -204,7 +215,9 @@ public sealed class ProcessContext
         }
     }
 
-    private async Task<Result<T>> RecordAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct)
+    // refused: why what's about to be recorded may not be, or null; run on the very bytes that are.
+    private async Task<Result<T>> RecordAsync<T>(string name, Func<CancellationToken, Task<Result<T>>> run, CancellationToken ct,
+        Func<byte[], string?>? refused = null)
         where T : notnull
     {
         // Before it acts: a step whose result can't be recorded, or read back once it is, would act again on every run.
@@ -234,6 +247,10 @@ public sealed class ProcessContext
                     {
                         throw new InvalidOperationException(ProcessChecks.StepHeldNull.Format(name, at));
                     }
+                }
+                if (refused?.Invoke(wire) is { } carried)
+                {
+                    throw new InvalidOperationException(ProcessChecks.LongStepHanded.Format(name, carried));
                 }
                 // Kept as the wire's bytes, not as JSON: Oxbow keeps a step's result as jsonb, which refuses some of what the wire
                 // writes (a \u0000 in a string).
@@ -331,14 +348,22 @@ internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, ob
 {
     private static readonly AsyncLocal<LongStep?> Ambient = new();
 
+    // Shorter than this, a handed secret is only refused where a recorded string is it whole: it can't be told from ordinary text.
+    private const int Embedded = 8;
+
     // Ended rather than unset: a task the adapter left running captured the AsyncLocal's value, and would otherwise go on presenting it.
     private volatile bool _ended;
+
+    // Never disposed: a handover still waiting holds its token, and only cancelling it is what ends that wait.
+    private readonly CancellationTokenSource _live = CancellationTokenSource.CreateLinkedTokenSource(token);
+
+    private readonly List<(string Member, string Value)> _handed = [];
 
     /// <summary>
     /// The long step running here; null in a call it sent (a handler, a check), in work Levee detached from it, once it's been
     /// cancelled (its run's timeout, the node's shutdown), and once it's ended.
     /// </summary>
-    public static LongStep? Current => Ambient.Value is { _ended: false } current && !current.Token.IsCancellationRequested && !AmbientOperation.InCall
+    public static LongStep? Current => Ambient.Value is { Running: true } current && !AmbientOperation.InCall
         ? current
         : null;
 
@@ -370,6 +395,66 @@ internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, ob
     /// <summary>The step's token: the run's, and the process's own, linked.</summary>
     public CancellationToken Token { get; } = token;
 
+    /// <summary>The step's token, cancelled too as the step ends: what a credential's handover waits on, and is handed on.</summary>
+    public CancellationToken Live => _live.Token;
+
+    /// <summary>Whether it's still the step running: not ended, not cancelled.</summary>
+    public bool Running => !_ended && !Token.IsCancellationRequested;
+
+    /// <summary>The secret members a credential handed in it opened to, which what it answers may not carry, until it's recorded.</summary>
+    public void Hand(IEnumerable<(string Member, string Value)> secrets)
+    {
+        lock (_handed)
+        {
+            _handed.AddRange(secrets);
+        }
+    }
+
+    /// <summary>
+    /// The handed member <paramref name="wire"/> carries, or null: any of its strings or names that is a handed secret whole, or,
+    /// for a secret long enough to be told from ordinary text, holds it.
+    /// </summary>
+    public string? Carried(byte[] wire)
+    {
+        lock (_handed)
+        {
+            if (_handed.Count == 0)
+            {
+                return null;
+            }
+            using var written = System.Text.Json.JsonDocument.Parse(wire);
+            return Find(written.RootElement);
+        }
+
+        string? Find(System.Text.Json.JsonElement at)
+        {
+            switch (at.ValueKind)
+            {
+                case System.Text.Json.JsonValueKind.String:
+                    return Holds(at.GetString()!);
+                case System.Text.Json.JsonValueKind.Array:
+                    return at.EnumerateArray().Select(Find).FirstOrDefault(f => f is not null);
+                case System.Text.Json.JsonValueKind.Object:
+                    // A dictionary's keys are its data: a name is looked at as a string is.
+                    return at.EnumerateObject().Select(p => Holds(p.Name) ?? Find(p.Value)).FirstOrDefault(f => f is not null);
+                default:
+                    return null;
+            }
+        }
+
+        string? Holds(string text) => _handed.FirstOrDefault(h => text == h.Value
+            || (h.Value.Length >= Embedded && text.Contains(h.Value, StringComparison.Ordinal))).Member;
+    }
+
+    /// <summary>Drops what was handed, once what the step answers is recorded or refused.</summary>
+    public void Forget()
+    {
+        lock (_handed)
+        {
+            _handed.Clear();
+        }
+    }
+
     public static LongStep Enter(LongStep step)
     {
         Ambient.Value = step;
@@ -391,7 +476,11 @@ internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, ob
         }
     }
 
-    public void End() => _ended = true;
+    public void End()
+    {
+        _ended = true;
+        _live.Cancel();
+    }
 }
 
 /// <summary>

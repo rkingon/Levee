@@ -70,6 +70,12 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
     public string? Name { get; } = name;
 
     public AdapterLifetime Lifetime { get; set; } = AdapterLifetime.Scoped;
+
+    /// <summary>
+    /// It's handed a sealed credential opened for what isn't an HTTP send (a CLI's environment, a socket's handshake), through
+    /// <see cref="ICredentialHandover"/>: trusted with it, as a provider's handlers are with what's on the wire (LEVEE152).
+    /// </summary>
+    public bool TakesCredentials { get; set; }
 }
 
 /// <summary>

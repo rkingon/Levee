@@ -273,20 +273,7 @@ public sealed class ProviderCredential
         return new([.. slots.OfType<ISealed>()], member, typeof(TCredential));
     }
 
-    /// <summary>
-    /// The member a selection names, one of the record's positional parameters, by its name: what's read from the sealed
-    /// payload, so no code of the app's runs as it's opened.
-    /// </summary>
-    internal static string Member<TCredential>(Expression<Func<TCredential, string?>> selection)
-    {
-        ArgumentNullException.ThrowIfNull(selection);
-        if (selection.Body is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on } && on == selection.Parameters[0]
-            && SealedPayload.Members(typeof(TCredential)).Any(m => m.Name == property.Name))
-        {
-            return property.Name;
-        }
-        throw new ArgumentException(SealedChecks.SealedSelectionNotAMember.Format(typeof(TCredential).Name, selection), nameof(selection));
-    }
+    internal static string Member<TCredential>(Expression<Func<TCredential, string?>> selection) => SealedPayload.Member(selection);
 
     /// <summary>
     /// The credential as it's sent: opened with the key ring, its parts read from the payload by name and held to what the

@@ -55,6 +55,10 @@ internal static class ProcessChecks
         "Long step {0}'s result {1} is a secret, and what a long step answers is kept for every later run, sealed or not, beside the "
         + "adapter a credential is opened into. Fix: answer a reference to it (its row's id), never the value.");
 
+    public static readonly RunTimeCheck LongStepHanded = new(Area,
+        "Long step {0}'s result carries the {1} of a credential handed in it, and what a long step answers is kept for every later run. "
+        + "Fix: use the credential inside the handover's call, and answer what it did (an id, an outcome), never a value it was handed.");
+
     public static readonly RunTimeCheck PageStuck = new(Area,
         "Page {1} of {0} answered not done, with the cursor it was sent as its next: the walk would read the same page forever. "
         + "Fix: answer the cursor past the page's last root as Next, and Done once a page reads fewer roots than it asks for.");

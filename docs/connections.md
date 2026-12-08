@@ -647,7 +647,8 @@ A sealed credential opens only as it's sent: before the billed send's record, an
 - **to its provider's origin:** the https base address the provider was registered with; a later configuration of its
   named client that moves it is refused.
 
-A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way.
+A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way; one that goes
+to what isn't an HTTP send is handed to an adapter marked for it ([Handed to what isn't HTTP](#handed-to-what-isnt-http)).
 
 A webhook key the connection keeps is opened by Levee alone, as a vendor's delivery is accepted, never as it's processed:
 in a read-only transaction of its own, under its own row's slot, its bytes handed only to the source's `Verify`
@@ -676,8 +677,9 @@ of the plaintext by the app's code ([held](decisions/a-sealed-credential-judged-
 ## Who opened it
 
 Every credential Levee opens, or tries to, is told to the app's `ICredentialOpenings`: at a send, with its provider,
-action, operation, scope and caller, and as a vendor's delivery is accepted, with its source and the connection's own
-caller, before its signature is verified. Each says the row and column it's kept in and how it came out (`Opened`,
+action, operation, scope and caller; as a vendor's delivery is accepted, with its source and the connection's own
+caller, before its signature is verified; and as it's handed, with the adapter, and the operation or the long step, its
+scope and caller. Each says the row and column it's kept in and how it came out (`Opened`,
 `Unreadable`, `Unavailable`), never the credential:
 
 <!-- snippet: credential-openings -->
@@ -708,6 +710,138 @@ It's told after the open is judged, off the send's path: never awaited by the se
 DI scope of its own, every hook in turn within `LeveeOptions.CredentialOpeningTimeout` together. A hook that throws or
 overruns is logged and the send stands, so an access log is never what stops a send, and an opening told as a process
 stops may be lost.
+
+## Handed to what isn't HTTP
+
+A credential that goes to what isn't an HTTP send (a CLI the platform runs, with the key in its environment; a socket's
+handshake; a grant minted for a machine) is handed to the adapter that uses it, marked `[Adapter(TakesCredentials = true)]`,
+through `ICredentialHandover`: trusted with it, as a provider's handlers are with what's on the wire, and nothing else of the
+app's is ever handed it ([LEVEE152](rules.md#levee152-a-credential-is-handed-only-to-an-adapter-marked-for-it)). Work that runs
+for minutes is a process's long step ([A step that runs for minutes](jobs.md#a-step-that-runs-for-minutes)), whose port takes
+the connection's id:
+
+<!-- snippet: handover-port -->
+```csharp
+// A deploy runs for minutes on Acme's CLI as the tenant's own account: the port takes the connection's id, never its key.
+[Port(RunsLong = true)]
+public interface IAcmeDeploys
+{
+    Task<Result<Deployed>> DeployAsync(Guid connection, string commit, CancellationToken ct);
+}
+
+public sealed record Deployed(string Release);
+```
+<!-- end-snippet -->
+
+<!-- snippet: handover-process -->
+```csharp
+internal sealed record DeployDue(Guid Connection, string Commit);
+
+internal sealed class DeployRelease : IProcess<DeployDue>
+{
+    public async Task RunAsync(DeployDue due, ProcessContext context, CancellationToken ct)
+    {
+        // The step hands its port the connection's id; the adapter is handed its key, and answers what it deployed.
+        var deployed = await context.LongStepAsync<IAcmeDeploys, Deployed>("deploy",
+            (deploys, t) => deploys.DeployAsync(due.Connection, due.Commit, t), ct);
+        if (!deployed.IsSuccess)
+        {
+            throw new InvalidOperationException($"{deployed.Error.Code}: {deployed.Error.Message}");
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The adapter asks for the connection's credential by its key, the members it uses selected, and is handed it in a call of its
+own:
+
+<!-- snippet: handover-adapter -->
+```csharp
+// Marked for what it's handed: the tenant's account, read as the step's caller and opened into this adapter's own call, which
+// puts it in the CLI's environment and answers what it deployed, never the key.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploys
+{
+    public Task<Result<Deployed>> DeployAsync(Guid connection, string commit, CancellationToken ct) =>
+        handover.OpenAsync(this, connection, (TenantConnection c) => c.Account, [a => a.Account, a => a.Key],
+            (account, t) => RunAsync(account, commit, t), ct);
+
+    private static async Task<Result<Deployed>> RunAsync(HandedCredential<AcmeAccount> account, string commit, CancellationToken ct)
+    {
+        using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["deploy", commit]) { RedirectStandardOutput = true } };
+        cli.StartInfo.Environment["ACME_ACCOUNT"] = account.Of(a => a.Account);
+        cli.StartInfo.Environment["ACME_KEY"] = account.Of(a => a.Key);
+        cli.Start();
+        try
+        {
+            var release = await cli.StandardOutput.ReadToEndAsync(ct);
+            await cli.WaitForExitAsync(ct);
+            return cli.ExitCode == 0 ? new Deployed(release.Trim()) : Error.Unavailable("deploys.failed", $"acme deploy exited {cli.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            cli.Kill(entireProcessTree: true);
+            await cli.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+- **As the step's caller.** It's read as the process runs, in its scope, held as a call the process sends is (its credential's
+  limits, its confinement, its membership), in a short transaction of its own that holds the run's attempt and the table's
+  isolation, and has ended before the adapter is handed anything. A row the caller doesn't reach, or none, is
+  `provider.credential_unreadable`.
+- **Only to the step's adapter.** The adapter resolved for the step, handing it to itself (`this`), while the step runs: a
+  task it left running, or the step ending or cancelled while the read waits, is handed nothing, and a rescued run's superseded
+  attempt is refused. What the adapter does outside may run twice, as a long step's may.
+- **Judged before it's handed.** Each selected member there and more than whitespace, or `provider.credential_unreadable`;
+  a key the ring can't reach, `provider.credential_unavailable`; told once, as the adapter's, before any of its code runs.
+  One held to a tenant's endpoint is never handed: only a provider's send to that endpoint holds it there.
+- **Kept nowhere.** What's handed (`HandedCredential<T>`, and each member `Of` reads) lives only while the call runs: never
+  returned, kept, handed to a delegate the adapter didn't make, or put in an error
+  ([LEVEE153](rules.md#levee153-whats-handed-stays-in-the-call-its-handed-to)); a long step's result that carries a handed
+  secret is refused before it's recorded.
+
+An HTTP handshake inside the call (a socket's URL fetched first) goes through the provider as any send does, with the plain
+form, `ProviderCredential.Bearer(credential.Connection, credential.Of(c => c.<YourToken>))`, which names the connection.
+
+Work of seconds an `External` operation's handler does itself, with the credential it loaded, handed down the port as it is,
+judged as a send's is (in the operation that loaded it, never one that sealed it); its transaction stays open while the
+adapter runs:
+
+<!-- snippet: handover-handler-port -->
+```csharp
+// An export Acme's CLI makes in seconds, within an External operation: the port takes the credential the operation loaded.
+[Port]
+public interface IAcmeExports
+{
+    Task<Result<string>> ExportAsync(Sealed<AcmeAccount> account, string ledger, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: handover-handler-adapter -->
+```csharp
+// In the External operation that loaded the connection, its transaction open while the CLI runs: work for seconds, not minutes.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExports
+{
+    public Task<Result<string>> ExportAsync(Sealed<AcmeAccount> account, string ledger, CancellationToken ct) =>
+        handover.OpenAsync<AcmeAccount, string>(this, account, [a => a.Key], async (key, t) =>
+        {
+            using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["export", ledger]) { RedirectStandardOutput = true } };
+            cli.StartInfo.Environment["ACME_KEY"] = key.Of(a => a.Key);
+            cli.Start();
+            var exported = await cli.StandardOutput.ReadToEndAsync(t);
+            await cli.WaitForExitAsync(t);
+            return cli.ExitCode == 0 ? exported.Trim() : Error.Unavailable("exports.failed", $"acme export exited {cli.ExitCode}.");
+        }, ct);
+}
+```
+<!-- end-snippet -->
 
 ## The key ring
 
@@ -759,6 +893,12 @@ transactions that proved it, and the next one sees it.
   saved, outside the operation that loaded it or in the one that sealed it, to an address that isn't https, or without a
   key ring; a selection that isn't one of the record's members; a connection's client sent
   to a provider without a token endpoint for one, or sealed as another record ([run-time checks](reference/run-time-checks.md#connections)).
+- **A handover:** taken only by a marked adapter, handed to itself, kept nowhere
+  ([LEVEE152](rules.md#levee152-a-credential-is-handed-only-to-an-adapter-marked-for-it),
+  [LEVEE153](rules.md#levee153-whats-handed-stays-in-the-call-its-handed-to)); as it runs, an adapter not marked or not the
+  step's own, one asked for outside a running step or an `External` operation, a table whose isolation isn't Levee's, a
+  credential held to an endpoint, and a long step's result that carries what was handed
+  ([run-time checks](reference/run-time-checks.md#connections)).
 - **A tenant's endpoint:** two on one entity refused at start; as it runs, one sent before it's saved, from no row, outside
   the operation that loaded it or in the one that set it, to a vendor's registration, with a credential not held to it, or
   through a transport, handler or header of anyone else's; a credential held to an endpoint sent anywhere else; a token on

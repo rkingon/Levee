@@ -3231,8 +3231,9 @@ What a long step answers is kept with its job and read back by every later run, 
 is where a credential is opened. A result whose type declares a `[Secret]` would keep that credential for as long as the
 job's row is kept, and hand it to the process's code on every run. So a long step answers a reference (the row its secret
 is kept in, the machine's id), never the value; the adapter keeps what it opened to itself. The runtime refuses the same
-before the step runs. What declares no `[Secret]` (a `string` that happens to hold one) can't be seen: a credential is
-never answered to the app's code at all.
+before the step runs. What declares no `[Secret]` (a `string` that happens to hold one) the build can't see; a credential
+handed in the step is never answered from its adapter ([LEVEE153](#levee153-whats-handed-stays-in-the-call-its-handed-to)),
+and the runtime refuses a result that carries it all the same.
 
 Wrong: the machine's access token kept as the step's result.
 
@@ -3320,6 +3321,104 @@ internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveA
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
 
     public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE152: A credential is handed only to an adapter marked for it
+
+A sealed credential that goes to what isn't an HTTP send (a CLI's environment, a socket's handshake) is handed to the
+adapter that uses it, through `ICredentialHandover` ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)):
+opened in that adapter's call, told to `ICredentialOpenings` as that adapter's, and judged as a send's is. So only an adapter
+marked `[Adapter(TakesCredentials = true)]`, in an Adapter project and serving a port, takes it, in its constructor; a
+handler, a process, an adapter nothing marks, or a resolution from the container that takes it would open any connection
+for anything, which is the hole sealing closes. It hands the credential to itself (`this`), into a lambda written in the
+call or a method of its own, and never makes `OpenAsync` a delegate: anything else is another's code handed the key while
+the opening names the adapter. The runtime refuses an adapter that isn't marked, or isn't the long step's own.
+
+Wrong: an adapter nothing marks takes the handover.
+
+<!-- snippet: levee152-wrong -->
+```csharp
+// Wrong: an adapter nothing marks as trusted with the key takes the handover, so what it's handed is opened for whatever it is.
+[Adapter]
+internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExports
+```
+<!-- end-snippet -->
+
+Right: the adapter marked for it, handing it to its own call.
+
+<!-- snippet: handover-handler-adapter -->
+```csharp
+// In the External operation that loaded the connection, its transaction open while the CLI runs: work for seconds, not minutes.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExports
+{
+    public Task<Result<string>> ExportAsync(Sealed<AcmeAccount> account, string ledger, CancellationToken ct) =>
+        handover.OpenAsync<AcmeAccount, string>(this, account, [a => a.Key], async (key, t) =>
+        {
+            using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["export", ledger]) { RedirectStandardOutput = true } };
+            cli.StartInfo.Environment["ACME_KEY"] = key.Of(a => a.Key);
+            cli.Start();
+            var exported = await cli.StandardOutput.ReadToEndAsync(t);
+            await cli.WaitForExitAsync(t);
+            return cli.ExitCode == 0 ? exported.Trim() : Error.Unavailable("exports.failed", $"acme export exited {cli.ExitCode}.");
+        }, ct);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE153: What's handed stays in the call it's handed to
+
+What a handover hands (`HandedCredential<TCredential>`, and every member read from it) lives only while the call it's
+handed to runs: the adapter puts it where the vendor reads it (the environment of the process it starts, a header of the
+socket it opens) and answers what it did. So a handed credential is only ever a parameter, and nothing read from it,
+directly, through a local it was put in, or inside an object or a collection it was written into, is returned, kept anywhere
+but that body's own locals (a field, a property, a captured local), handed to a delegate the body didn't make, or put in an
+`Error` or an exception: each would answer the key to code that was never handed it. A helper of the adapter's own it's passed to is the adapter's use, trusted as the adapter
+is. A long step's result that carries a handed secret is refused at run time before it's recorded, whatever its type.
+
+Wrong: the key answered back to the handler that called the port.
+
+<!-- snippet: levee153-wrong -->
+```csharp
+// Wrong: the key answered back, to the handler that called the port and whatever it answers.
+handover.OpenAsync<AcmeAccount, string>(this, account, [a => a.Key], (key, t) => Task.FromResult(Result<string>.Success(key.Of(a => a.Key))), ct);
+```
+<!-- end-snippet -->
+
+Right: the key in the CLI's environment, the deploy's release answered.
+
+<!-- snippet: handover-adapter -->
+```csharp
+// Marked for what it's handed: the tenant's account, read as the step's caller and opened into this adapter's own call, which
+// puts it in the CLI's environment and answers what it deployed, never the key.
+[Adapter(TakesCredentials = true)]
+internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploys
+{
+    public Task<Result<Deployed>> DeployAsync(Guid connection, string commit, CancellationToken ct) =>
+        handover.OpenAsync(this, connection, (TenantConnection c) => c.Account, [a => a.Account, a => a.Key],
+            (account, t) => RunAsync(account, commit, t), ct);
+
+    private static async Task<Result<Deployed>> RunAsync(HandedCredential<AcmeAccount> account, string commit, CancellationToken ct)
+    {
+        using var cli = new Process { StartInfo = new ProcessStartInfo("acme", ["deploy", commit]) { RedirectStandardOutput = true } };
+        cli.StartInfo.Environment["ACME_ACCOUNT"] = account.Of(a => a.Account);
+        cli.StartInfo.Environment["ACME_KEY"] = account.Of(a => a.Key);
+        cli.Start();
+        try
+        {
+            var release = await cli.StandardOutput.ReadToEndAsync(ct);
+            await cli.WaitForExitAsync(ct);
+            return cli.ExitCode == 0 ? new Deployed(release.Trim()) : Error.Unavailable("deploys.failed", $"acme deploy exited {cli.ExitCode}.");
+        }
+        catch (OperationCanceledException)
+        {
+            cli.Kill(entireProcessTree: true);
+            await cli.WaitForExitAsync(CancellationToken.None);
+            throw;
+        }
+    }
 }
 ```
 <!-- end-snippet -->

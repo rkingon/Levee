@@ -160,15 +160,31 @@ internal static class CredentialLimits
         {
             return Error.Forbidden(LeveeErrors.AccessNotGranted, $"The caller's credential wasn't issued '{descriptor.Access}'.");
         }
-        // A member a credential limits (a delegate, or work restored from one) acts in the one partition the member consented
-        // to: never across their others (an unscoped read of their memberships), and never joining one.
-        if (principal is IMemberPrincipal && (scope.Unscoped || descriptor.Joins != Join.None))
+        // A member a credential limits acts in the one partition it consented to, never joining another.
+        return principal is IMemberPrincipal && descriptor.Joins != Join.None
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the member consented to.")
+            : RefusesScope(descriptor.Name, principal, scope);
+    }
+
+    /// <summary>
+    /// Why a principal its credential limits may not act in <paramref name="scope"/> at all, whatever it runs
+    /// (<paramref name="what"/>); null when it may, or when nothing limits it.
+    /// </summary>
+    public static Error? RefusesScope(string what, Principal principal, WorkScope scope)
+    {
+        if (Of(principal) is null)
         {
-            return Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the member consented to.");
+            return null;
+        }
+        // A member a credential limits (a delegate, or work restored from one) acts in the one partition the member consented
+        // to: never across their others (an unscoped read of their memberships).
+        if (principal is IMemberPrincipal && scope.Unscoped)
+        {
+            return Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} runs outside the scope the member consented to.");
         }
         // A scope's credential is that scope key's, whole: another key, another mode, a parent's level and every scope are refused.
         return !scope.Unscoped && BoundTo(principal).Any(key => scope.Key != key)
-            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name} runs outside the scope the caller's credential is bound to.")
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} runs outside the scope the caller's credential is bound to.")
             : null;
     }
 }

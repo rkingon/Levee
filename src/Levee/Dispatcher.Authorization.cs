@@ -315,27 +315,36 @@ public sealed partial class Dispatcher
                     : Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} makes its caller a member, and only a person (IMemberPrincipal) becomes one.")
                 : principal is AnonymousPrincipal && (scoped is { IsSuccess: false, Error.Code: LeveeErrors.CallerUnscoped })
                 ? Error.Unauthenticated($"{descriptor.Name} runs in its caller's own scope: sign in first.")
-                // Every tenant's rows are never what anyone may do, whatever the policy grants: that's Unscoped, which sees none.
-                : principal is AnonymousPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
-                    ? Error.Unauthenticated($"{descriptor.Name} runs across every scope: sign in first.")
-                    // A policy may grant a caller held to a parent without reading the scope (LEVEE113), since the database holds
-                    // each partition's work to that parent: so it never reaches every partition's rows at once.
-                    : principal is IParentScopedPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
-                        ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} runs across every scope, and its caller is held to a parent.")
-                        // A member's reach is the partitions it belongs to, so a policy granting it by kind (LEVEE113 credits that)
-                        // never reaches every partition's rows at once.
-                        : principal is IMemberPrincipal && scoped is { IsSuccess: true, Value.Platform: true }
-                            ? Error.Forbidden(LeveeErrors.NotAMember, $"{descriptor.Name} runs across every scope, and its caller is a member of partitions.")
-                            // A guest reaches its own partition and what's in no one's, whatever the policy grants it.
-                            : Guests.Confined(principal) && scoped is { IsSuccess: true, Value: { Unscoped: false } at } && at.Partition != principal.Subject
-                                ? Error.Forbidden(LeveeErrors.GuestElsewhere, $"{descriptor.Name} runs {(at.Platform ? "across every scope" : "in another partition")}, and its caller is a guest, held to its own.")
-                                : scoped;
+                : scoped.IsSuccess && CallerRefused(descriptor.Name, principal, scoped.Value) is { } refused
+                    ? refused
+                    : scoped;
         }
         catch (Exception e)
         {
             return Unexpected(e, descriptor);
         }
     }
+
+    /// <summary>
+    /// Why <paramref name="principal"/> may never act at <paramref name="at"/>, whatever the policy grants and whatever it runs
+    /// (<paramref name="what"/>): null when nothing about the caller alone refuses it.
+    /// </summary>
+    internal static Error? CallerRefused(string what, Principal principal, WorkScope at) =>
+        // Every tenant's rows are never what anyone may do, whatever the policy grants: that's Unscoped, which sees none.
+        principal is AnonymousPrincipal && at.Platform
+            ? Error.Unauthenticated($"{what} runs across every scope: sign in first.")
+            // A policy may grant a caller held to a parent without reading the scope (LEVEE113), since the database holds
+            // each partition's work to that parent: so it never reaches every partition's rows at once.
+            : principal is IParentScopedPrincipal && at.Platform
+                ? Error.Forbidden(LeveeErrors.ParentElsewhere, $"{what} runs across every scope, and its caller is held to a parent.")
+                // A member's reach is the partitions it belongs to, so a policy granting it by kind (LEVEE113 credits that)
+                // never reaches every partition's rows at once.
+                : principal is IMemberPrincipal && at.Platform
+                    ? Error.Forbidden(LeveeErrors.NotAMember, $"{what} runs across every scope, and its caller is a member of partitions.")
+                    // A guest reaches its own partition and what's in no one's, whatever the policy grants it.
+                    : Guests.Confined(principal) && !at.Unscoped && at.Partition != principal.Subject
+                        ? Error.Forbidden(LeveeErrors.GuestElsewhere, $"{what} runs {(at.Platform ? "across every scope" : "in another partition")}, and its caller is a guest, held to its own.")
+                        : null;
 
     private static Result<WorkScope> AtParent(OperationDescriptor descriptor, IOperation operation, Principal principal)
     {

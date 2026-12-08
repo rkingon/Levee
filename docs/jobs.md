@@ -739,8 +739,9 @@ internal sealed class CliBuilds : IBuilds
   recorded. A write either sends is keyed and its attempt's lock refuses the superseded one's, but what the port does
   outside isn't: key it (a build's commit, a machine's name) or make it harmless to do twice.
 - **Its result carries no secret.** What a long step answers is kept with its job, sealed process or not; a result
-  declaring a `[Secret]` is refused (LEVEE144). A credential its adapter needs is opened into the adapter, never
-  answered to the process.
+  declaring a `[Secret]` is refused (LEVEE144). A credential its adapter needs is handed to the adapter, never answered
+  to the process ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)), and a result that carries it is
+  refused before it's recorded.
 
 ## Scheduled work
 

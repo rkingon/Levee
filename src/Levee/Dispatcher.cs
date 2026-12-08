@@ -286,6 +286,23 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Confine(Principal principal, WorkScope scope) => Confined.AddOrUpdate(principal, scope);
 
+    /// <summary>
+    /// Where a long step reads a credential it's handed: where its process is held (the platform's, where it isn't), refused
+    /// where its caller may never act there, its credential's limits don't reach, or its process wasn't confined there.
+    /// </summary>
+    internal static Result<WorkScope> HandoverScope(string what, Principal caller, WorkScope? held)
+    {
+        var at = held is null ? new WorkScope(null, ReadOnly: false) : held with { ReadOnly = false };
+        if ((CallerRefused(what, caller, at) ?? CredentialLimits.RefusesScope(what, caller, at)) is { } refused)
+        {
+            return refused;
+        }
+        var confined = Confined.TryGetValue(caller, out var to);
+        return confined != (held is not null) || (confined && (to!.Key != at.Key || to.Unscoped != at.Unscoped || to.Parent != at.Parent))
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} would be read outside the scope its process was started in.")
+            : at;
+    }
+
     // A process's run, by its own principal, as its confinement is: a helper it hands the principal to sends through the same
     // lock, and under the same keys, as its context does.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Principal, ProcessRun> Runs = [];
