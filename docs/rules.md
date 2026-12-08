@@ -3321,6 +3321,10 @@ internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveA
     public Task DisconnectAsync(OAuthGrant grant, CancellationToken ct) => consents.DisconnectAsync(grant, ct);
 
     public async Task<Result<int>> CountFilesAsync(OAuthGrant grant, CancellationToken ct) => (await drive.FilesAsync(grant, ct)).Map(f => f.Count);
+}
+```
+<!-- end-snippet -->
+
 ## LEVEE152: A credential is handed only to an adapter marked for it
 
 A sealed credential that goes to what isn't an HTTP send (a CLI's environment, a socket's handshake) is handed to the
