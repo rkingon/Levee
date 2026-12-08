@@ -89,6 +89,15 @@ public sealed class ProviderPluginTests
         var refused = Assert.Throws<InvalidOperationException>(() => new MigrationBuilder("Npgsql.EntityFrameworkCore.PostgreSQL").HoldAggregates<UnfactoredPassagesDb>());
 
         Assert.StartsWith(PostgresChecks.HoldModelUnbuilt.Format(nameof(UnfactoredPassagesDb), refused.InnerException!.Message), refused.Message, StringComparison.Ordinal);
+        Assert.Contains("'Vector'", refused.InnerException.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_context_whose_constructor_takes_more_than_its_options_is_made_by_its_factory()
+    {
+        var held = new MigrationBuilder("Npgsql.EntityFrameworkCore.PostgreSQL").HoldAggregates<ClockedPassagesDb>();
+
+        Assert.Contains("passages", Assert.Single(held.Operations.OfType<SqlOperation>()).Sql, StringComparison.Ordinal);
     }
 
     [Fact]

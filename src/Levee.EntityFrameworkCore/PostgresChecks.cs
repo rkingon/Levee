@@ -9,7 +9,7 @@ internal static class PostgresChecks
         "{0} has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<{0}>, so its model can't "
         + "be read to hold its aggregates. Fix: beside {0}, the factory dotnet ef makes it with, configured as AddDbContext configures it "
         + "and calling the constructor {0} has, with what else it takes: internal sealed class DesignTime{0} : IDesignTimeDbContextFactory<{0}> "
-        + "{{ public {0} CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<{0}>().UseNpgsql(\"Host=localhost\").Options, <its other arguments>); }}");
+        + "{{ public {0} CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<{0}>().UseNpgsql(\"Host=localhost\").Options, <YourOtherArguments>); }}");
 
     public static readonly RunTimeCheck HoldFactories = new(Area,
         "{0} has more than one design-time factory ({1}), so which configures the model its aggregates are held from is unknown. "

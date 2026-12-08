@@ -113,6 +113,22 @@ public sealed class Keyless
     public string Name { get; private set; } = "";
 }
 
+/// <summary>A context its options alone can't make: only its factory knows what else it takes.</summary>
+internal sealed class ClockedPassagesDb(DbContextOptions<ClockedPassagesDb> options, TimeProvider clock) : DbContext(options)
+{
+    public TimeProvider Clock { get; } = clock;
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => Passages.Map(modelBuilder);
+}
+
+internal sealed class DesignTimeClockedPassagesDb : IDesignTimeDbContextFactory<ClockedPassagesDb>
+{
+    public ClockedPassagesDb CreateDbContext(string[] args) =>
+        new(new DbContextOptionsBuilder<ClockedPassagesDb>().UseNpgsql("Host=localhost", o => o.UseVector()).Options, TimeProvider.System);
+}
+
 internal static class Passages
 {
     public static void Map(ModelBuilder modelBuilder)
