@@ -285,6 +285,17 @@ public enum InboundKeyText
 
     /// <summary>A Standard Webhooks secret: <c>whsec_</c>, then base64, as <see cref="InboundSignatures.StandardWebhooks"/> takes it.</summary>
     StandardWebhooks,
+
+    /// <summary>Hex: a key the vendor issues as hex digits (Discord's application public key).</summary>
+    Hex,
+}
+
+/// <summary>How the vendor writes a signature in its header: <see cref="InboundSignatures.Ed25519(InboundEnvelope, InboundMaterial, DateTimeOffset, string, InboundSignatureText, string, string, TimeSpan?)"/> reads only that.</summary>
+public enum InboundSignatureText
+{
+    Base64,
+
+    Hex,
 }
 
 /// <summary>
@@ -431,6 +442,12 @@ internal sealed class InboundRoot(Type type, Type? key, IReadOnlyList<LambdaExpr
         {
             return Encoding.UTF8.GetBytes(text);
         }
+        if (kind == InboundKeyText.Hex)
+        {
+            var hex = text.Trim();
+            var bytes = new byte[hex.Length / 2];
+            return hex.Length % 2 == 0 && Convert.FromHexString(hex, bytes, out _, out _) == System.Buffers.OperationStatus.Done ? bytes : null;
+        }
         var encoded = kind == InboundKeyText.StandardWebhooks && text.StartsWith("whsec_", StringComparison.Ordinal) ? text["whsec_".Length..] : text;
         // Decoded into a buffer of exactly its size: no larger one is left holding the key.
         if (!System.Buffers.Text.Base64.IsValid(encoded, out var length))
@@ -555,7 +572,11 @@ public static class LeveeInboundServiceCollectionExtensions
     }
 }
 
-/// <summary>Building blocks for a source's <see cref="IInboundSource{TRecord}.Verify"/>, each constant time.</summary>
+/// <summary>
+/// Building blocks for a source's <see cref="IInboundSource{TRecord}.Verify"/>. A secret's signature is compared in fixed
+/// time (<see cref="Equal(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>); every key is tried, none returning early, so how long
+/// it takes says nothing of which one verified.
+/// </summary>
 public static class InboundSignatures
 {
     /// <summary>Whether two signatures are equal, compared in constant time.</summary>
@@ -617,6 +638,56 @@ public static class InboundSignatures
             }
         }
         return verified;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="signature"/> is <paramref name="publicKey"/>'s Ed25519 signature (RFC 8032) of
+    /// <paramref name="message"/>'s parts, in order: false for a key or signature that isn't one, as for a forgery.
+    /// </summary>
+    public static bool Ed25519(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> signature, params ReadOnlySpan<ReadOnlyMemory<byte>> message) =>
+        Levee.Ed25519.Verify(publicKey, signature, message);
+
+    /// <summary>
+    /// A vendor that signs with Ed25519 over its timestamp and the raw body, <c>{timestamp}{separator}{body}</c>, the timestamp in
+    /// seconds since the epoch in <paramref name="timestampHeader"/>, the signature in <paramref name="signatureHeader"/>
+    /// written as <paramref name="signatureText"/>: Telnyx's <c>telnyx-signature-ed25519</c> (base64) and <c>telnyx-timestamp</c>,
+    /// separated by <c>|</c>; Discord's <c>X-Signature-Ed25519</c> (hex) and <c>X-Signature-Timestamp</c>, by nothing. The keys
+    /// are the vendor's public keys (32 bytes each); any of them verifies it, so a key rotates with both valid.
+    /// </summary>
+    public static bool Ed25519(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now, string signatureHeader, InboundSignatureText signatureText,
+        string timestampHeader, string separator, TimeSpan? tolerance = null)
+    {
+        ArgumentNullException.ThrowIfNull(envelope);
+        ArgumentNullException.ThrowIfNull(material);
+        ArgumentException.ThrowIfNullOrWhiteSpace(signatureHeader);
+        ArgumentException.ThrowIfNullOrWhiteSpace(timestampHeader);
+        ArgumentNullException.ThrowIfNull(separator);
+        var timestamp = envelope.Header(timestampHeader);
+        if (!Fresh(timestamp, now, tolerance ?? TimeSpan.FromMinutes(5)) || Signature(envelope.Header(signatureHeader), signatureText) is not { } signature)
+        {
+            return false;
+        }
+        var signed = Encoding.UTF8.GetBytes($"{timestamp}{separator}");
+        var verified = false;
+        foreach (var key in material.Keys)
+        {
+            verified |= Ed25519(key, signature, signed, envelope.Body);
+        }
+        return verified;
+    }
+
+    // Exactly the 64 bytes written as the vendor writes them: a signature in the other encoding is no signature.
+    private static byte[]? Signature(string? text, InboundSignatureText kind)
+    {
+        var signature = new byte[Levee.Ed25519.SignatureBytes];
+        var read = kind switch
+        {
+            InboundSignatureText.Hex => text is { Length: Levee.Ed25519.SignatureBytes * 2 }
+                && Convert.FromHexString(text, signature, out _, out _) == System.Buffers.OperationStatus.Done,
+            InboundSignatureText.Base64 => text is not null && Convert.TryFromBase64String(text, signature, out var written) && written == signature.Length,
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
+        return read ? signature : null;
     }
 
     /// <summary>The Standard Webhooks event id: <c>webhook-id</c>, which its signature covers.</summary>

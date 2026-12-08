@@ -535,6 +535,7 @@ there to write it with.
 **`Levee.InboundKeyText`**: How a webhook key's text, as the vendor issued it, is the key's bytes.
 
 - `Base64 = 1 -> Levee.InboundKeyText`: Base64: a key the vendor issues encoded (an Ed25519 public key).
+- `Hex = 3 -> Levee.InboundKeyText`: Hex: a key the vendor issues as hex digits (Discord's application public key).
 - `StandardWebhooks = 2 -> Levee.InboundKeyText`: A Standard Webhooks secret: `whsec_`, then base64, as `InboundSignatures.StandardWebhooks` takes it.
 - `Utf8 = 0 -> Levee.InboundKeyText`: The text's UTF-8 bytes: an HMAC secret the vendor signs with as it's written.
 
@@ -593,8 +594,15 @@ there to write it with.
 - `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `WriteAsync<TResult>(string! step, Levee.IOperation<TResult>! write, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 
-**`Levee.InboundSignatures`**: Building blocks for a source's `IInboundSource.Verify`, each constant time.
+**`Levee.InboundSignatureText`**: How the vendor writes a signature in its header: `InboundSignatures.Ed25519` reads only that.
 
+- `Base64 = 0 -> Levee.InboundSignatureText`
+- `Hex = 1 -> Levee.InboundSignatureText`
+
+**`Levee.InboundSignatures`**: Building blocks for a source's `IInboundSource.Verify`. A secret's signature is compared in fixed time (`InboundSignatures.Equal`); every key is tried, none returning early, so how long it takes says nothing of which one verified.
+
+- `static Ed25519(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now, string! signatureHeader, Levee.InboundSignatureText signatureText, string! timestampHeader, string! separator, System.TimeSpan? tolerance = null) -> bool`: A vendor that signs with Ed25519 over its timestamp and the raw body, `{timestamp}{separator}{body}`, the timestamp in seconds since the epoch in `timestampHeader`, the signature in `signatureHeader` written as `signatureText`: Telnyx's `telnyx-signature-ed25519` (base64) and `telnyx-timestamp`, separated by `|`; Discord's `X-Signature-Ed25519` (hex) and `X-Signature-Timestamp`, by nothing. The keys are the vendor's public keys (32 bytes each); any of them verifies it, so a key rotates with both valid.
+- `static Ed25519(System.ReadOnlySpan<byte> publicKey, System.ReadOnlySpan<byte> signature, params System.ReadOnlySpan<System.ReadOnlyMemory<byte>> message) -> bool`: Whether `signature` is `publicKey`'s Ed25519 signature (RFC 8032) of `message`'s parts, in order: false for a key or signature that isn't one, as for a forgery.
 - `static Equal(System.ReadOnlySpan<byte> expected, System.ReadOnlySpan<byte> actual) -> bool`: Whether two signatures are equal, compared in constant time.
 - `static Equal(string! expected, string? actual) -> bool`: Whether two signatures are equal, compared in constant time.
 - `static Fresh(string? seconds, System.DateTimeOffset now, System.TimeSpan tolerance) -> bool`: Whether a timestamp the vendor signed, in seconds since the epoch, is within `tolerance` of `now`: a replay of an old delivery isn't taken.

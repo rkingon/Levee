@@ -49,6 +49,7 @@ public static class ExamplesComposition
         services.AddEventStorage(configuration); // the S3 drain's client, where a bucket is set
         services.AddAcmeStatementsInbox(); // a vendor with no webhook, polled
         services.AddShortCodeInbox(); // the platform's short code, each text handed to its project
+        services.AddTelnyxInbox(); // the platform's number on Telnyx, signed with Ed25519
         services.AddRestoreLog(); // a record that outlives its operation's rollback
         services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
         services.AddCredentialOpeningsLog(); // every open of a tenant's sealed credential, off the send's path

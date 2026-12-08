@@ -134,6 +134,10 @@ public sealed class InboundConnectionTests
     [InlineData("aHVu dGVy Mg==", InboundKeyText.Base64, "aHVudGVyMg==")]
     [InlineData("aHVudGVyMg", InboundKeyText.Base64, null)]
     [InlineData(" ", InboundKeyText.Utf8, null)]
+    [InlineData("68756e74657232", InboundKeyText.Hex, "aHVudGVyMg==")]
+    [InlineData(" 68756E74657232 ", InboundKeyText.Hex, "aHVudGVyMg==")]
+    [InlineData("68756e7465723", InboundKeyText.Hex, null)]
+    [InlineData("aHVudGVyMg==", InboundKeyText.Hex, null)]
     public void A_key_is_its_texts_bytes_as_the_vendor_issued_it(string text, InboundKeyText kind, string? bytes)
     {
         Assert.Equal(bytes, InboundRoot.Bytes(text, kind) is { } read ? Convert.ToBase64String(read) : null);
