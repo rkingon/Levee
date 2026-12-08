@@ -706,7 +706,16 @@ first bytes), so its timeout and its retry cover a body that stalls. Levee's ret
 of the app's that sends one attempt to the wire twice hands the same attempt over again: allowed where the action does nothing twice (a read, or a
 keyed action under its one key), refused at the wire where it may not be sent again once it may have reached the vendor
 (a billed action, one done once). A send after a refused credential is a call of its own, recorded as a retry of the
-first; a job's next run is a call of the job's. An SDK's call is one request, so one call ([below](#a-vendor-reached-by-its-sdk)).
+first, and made only for a refusal the vendor answered at the wire; a job's next run is a call of the job's. An SDK's call is one request, so one call ([below](#a-vendor-reached-by-its-sdk)).
+
+Whether an attempt may leave is decided once, directly before the transport, past every handler and any wrapper of the
+primary handler, from what the call holds rather than what a handler passes: it leaves only within its attempt and its
+call (one a handler sends after either returned, or hands to Levee's retries a second time, never leaves), before the
+call's total timeout, the attempt's and the job's deadline on the provider's clock, uncancelled by the caller whatever
+token a handler forwards, and never once its streamed answer's first bytes arrived, which is told there too. A handler
+of the provider's sends asynchronously: a synchronous `Send` is refused. What the transport does with what it's handed
+is its own (.NET's handler resends on a new connection after a pooled one closed under it), as is a handler that keeps
+a transport of its own and sends to it.
 
 Any other resilience handler is taken out of the provider's pipeline (one added to its builder, or every client's from
 `ConfigureHttpClientDefaults(http => http.AddStandardResilienceHandler())`, as Aspire's service defaults add), since it
@@ -823,7 +832,9 @@ What the SDK sends is never sent undeclared: a request made outside any of its t
 adapter, a paginator enumerated after its action returned, a task the SDK left running) is refused before its body is
 read, and so is a second request in one action's call (the SDK's own retry, an operation it sends in several requests,
 which is one action per request). A body is read within the call's `TotalTimeout`, a stalled one `provider.unavailable`,
-and one whose action has ended by then isn't sent.
+and one whose action has ended by then isn't sent. The SDK's request is sent under its action's cancellation and ends
+with its action, whatever token the SDK passes, and the answer it's handed back is to the request it made
+(`RequestMessage`).
 
 ## Authentication
 

@@ -175,7 +175,7 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(ProviderChecks.KeyUnexpected.Format(_provider.Name, action.Name, action.Acts));
         }
-        var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(request, action, read, t));
+        var sdk = new SdkCall(_provider, action, key, (request, read, t) => SendAsync(request, action, read, t), ct);
         Result<T> made;
         using (sdk.Enter())
         {
@@ -658,6 +658,7 @@ public sealed class ProviderClient<TClient>
         {
             var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString(), request.Started)
             {
+                Scope = SdkCall.Current,
                 Answer = (request.StreamCap is { } cap ? AnswerRead.Stream(cap, _provider.Options.MaxAnswerBytes) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes)) with { Bodiless = snapshot.Method == HttpMethod.Head },
                 Deadline = deadline,
                 Sending = ct,
@@ -691,7 +692,8 @@ public sealed class ProviderClient<TClient>
                 (var result, var tokenRefused, opened) = await ExchangeAsync(call, read, token, end => Ending(call, end, activity, before), ct);
                 ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
                 // A send whose streamed answer opened is never sent again: its refusal is the call's answer.
-                var refused = !call.Send.Opened && (tokenRefused || (rehad && ProviderCall.RefusedCredential(result)));
+                // Sent again only for a refusal the vendor made at the wire: a handler's rewrite of its answer is the call's answer.
+                var refused = !call.Send.Opened && (tokenRefused || (rehad && ProviderCall.RefusedCredential(result) && call.ReadStatus == call.WireStatus));
                 if (once is not null)
                 {
                     landing = Landing(call, ProviderCall.RefusedCredential(result));
@@ -910,6 +912,11 @@ public sealed class ProviderClient<TClient>
         {
             return (failure, false, null);
         }
+        finally
+        {
+            // Whatever a handler of the app's still holds of it (a forward it started and didn't await) never leaves now.
+            call.End();
+        }
         // Past the send's own failures: whatever the action's read throws is its bug, never the vendor's.
         OpenAnswer? opened = null;
         try
@@ -936,6 +943,7 @@ public sealed class ProviderClient<TClient>
                 var content = response.Content as CappedContent
                     ?? throw new System.Diagnostics.UnreachableException("A streamed call's answer is held capped by the provider's handlers.");
                 var reply = new ProviderReply(call, response);
+                call.ReadStatus = (int)response.StatusCode;
                 var answered = read(reply);
                 // Its end is its holder's only once the read has handed it on: one the read refused ends with the send. A holder
                 // that judges the end itself (a stream of events) is handed it to tell, and is what the read answers.
@@ -952,7 +960,12 @@ public sealed class ProviderClient<TClient>
             }
             // Bounded here too: a handler of the app's may have answered, or replaced the body, after the wire's read.
             var body = await call.Answer.ReadAsync(response.Content, ct);
-            return body is null ? (call.TooLarge(call.Answer.WholeCap), false, null) : (read(new ProviderReply(call, response, body)), false, null);
+            if (body is null)
+            {
+                return (call.TooLarge(call.Answer.WholeCap), false, null);
+            }
+            call.ReadStatus = (int)response.StatusCode;
+            return (read(new ProviderReply(call, response, body)), false, null);
         }
         finally
         {

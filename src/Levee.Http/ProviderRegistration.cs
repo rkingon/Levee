@@ -226,6 +226,19 @@ internal static class ProviderChecks
         "{0} {1}'s answer is streamed, and was sent to the vendor again after its first bytes arrived: the vendor has begun answering it, and would take the second as a request of its own. "
         + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); a streamed answer that opened is never sent again, by Levee's retries or after its credential is refused.");
 
+    public static readonly RunTimeCheck SentOutsideItsAttempt = new("Vendor calls",
+        "{0} {1} was handed to the wire by a handler of the provider's after its attempt ended (a send it started and didn't await, or one it kept and sent later): "
+        + "the call's answer, record and retries are its attempts', and one sent past them reaches the vendor unrecorded and untimed. "
+        + "Fix: await base.SendAsync(request, cancellationToken) within the handler's SendAsync, and send nothing of the request after it returns.");
+
+    public static readonly RunTimeCheck CallEnteredTwice = new("Vendor calls",
+        "{0} {1} was handed to Levee's retries twice, by a handler put before them: each is a run of attempts of its own, of one send under one record. "
+        + "Fix: send each request once from the handler (base.SendAsync once); Levee's retries are the ones that send again.");
+
+    public static readonly RunTimeCheck SentSynchronously = new("Vendor calls",
+        "{0} {1} was sent synchronously through the provider's handlers (base.Send, or HttpClient.Send): a provider's sends are asynchronous, held at the wire as each attempt leaves. "
+        + "Fix: send it with await base.SendAsync(request, cancellationToken) from the handler, or the action's SendAsync.");
+
     public static readonly RunTimeCheck HandedTwice = new("Vendor calls",
         "{0} {1} is never sent again once it may have reached the vendor, and a handler of the provider's sent one attempt of it to the vendor twice: nothing holds the vendor to acting on it once (no key, or what it carries spent by the first). "
         + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.");

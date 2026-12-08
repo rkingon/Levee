@@ -20,12 +20,10 @@ internal sealed partial class ProviderCall
     private readonly ILogger _log;
     private readonly TimeProvider _time;
     private int _attempts;
-    private int _reached;
+    private int _entered;
+    private volatile bool _ended;
     private int _everReached;
-    private int _status;
-    private int _handoffs;
-    private int _wireStatus;
-    private string? _wireFailure;
+    private ProviderAttempt? _attempt;
     private readonly long _started;
 
     /// <param name="id">The call's id, as it's logged and traced: a billed send's own id, so its record, its logs and the
@@ -80,6 +78,12 @@ internal sealed partial class ProviderCall
     /// <summary>The call whose handler sends it, as the dispatcher observed it; null outside any handler.</summary>
     public ProviderCaller? Caller { get; init; }
 
+    /// <summary>The status of the answer its action's read was handed, whatever a handler of the app's made of the wire's.</summary>
+    public int? ReadStatus { get; set; }
+
+    /// <summary>The SDK call it's made in, whose end it leaves within too; null for a typed request.</summary>
+    public SdkCall? Scope { get; init; }
+
     /// <summary>The send it's a call of: its own, or, where it's sent again after its credential was refused, the first call's.</summary>
     public ProviderSend Send { get; init; } = new();
 
@@ -105,26 +109,50 @@ internal sealed partial class ProviderCall
             ? call
             : throw new InvalidOperationException("A provider's HttpClient sends only through its typed client's ProviderClient<T>: take the typed client instead.");
 
-    /// <summary>An attempt starting through the provider's handlers, by its number.</summary>
-    public int Begin()
+    /// <summary>
+    /// The call handed to Levee's retries, once: a handler outside them that hands it over again would have a new run of
+    /// attempts made of one send, under one record.
+    /// </summary>
+    public void Enter()
     {
-        Volatile.Write(ref _reached, 0);
-        Volatile.Write(ref _status, 0);
-        Volatile.Write(ref _handoffs, 0);
-        Volatile.Write(ref _wireStatus, 0);
-        Volatile.Write(ref _wireFailure, null);
-        return Interlocked.Increment(ref _attempts);
+        if (_ended)
+        {
+            throw new InvalidOperationException(ProviderChecks.SentOutsideItsAttempt.Format(Provider.Name, Action.Name));
+        }
+        if (Interlocked.Exchange(ref _entered, 1) == 1)
+        {
+            throw new InvalidOperationException(ProviderChecks.CallEnteredTwice.Format(Provider.Name, Action.Name));
+        }
+    }
+
+    /// <summary>An attempt starting through the provider's handlers, under its own <paramref name="token"/> (its timeout, the call's and its caller's).</summary>
+    public ProviderAttempt Begin(CancellationToken token)
+    {
+        var attempt = new ProviderAttempt(Interlocked.Increment(ref _attempts), _time.GetTimestamp(), Send.Gate, token);
+        Volatile.Write(ref _attempt, attempt);
+        return attempt;
+    }
+
+    private ProviderAttempt? Current => Volatile.Read(ref _attempt);
+
+    /// <summary>Its send through the provider's client returned, however: nothing of it leaves after, whoever still holds a message of it.</summary>
+    public void End()
+    {
+        lock (Send.Gate)
+        {
+            _ended = true;
+        }
     }
 
     /// <summary>The status the current attempt was answered with, or null when it wasn't.</summary>
-    public int? Status => Volatile.Read(ref _status) is var status and > 0 ? status : null;
+    public int? Status => Current?.Status;
 
     /// <summary>
     /// Whether the current attempt was handed to the wire. Once it was, no failure proves it never reached the vendor: .NET's
     /// own handler resends on a new connection after a pooled one closed under it, so a connection's failure may follow a
     /// send the vendor received.
     /// </summary>
-    public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
+    public bool MayHaveReached => Current?.Reached == true;
 
     /// <summary>
     /// Whether the current attempt may be sent again within the call: never once its send's streamed answer opened
@@ -140,25 +168,26 @@ internal sealed partial class ProviderCall
     /// <summary>The answer held as the call reads it (<see cref="AnswerRead"/>), a streamed answer's opening kept for every attempt after it.</summary>
     public async Task HoldAsync(HttpResponseMessage response, CancellationToken ct)
     {
-        if (await Answer.HoldAsync(response, ct))
+        if (await Answer.HoldAsync(response, Send.Open, ct))
         {
             Send.Open();
         }
     }
 
-    public void Leaving()
-    {
-        Volatile.Write(ref _reached, 1);
-        Interlocked.Increment(ref _everReached);
-    }
+    /// <summary>
+    /// At the transport's edge, as the wire answers: a streamed 2xx's first bytes read there, so the send is opened beneath
+    /// every handler, and none of them can hand it over again once the vendor began answering.
+    /// </summary>
+    public Task OpenAsync(HttpResponseMessage response, CancellationToken ct) =>
+        Answer.Streamed && response.IsSuccessStatusCode ? HoldAsync(response, ct) : Task.CompletedTask;
 
     /// <summary>
-    /// The attempt's connection was never made (its name unresolved, refused, its TLS handshake failed), by a transport that
-    /// reuses no connection, so nothing of it was written: it reached no one, and may be sent again.
+    /// <paramref name="attempt"/>'s connection was never made (its name unresolved, refused, its TLS handshake failed), by a
+    /// transport that reuses no connection, so nothing of it was written: it reached no one, and may be sent again.
     /// </summary>
-    public void NeverConnected()
+    public void NeverConnected(ProviderAttempt attempt)
     {
-        Volatile.Write(ref _reached, 0);
+        attempt.NeverConnected();
         Interlocked.Decrement(ref _everReached);
     }
 
@@ -167,32 +196,111 @@ internal sealed partial class ProviderCall
     /// wire: apart from what a handler of the app's answers the caller (a cache's fallback, a status rewritten), which is
     /// never the vendor's. Null when nothing came back from the wire.
     /// </summary>
-    public int? WireStatus => Volatile.Read(ref _wireStatus) is var status and > 0 ? status : null;
+    public int? WireStatus => Current?.WireStatus;
 
     /// <summary>Levee's code for how the current attempt's exchange failed at the wire, or null.</summary>
-    public string? WireFailure => Volatile.Read(ref _wireFailure);
+    public string? WireFailure => Current?.WireFailure;
 
-    public void WireAnswered(HttpStatusCode status) => Volatile.Write(ref _wireStatus, (int)status);
-
-    public void WireFailed(Exception failure) => Volatile.Write(ref _wireFailure, Failure(failure)?.Code ?? LeveeErrors.Internal);
+    public void WireFailed(ProviderAttempt attempt, Exception failure) => attempt.WireFailed(Failure(failure)?.Code ?? LeveeErrors.Internal);
 
     /// <summary>
-    /// The current attempt handed to the transport once more, and refused if it may not leave again: never once its send's
-    /// streamed answer opened, whichever call, attempt or handler sends it; and once within its attempt where its action may
-    /// not be sent again once it may have reached the vendor (<see cref="Resend.BeforeTheWire"/>).
+    /// Whether <paramref name="attempt"/> may be handed to the transport now, the one check every hand-off passes at the
+    /// transport's edge, whatever handler hands it there and with whatever token: refused if it isn't the call's open
+    /// attempt (a handler sending it after the attempt ended), if the token it was handed, the attempt's or the caller's is
+    /// cancelled, if its job's deadline, the call's total timeout or the attempt's own has passed on the call's clock (a
+    /// timer that hasn't fired yet is no leave to send), or once the send's streamed answer opened. Counted as a hand-off
+    /// of the attempt, refused the second time where its action may not be sent again once it may have reached the vendor.
+    /// The admission it answers is checked once more as the attempt leaves, after what Levee awaits before it.
     /// </summary>
-    public void HandOff()
+    public Admission Admit(ProviderAttempt attempt, CancellationToken handed)
     {
-        if (Send.Opened)
-        {
-            throw new InvalidOperationException(ProviderChecks.StreamSentAgain.Format(Provider.Name, Action.Name));
-        }
-        if (Interlocked.Increment(ref _handoffs) > 1 && Action.Resend == Resend.BeforeTheWire)
+        Hold(attempt, handed);
+        if (attempt.HandOff() > 1 && Action.Resend == Resend.BeforeTheWire)
         {
             throw new InvalidOperationException(Action.Billed ? ProviderChecks.BilledHandedTwice.Format(Provider.Name, Action.Name)
                 : Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice.Format(Provider.Name, Action.Name)
                 : ProviderChecks.HandedTwice.Format(Provider.Name, Action.Name));
         }
+        return new Admission(this, attempt, Sending.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(handed, attempt.Token, Sending)
+            : CancellationTokenSource.CreateLinkedTokenSource(handed, attempt.Token));
+    }
+
+    private void Hold(ProviderAttempt attempt, CancellationToken handed)
+    {
+        if (_ended || !ReferenceEquals(attempt, Current) || attempt.Closed)
+        {
+            throw new InvalidOperationException(ProviderChecks.SentOutsideItsAttempt.Format(Provider.Name, Action.Name));
+        }
+        handed.ThrowIfCancellationRequested();
+        attempt.Token.ThrowIfCancellationRequested();
+        Sending.ThrowIfCancellationRequested();
+        if (PastDeadline())
+        {
+            throw new DeadlinePassedException();
+        }
+        if (_time.GetElapsedTime(_started) >= Provider.Options.TotalTimeout)
+        {
+            throw new CallDueException();
+        }
+        if (_time.GetElapsedTime(attempt.Started) >= Provider.Options.AttemptTimeout)
+        {
+            throw new TimeoutRejectedException();
+        }
+        if (Send.Opened)
+        {
+            throw new InvalidOperationException(ProviderChecks.StreamSentAgain.Format(Provider.Name, Action.Name));
+        }
+    }
+
+    /// <summary>
+    /// The attempt leaving now: held again as at its admission, and the transport's send started, under the send's gate,
+    /// which its attempts' ends, its call's end and its stream's opening take too, and its SDK call's, which that call's end
+    /// takes, so a hand-off is started within its attempt, its call, its SDK call and before the vendor began answering, or
+    /// never. Its task is awaited outside the gates.
+    /// </summary>
+    private Task<HttpResponseMessage> Leave(ProviderAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> send, CancellationToken token)
+    {
+        lock (Send.Gate)
+        {
+            if (Scope is not { } scope)
+            {
+                return Leaving(attempt, send, token);
+            }
+            lock (scope.Gate)
+            {
+                return scope.Closed
+                    ? throw new InvalidOperationException(SdkChecks.Undeclared.Format(Provider.Name, Request.Method))
+                    : Leaving(attempt, send, token);
+            }
+        }
+    }
+
+    private Task<HttpResponseMessage> Leaving(ProviderAttempt attempt, Func<CancellationToken, Task<HttpResponseMessage>> send, CancellationToken token)
+    {
+        Hold(attempt, token);
+        attempt.Leaving();
+        Interlocked.Increment(ref _everReached);
+        return send(token);
+    }
+
+    /// <summary>One hand-off of an attempt, admitted at the transport's edge: sent under its token, which every token it answers to cancels.</summary>
+    public sealed class Admission(ProviderCall call, ProviderAttempt attempt, CancellationTokenSource linked) : IDisposable
+    {
+        private readonly CancellationToken _token = linked.Token;
+
+        public CancellationToken Token => _token;
+
+        /// <summary>Whether it was handed to the transport: a failure after is the wire's.</summary>
+        public bool Left { get; private set; }
+
+        public Task<HttpResponseMessage> LeaveAsync(Func<CancellationToken, Task<HttpResponseMessage>> send) => call.Leave(attempt, t =>
+        {
+            Left = true;
+            return send(t);
+        }, _token);
+
+        public void Dispose() => linked.Dispose();
     }
 
     public long Timestamp() => _time.GetTimestamp();
@@ -208,9 +316,10 @@ internal sealed partial class ProviderCall
     /// retries decide on. Its length is measured apart: one that can't be read is unknown, and the attempt is told by its
     /// status all the same.
     /// </summary>
-    public void Answered(int attempt, HttpResponseMessage response, long since)
+    public void Answered(ProviderAttempt current, HttpResponseMessage response, long since)
     {
-        Volatile.Write(ref _status, (int)response.StatusCode);
+        current.Answered(response.StatusCode);
+        var attempt = current.Number;
         Tell(() =>
         {
             var status = response.StatusCode;
@@ -241,8 +350,9 @@ internal sealed partial class ProviderCall
         }
     }
 
-    public void Failed(int attempt, Exception failure, long since) => Tell(() =>
+    public void Failed(ProviderAttempt current, Exception failure, long since) => Tell(() =>
     {
+        var attempt = current.Number;
         var elapsed = (long)_time.GetElapsedTime(since).TotalMilliseconds;
         // An attempt's own timeout and its caller both cancel it, which it can't tell apart.
         var kind = failure switch
@@ -311,6 +421,7 @@ internal sealed partial class ProviderCall
     public Error? Failure(Exception exception) => exception switch
     {
         DeadlinePassedException => DeadlinePassed(Provider.Name, Action.Name),
+        CallDueException => Unavailable(LeveeErrors.ProviderUnavailable, $"{Named} didn't answer in time.", null),
         OnceClaimLostException => OnceAnswers.InFlight(Named),
         ReachUnmarkedException => Unavailable(LeveeErrors.StoreUnavailable, $"{Named} wasn't sent: its job's mark that it may reach {Provider.Name} couldn't be kept.", null),
         AnswerTooLargeException e => TooLarge(e.Max),
@@ -527,10 +638,83 @@ internal sealed partial class ProviderCall
 /// </summary>
 internal sealed class ProviderSend
 {
-    private int _opened;
+    private volatile bool _opened;
+
+    /// <summary>What orders its opening, its attempts' ends and its calls' ends against a hand-off starting.</summary>
+    public Lock Gate { get; } = new();
 
     /// <summary>Whether a streamed answer of it opened: its first bytes arrived.</summary>
-    public bool Opened => Volatile.Read(ref _opened) == 1;
+    public bool Opened => _opened;
 
-    public void Open() => Volatile.Write(ref _opened, 1);
+    public void Open()
+    {
+        lock (Gate)
+        {
+            _opened = true;
+        }
+    }
 }
+
+/// <summary>
+/// One attempt of a call: one message Levee's retries make, through the provider's handlers to the wire. What the wire did
+/// with it is its own, so a hand-off that ends after a newer attempt began tells this one, never that one.
+/// </summary>
+internal sealed class ProviderAttempt(int number, long started, Lock gate, CancellationToken token)
+{
+    public static readonly HttpRequestOptionsKey<ProviderAttempt> Key = new("Levee.Http.ProviderAttempt");
+
+    private int _reached;
+    private int _status;
+    private int _handoffs;
+    private int _wireStatus;
+    private string? _wireFailure;
+    private volatile bool _closed;
+
+    public int Number => number;
+
+    /// <summary>Its own cancellation: its timeout, the call's and its caller's, as the retries made it.</summary>
+    public CancellationToken Token => token;
+
+    /// <summary>When it began, on the call's clock.</summary>
+    public long Started => started;
+
+    public bool Closed => _closed;
+
+    /// <summary>The attempt carried by a message of the provider's: only Levee's retries make one.</summary>
+    public static ProviderAttempt Of(HttpRequestMessage request) =>
+        request.Options.TryGetValue(Key, out var attempt)
+            ? attempt
+            : throw new InvalidOperationException("A provider's HttpClient sends only through its typed client's ProviderClient<T>: take the typed client instead.");
+
+    /// <summary>It ended (answered, failed, or its streamed answer's first bytes read): nothing of it leaves after.</summary>
+    public void Close()
+    {
+        lock (gate)
+        {
+            _closed = true;
+        }
+    }
+
+    public int HandOff() => Interlocked.Increment(ref _handoffs);
+
+    public bool Reached => Volatile.Read(ref _reached) == 1;
+
+    public void Leaving() => Volatile.Write(ref _reached, 1);
+
+    public void NeverConnected() => Volatile.Write(ref _reached, 0);
+
+    public int? Status => Volatile.Read(ref _status) is var status and > 0 ? status : null;
+
+    public void Answered(HttpStatusCode status) => Volatile.Write(ref _status, (int)status);
+
+    public int? WireStatus => Volatile.Read(ref _wireStatus) is var status and > 0 ? status : null;
+
+    public void WireAnswered(HttpStatusCode status) => Volatile.Write(ref _wireStatus, (int)status);
+
+    public string? WireFailure => Volatile.Read(ref _wireFailure);
+
+    public void WireFailed(string code) => Volatile.Write(ref _wireFailure, code);
+}
+
+/// <summary>An attempt the call's total timeout stopped at the transport's edge, before anything of it was handed over: its timer hadn't fired.</summary>
+internal sealed class CallDueException() : Exception("The call's total timeout passed before the attempt was handed to the transport.");
