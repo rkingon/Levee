@@ -327,7 +327,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
             ("root.hook", ConnectionInScope { Source: "projects" or "modes" }) => null,
-            ("root.hook", ConnectionUnderParent { Source: "orgs" }) => null,
+            ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
                 || job.Subject.StartsWith("connection/modes/", StringComparison.Ordinal) => null,
@@ -342,7 +342,7 @@ public sealed record HookBody(string? Project, string? Account, string Text);
 /// <summary>Standard Webhooks, each delivery written where its body names, as its source.</summary>
 internal abstract class HookSource(string name) : IInboundSource<HookBody>
 {
-    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+    public virtual string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
 
     public virtual bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
 
@@ -369,6 +369,25 @@ internal sealed class OrgHooks() : HookSource("orgs")
 {
     public override bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
         base.Verify(envelope, material, now)
+        && JsonSerializer.Deserialize<HookBody>(envelope.Body.Span, JsonSerializerOptions.Web)?.Account is { } signed && signed == material.Account;
+}
+
+/// <summary>
+/// An organization's line signed as Telnyx signs, Ed25519 over "{timestamp}|{body}", its keys the vendor's public keys, one
+/// signing every profile. Its fixture was signed at a fixed instant, so it's verified as of then.
+/// </summary>
+internal sealed class TelnyxHooks() : HookSource("telnyx")
+{
+    private static readonly DateTimeOffset SignedAt = DateTimeOffset.FromUnixTimeSeconds(1765132200);
+
+    public override string? EventId(InboundEnvelope envelope)
+    {
+        using var body = JsonDocument.Parse(envelope.Body);
+        return body.RootElement.GetProperty("id").GetString();
+    }
+
+    public override bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
+        InboundSignatures.Ed25519(envelope, material, SignedAt, "telnyx-signature-ed25519", InboundSignatureText.Base64, "telnyx-timestamp", "|")
         && JsonSerializer.Deserialize<HookBody>(envelope.Body.Span, JsonSerializerOptions.Web)?.Account is { } signed && signed == material.Account;
 }
 

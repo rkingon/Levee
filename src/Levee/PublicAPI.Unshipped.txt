@@ -25,3 +25,9 @@ Levee.ICredentialHandover
 Levee.ICredentialHandover.OpenAsync<TCredential, T>(object! adapter, Levee.Sealed<TCredential!>! credential, System.Collections.Generic.IReadOnlyList<System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>!>! members, System.Func<Levee.HandedCredential<TCredential!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! use, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!
 Levee.ICredentialHandover.OpenAsync<TRoot, TCredential, T>(object! adapter, System.Guid key, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TCredential!>?>!>! column, System.Collections.Generic.IReadOnlyList<System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>!>! members, System.Func<Levee.HandedCredential<TCredential!>!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! use, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<T>>!
 override Levee.HandedCredential<TCredential>.ToString() -> string!
+Levee.InboundKeyText.Hex = 3 -> Levee.InboundKeyText
+Levee.InboundSignatureText
+Levee.InboundSignatureText.Base64 = 0 -> Levee.InboundSignatureText
+Levee.InboundSignatureText.Hex = 1 -> Levee.InboundSignatureText
+static Levee.InboundSignatures.Ed25519(Levee.InboundEnvelope! envelope, Levee.InboundMaterial! material, System.DateTimeOffset now, string! signatureHeader, Levee.InboundSignatureText signatureText, string! timestampHeader, string! separator, System.TimeSpan? tolerance = null) -> bool
+static Levee.InboundSignatures.Ed25519(System.ReadOnlySpan<byte> publicKey, System.ReadOnlySpan<byte> signature, params System.ReadOnlySpan<System.ReadOnlyMemory<byte>> message) -> bool

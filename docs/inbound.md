@@ -150,7 +150,8 @@ public sealed partial class TenantConnection
 
 The registration names the slots and the member that's the key, each a selection, never computed; `where` is which roots
 take deliveries (one it leaves out answers 401); `text` is how the member's text is the key's bytes (`Utf8`, the default,
-for an HMAC secret; `Base64` for a key issued encoded, an Ed25519 public key; `StandardWebhooks` for a `whsec_` secret):
+for an HMAC secret; `Base64` or `Hex` for a key issued encoded, an Ed25519 public key; `StandardWebhooks` for a `whsec_`
+secret):
 
 <!-- snippet: inbound-scope-registration -->
 ```csharp
@@ -494,6 +495,87 @@ A key the app's settings hold, not a connection's, stays `o.Connect`'s: read fro
 its `InboundConnection` where the app composes. Switching a source from `Connect` to `ConnectFrom` changes its
 deliveries' namespace and caller, so those still pending are refused `inbound.binding_changed`: let them settle first.
 
+## Signed with Ed25519
+
+Some vendors sign with a key pair rather than a shared secret: Telnyx signs `{timestamp}|{body}` with Ed25519, Discord's
+interactions `{timestamp}{body}`. The connection keeps the vendor's public key as it would a secret, sealed in its slots
+and opened by Levee, `InboundKeyText.Base64` for a key issued base64 (Telnyx's), `Hex` for one issued as hex (Discord's),
+and the source verifies with `InboundSignatures.Ed25519`: the timestamp's header and its window (5 minutes unless it's
+given another), the signature's header and how the vendor writes it, and what separates the timestamp from the raw body.
+Any of the keys verifies it, so a key rotates as a secret does; a key that isn't one (a key's text read as `Utf8`)
+verifies nothing, so the delivery answers 401.
+
+<!-- snippet: inbound-ed25519-source -->
+```csharp
+// The platform's number on Telnyx, which signs "{timestamp}|{body}" with Ed25519: verified with the account's public keys, either
+// while one rotates, and named by the event id the signed body carries. Its texts are routed as the short code's are.
+public sealed class TelnyxInbound : IInboundSource<TelnyxMessage>
+{
+    public string? EventId(InboundEnvelope envelope)
+    {
+        try
+        {
+            using var body = JsonDocument.Parse(envelope.Body);
+            return body.RootElement.TryGetProperty("data", out var data) && data.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String
+                ? id.GetString()
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
+        InboundSignatures.Ed25519(envelope, material, now, "telnyx-signature-ed25519", InboundSignatureText.Base64, "telnyx-timestamp", separator: "|");
+
+    public async Task<Result<Unit>> DeliverAsync(TelnyxMessage message, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        // Telnyx posts an outbound text's status to the same webhook, in the same shape: only a received one is a text to route.
+        if (message.Data.EventType != "message.received")
+        {
+            return Unit.Value;
+        }
+        var text = message.Data.Payload;
+        var route = await send.DecideAsync("route", new RouteShortCodeText(text.Text.Split(' ', 2)[0]), r => r.Project is not null, ct);
+        if (!route.IsSuccess)
+        {
+            return route.Error;
+        }
+        var project = route.Value.Project!;
+        var handed = await send.HandToAsync(project, ct);
+        if (!handed.IsSuccess)
+        {
+            return handed.Error;
+        }
+        var received = await send.WriteAsync("receive",
+            new ReceiveShortCodeText(WorkScope.Partitioned(project, "live"), delivery.Connection, delivery.EventId, text.From.PhoneNumber, text.Text), ct);
+        return received.IsSuccess ? Unit.Value : received.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-ed25519-registration -->
+```csharp
+// The platform's Telnyx account, another row of the accounts every scope shares: its keys are Telnyx's public keys, issued
+// base64, sealed and opened as any webhook key is. Telnyx names members snake_case.
+public static IServiceCollection AddTelnyxInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<TelnyxInbound, TelnyxMessage>("telnyx", o =>
+    {
+        o.ConnectFrom<PlatformAccount, PlatformWebhookKey>([a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.Base64,
+            where: a => a.Vendor == "telnyx" && a.Enabled);
+        o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
+    });
+```
+<!-- end-snippet -->
+
+.NET has no Ed25519 of its own, so Levee verifies with its own, verification alone, held to RFC 8032's vectors and to
+Wycheproof's corpus, and as strict as libsodium: no signature that can be altered and still verify, no key of small order.
+`InboundSignatures.Ed25519(publicKey, signature, parts)` is the same check over a message a vendor builds otherwise.
+Discord wants an interaction's response in the answer to it, so an interaction is a hand-written route
+([A webhook](clients.md#a-webhook)), its caller made by the same check.
+
 ## Answered once it's kept
 
 The route reads the body once, under the source's cap (`MaxBytes`, 413 over it, as it arrives too), reads the connection
@@ -744,7 +826,8 @@ A test posts what the vendor would, through the Host's own route, so the signatu
 processed as in production: `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` (`Levee.Testing`) for a Standard
 Webhooks source, `secret` the `whsec_` text its connection is given, sent with the Host's test client; then it waits for what processing committed, as a job's test does
 ([Testing](testing.md#jobs-and-processes)). A source signed another way is posted as its vendor documents, its `Verify`
-held to a vector the vendor publishes, never one signed by the code under test.
+held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
+Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
 
 A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule, since a poll would take the answers
 another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, with
@@ -879,7 +962,7 @@ stop the app as it composes. A connection held open (a socket a vendor pushes ov
 ## Your choice
 
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
-Webhooks and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
+Webhooks, Ed25519 and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
 deliveries), or a key from settings (`Connect`), what a delivery does
 (`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`), and each
 source's `Naming`, `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an

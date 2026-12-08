@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Examples.Domain;
 using Examples.Projection;
 using Levee;
@@ -60,5 +61,17 @@ public static class InboundComposition
     public static IServiceCollection AddShortCodeInbox(this IServiceCollection services) =>
         services.AddLeveeInbound<ShortCodeInbound, ShortCodeText>("short-code", o => o.ConnectFrom<PlatformAccount, PlatformWebhookKey>(
             [a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: a => a.Vendor == "short-code" && a.Enabled));
+    // end-snippet
+
+    // begin-snippet: inbound-ed25519-registration
+    // The platform's Telnyx account, another row of the accounts every scope shares: its keys are Telnyx's public keys, issued
+    // base64, sealed and opened as any webhook key is. Telnyx names members snake_case.
+    public static IServiceCollection AddTelnyxInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<TelnyxInbound, TelnyxMessage>("telnyx", o =>
+        {
+            o.ConnectFrom<PlatformAccount, PlatformWebhookKey>([a => a.WebhookKeyA, a => a.WebhookKeyB], k => k.Secret, InboundKeyText.Base64,
+                where: a => a.Vendor == "telnyx" && a.Enabled);
+            o.Naming = JsonKnownNamingPolicy.SnakeCaseLower;
+        });
     // end-snippet
 }
