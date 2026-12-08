@@ -49,6 +49,14 @@
            Text="This project uses Levee without its analyzers, so none of its rules run here. Fix: reference Levee without ExcludeAssets or PrivateAssets naming analyzers (dotnet levee explain LEVEE009)" />
   </Target>
 
+  <!--
+    The image dotnet levee dev runs (LeveeDevPostgresImage, named once in Directory.Build.props), carried into the test run's
+    runtimeconfig, where LeveePostgres reads it: the app's tests run on the Postgres its development does.
+  -->
+  <ItemGroup Condition="'$(LeveeRole)' == 'Test' and '$(LeveeDevPostgresImage.Trim())' != ''">
+    <RuntimeHostConfigurationOption Include="Levee.DevPostgresImage" Value="$(LeveeDevPostgresImage.Trim())" />
+  </ItemGroup>
+
   <!-- dotnet levee check reads what each compilation suppressed from its error log: one per project and target framework. -->
   <PropertyGroup Condition="'$(LeveeCheckLogs)' != ''">
     <ErrorLog>$(LeveeCheckLogs)/$(MSBuildProjectName)~$(TargetFramework).sarif,version=2.1</ErrorLog>

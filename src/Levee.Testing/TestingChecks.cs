@@ -21,6 +21,10 @@ internal static class TestingChecks
         + "owner SQL needs that name, leave Shared off, for a container of the fixture's own; otherwise leave Database unset and name "
         + "the database as current_database(): do $$ begin execute format('grant connect on database %I to {1}', current_database()); end $$.");
 
+    internal static readonly RunTimeCheck PostgresTooOld = new(Area,
+        "{0} runs Postgres {1}, and Levee's schema needs 16 or later. Fix: name an image on Postgres 16 or later as {2}, such as postgres:17-alpine "
+        + "or, with pgvector, pgvector/pgvector:pg17.");
+
     internal static readonly RunTimeCheck WireUnanswered = new(Area,
         "{0}'s wire was sent {1} with no answer left for it: a test answers each send it means, and a retry is a send. "
         + "Fix: queue its answer before the call (wire.Answers(...), Unreachable(), TimesOut()), one per attempt, or the last answer for every attempt after it "

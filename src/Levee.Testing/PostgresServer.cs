@@ -26,7 +26,9 @@ internal sealed class PostgresServer : IAsyncDisposable
         try
         {
             await container.StartAsync(ct).ConfigureAwait(false);
-            return new PostgresServer(container, tls);
+            var server = new PostgresServer(container, tls);
+            await server.HoldsLeveeAsync(image, ct).ConfigureAwait(false);
+            return server;
         }
         catch
         {
@@ -35,6 +37,29 @@ internal sealed class PostgresServer : IAsyncDisposable
             throw;
         }
     }
+
+    /// <summary>
+    /// Refuses a server older than Levee's schema runs on, before that schema fails on a function it lacks: the image may be
+    /// the app's, named for development.
+    /// </summary>
+    private async Task HoldsLeveeAsync(string image, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(Owner) { Pooling = false, Enlist = false }.ConnectionString);
+        await connection.OpenAsync(ct).ConfigureAwait(false);
+        await using var read = new NpgsqlCommand("select current_setting('server_version_num')::int, current_setting('server_version')", connection);
+        await using var rows = await read.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        await rows.ReadAsync(ct).ConfigureAwait(false);
+        if (rows.GetInt32(0) < MinimumVersion)
+        {
+            var named = AppContext.GetData(DevPostgresImage.Switch) is string configured && DevPostgresImage.Of(configured) == image
+                ? $"<{DevPostgresImage.Property}> in the app's Directory.Build.props, which dotnet levee dev runs too"
+                : "the fixture's LeveePostgresOptions.Image";
+            throw new InvalidOperationException(TestingChecks.PostgresTooOld.Format(image, rows.GetString(1), named));
+        }
+    }
+
+    /// <summary>Postgres 16: Levee's schema calls <c>pg_input_is_valid</c>.</summary>
+    private const int MinimumVersion = 160000;
 
     public async ValueTask DisposeAsync()
     {

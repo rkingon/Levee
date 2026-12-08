@@ -32,6 +32,7 @@
     <Compile Include="../Shared/Declared.cs" Link="Declared.cs" />
     <Compile Include="../Shared/OxbowSql.cs" Link="OxbowSql.cs" />
     <Compile Include="../Shared/OwnerSetup.cs" Link="OwnerSetup.cs" />
+    <Compile Include="../Shared/DevPostgresImage.cs" Link="DevPostgresImage.cs" />
     <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
     <!-- A need whose shape is a workflow is briefed on the command that runs it, as a type's is on the type. -->
     <Compile Include="../Shared/Brief.cs" Link="Brief.cs" />

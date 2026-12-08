@@ -18,11 +18,10 @@ namespace Levee.Cli;
 /// </summary>
 internal static partial class DevDatabase
 {
-    /// <summary>As Levee.Testing runs it, so dev and the pipeline test see one Postgres where the app names none.</summary>
-    public const string DefaultImage = "postgres:17-alpine";
+    public const string DefaultImage = DevPostgresImage.Default;
 
     /// <summary>The MSBuild property an app names its development Postgres's image by (an extension's, pgvector's), as its Hosts evaluate it.</summary>
-    public const string ImageProperty = "LeveeDevPostgresImage";
+    public const string ImageProperty = DevPostgresImage.Property;
 
     /// <summary>The app's role where no Host names one.</summary>
     public const string AppRole = "app";

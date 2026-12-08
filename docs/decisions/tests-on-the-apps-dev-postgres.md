@@ -1,13 +1,22 @@
 ---
-status: open
+status: built
 release: next
 from: a consumer
 ---
 
 # `LeveePostgres` using the app's development image and server settings
 
-Open, slotted into [0.11.0](../roadmap.md#0110): `LeveePostgres` runs `<LeveeDevPostgresImage>` and its server settings
-(`max_connections`), so an app's tests run on the database its development does.
+Built: `LeveePostgresOptions.Image` is, by default, the image `dotnet levee dev` runs: the app's `<LeveeDevPostgresImage>`,
+named once in `Directory.Build.props`, which `Levee.targets` carries into each Test project's run, and `postgres:17-alpine`
+where the app names none. A fixture's own `Image` is used over it. A shared server is still one per image, each fixture a
+database of its own on it. An image on Postgres before 16, which Levee's schema doesn't run on, is refused as its
+container starts, naming where it was named, rather than failing in the schema on a function it lacks; what the app's
+own migrations need of the image (`create extension vector`) fails there, as it does in development.
+
+No server settings are carried: dev sets none (its container runs the image's own, `max_connections` included), so
+there are none to mirror. `max_connections` was the consumer's own compose file's, raised because every worktree's tests
+shared that one server; dev gives each checkout a server of its own, and a test run starts its own.
 
 **Why:** 0.10 made development's image the app's choice; tests still ran Levee's, so an extension the app's image
-carries (pgvector) wasn't there in tests.
+carries (pgvector) wasn't there in tests. One property, named once where dev's Hosts and the app's Test projects both
+read it.

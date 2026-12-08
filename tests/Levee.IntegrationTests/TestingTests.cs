@@ -109,6 +109,30 @@ public sealed class TestingTests
     }
 
     [Fact]
+    public async Task A_fixture_that_names_no_image_runs_the_one_the_app_names_for_development_with_its_extension()
+    {
+        var options = new LeveePostgresOptions
+        {
+            Shared = true,
+            Migrate = Installs("create extension vector; create table notes (id uuid primary key, tenant text not null, embedding vector(3));"),
+        };
+
+        await using var postgres = await LeveePostgres.StartAsync(options, Ct);
+
+        Assert.Equal("pgvector/pgvector:pg17", options.Image);
+        Assert.Equal(1d, await ScalarAsync<double>(postgres.App, "select '[1,2,3]'::vector <-> '[1,2,4]'::vector"));
+    }
+
+    [Fact]
+    public async Task An_image_older_than_Levees_schema_is_refused_before_its_setup()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveePostgres.StartAsync(new LeveePostgresOptions { Image = "postgres:15-alpine" }, Ct));
+
+        Assert.Matches(@"^postgres:15-alpine runs Postgres 15\.\d+, and Levee's schema needs 16 or later\. Fix: name an image on Postgres 16 or later as the fixture's "
+            + @"LeveePostgresOptions\.Image, such as postgres:17-alpine or, with pgvector, pgvector/pgvector:pg17\.$", refused.Message);
+    }
+
+    [Fact]
     public async Task A_migration_that_names_the_drains_role_finds_it_made()
     {
         await using var postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
