@@ -695,6 +695,12 @@ Each is refused before anything connects. Fix: build each with LeveeDataSource.C
 
 ## Product events
 
+### Batch under one
+
+```text wrap
+The drain … reads batches of …, so a read past its cursor finds nothing however much is waiting, and the drain takes that for caught up. Fix: set o.BatchSize to 1 or more (500 unless set).
+```
+
 ### Filter ignored
 
 ```text wrap

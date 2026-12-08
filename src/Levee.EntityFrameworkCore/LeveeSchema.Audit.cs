@@ -108,6 +108,15 @@ public static partial class LeveeSchema
               add column if not exists pending_at timestamptz,
               add column if not exists pending_txid xid8,
               add column if not exists pending_id uuid;
+            -- A drain's pass (0.11.0): the snapshot it reads up to, the last record it delivered and its batch in flight. What
+            -- commits past a transaction still running is read without waiting for it, and that transaction's records once it
+            -- commits. txid, id and since move only as a pass ends, so they stay what a worker from before reads by.
+            alter table {schema}.{EventCursorTable}
+              add column if not exists pass pg_snapshot,
+              add column if not exists pass_txid xid8,
+              add column if not exists pass_id uuid,
+              add column if not exists pass_pending_txid xid8,
+              add column if not exists pass_pending_id uuid;
             -- What a drain rejected for good (a payload its receiver refuses whatever it's sent): skipped, kept here to read and send again by hand.
             create table if not exists {schema}.{EventRejectedTable} (
               drain text not null,

@@ -244,10 +244,17 @@ left-out event on its own entry; one that declares an event is an object of the 
 
 ## The cursor
 
-Each record written from alpha.5 carries the transaction that wrote it (`txid`). A drain reads past its cursor in
-`(txid, id)` order and only below the oldest transaction still running (`pg_snapshot_xmin(pg_current_snapshot())`):
-one that took a lower id may still commit, and is read once it has, never skipped. A transaction held open, a savepoint's
-or a prepared one's, is waited for the same way.
+Each record written from alpha.5 carries the transaction that wrote it (`txid`). A drain reads in passes, in `(txid, id)`
+order: each pass reads up to the snapshot it took as it opened (`pg_current_snapshot()`), the records committed in it that
+the last pass's snapshot didn't hold. A transaction still running then, one that took a lower id, a savepoint's or a
+prepared one's, isn't waited for: the next pass reads its records once it's committed, never skipped. So no transaction
+held open (a job's handler waiting on a vendor under its attempt's lock) holds a drain back.
+
+The cursor keeps the open pass (its snapshot, its place, its batch in flight), the snapshot the last pass ended with
+(`since`) and a floor just below that snapshot's oldest running transaction, which is how a drain read before 0.11.0: until
+the owner runs 0.11.0's upgrade, a drain still reads only below the oldest transaction running. A worker from before
+0.11.0 that takes a drain in the middle of a pass is refused before it delivers anything, and the job runs again; going
+back to an earlier Levee, let a 0.11.0 worker end the pass first (a run that caught up has).
 
 A drain from the beginning reads in two phases: first the records from before the audit kept each one's transaction, which
 have none, by time and id (every one committed before the upgrade that began keeping it, so none is still to come), then
@@ -257,7 +264,8 @@ what's written from then, and rewrites no record from before to fit a new reader
 ### Order
 
 Events aren't delivered in the order they committed. A transaction can take a lower id and commit later: one that writes
-first, then waits (on a lock, a vendor) while another commits, is delivered before it. So no order is promised. What's
+first, then waits (on a lock, a vendor) while another commits, is delivered after it, by a later pass. So no order is
+promised. What's
 ordered is each aggregate: every aggregate a committed event names carries its version as the write found it
 (`version_from`, null when the write added it) and left it (`version_to`, null when it removed it), and each write's
 `version_from` is the `version_to` of the write before it. A consumer orders one aggregate's events by that chain, never
@@ -316,7 +324,11 @@ backfill. `EventsFrom.Now` keeps the snapshot taken as the drain first starts an
 committed in it, so only what commits from then is sent, a transaction still running then included: a receiver that acts
 on what it's sent must never be sent history. A drain that can't reach the database as it starts places its cursor on its
 first run instead. Its cursor decides after that; a changed starting point doesn't rewind it. Rewinding is the owner's
-update of `levee_event_cursor`, and a replay is at least once, as every delivery is.
+update of `levee_event_cursor`, holding the drain's lock (`select pg_advisory_lock(hashtextextended('levee_event_cursor:'
+|| '<drain>', 0))`): `txid` and `id` to resume after, `since` null, and the pass and the batch in flight cleared (`pass`,
+`pass_txid`, `pass_id`, `pass_pending_txid`, `pass_pending_id`, `pending_txid`, `pending_id`, `pending_at`); to the
+audit's first record, `phase = 'before'`, `before_at = '-infinity'` and `id` all zeros too. A replay is at least once,
+as every delivery is.
 
 ### Batches and retries
 
@@ -361,13 +373,12 @@ erase a rejection nobody asked about. An installation not yet upgraded, or a rol
 
 ## Lag
 
-The bound on the oldest running transaction is cluster-wide, so one long transaction, or a session idle in one, holds back
-every drain. Each drain's lag is two gauges, by `levee.drain`: `levee.events.lag`, the age in seconds of its next
-undelivered committed event (0 when it's caught up), and `levee.events.held`, 1 while that event is held back by a running
-transaction rather than waiting for the next run. Both are sampled before each delivery, so a drain whose receiver keeps
-failing shows the backlog it's failing on. Alert on `held` staying 1, and find the transaction in `pg_stat_activity`
-(`state = 'idle in transaction'`, oldest `xact_start`); Postgres's `idle_in_transaction_session_timeout` bounds the worst
-case.
+Each drain's lag is two gauges, by `levee.drain`: `levee.events.lag`, the age in seconds of its next undelivered committed
+event (0 when it's caught up), and `levee.events.held`, 1 while that event is held back by a running transaction. Both are
+sampled before each delivery, so a drain whose receiver keeps failing shows the backlog it's failing on. Reading by passes,
+no running transaction holds a drain back, and `held` stays 0. An installation not yet upgraded to 0.11.0 still reads below
+the oldest transaction running, cluster-wide: there, alert on `held` staying 1, and find the transaction in
+`pg_stat_activity` (`state = 'idle in transaction'`, oldest `xact_start`).
 
 ## Redaction and erasure
 
@@ -386,12 +397,13 @@ contract declares it.
 - **The build:** an event is a declared record, tracked as one, and never named by a string ([LEVEE119](rules.md#levee119-a-product-event-is-declared-never-improvised)): no
   `Track("x", new { ... })`, no anonymous type, no `e.Operation == "..."`. `dotnet levee diff` holds a declared event's
   name and shape, and an operation's event name, as it holds an operation's result.
-- **Startup and run time:** a drain with no connection to the database (or two), one scheduled under a second, two drains of one name, and a
+- **Startup and run time:** a drain with no connection to the database (or two), one scheduled under a second, one reading batches under one, two drains of one name, and a
   filter naming what's never an event are refused as the app starts ([startup checks](reference/startup-checks.md#product-events));
   tracking what isn't a declared event, and a record a filtered drain can't place, are refused or recorded as it runs
   ([run-time checks](reference/run-time-checks.md#product-events)).
 - **The database:** the audit is append-only and written in the write's own transaction, so a committed event is exactly
-  what committed; each record carries the transaction that wrote it, and a drain reads below the oldest still running.
+  what committed; each record carries the transaction that wrote it, and a drain reads what each pass's snapshot holds
+  committed, a transaction running then once it has. Its cursor refuses a worker from before 0.11.0 in the middle of a pass.
   A drain connects as a role of its own (`dotnet levee db drain <role>`), reset to every scope's audit, its cursor and its
   rejections and nothing else, and never the runtime role or the jobs role ([Postgres & RLS](postgres.md#the-drains-role)).
   A replay is the owner's to ask: the drain's role settles what was asked and asks nothing.

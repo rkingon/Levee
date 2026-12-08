@@ -1454,7 +1454,7 @@ there to write it with.
 - `LeveeDataSourceOptions() -> void`
 - `VerifiedElsewhere { get; set; } -> string?`: Why this data source isn't verified TLS and needn't be: what verifies the server instead (a proxy beside the process, Cloud SQL's Auth Proxy). Set, a Host's start lets it connect unverified outside Development, and says so, with this reason, every time it starts. Never set to quiet the refusal: set `Postgres:RootCertificate` instead.
 
-**`Levee.EntityFrameworkCore.LeveeFeedExtensions`**: A feed: an app's table read in pages past a `FeedCursor`, in the order of the transaction that inserted each row, then its key, and only below the oldest transaction still running, as a drain reads the audit. A transaction that took a lower key and commits later is read once it has, never skipped. No order of commit is promised.
+**`Levee.EntityFrameworkCore.LeveeFeedExtensions`**: A feed: an app's table read in pages past a `FeedCursor`, in the order of the transaction that inserted each row, then its key, and only below the oldest transaction still running. A transaction that took a lower key and commits later is read once it has, never skipped. No order of commit is promised.
 
 - `static AfterAsync<T>(this System.Linq.IQueryable<T!>! query, Levee.FeedCursor cursor, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedPage<T!>!>!`
 - `static HasFeed<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!`
@@ -1698,7 +1698,7 @@ there to write it with.
 
 **`Levee.Oxbow.LeveeEventOptions`**: How one drain reads the audit and its share of what's observed.
 
-- `BatchSize { get; set; } -> int`: How many audit records one read takes.
+- `BatchSize { get; set; } -> int`: How many audit records one read takes: at least one.
 - `ConnectionString { get; set; } -> string?`: The drain role's connection string, verified TLS outside Development as every data source is; `LeveeEventOptions.DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time.
 - `DataSource { get; set; } -> System.Func<System.IServiceProvider!, Npgsql.NpgsqlDataSource!>?`: The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `LeveeEventOptions.ConnectionString`, never both.
 - `Filter { get; } -> Levee.DrainFilter!`: What this drain takes: everything, unless narrowed.
