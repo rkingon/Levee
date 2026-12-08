@@ -123,18 +123,21 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         {
             if (o.Queues.Count > 0)
             {
-                // Never a held socket's holders' queue, each of whose workers a holder takes for its term.
+                // Never a held socket's holders' queue, each of whose workers a holder takes for its term: a process that works
+                // only holders leaves upkeep to those working its sources' deliveries, which every held source has.
                 var holders = services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                var upkeep = o.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault() ?? o.Queues.Keys.Order(StringComparer.Ordinal).First();
-                o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
-                    new InsertOptions { Queue = upkeep });
-                o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
-                    new InsertOptions { Queue = upkeep });
-                // Only where a vendor's source is registered: an installation without the inbox runs none of its functions.
-                if (services.Any(d => d.ServiceType == typeof(InboundSource)))
+                if (o.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault() is { } upkeep)
                 {
-                    o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
+                    o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
                         new InsertOptions { Queue = upkeep });
+                    o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
+                        new InsertOptions { Queue = upkeep });
+                    // Only where a vendor's source is registered: an installation without the inbox runs none of its functions.
+                    if (services.Any(d => d.ServiceType == typeof(InboundSource)))
+                    {
+                        o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
+                            new InsertOptions { Queue = upkeep });
+                    }
                 }
                 // One fan-out per polled source, on the queue its deliveries are processed on, which some process works; none where a
                 // test's wire holds them, for the test to drive.

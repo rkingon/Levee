@@ -174,6 +174,33 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
+    public void A_process_working_only_a_sources_holders_schedules_no_upkeep_on_their_queue()
+    {
+        static IReadOnlyList<PeriodicJob> Upkeep(params string[] queues)
+        {
+            var services = new ServiceCollection();
+            services.AddLeveeOxbow(_ => null!, o =>
+            {
+                foreach (var queue in queues)
+                {
+                    o.Queues[queue] = new QueueOptions { MaxWorkers = 1 };
+                }
+            }).AddLeveeJobs();
+            services.AddLeveeInbound<SocketHooks, HookBody>("sockets", o =>
+            {
+                o.HoldFrom<ProjectLine>(where: l => l.Enabled);
+                o.HeldBy<IProjectSocket>(TimeSpan.FromHours(1), "sockets");
+            });
+            using var provider = services.BuildServiceProvider();
+            return [.. provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<OxbowOptions>>().Value.PeriodicJobs
+                .Where(j => j.Name is "levee_process_keys" or "levee_job_ends" or "levee_inbound_settle")];
+        }
+
+        Assert.Empty(Upkeep("sockets"));
+        Assert.Equal(["default", "default", "default"], Upkeep("sockets", "default").Select(j => j.Options?.Queue));
+    }
+
+    [Fact]
     public async Task A_superseded_holders_envelope_is_refused_and_never_acknowledged_and_its_successors_is()
     {
         var db = await DatabaseAsync();
