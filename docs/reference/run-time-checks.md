@@ -1339,6 +1339,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
+### Call entered twice
+
+```text wrap
+… … was handed to Levee's retries twice, by a handler put before them: each is a run of attempts of its own, of one send under one record. Fix: send each request once from the handler (base.SendAsync once); Levee's retries are the ones that send again.
+```
+
 ### Connection client from an exchange
 
 ```text wrap
@@ -1709,6 +1715,18 @@ IBilledSends is read outside any operation (its handler or an admission's check)
 
 ```text wrap
 … … …, and is sent from a job's discard (…): a discard records what became of its job, and what it does is its own unit's, so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the discard's handler enqueues.
+```
+
+### Sent outside its attempt
+
+```text wrap
+… … was handed to the wire by a handler of the provider's after its attempt ended (a send it started and didn't await, or one it kept and sent later): the call's answer, record and retries are its attempts', and one sent past them reaches the vendor unrecorded and untimed. Fix: await base.SendAsync(request, cancellationToken) within the handler's SendAsync, and send nothing of the request after it returns.
+```
+
+### Sent synchronously
+
+```text wrap
+… … was sent synchronously through the provider's handlers (base.Send, or HttpClient.Send): a provider's sends are asynchronous, held at the wire as each attempt leaves. Fix: send it with await base.SendAsync(request, cancellationToken) from the handler, or the action's SendAsync.
 ```
 
 ### Signed by an unmarked member

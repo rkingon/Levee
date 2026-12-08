@@ -132,6 +132,21 @@ internal sealed class PayException(HttpStatusCode status) : Exception($"pay answ
 [Provider("pay")]
 internal sealed class PayApi(ProviderClient<PayApi> pay, PaySdk sdk)
 {
+    public ProviderClient<PayApi> Client => pay;
+
+    [ProviderAction("balance.deaf", Acts.Reads)]
+    public Task<Result<string>> DeafAsync(DeafSdk deaf, CancellationToken ct) =>
+        pay.SendAsync<string>(async _ => await deaf.BalanceAsync(), ct);
+
+    /// <summary>The SDK's request started in the action and left on its way as the action returns.</summary>
+    [ProviderAction("balance.deaf.later", Acts.Reads, Billed = true)]
+    public Task<Result<Task<string>>> DeafLaterAsync(DeafSdk deaf, CancellationToken ct) =>
+        pay.SendAsync<Task<string>>(_ => Task.FromResult(Result<Task<string>>.Success(deaf.BalanceAsync())), ct);
+
+    [ProviderAction("balance.kept", Acts.Reads)]
+    public Task<Result<bool>> KeptAsync(KeepsRequestSdk kept, CancellationToken ct) =>
+        pay.SendAsync<bool>(async t => await kept.KeptAsync(t), ct);
+
     [ProviderAction("charges.create", Acts.ByKey)]
     public Task<Result<string>> ChargeAsync(string sendId, CancellationToken ct) =>
         pay.SendAsync<string>(async (key, t) => await sdk.ChargeAsync(key, t), sendId, ct);
@@ -225,18 +240,20 @@ public sealed partial class ProviderTests
 {
     private const string PayCharged = """{"id":"ch_1"}""";
 
-    private ServiceProvider Sdk<TClient>(string address, Action<IServiceCollection> sdk, Action<ProviderOptions>? options = null, Ledger? ledger = null)
+    private ServiceProvider Sdk<TClient>(string address, Action<IServiceCollection> sdk, Action<ProviderOptions>? options = null, IBilledSendLedger? ledger = null,
+        Action<IHttpClientBuilder>? client = null)
         where TClient : class
     {
         var services = new ServiceCollection().AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         services.AddSingleton<IBilledSendLedger>(ledger ?? new Ledger(_transport));
         services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         sdk(services);
-        services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri(address), o =>
+        var builder = services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri(address), o =>
         {
             o.RetryDelay = TimeSpan.Zero;
             options?.Invoke(o);
         }).ConfigurePrimaryHttpMessageHandler(() => _transport);
+        client?.Invoke(builder);
         return services.BuildServiceProvider();
     }
 
@@ -365,7 +382,7 @@ public sealed partial class ProviderTests
     {
         var s3 = S3();
         var undeclared = new SdkCall(Services().GetRequiredService<ProviderRegistration>(), new ProviderAction("other", Acts.Reads, null, false), null,
-            (_, _, _) => throw new InvalidOperationException("sent"));
+            (_, _, _) => throw new InvalidOperationException("sent"), Ct);
 
         var put = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => s3.UndeclaredPutAsync(Ct)));
         var head = await Assert.ThrowsAsync<InvalidOperationException>(() => s3.UndeclaredHeadAsync(Ct));

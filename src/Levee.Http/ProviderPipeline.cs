@@ -94,14 +94,17 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var call = ProviderCall.Of(request);
-        var context = ResilienceContextPool.Shared.Get(cancellationToken);
+        call.Enter();
+        // The caller's cancellation, whatever token a handler before Levee's retries passes: backoffs and attempts wait under it.
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, call.Sending);
+        var context = ResilienceContextPool.Shared.Get(caller.Token);
         context.Properties.Set(Call, call);
         try
         {
             return await pipeline.ExecuteAsync(async attempt =>
             {
-                var message = Attempt(request, call);
-                var number = call.Begin();
+                var current = call.Begin(attempt.CancellationToken);
+                var message = Attempt(request, call, current);
                 var since = call.Timestamp();
                 try
                 {
@@ -119,14 +122,18 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
                             throw;
                         }
                     }
-                    call.Answered(number, response, since);
+                    call.Answered(current, response, since);
                     return response;
                 }
                 catch (Exception e)
                 {
-                    call.Failed(number, e, since);
+                    call.Failed(current, e, since);
                     message.Dispose();
                     throw;
+                }
+                finally
+                {
+                    current.Close();
                 }
             }, context);
         }
@@ -136,7 +143,16 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
         }
     }
 
-    private static HttpRequestMessage Attempt(HttpRequestMessage prepared, ProviderCall call)
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) => throw Synchronous(request);
+
+    /// <summary>A provider's handlers send asynchronously: a synchronous send would go around what each attempt is held to.</summary>
+    internal static InvalidOperationException Synchronous(HttpRequestMessage request)
+    {
+        var call = ProviderCall.Of(request);
+        return new(ProviderChecks.SentSynchronously.Format(call.Provider.Name, call.Action.Name));
+    }
+
+    private static HttpRequestMessage Attempt(HttpRequestMessage prepared, ProviderCall call, ProviderAttempt attempt)
     {
         var message = new HttpRequestMessage(prepared.Method, prepared.RequestUri)
         {
@@ -149,6 +165,7 @@ internal sealed class ProviderRetries(ResiliencePipeline<HttpResponseMessage> pi
             message.Headers.TryAddWithoutValidation(name, values);
         }
         message.Options.Set(ProviderCall.Key, call);
+        message.Options.Set(ProviderAttempt.Key, attempt);
         return message;
     }
 }
@@ -185,7 +202,9 @@ internal sealed class ProviderWire : DelegatingHandler
             // cost the wait its headers name.
             if (!ProviderCall.AnswersItself(response.StatusCode))
             {
-                await call.HoldAsync(response, cancellationToken);
+                // Within its attempt's time, whatever token a handler of the app's passed.
+                using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, ProviderAttempt.Of(request).Token);
+                await call.HoldAsync(response, attempt.Token);
             }
             return response;
         }
@@ -195,6 +214,8 @@ internal sealed class ProviderWire : DelegatingHandler
             throw;
         }
     }
+
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) => throw ProviderRetries.Synchronous(request);
 
     private void HoldTransport(ProviderCall call)
     {
@@ -274,13 +295,17 @@ internal sealed class TransportEdge : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var call = ProviderCall.Of(request);
+        var attempt = ProviderAttempt.Of(request);
         if (!call.Request.OnOrigin(request.RequestUri) || !call.Request.HostHeld(request))
         {
             throw new InvalidOperationException(
                 $"{call.Provider.Name} {call.Action.Name} was pointed away from its provider's origin, {call.Request.Origin}, by a handler of the provider's: "
                 + "a provider's handlers authenticate its requests and never change where they go, by its address or its Host.");
         }
-        if (!call.Request.KeyHeld(request) || !await call.Request.BodyHeldAsync(request, cancellationToken))
+        // Whatever handler hands it here, with whatever token: a hand-off past the attempt, its cancellation or its time never leaves.
+        using var admitted = call.Admit(attempt, cancellationToken);
+        var ct = admitted.Token;
+        if (!call.Request.KeyHeld(request) || !await call.Request.BodyHeldAsync(request, ct))
         {
             throw new InvalidOperationException(
                 $"{call.Provider.Name} {call.Action.Name}'s idempotency key, in {call.Request.Key!.At.Where}, was changed by a handler of the provider's before it was sent: "
@@ -314,16 +339,8 @@ internal sealed class TransportEdge : DelegatingHandler
             request.Version = System.Net.HttpVersion.Version20;
             request.VersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
         }
-        // Checked here, on every attempt, after any backoff: the deadline is the latest time Levee hands a send to the transport.
-        if (call.PastDeadline())
-        {
-            throw new DeadlinePassedException();
-        }
-        // What may not leave again doesn't, whoever sends it: a handler of the app's that resends an attempt sends a charge nothing
-        // records, an act the marker doesn't hold, what an exchange already spent, or a stream the vendor has begun answering.
-        call.HandOff();
         // A run that lost its claim (its lease ran out, and another took the marker) hands nothing over.
-        if (call.Once is { } once && !await once.HandAsync(cancellationToken))
+        if (call.Once is { } once && !await once.HandAsync(ct))
         {
             throw new OnceClaimLostException();
         }
@@ -331,48 +348,62 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             request.Headers.Remove(field);
         }
-        await call.Request.PlaceAsync(request, call.Now, cancellationToken);
-        // Held again with what went on only now: a credential's header can't name another site on the tenant's host.
-        if (!call.Request.HostHeld(request))
-        {
-            call.Request.Unplace(request);
-            throw new InvalidOperationException(EndpointChecks.EndpointHeaderAdded.Format(call.Provider.Name, call.Action.Name, "a Host its credential names"));
-        }
-        // Last, once nothing of Levee's own refuses it: a job's end then says a send that may have reached the vendor did.
-        if (call.Reach is { } reach)
-        {
-            try
-            {
-                await reach(cancellationToken);
-            }
-            catch (Exception e)
-            {
-                call.Request.Unplace(request);
-                throw e is AttemptSuperseded or OperationCanceledException ? e : new ReachUnmarkedException(e);
-            }
-        }
-        call.Leaving();
+        await call.Request.PlaceAsync(request, call.Now, ct);
         HttpResponseMessage response;
         try
         {
-            response = await base.SendAsync(request, cancellationToken);
-        }
-        catch (Exception failure)
-        {
-            if (call.Provider.Grant && GrantTransport.NeverConnected(failure))
+            // Held again with what went on only now: a credential's header can't name another site on the tenant's host.
+            if (!call.Request.HostHeld(request))
             {
-                call.NeverConnected();
+                throw new InvalidOperationException(EndpointChecks.EndpointHeaderAdded.Format(call.Provider.Name, call.Action.Name, "a Host its credential names"));
             }
-            call.WireFailed(failure);
-            throw;
+            // Last, once nothing of Levee's own refuses it: a job's end then says a send that may have reached the vendor did. One
+            // refused after it still says so, the side that's never wrong.
+            if (call.Reach is { } reach)
+            {
+                try
+                {
+                    await reach(ct);
+                }
+                catch (Exception e)
+                {
+                    throw e is AttemptSuperseded or OperationCanceledException ? e : new ReachUnmarkedException(e);
+                }
+            }
+            try
+            {
+                // Admitted again after everything awaited since: the attempt, its call, its cancellation, its time and the send's opening as they are now.
+                response = await admitted.LeaveAsync(t => base.SendAsync(request, t));
+            }
+            catch (Exception failure) when (admitted.Left)
+            {
+                if (call.Provider.Grant && GrantTransport.NeverConnected(failure))
+                {
+                    call.NeverConnected(attempt);
+                }
+                call.WireFailed(attempt, failure);
+                throw;
+            }
         }
         finally
         {
             call.Request.Unplace(request);
         }
-        call.WireAnswered(response.StatusCode);
+        attempt.WireAnswered(response.StatusCode);
+        try
+        {
+            await call.OpenAsync(response, ct);
+        }
+        catch (Exception failure)
+        {
+            call.WireFailed(attempt, failure);
+            response.Dispose();
+            throw;
+        }
         return response;
     }
+
+    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) => throw ProviderRetries.Synchronous(request);
 }
 
 /// <summary>
@@ -400,7 +431,8 @@ internal sealed record AnswerRead(bool Streamed, long Cap, long WholeCap)
     /// thrown. Any other answer of a streamed call is read whole within its attempt too, so its timeout covers a refusal's body.
     /// Whether it's a streamed answer opened: its first bytes arrived.
     /// </summary>
-    public async Task<bool> HoldAsync(HttpResponseMessage response, CancellationToken ct)
+    /// <param name="opened">Told as a streamed answer's first bytes arrive, before anything can refuse them.</param>
+    public async Task<bool> HoldAsync(HttpResponseMessage response, Action opened, CancellationToken ct)
     {
         if (Bodiless)
         {
@@ -419,7 +451,7 @@ internal sealed record AnswerRead(bool Streamed, long Cap, long WholeCap)
         {
             throw new AnswerTooLargeException(Cap);
         }
-        response.Content = await CappedContent.PrimedAsync(response.Content, Cap, ct);
+        response.Content = await CappedContent.PrimedAsync(response.Content, Cap, opened, ct);
         return true;
     }
 
@@ -480,7 +512,7 @@ internal sealed class CappedContent : HttpContent
     /// <paramref name="read"/>'s first bytes read under the attempt's <paramref name="ct"/> (to its first byte, or its end),
     /// so a failure before then is the attempt's; the rest left to arrive.
     /// </summary>
-    public static async Task<CappedContent> PrimedAsync(HttpContent read, long cap, CancellationToken ct)
+    public static async Task<CappedContent> PrimedAsync(HttpContent read, long cap, Action opened, CancellationToken ct)
     {
         var pipe = new System.IO.Pipelines.Pipe(new System.IO.Pipelines.PipeOptions(pauseWriterThreshold: Ahead, resumeWriterThreshold: Ahead / 2,
             useSynchronizationContext: false));
@@ -503,6 +535,10 @@ internal sealed class CappedContent : HttpContent
         {
             var first = new byte[16 * 1024];
             var length = await copied.ReadAsync(first, ct);
+            if (length > 0)
+            {
+                opened();
+            }
             return length > cap ? throw new AnswerTooLargeException(cap) : new CappedContent(read, copied, first.AsMemory(0, length), cap, stop) { _counted = length };
         }
         catch

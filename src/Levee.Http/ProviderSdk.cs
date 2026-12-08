@@ -4,12 +4,14 @@ namespace Levee.Http;
 /// One SDK call, made in one of its typed client's actions (<c>ProviderClient.SendAsync(call, ct)</c>): which provider's
 /// transport it may go through, as what, under which key, and the one request the SDK may make in it. Ambient, so the SDK's
 /// request finds it however the SDK reaches its transport; closed as the action's send returns, so a task the SDK left
-/// running past it (a paginator enumerated later) finds it closed.
+/// running past it (a paginator enumerated later) finds it closed, and a request still in flight then is cancelled.
 /// </summary>
 internal sealed class SdkCall(ProviderRegistration provider, ProviderAction action, string? key,
-    Func<ProviderRequest, Func<ProviderReply, Result<HttpResponseMessage>>, CancellationToken, Task<Result<HttpResponseMessage>>> send)
+    Func<ProviderRequest, Func<ProviderReply, Result<HttpResponseMessage>>, CancellationToken, Task<Result<HttpResponseMessage>>> send, CancellationToken ct)
 {
     private static readonly AsyncLocal<SdkCall?> Running = new();
+
+    private readonly CancellationTokenSource _lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
     private int _entered;
     private volatile bool _closed;
@@ -25,6 +27,15 @@ internal sealed class SdkCall(ProviderRegistration provider, ProviderAction acti
 
     public bool Closed => _closed;
 
+    /// <summary>What its end is ordered by against a hand-off of its request starting.</summary>
+    public Lock Gate { get; } = new();
+
+    /// <summary>
+    /// Its request's cancellation, whatever token the SDK passes: the action's caller's, and the call's end, so nothing of it
+    /// is sent, or waited on, once its action has returned.
+    /// </summary>
+    public CancellationToken Lifetime { get; private set; }
+
     /// <summary>The first failure Levee answered for its request: the call's answer, whatever the SDK made of it after.</summary>
     public Error? Answered => Volatile.Read(ref _answered);
 
@@ -38,6 +49,7 @@ internal sealed class SdkCall(ProviderRegistration provider, ProviderAction acti
 
     public Restore Enter()
     {
+        Lifetime = _lifetime.Token;
         var outer = Running.Value;
         Running.Value = this;
         return new Restore(outer, this);
@@ -47,7 +59,12 @@ internal sealed class SdkCall(ProviderRegistration provider, ProviderAction acti
     {
         public void Dispose()
         {
-            ended._closed = true;
+            lock (ended.Gate)
+            {
+                ended._closed = true;
+            }
+            ended._lifetime.Cancel();
+            ended._lifetime.Dispose();
             Running.Value = outer;
         }
     }
@@ -75,19 +92,30 @@ internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider t
             throw new InvalidOperationException(SdkChecks.SentAgain.Format(provider.Name, call.Action.Name));
         }
         // The call's one deadline runs from here, through the SDK's upload and the send after it: a stream that stalls is the
-        // call's failure, not a hang, and what it took is what the send has left.
+        // call's failure, not a hang, and what it took is what the send has left. Both are under the action's own cancellation
+        // and its call's end, whatever token the SDK passes.
         var started = time.GetTimestamp();
+        using var sending = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, call.Lifetime);
         ProviderRequest taken;
         using (var deadline = new CancellationTokenSource(provider.Options.TotalTimeout, time))
-        using (var captured = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token))
+        using (var captured = CancellationTokenSource.CreateLinkedTokenSource(sending.Token, deadline.Token))
         {
             try
             {
-                taken = (await ProviderRequest.TakenAsync(request, captured.Token)).Since(started);
+                taken = (await ProviderRequest.TakenAsync(request, captured.Token)).Since(started).Within(call);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                throw Answered(call, Error.Unavailable(LeveeErrors.ProviderUnavailable, $"{provider.Name} {call.Action.Name}'s SDK didn't hand over its request in time."));
+                // Its action returned while the upload was read: what's sent is only what an open call made.
+                if (call.Closed)
+                {
+                    throw new InvalidOperationException(SdkChecks.Undeclared.Format(provider.Name, request.Method));
+                }
+                if (!sending.IsCancellationRequested)
+                {
+                    throw Answered(call, Error.Unavailable(LeveeErrors.ProviderUnavailable, $"{provider.Name} {call.Action.Name}'s SDK didn't hand over its request in time."));
+                }
+                throw;
             }
         }
         // Its action's call may have ended while the upload was read: what's sent is still only what an open call made.
@@ -95,8 +123,14 @@ internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider t
         {
             throw new InvalidOperationException(SdkChecks.Undeclared.Format(provider.Name, request.Method));
         }
-        var answered = await call.SendAsync(call.Key is { } key ? taken.WithIdempotencyKey(key) : taken, Handed, cancellationToken);
-        return answered.IsSuccess ? answered.Value : throw Answered(call, answered.Error);
+        var answered = await call.SendAsync(call.Key is { } key ? taken.WithIdempotencyKey(key) : taken, Handed, sending.Token);
+        if (!answered.IsSuccess)
+        {
+            throw Answered(call, answered.Error);
+        }
+        // The SDK's answer is to the request it made, as a transport's is.
+        answered.Value.RequestMessage = request;
+        return answered.Value;
     }
 
     private static ProviderAnsweredException Answered(SdkCall call, Error error)

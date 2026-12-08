@@ -27,6 +27,7 @@ public sealed class ProviderRequest
     private long? _streamed;
     private WireSeen? _seen;
     private long? _started;
+    private SdkCall? _sdk;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -61,6 +62,7 @@ public sealed class ProviderRequest
         _streamed = _streamed,
         _seen = _seen,
         _started = _started,
+        _sdk = _sdk,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -212,6 +214,17 @@ public sealed class ProviderRequest
     /// <summary>When its call began, on the provider's clock, where that was before it was sent; null for a call begun as it's sent.</summary>
     internal long? Started => _started;
 
+    /// <summary>The request an SDK made in <paramref name="call"/>, which it leaves within, and is cancelled by the end of.</summary>
+    internal ProviderRequest Within(SdkCall call)
+    {
+        var within = Copy();
+        within._sdk = call;
+        return within;
+    }
+
+    /// <summary>The SDK call it was made in; null for a request of Levee's own making (a typed one, a token's exchange).</summary>
+    internal SdkCall? Sdk => _sdk;
+
     /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
     internal string? Key => _key;
 
@@ -295,14 +308,14 @@ public sealed class ProviderRequest
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
-        _taken = _taken, _streamed = _streamed, _seen = _seen,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
-        _taken = _taken, _streamed = _streamed, _seen = _seen,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>
