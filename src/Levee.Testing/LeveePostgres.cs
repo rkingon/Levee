@@ -5,8 +5,13 @@ namespace Levee.Testing;
 /// <summary>What <see cref="LeveePostgres.StartAsync"/> sets up, beyond Levee's own schema and grants.</summary>
 public sealed record LeveePostgresOptions
 {
-    /// <summary>The image, as production runs it.</summary>
-    public string Image { get; init; } = "postgres:17-alpine";
+    /// <summary>
+    /// The image: the one <c>dotnet levee dev</c> runs, the app's <c>&lt;LeveeDevPostgresImage&gt;</c> as its Test project
+    /// evaluates it (an extension's, <c>pgvector/pgvector:pg17</c>), else <c>postgres:17-alpine</c>. Postgres 16 or later.
+    /// </summary>
+    public string Image { get; init; } = LeveeDevPostgresImage;
+
+    private static string LeveeDevPostgresImage => DevPostgresImage.Of(AppContext.GetData(DevPostgresImage.Switch));
 
     /// <summary>The role the app connects as: no superuser, no bypassing row-level security, owning nothing.</summary>
     public string Role { get; init; } = "app";

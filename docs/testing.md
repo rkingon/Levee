@@ -420,10 +420,15 @@ server](#several-fixtures-one-server)), so its polls take no other fixture's ans
 
 ## Your choice
 
-`LeveePostgresOptions`: the image (`postgres:17-alpine` by default, or production's; an app whose `dotnet levee dev` names
-another, `<LeveeDevPostgresImage>`, gives its fixture the same), the role, the database's name,
+`LeveePostgresOptions`: the image (by default the one `dotnet levee dev` runs, below), the role, the database's name,
 where the schema comes from, a container of the fixture's own or a server the run shares. What a test fakes is the app's: a vendor's wire, the clock (`TimeProvider`), a port's
 adapter by its setting. Levee's unit of work, the dispatcher and Postgres are never faked.
+
+The image is the app's `<LeveeDevPostgresImage>` (an extension's, `pgvector/pgvector:pg17`), named once in its
+`Directory.Build.props`: each Test project carries it into its run, so a fixture that names no `Image` runs on the
+Postgres development does, and `postgres:17-alpine` where the app names none. A property one Host's project names alone
+reaches dev, not the tests. A fixture's own `Image` is used over it (production's, where that differs). An image on
+Postgres before 16, which Levee's schema doesn't run on, is refused as the container starts, naming where it was named.
 
 A Test project beside the app's own (its domain's unit tests) sets `<LeveeSecondaryTests>true</LeveeSecondaryTests>`:
 held to no declared outcome, since the app's pipeline tests hold them, and read for the catalog all the same.

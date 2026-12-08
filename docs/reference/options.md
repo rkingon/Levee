@@ -190,7 +190,7 @@ What `StartAsync` sets up, beyond Levee's own schema and grants.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Image` | `string` | `"postgres:17-alpine"` | The image, as production runs it. |
+| `Image` | `string` | `LeveeDevPostgresImage` | The image: the one `dotnet levee dev` runs, the app's `<LeveeDevPostgresImage>` as its Test project evaluates it (an extension's, `pgvector/pgvector:pg17`), else `postgres:17-alpine`. Postgres 16 or later. |
 | `Role` | `string` | `"app"` | The role the app connects as: no superuser, no bypassing row-level security, owning nothing. |
 | `Database` | `string` | `"postgres"` | The database, by the name the app's own owner SQL uses for it (`grant connect on database app`). |
 | `Shared` | `bool` |  | Whether the database is one of its own, named by Levee.Testing, on a server the run's other shared starts of the same `Image` share, rather than on a container of the fixture's own: a container started once, not once a fixture. Roles are the server's, so what a start does to one (made, granted a role, its settings, and Levee's grants taking back what it held on any database but connecting) every database on that server sees: a fixture whose roles must be its own leaves it off. The database is made from `template1`, so an image that installs what the app needs only into its own database (`POSTGRES_DB`) leaves it off too. Owner SQL names the database as `current_database()`, and `Database` is left as it is. |
