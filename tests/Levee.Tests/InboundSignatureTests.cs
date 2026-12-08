@@ -136,8 +136,13 @@ public sealed class InboundSignatureTests
     public void A_key_that_isnt_one_is_no_match_and_the_others_still_verify()
     {
         var unusable = new byte[31];
+        // 32 bytes, but y = 2 is no point on the curve.
+        var offCurve = new byte[32];
+        offCurve[0] = 2;
         Assert.True(TelnyxVerifies(Telnyx(CurrentBody, CurrentSignature), Signed, unusable, Current));
         Assert.True(TelnyxVerifies(Telnyx(CurrentBody, CurrentSignature), Signed, Current, unusable));
+        Assert.True(TelnyxVerifies(Telnyx(CurrentBody, CurrentSignature), Signed, offCurve, Current));
+        Assert.True(TelnyxVerifies(Telnyx(CurrentBody, CurrentSignature), Signed, Current, offCurve));
         // A key registered as the text it was issued in (Utf8), 44 bytes of base64: never one, so the delivery answers 401.
         Assert.False(TelnyxVerifies(Telnyx(CurrentBody, CurrentSignature), Signed, unusable, Encoding.UTF8.GetBytes(Convert.ToBase64String(Current))));
     }
@@ -164,6 +169,7 @@ public sealed class InboundSignatureTests
         Assert.False(TelnyxVerifies(Telnyx(CurrentBody, hex), Signed, Current));
         Assert.False(DiscordVerifies(DiscordBody, base64));
         Assert.True(DiscordVerifies(DiscordBody, DiscordSignature.ToUpperInvariant()));
+        Assert.False(DiscordVerifies(DiscordBody, "zz" + DiscordSignature[2..]));
     }
 
     [Fact]

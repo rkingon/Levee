@@ -7,7 +7,7 @@ namespace Examples.Projection;
 /// <summary>A message Telnyx posts to the platform's number: its event, the text its payload is.</summary>
 public sealed record TelnyxMessage(TelnyxEvent Data);
 
-public sealed record TelnyxEvent(string Id, TelnyxText Payload);
+public sealed record TelnyxEvent(string Id, string EventType, TelnyxText Payload);
 
 public sealed record TelnyxText(TelnyxNumber From, string Text);
 
@@ -38,6 +38,11 @@ public sealed class TelnyxInbound : IInboundSource<TelnyxMessage>
 
     public async Task<Result<Unit>> DeliverAsync(TelnyxMessage message, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
+        // Telnyx posts an outbound text's status to the same webhook, in the same shape: only a received one is a text to route.
+        if (message.Data.EventType != "message.received")
+        {
+            return Unit.Value;
+        }
         var text = message.Data.Payload;
         var route = await send.DecideAsync("route", new RouteShortCodeText(text.Text.Split(' ', 2)[0]), r => r.Project is not null, ct);
         if (!route.IsSuccess)

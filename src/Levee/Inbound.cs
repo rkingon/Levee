@@ -29,9 +29,9 @@ public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
     string? EventId(InboundEnvelope envelope);
 
     /// <summary>
-    /// Whether the vendor signed <paramref name="envelope"/> with the connection's <paramref name="material"/>: constant time,
-    /// its timestamp's skew bounded where the vendor signs one (<see cref="InboundSignatures"/>). Where accounts share material,
-    /// also whether the account the envelope names is the connection's.
+    /// Whether the vendor signed <paramref name="envelope"/> with the connection's <paramref name="material"/>: a secret's signature
+    /// compared in constant time, every key tried, its timestamp's skew bounded where the vendor signs one
+    /// (<see cref="InboundSignatures"/>). Where accounts share material, also whether the account the envelope names is the connection's.
     /// </summary>
     bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now);
 }
@@ -573,9 +573,10 @@ public static class LeveeInboundServiceCollectionExtensions
 }
 
 /// <summary>
-/// Building blocks for a source's <see cref="IInboundSource{TRecord}.Verify"/>. A secret's signature is compared in fixed
-/// time (<see cref="Equal(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>); every key is tried, none returning early, so how long
-/// it takes says nothing of which one verified.
+/// Building blocks for a source's <see cref="IInboundSource{TRecord}.Verify"/>. A secret's signature, which an attacker must
+/// not learn byte by byte, is compared in constant time (<see cref="Equal(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>). Every
+/// key is tried, none returning early, so no early return says which one verified; Ed25519's arithmetic, over a public key,
+/// a public signature and the message, isn't constant time.
 /// </summary>
 public static class InboundSignatures
 {
