@@ -9,8 +9,8 @@ namespace Levee.Analyzers;
 /// LEVEE152: <c>ICredentialHandover</c> is taken only in the constructor of an adapter marked <c>[Adapter(TakesCredentials = true)]</c>,
 /// in an Adapter project, serving a port; it hands a credential to that adapter alone (<c>this</c>), into a lambda written in the
 /// call or a method of its own, never as a delegate. LEVEE153: a <c>HandedCredential&lt;T&gt;</c> is only ever a parameter, and
-/// nothing read from one (directly, or through a local it was put in) is returned, kept beyond the body's own locals, handed to
-/// a delegate the body didn't make, or put in an error or an exception.
+/// nothing read from one (directly, through a local it was put in, or inside a local object or collection it was written into)
+/// is returned, kept beyond the body's own locals, handed to a delegate the body didn't make, or put in an error or an exception.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CredentialHandoverAnalyzer : DiagnosticAnalyzer
@@ -254,48 +254,123 @@ public sealed class CredentialHandoverAnalyzer : DiagnosticAnalyzer
     {
         var caller = NameOf(context.OwningSymbol);
         var span = body.Syntax.Span;
-        // Locals that hold what's handed, to a fixpoint: one assigned from one that does holds it too.
+        // Locals that hold what's handed, to a fixpoint: one assigned from one that does holds it too. And locals it was written
+        // into: by the member it was written under (cli.StartInfo.Environment[...] = key fills cli's StartInfo, never its
+        // ExitCode), or whole, through a collection's own method or indexer (parts.Add(key)).
         var tainted = new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default);
+        var filled = new Dictionary<ILocalSymbol, HashSet<string>>(SymbolEqualityComparer.Default);
         for (var changed = true; changed;)
         {
             changed = false;
             foreach (var operation in body.Descendants())
             {
-                var (local, value) = operation switch
+                switch (operation)
                 {
-                    IVariableDeclaratorOperation { Initializer.Value: var initial } declarator => (declarator.Symbol, initial),
-                    IAssignmentOperation { Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
-                    _ => (null, null),
-                };
-                if (local is not null && value is not null && !tainted.Contains(local) && Carries(value))
-                {
-                    tainted.Add(local);
-                    changed = true;
+                    case IVariableDeclaratorOperation { Initializer.Value: var initial } declarator:
+                        changed |= Assigned(declarator.Symbol, initial);
+                        break;
+                    case IAssignmentOperation { Target: ILocalReferenceOperation target } assignment:
+                        changed |= Assigned(target.Local, assignment.Value);
+                        break;
+                    case IAssignmentOperation assignment when Escapes(assignment.Value) && Path(assignment.Target) is (ILocalReferenceOperation root, var member):
+                        changed |= Fill(root.Local, member);
+                        break;
+                    case IInvocationOperation { TargetMethod.IsStatic: false, Instance: { } receiver } invocation
+                        when invocation.Arguments.Any(a => Escapes(a.Value)) && Path(receiver) is (ILocalReferenceOperation root, var member)
+                            && (member != "*" || Accumulates(root.Local.Type)):
+                        changed |= Fill(root.Local, member);
+                        break;
                 }
+            }
+        }
+        // Delegates the body made itself: a local only ever given a lambda written here, or a method of the adapter's own.
+        var made = new HashSet<ILocalSymbol>(body.Descendants().OfType<IVariableDeclaratorOperation>().Select(d => d.Symbol)
+            .Where(l => l.Type.TypeKind == TypeKind.Delegate), SymbolEqualityComparer.Default);
+        foreach (var operation in body.Descendants())
+        {
+            var (local, value) = operation switch
+            {
+                IVariableDeclaratorOperation declarator => (declarator.Symbol, declarator.Initializer?.Value),
+                IAssignmentOperation { Target: ILocalReferenceOperation target } assignment => (target.Local, assignment.Value),
+                _ => (null, null),
+            };
+            if (local is not null && !(Unconverted(value) is IDelegateCreationOperation { Target: var lambda } && Own(lambda, context.OwningSymbol.ContainingType)))
+            {
+                made.Remove(local);
             }
         }
         foreach (var operation in body.Descendants())
         {
             switch (operation)
             {
-                case IReturnOperation { ReturnedValue: { } returned } when Carries(returned):
+                case IReturnOperation { ReturnedValue: { } returned } when Escapes(returned):
                     Report(returned, "returns");
                     break;
-                case IAssignmentOperation assignment when Carries(assignment.Value) && !Local(assignment.Target):
+                case IAssignmentOperation assignment when Escapes(assignment.Value) && !Local(assignment.Target):
                     Report(assignment, $"keeps in {assignment.Target.Syntax}");
                     break;
                 case IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invoked
-                    when !Local(invoked.Instance) && invoked.Arguments.Any(a => Carries(a.Value)):
+                    when !(Unconverted(invoked.Instance) is ILocalReferenceOperation own && made.Contains(own.Local)) && invoked.Arguments.Any(a => Escapes(a.Value)):
                     Report(invoked, $"hands to a delegate it didn't make, {invoked.Instance?.Syntax}, ");
                     break;
                 case IInvocationOperation { TargetMethod.ContainingType: { Name: "Error", ContainingNamespace.Name: "Levee" } } error
-                    when error.Arguments.Any(a => Carries(a.Value)):
+                    when error.Arguments.Any(a => Escapes(a.Value)):
                     Report(error, "puts in an Error");
                     break;
-                case IObjectCreationOperation creation when IsException(creation.Type) && creation.Arguments.Any(a => Carries(a.Value)):
+                case IObjectCreationOperation creation when IsException(creation.Type) && creation.Arguments.Any(a => Escapes(a.Value)):
                     Report(creation, $"puts in an exception, {creation.Type!.Name}, ");
                     break;
             }
+        }
+
+        bool Assigned(ILocalSymbol local, IOperation value)
+        {
+            var changed = !tainted.Contains(local) && Carries(value) && tainted.Add(local);
+            // A local given a container something was written into holds what it holds.
+            if (Unconverted(value) is ILocalReferenceOperation from && filled.TryGetValue(from.Local, out var members))
+            {
+                foreach (var member in members)
+                {
+                    changed |= Fill(local, member);
+                }
+            }
+            return changed;
+        }
+
+        bool Fill(ILocalSymbol local, string member)
+        {
+            if (!local.Locations.Any(l => span.Contains(l.SourceSpan)))
+            {
+                return false;
+            }
+            if (!filled.TryGetValue(local, out var members))
+            {
+                filled[local] = members = new HashSet<string>(StringComparer.Ordinal);
+            }
+            return members.Add(member);
+        }
+
+        // Whether the value, at a place it would leave the body, holds what's handed: it carries it, or it's a container it was
+        // written into, whole.
+        bool Escapes(IOperation? value) =>
+            Carries(value) || (value is not null && Unconverted(value) is var at && at is not null
+                && at.DescendantsAndSelf().OfType<ILocalReferenceOperation>().Any(l => filled.ContainsKey(l.Local) && Whole(l)));
+
+        // Referenced as itself, not through a member it holds (cli.ExitCode reads cli's ExitCode, not cli).
+        static bool Whole(IOperation reference)
+        {
+            var parent = reference.Parent;
+            while (parent is IConversionOperation)
+            {
+                reference = parent;
+                parent = parent.Parent;
+            }
+            return parent switch
+            {
+                IMemberReferenceOperation member => member.Instance != reference,
+                IInvocationOperation invocation => invocation.Instance != reference,
+                _ => true,
+            };
         }
 
         void Report(IOperation at, string how) =>
@@ -345,7 +420,10 @@ public sealed class CredentialHandoverAnalyzer : DiagnosticAnalyzer
                 case IParameterReferenceOperation parameter:
                     return handed.Contains(parameter.Parameter, SymbolEqualityComparer.Default);
                 case ILocalReferenceOperation local:
-                    return tainted.Contains(local.Local);
+                    return tainted.Contains(local.Local) || (filled.TryGetValue(local.Local, out var whole) && whole.Contains("*"));
+                case IMemberReferenceOperation or IArrayElementReferenceOperation when Path(value!) is (ILocalReferenceOperation root, var member)
+                    && filled.TryGetValue(root.Local, out var members) && (members.Contains(member) || members.Contains("*")):
+                    return true;
                 case IPropertyReferenceOperation { Property.Name: "Connection" } property when types.IsHanded(property.Property.ContainingType):
                     return false;
                 case IInvocationOperation { TargetMethod.Name: "ToString" } printed when types.IsHanded(printed.Instance?.Type):
@@ -361,6 +439,40 @@ public sealed class CredentialHandoverAnalyzer : DiagnosticAnalyzer
             }
         }
     }
+
+    /// <summary>
+    /// What a member chain is rooted in, and the member of it nearest that root (<c>cli.StartInfo.Environment["K"]</c> is cli's
+    /// StartInfo); <c>*</c> for an indexer or element of the root itself.
+    /// </summary>
+    private static (IOperation? Root, string Member) Path(IOperation operation)
+    {
+        var member = "*";
+        for (var at = Unconverted(operation); ;)
+        {
+            switch (at)
+            {
+                case IPropertyReferenceOperation { Instance: { } instance } property:
+                    member = property.Property.IsIndexer ? "*" : property.Property.Name;
+                    at = Unconverted(instance);
+                    continue;
+                case IFieldReferenceOperation { Instance: { } instance } field:
+                    member = field.Field.Name;
+                    at = Unconverted(instance);
+                    continue;
+                case IArrayElementReferenceOperation element:
+                    member = "*";
+                    at = Unconverted(element.ArrayReference);
+                    continue;
+                default:
+                    return (at, member);
+            }
+        }
+    }
+
+    /// <summary>A collection or a builder, whose own methods keep what they're handed: a list, a dictionary, a StringBuilder.</summary>
+    private static bool Accumulates(ITypeSymbol type) =>
+        type.ToDisplayString() == "System.Text.StringBuilder" || type is IArrayTypeSymbol
+        || type.AllInterfaces.Any(i => i.ToDisplayString() == "System.Collections.IEnumerable") && type.SpecialType != SpecialType.System_String;
 
     private static bool IsException(ITypeSymbol? type)
     {

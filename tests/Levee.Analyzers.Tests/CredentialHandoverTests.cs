@@ -100,6 +100,16 @@ public sealed class CredentialHandoverTests
             }, ct);
         """;
 
+    private const string Report = """
+
+        internal sealed class Report
+        {
+            public string? Key { get; set; }
+
+            public string? Name { get; set; }
+        }
+        """;
+
     private const string Ran = """
         var cli = new ProcessStartInfo("acme");
         cli.Environment["ACME_KEY"] = handed.Of(k => k.Secret);
@@ -111,6 +121,9 @@ public sealed class CredentialHandoverTests
         // The shape: a marked adapter serving a port, handing the credential to itself, into its own code, used there.
         { "Adapter", Adapter(Deploy + Run(Ran)), null, null },
         { "Adapter", Adapter(Deploy + Run("""var held = handed.Of(k => k.Secret); var cli = new ProcessStartInfo("acme"); cli.Environment["ACME_KEY"] = held; return "ran";""")), null, null },
+        { "Adapter", Adapter(Deploy + Run("""var cli = new ProcessStartInfo("acme"); cli.Environment["ACME_KEY"] = handed.Of(k => k.Secret); using var run = Process.Start(cli); return cli.FileName;""")), null, null },
+        { "Adapter", Adapter(Deploy + Run("""var report = new Report(); report.Key = handed.Of(k => k.Secret); return report.Name ?? "ran";""")) + Report, null, null },
+        { "Adapter", Adapter(Deploy + Run("""Action<string> note = s => { }; note(handed.Of(k => k.Secret)); return "ran";""")), null, null },
 
         // LEVEE152: anywhere but a marked adapter's constructor, handed to another, into another's code, or as a delegate.
         { "Adapter", Adapter(Deploy + Run(Ran), mark: "[Adapter]"), "LEVEE152", "CliDeploys holds ICredentialHandover as a constructor's parameter, handover, but isn't marked [Adapter(TakesCredentials = true)]" },
@@ -166,6 +179,10 @@ public sealed class CredentialHandoverTests
         { "Adapter", Adapter(Deploy + Run("""_secret = handed.Of(k => k.Secret); return "ran";""") + "private string? _secret;"), "LEVEE153", "keeps in _secret" },
         { "Adapter", Adapter(Deploy + Run("""var held = handed.Of(k => k.Secret).Trim(); _secret = held; return "ran";""") + "private string? _secret;"), "LEVEE153", "keeps in _secret" },
         { "Adapter", Adapter(Deploy + Run("""Tell(handed.Of(k => k.Secret)); return "ran";""") + "public Action<string> Tell { get; set; } = _ => { };"), "LEVEE153", "hands to a delegate it didn't make, Tell" },
+        { "Adapter", Adapter(Deploy + Run("""var tell = Tell; tell(handed.Of(k => k.Secret)); return "ran";""") + "public Action<string> Tell { get; set; } = _ => { };"), "LEVEE153", "hands to a delegate it didn't make, tell" },
+        { "Adapter", Adapter(Deploy + Run("""var parts = new List<string>(); parts.Add(handed.Of(k => k.Secret)); return string.Join(",", parts);""")), "LEVEE153", "CliDeploys returns what it's handed of a credential" },
+        { "Adapter", Adapter(Deploy + Run("""var report = new Report(); report.Key = handed.Of(k => k.Secret); return report.Key;""")) + Report, "LEVEE153", "CliDeploys returns what it's handed of a credential" },
+        { "Adapter", Adapter(Deploy + Run("""var report = new Report(); report.Key = handed.Of(k => k.Secret); var kept = report; _last = kept; return "ran";""") + "private Report? _last;") + Report, "LEVEE153", "keeps in _last" },
         { "Adapter", Adapter(Deploy + Run("""return Error.Unavailable("deploys.failed", $"refused {handed.Of(k => k.Secret)}");""")), "LEVEE153", "puts in an Error" },
         { "Adapter", Adapter(Deploy + Run("""throw new InvalidOperationException(handed.Of(k => k.Secret));""")), "LEVEE153", "puts in an exception, InvalidOperationException" },
     };

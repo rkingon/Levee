@@ -3369,9 +3369,9 @@ internal sealed class AcmeCliExports(ICredentialHandover handover) : IAcmeExport
 What a handover hands (`HandedCredential<TCredential>`, and every member read from it) lives only while the call it's
 handed to runs: the adapter puts it where the vendor reads it (the environment of the process it starts, a header of the
 socket it opens) and answers what it did. So a handed credential is only ever a parameter, and nothing read from it,
-directly or through a local it was put in, is returned, kept anywhere but that body's own locals (a field, a property, a
-captured local), handed to a delegate the body didn't make, or put in an `Error` or an exception: each would answer the key
-to code that was never handed it. A helper of the adapter's own it's passed to is the adapter's use, trusted as the adapter
+directly, through a local it was put in, or inside an object or a collection it was written into, is returned, kept anywhere
+but that body's own locals (a field, a property, a captured local), handed to a delegate the body didn't make, or put in an
+`Error` or an exception: each would answer the key to code that was never handed it. A helper of the adapter's own it's passed to is the adapter's use, trusted as the adapter
 is. A long step's result that carries a handed secret is refused at run time before it's recorded, whatever its type.
 
 Wrong: the key answered back to the handler that called the port.
