@@ -346,15 +346,16 @@ public sealed class DevTests : IDisposable
     public void Two_Hosts_that_listen_named_alike_or_a_Host_and_a_web_are_refused()
     {
         var hosts = Assert.Throws<CliException>(() => Dev.OneKeyPerName([Host, Api, new Dev.Runnable("api", "/app/src/api/api.csproj", Web: false)]));
-        // The two Api.csproj share what dev remembers for them, though their keys differ.
+        // Their keys differ, but dotnet levee dev Api and --port Api= can't tell them apart.
         var mixed = Assert.Throws<CliException>(() => Dev.OneKeyPerName([new Dev.Runnable("Api", "/app/hosts/Api/Api.csproj", Web: false),
             new Dev.Runnable("Api", "/app/webs/Api/Api.csproj", Web: true)]));
         var split = Assert.Throws<CliException>(() => Dev.OneKeyPerName([new Dev.Runnable("Billing__Api", "/app/src/Acme.Billing__Api/Acme.Billing__Api.csproj", Web: false)]));
         Dev.OneKeyPerName([Host, Api, Worker, Site, Admin]);
+        Dev.OneKeyPerName([Host, new Dev.Runnable("Billing__Worker", "/app/src/Acme.Billing__Worker/Acme.Billing__Worker.csproj", Web: false, Listens: false)]);
 
         Assert.Equal("Acme.Api and api are both Api to dev, which gives each Host a Host's URL by that name (Levee:Hosts:Api), so one would be lost. "
             + "Fix: rename one of the projects.", hosts.Message);
-        Assert.Equal("Api and Api are both Api to dev, which names each by it (its --port, the URL it remembers for it), so one would be taken for the other. "
+        Assert.Equal("Api and Api are both Api to dev, which runs each by that name (dotnet levee dev Api, --port Api=), so one would be taken for the other. "
             + "Fix: rename one of the projects.", mixed.Message);
         Assert.Contains("the variable Levee__Hosts__Billing__Api, and a variable's __ splits it into sections (Levee:Hosts:Billing:Api)", split.Message, StringComparison.Ordinal);
         Assert.EndsWith("Fix: rename the project without __.", split.Message, StringComparison.Ordinal);

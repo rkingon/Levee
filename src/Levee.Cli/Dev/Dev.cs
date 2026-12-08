@@ -269,7 +269,7 @@ internal static partial class Dev
     /// <summary>
     /// Refuses a project that listens whose name isn't its own: one with <c>__</c>, which a variable's name splits into
     /// sections, or two alike ignoring case, as configuration's keys do; a Host and a web alike have keys of their own, but
-    /// <c>--port</c> and what dev remembers can't tell them apart.
+    /// dev runs each by that name, which can't tell them apart.
     /// </summary>
     internal static void OneKeyPerName(IReadOnlyList<Runnable> all)
     {
@@ -286,7 +286,7 @@ internal static partial class Dev
             var both = string.Join(" and ", same.Select(r => Path.GetFileNameWithoutExtension(r.Project)));
             var web = same.First().Web;
             throw new CliException(same.Any(r => r.Web != web)
-                ? $"{both} are both {same.Key} to dev, which names each by it (its --port, the URL it remembers for it), so one would be taken for the other. "
+                ? $"{both} are both {same.Key} to dev, which runs each by that name (dotnet levee dev {same.Key}, --port {same.Key}=), so one would be taken for the other. "
                     + "Fix: rename one of the projects."
                 : $"{both} are both {same.Key} to dev, which gives each Host {(web ? "a web's" : "a Host's")} URL by that name "
                     + $"({(web ? WebsSection : HostsSection)}:{same.Key}), so one would be lost. Fix: rename one of the projects.");

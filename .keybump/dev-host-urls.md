@@ -4,8 +4,10 @@ bump: major
 
 ## Upgrading
 - **`dotnet levee dev` refuses two projects that listen whose names it lists alike, ignoring case, a Host's and a web's
-  included** (a Host `src/Acme.Site` beside a web `src/Site`), where it refused only two webs: dev names each by it, its
-  `--port` and the URLs it remembers. Rename one of the projects.
+  included** (a Host `src/Acme.Site` beside a web `src/Site`), where it refused only two webs: dev runs each by that name
+  (`dotnet levee dev Site`, `--port Site=`). Rename one of the projects.
+- **`dotnet levee dev` refuses a Host that listens whose name has `__`**, which the variable `Levee__Hosts__<Host>` would
+  split into sections, as it refused such a web. Rename the project without `__`.
 
 ## Levee.Cli
 - **`dotnet levee dev` gives each Host and the Tool every listening Host's URL as `Levee:Hosts:<Host>`** (the variable

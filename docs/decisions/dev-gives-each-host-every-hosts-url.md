@@ -15,8 +15,8 @@ unchanged: where it listens this run, else the URL dev last gave it (`.levee/dev
 too, so with one Host it's given only its own: the set is one, given alike to every Host and the Tool, so code reading
 `Levee:Hosts:Api` reads the same wherever it runs, and the Api builds a link to itself from it. A Host that doesn't listen
 (a Worker) has no URL and no key. A web is still given only `Levee:Platform`. Two projects that listen whose names dev
-lists alike, ignoring case, a Host's and a web's included, refuse the run, as two webs did: dev names each by it (its
-`--port`, the URLs it remembers), so one would be taken for the other; so does a Host's name with `__`.
+lists alike, ignoring case, a Host's and a web's included, refuse the run, as two webs did: dev runs each by that name
+(`dotnet levee dev Site`, `--port Site=`), so one would be taken for the other; so does a listening Host's name with `__`.
 
 **Why:** 0.10 gave each Host every web's URL; a Host that calls another Host (a gateway calling the API, a worker Host
 calling the platform) still configured its URL by hand, as a port typed into its settings that `dev` moves when it's
