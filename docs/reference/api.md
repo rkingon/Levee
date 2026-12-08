@@ -1936,7 +1936,7 @@ there to write it with.
 
 **`Levee.Client.LeveeClientOptions`**
 
-- `IdempotencyKeys { get; set; } -> bool`: Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried.
+- `IdempotencyKeys { get; set; } -> bool`: Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. A web (Levee.Web) whose visitors may sign in leaves it on: a signed-out visitor's write goes with no key, and once.
 - `LeveeClientOptions() -> void`
 - `Prefix { get; set; } -> string!`: Where the platform maps its operations: `MapLeveeOperations`'s prefix.
 - `Retries { get; set; } -> int`: How many times a transient failure (`Error.Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`Effects.External`) is harmless to repeat, as it declares (`Idempotency.Idempotent`, LEVEE105).
