@@ -1050,7 +1050,7 @@ A source that takes webhooks too connects from its root's keys (`ConnectFrom`) w
   reads the roots `where` takes and their claims in one snapshot, and gives a holder to each connection with no claim, one
   whose claim lapsed (its node died), and one whose term ends within two of its looks (its successor). A claim no root names
   is swept once it's released or lapsed, unless it changed since the snapshot; a live holder on a root gone, moved or left out
-  ends itself at its next renewal. One left running by a node that died holds the next back a lease at most.
+  ends itself at its next renewal. One left running by a node that died keeps the next from being started for a lease at most.
 - **A holder per connection's term**, a job on the holders' queue, each taking a worker for its term: it takes the claim
   (over the one it was started to succeed, once that one's accepts in flight commit), then runs the port's adapter as a
   [long step](jobs.md#a-step-that-runs-for-minutes), as the connection's caller where its deliveries are bound, alive by its

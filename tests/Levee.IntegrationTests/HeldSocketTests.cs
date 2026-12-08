@@ -262,13 +262,16 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
         await using (var supervising = new NpgsqlConnection(db.Owner))
         {
             await supervising.OpenAsync(Ct);
-            await using var hold = new NpgsqlCommand($"select pg_advisory_lock(hashtext('{LeveeSchema.InboundSocketJobKind}'), hashtext('sockets'))", supervising);
+            var key = $"hashtext('{LeveeSchema.InboundSocketJobKind}'), hashtext('sockets')";
+            await using var hold = new NpgsqlCommand($"select pg_advisory_lock({key})", supervising);
             await hold.ExecuteNonQueryAsync(Ct);
-            await Until(async () => await OwnerAsync(db.Owner, """
-                select true from pg_locks l join pg_stat_activity s using (pid)
-                where l.locktype = 'advisory' and not l.granted and s.application_name = 'held-a'
+            await Until(async () => await OwnerAsync(db.Owner, $"""
+                select true from pg_stat_activity where application_name = 'held-a' and {supervising.ProcessID} = any(pg_blocking_pids(pid))
                 """) is true, "A's supervisor waiting");
             proxy.Cut();
+            // Released here: a pooled connection's session is reset only when it's next used, not as it's disposed.
+            await using var release = new NpgsqlCommand($"select pg_advisory_unlock({key})", supervising);
+            Assert.Equal(true, await release.ExecuteScalarAsync(Ct));
         }
         await onA.SendAsync(Envelope("e3", cursor: "3"), Ct);
         await ClosedUnacknowledgedAsync(onA);
