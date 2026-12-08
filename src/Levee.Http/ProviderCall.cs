@@ -22,6 +22,7 @@ internal sealed partial class ProviderCall
     private int _attempts;
     private int _reached;
     private int _everReached;
+    private int _opened;
     private int _status;
     private int _handoffs;
     private int _wireStatus;
@@ -30,8 +31,9 @@ internal sealed partial class ProviderCall
 
     /// <param name="id">The call's id, as it's logged and traced: a billed send's own id, so its record, its logs and the
     /// vendor's are matched; otherwise its span's.</param>
+    /// <param name="started">When it began, if before now (<see cref="ProviderRequest.Started"/>).</param>
     public ProviderCall(ProviderRegistration provider, ProviderAction action, ProviderSnapshot request, string? operation, Activity? activity, ILogger log,
-        TimeProvider time, string? id = null)
+        TimeProvider time, string? id = null, long? started = null)
     {
         Provider = provider;
         Action = action;
@@ -40,7 +42,7 @@ internal sealed partial class ProviderCall
         Activity = activity;
         _log = log;
         _time = time;
-        _started = time.GetTimestamp();
+        _started = started ?? time.GetTimestamp();
         Id = id ?? activity?.SpanId.ToHexString() ?? ActivitySpanId.CreateRandom().ToHexString();
         activity?.SetTag("levee.provider", provider.Name);
         activity?.SetTag("levee.provider.action", action.Name);
@@ -123,11 +125,24 @@ internal sealed partial class ProviderCall
     public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
 
     /// <summary>
-    /// Whether the current attempt may be sent again within the call: always, unless its action may not be repeated
-    /// (<see cref="Resend.BeforeTheWire"/>) and it may have reached the vendor. Its caller's retry (a job's) is the one that
-    /// sends such a call again, as a run of its own.
+    /// Whether the current attempt may be sent again within the call: never once a streamed answer's first bytes arrived,
+    /// whatever fails after them (a handler of the app's, the attempt's timeout), since the vendor has begun answering it;
+    /// otherwise always, unless its action may not be repeated (<see cref="Resend.BeforeTheWire"/>) and it may have reached
+    /// the vendor. Its caller's retry (a job's) is the one that sends such a call again, as a run of its own.
     /// </summary>
-    public bool MaySendAgain => Action.Resend == Resend.Freely || !MayHaveReached;
+    public bool MaySendAgain => Volatile.Read(ref _opened) == 0 && (Action.Resend == Resend.Freely || !MayHaveReached);
+
+    /// <summary>What's left of <paramref name="total"/>, the call's one deadline, measured from when it began; never none, so a call begun past it is timed out at once.</summary>
+    public TimeSpan Left(TimeSpan total) => total - _time.GetElapsedTime(_started) is var left && left > TimeSpan.Zero ? left : TimeSpan.FromTicks(1);
+
+    /// <summary>The answer held as the call reads it (<see cref="AnswerRead"/>), a streamed answer's opening kept for every attempt after it.</summary>
+    public async Task HoldAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (await Answer.HoldAsync(response, ct))
+        {
+            Volatile.Write(ref _opened, 1);
+        }
+    }
 
     public void Leaving()
     {

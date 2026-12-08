@@ -206,6 +206,27 @@ public sealed partial class ProviderTests
         Assert.Single(_transport.Sent);
     }
 
+    [Fact]
+    public async Task A_stream_whose_first_bytes_arrived_is_never_sent_again_whatever_fails_after_them()
+    {
+        _transport.Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"a\"}\n\n"))).Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"b\"}\n\n")));
+
+        var broke = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new BreaksAfterTheWire())).ChatAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, broke.Error?.Code);
+        Assert.Single(_transport.Sent);
+    }
+
+    /// <summary>A handler of the app's whose own read of an answer fails after the wire answered it.</summary>
+    private sealed class BreaksAfterTheWire : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var answered = await base.SendAsync(request, cancellationToken);
+            throw new IOException("the handler's own read broke");
+        }
+    }
+
     [Theory]
     [InlineData("error", LeveeErrors.ProviderUnavailable)]
     [InlineData("other", LeveeErrors.ProviderUnexpectedResponse)]

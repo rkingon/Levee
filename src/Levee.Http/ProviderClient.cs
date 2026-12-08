@@ -120,7 +120,7 @@ public sealed class ProviderClient<TClient>
     /// with its timeouts, retries, failures, records and logs; one made outside any such call is never sent. It holds no
     /// connection: an SDK that caches it, or disposes it, changes nothing. Set the SDK's own retries off (Levee's are the call's).
     /// </summary>
-    public HttpClient Transport() => new(new SdkTransport(_provider)) { Timeout = Timeout.InfiniteTimeSpan };
+    public HttpClient Transport() => new(new SdkTransport(_provider, _time)) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>
     /// Makes <paramref name="call"/>, one call of the vendor's SDK over <see cref="Transport"/>, as the action it's called from:
@@ -142,7 +142,7 @@ public sealed class ProviderClient<TClient>
     public async Task<Result<T>> SendAsync<T>(Func<string, CancellationToken, Task<Result<T>>> call, string key, CancellationToken ct, [CallerMemberName] string action = "")
     {
         ArgumentNullException.ThrowIfNull(call);
-        ArgumentNullException.ThrowIfNull(key);
+        VendorKey.Hold(key, nameof(key));
         var declared = ProviderActions<TClient>.Find(action);
         var vendorKey = key;
         if (declared.Acts == Acts.ByKey && !_provider.Options.UnscopedKeys)
@@ -656,7 +656,7 @@ public sealed class ProviderClient<TClient>
         OpenAnswer? opened = null;
         try
         {
-            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString())
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString(), request.Started)
             {
                 Answer = (request.StreamCap is { } cap ? AnswerRead.Stream(cap, _provider.Options.MaxAnswerBytes) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes)) with { Bodiless = snapshot.Method == HttpMethod.Head },
                 Deadline = deadline,

@@ -468,6 +468,21 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task An_sdk_calls_upload_and_its_send_are_held_to_one_deadline()
+    {
+        _transport.Then(async (_, ct) =>
+        {
+            await Task.Delay(400, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(PayCharged, Encoding.UTF8, "application/json") };
+        });
+
+        var late = await Pay(options: o => (o.TotalTimeout, o.AttemptTimeout) = (TimeSpan.FromMilliseconds(600), TimeSpan.FromMilliseconds(600)))
+            .ReadAsync(new HeldUpload(Task.Delay(400, Ct)), Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, late.Error?.Code);
+    }
+
+    [Fact]
     public async Task Two_requests_in_one_call_send_one_and_an_action_called_in_another_sends_as_its_own()
     {
         _transport.Then(async (_, ct) =>

@@ -21,6 +21,8 @@ bump: major
   keys, an HMAC of the send id and the scope under the installation's secret, a 36-character UUID that says nothing of
   either; one send id in one scope is one key on every node, run and release. A key in a body's member is carried there by
   Levee, every other byte as written. `ProviderOptions.UnscopedKeys` keeps keys as before for an upgrade's deploy.
+- **A send id that isn't well-formed text is refused** by `WithIdempotencyKey` and the SDK's keyed `SendAsync`
+  (`ArgumentException`): an unpaired surrogate is written as U+FFFD, so two such send ids would be one key.
 
 ## Levee.EntityFrameworkCore
 - **`levee_vendor_key_secret`:** made once with the schema, read by the runtime role through `levee_vendor_key_secret()`
