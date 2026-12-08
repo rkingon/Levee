@@ -956,6 +956,62 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task A_pass_cut_off_and_resumed_delivers_every_record_once_under_the_batch_ids_it_first_had()
+    {
+        var name = Name();
+        var (tenant, _) = NewTenant();
+        EventBatch? failed = null;
+        var drain = new RecordingDrain
+        {
+            Before = (batch, _) =>
+            {
+                if (failed is null)
+                {
+                    failed = batch;
+                    throw new TimeoutException("written, and its answer lost");
+                }
+                return Task.CompletedTask;
+            },
+        };
+        // Each run delivers one batch of two and stops: cut off partway through its pass.
+        using var host = Build((name, EventsFrom.Now, drain, o => (o.BatchSize, o.RunFor) = (2, TimeSpan.Zero)));
+        await RunAsync(host, name);
+        Task WriteAsync(params Guid[] ids) => postgres.ExecuteAsync(
+            $"begin; select set_config('levee.scope', '{tenant}', true); "
+            + string.Concat(ids.Select(id => $"select levee_audit_write('{id}', '{tenant}', 'x', 'probe.cut', '{{}}'::jsonb); "))
+            + "commit;");
+        await using var owner = new NpgsqlConnection(postgres.Owner);
+        await using var slow = await SlowAsync(owner, tenant);
+        Guid[] committed = [Guid.CreateVersion7(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.CreateVersion7()];
+        await WriteAsync(committed[0]);
+        // Three records of one transaction, their ids in no order of writing: split across batches.
+        await WriteAsync(committed[1], committed[2], committed[3]);
+        await WriteAsync(committed[4]);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+        await RunAsync(host, name);
+        Assert.Equal("open", await postgres.TextAsync("select case when pass is null then 'ended' else 'open' end from levee_event_cursor where drain = $1", name));
+        // Committed while the pass is cut off: one older than its snapshot, inside its range, and one newer.
+        await slow.CommitAsync(Ct);
+        var later = Guid.CreateVersion7();
+        await WriteAsync(later);
+        for (var runs = 0; await RunAsync(host, name) > 0; runs++)
+        {
+            Assert.True(runs < 20, "the drain never caught up");
+        }
+
+        var mine = drain.Batches.SelectMany(b => b.Events).Where(e => e.Scope == tenant).ToList();
+        Assert.Equal([.. committed.Append(later).Select(id => id.ToString()).Order()], mine.Where(e => e.Operation == "probe.cut").Select(e => e.EventId).Order());
+        Assert.Single(mine, e => e.Operation == "probe.slow");
+        Assert.Equal(7, mine.Count);
+        // The batch whose answer was lost was sent again whole, under its own id, and no two batches share one.
+        var again = drain.Batches[0];
+        Assert.Equal(failed!.Id, again.Id);
+        Assert.Equal(failed.Events.Select(e => e.EventId), again.Events.Select(e => e.EventId));
+        Assert.Equal(drain.Batches.Count, drain.Batches.Select(b => b.Id).Distinct().Count());
+    }
+
+    [Fact]
     public async Task A_worker_from_before_passes_is_refused_mid_pass_and_a_replay_waits_on_the_passs_batch_in_flight()
     {
         var (drain, name) = (new RecordingDrain(), Name());
