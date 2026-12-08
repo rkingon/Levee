@@ -429,11 +429,15 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(SocketAnswer.Superseded, await a.Holder.AcceptAsync(hold!, "late", System.Text.Encoding.UTF8.GetBytes("{}"), null, Ct));
         Assert.NotNull(await a.Holder.TakeAsync(a.Source, line, null, TimeSpan.FromMinutes(1), TimeSpan.FromHours(1), Ct));
 
-        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, $"""
-            select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true);
-            select public.levee_inbound_socket_take('sockets', 'n', '{line:D}', null, interval '1 minute', 'infinity'::interval);
-            """));
-        Assert.Equal("22023", refused.SqlState);
+        // An infinite interval is Postgres 17's: before it, none can be written.
+        if ((int)(await OwnerAsync(db.Owner, "select current_setting('server_version_num')::int"))! >= 170000)
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, $"""
+                select set_config('levee.inbound', '{LeveeSchema.OwnInbound}', true);
+                select public.levee_inbound_socket_take('sockets', 'n', '{line:D}', null, interval '1 minute', 'infinity'::interval);
+                """));
+            Assert.Equal("22023", refused.SqlState);
+        }
     }
 
     [Fact]

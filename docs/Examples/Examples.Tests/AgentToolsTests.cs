@@ -111,6 +111,7 @@ public sealed class AgentToolsTests : IAsyncLifetime
             ["AcmeDrive:ClientId"] = "client-1",
             ["AcmeDrive:ClientSecret"] = "secret-1",
             ["AcmeDrive:RedirectUrl"] = "https://app.acme.test/drive/callback",
+            ["AcmeChat:Gateway"] = "wss://chat.acme.test/socket",
         }).Build();
         var logs = new Logs();
         var services = new ServiceCollection().AddLogging(b => b.AddProvider(logs));
