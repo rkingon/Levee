@@ -1,1 +1,2 @@
 #nullable enable
+const Levee.Web.LeveeSignIn.SignInPath = "/_levee/sign-in" -> string!

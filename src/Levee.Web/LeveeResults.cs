@@ -37,8 +37,11 @@ public static class LeveeResults
     public static IResult Failure(Error error)
     {
         ArgumentNullException.ThrowIfNull(error);
-        return new FailureResult(error);
+        return new FailureResult(error, null);
     }
+
+    /// <summary>A session that ended, answered to htmx as a failure that sends the browser to <paramref name="signIn"/>, the whole page.</summary>
+    internal static IResult SignInAgain(Error error, string signIn) => new FailureResult(error, signIn);
 
     /// <summary>
     /// <paramref name="result"/> answered: its value through <paramref name="ok"/>; a validation failure through
@@ -55,7 +58,7 @@ public static class LeveeResults
         return result.Error is { Kind: ErrorKind.Validation } refused && invalid is not null ? invalid(refused) : Failure(result.Error!);
     }
 
-    private sealed class FailureResult(Error error) : IResult
+    private sealed class FailureResult(Error error, string? signIn) : IResult
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
@@ -70,7 +73,11 @@ public static class LeveeResults
             {
                 return;
             }
-            if (error.Kind == ErrorKind.Unauthenticated)
+            if (signIn is not null)
+            {
+                response.HxRedirect(signIn);
+            }
+            else if (error.Kind == ErrorKind.Unauthenticated)
             {
                 response.HxRefresh();
             }

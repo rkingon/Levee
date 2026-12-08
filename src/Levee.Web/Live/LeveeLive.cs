@@ -147,6 +147,8 @@ public static class LeveeLive
                 await TypedResults.ServerSentEvents(new[] { Closing(changed, httpContext)!.Value }.ToAsyncEnumerable()).ExecuteAsync(httpContext);
                 return;
             }
+            // A push is sent with the session's token as the stream opened, which nothing refreshes while it's open.
+            var due = await LeveeSignIn.TokenLeftAsync(httpContext) is { } left ? DateTimeOffset.UtcNow + left : DateTimeOffset.MaxValue;
             var opened = await client.SubscribeAsync(subscription, ended.Token);
             if (!opened.IsSuccess)
             {
@@ -154,12 +156,18 @@ public static class LeveeLive
                 return;
             }
             await using var stream = opened.Value;
-            await TypedResults.ServerSentEvents(Events(stream, httpContext, options, ended.Token)).ExecuteAsync(httpContext);
+            await TypedResults.ServerSentEvents(Events(stream, httpContext, options, due, ended.Token)).ExecuteAsync(httpContext);
         }
 
+        /// <param name="due">
+        /// When the session's token is due a refresh the stream can't make. Nothing is pushed past it: the stream ends, and the
+        /// browser opens it again, its request refreshing the session (or sent to sign in again) and the page brought up to
+        /// date. A stream that pushes nothing (signals, a feed) goes on past it, since what it sends doesn't carry the token.
+        /// </param>
         private async IAsyncEnumerable<SseItem<string>> Events(LeveeSubscription<TItem> stream, HttpContext http, LeveeWebOptions options,
-            [EnumeratorCancellation] CancellationToken ct)
+            DateTimeOffset due, [EnumeratorCancellation] CancellationToken ct)
         {
+            var pushUntil = onChange?.Any(e => e.Kind == LiveEventKind.Push) == true ? due : DateTimeOffset.MaxValue;
             // Something now, so the status goes out as the stream opens; a browser ignores an event with no data, but keeps its
             // id, which it sends back (Last-Event-ID) as it opens the stream again itself.
             yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry, EventId = "levee" };
@@ -209,6 +217,10 @@ public static class LeveeLive
                             yield break;
                         }
                     }
+                    if (DateTimeOffset.UtcNow >= pushUntil)
+                    {
+                        yield break;
+                    }
                     if (DateTimeOffset.UtcNow >= recheckAt)
                     {
                         // Unanswered since the last: ended, so the browser opens it again, and its opening checks who it is.
@@ -225,6 +237,10 @@ public static class LeveeLive
                     if (recheckAt - DateTimeOffset.UtcNow < wait)
                     {
                         wait = recheckAt - DateTimeOffset.UtcNow;
+                    }
+                    if (pushUntil - DateTimeOffset.UtcNow < wait)
+                    {
+                        wait = pushUntil - DateTimeOffset.UtcNow;
                     }
                     using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     var timer = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, idle.Token);
@@ -251,7 +267,7 @@ public static class LeveeLive
                     }
                     if (woke != next)
                     {
-                        if (ct.IsCancellationRequested)
+                        if (ct.IsCancellationRequested || DateTimeOffset.UtcNow >= pushUntil)
                         {
                             yield break;
                         }
@@ -260,11 +276,15 @@ public static class LeveeLive
                             yield return new SseItem<string>("", "levee:keepalive");
                             continue;
                         }
-                        var (sent, failure) = await SendAsync(batch, http, ct);
+                        var (sent, failure, expired) = await SendAsync(batch, http, due, ct);
                         batch.Clear();
                         foreach (var item in sent)
                         {
                             yield return item;
+                        }
+                        if (expired)
+                        {
+                            yield break;
                         }
                         if (failure is not null)
                         {
@@ -298,10 +318,14 @@ public static class LeveeLive
                         CatchUp();
                         if (batch.Count > 0 && last is null)
                         {
-                            var (sent, failure) = await SendAsync(batch, http, ct);
+                            var (sent, failure, expired) = await SendAsync(batch, http, due, ct);
                             foreach (var item in sent)
                             {
                                 yield return item;
+                            }
+                            if (expired)
+                            {
+                                yield break;
                             }
                             last = failure is null ? null : Closing(failure, http);
                         }
@@ -350,9 +374,13 @@ public static class LeveeLive
 
         /// <summary>
         /// A burst's events, each signal and push once (its last), each HTML as it came; the pushes rendered as the page's
-        /// caller, one whose data is what the page showed left out, unless a change in the same burst sends it.
+        /// caller, one whose data is what the page showed left out, unless a change in the same burst sends it. Expired once
+        /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: nothing of the
+        /// burst is sent, and the stream ends there to be opened again, which brings the page up to date, rather than closed
+        /// for good.
         /// </summary>
-        private static async Task<(IReadOnlyList<SseItem<string>> Sent, Error? Failure)> SendAsync(IReadOnlyList<Pending> batch, HttpContext http, CancellationToken ct)
+        private static async Task<(IReadOnlyList<SseItem<string>> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
+            HttpContext http, DateTimeOffset due, CancellationToken ct)
         {
             var once = new List<Pending>();
             var at = new Dictionary<(LiveEventKind, string, string?), int>();
@@ -383,9 +411,18 @@ public static class LeveeLive
                     sent.Add(new SseItem<string>(made.Data!, made.Event.Name));
                     continue;
                 }
+                if (DateTimeOffset.UtcNow >= due)
+                {
+                    return ([], null, true);
+                }
                 try
                 {
                     var (html, digest) = await FragmentRenderer.RenderAsync(http, made.Fragment, ct);
+                    // Its load may have been sent past it, however late the render began.
+                    if (DateTimeOffset.UtcNow >= due)
+                    {
+                        return ([], null, true);
+                    }
                     if (showed is null || digest != showed)
                     {
                         sent.Add(new SseItem<string>(html, made.Event.Name));
@@ -393,10 +430,10 @@ public static class LeveeLive
                 }
                 catch (FragmentFailedException failed)
                 {
-                    return (sent, failed.Error);
+                    return failed.Error.Kind == ErrorKind.Unauthenticated && DateTimeOffset.UtcNow >= due ? ([], null, true) : (sent, failed.Error, false);
                 }
             }
-            return (sent, null);
+            return (sent, null, false);
         }
 
         /// <summary>An event to send; for a push sent as the stream catches up, the digest of what the page showed, which it isn't sent again for.</summary>

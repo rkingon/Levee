@@ -1,0 +1,438 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Text;
+using Levee.Client;
+using Levee.Testing;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.Net.Http.Headers;
+using WebSample.Contracts;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// A fragment is held by the web's sign-in as a page is: with a session it's sent as the signed-in caller, fetched or pushed
+/// over a live page's stream; a session that ends sends the browser to sign in again and back, never on as no one; with
+/// none it's sent as no one, as an anonymous page is.
+/// </summary>
+public sealed class FragmentSignInTests : IAsyncDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Following = "event: following\ndata:\n\n";
+
+    private const string Note = """data: {"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}""" + "\n\n";
+
+    private static readonly SseEvent Notes = new("notes");
+
+    private static readonly FragmentUrl List = FragmentUrl.FromRoute(typeof(HeldNotes), "/{tenant}/notes/held", FragmentMethod.Get, "acme");
+
+    private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-06T12:00:00Z", CultureInfo.InvariantCulture));
+    private readonly List<string> _asked = [];
+    private Func<HttpResponseMessage> _provider = () => Tokens("next-access", "next-refresh");
+    private static readonly FragmentUrl Slow = FragmentUrl.FromRoute(typeof(HeldNotes), "/{tenant}/notes/held", FragmentMethod.Get, "slow");
+
+    private readonly FakePlatform _platform = new(r =>
+    {
+        if (r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal))
+        {
+            return FakePlatform.Events(Following + Note);
+        }
+        if (r.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("slow", StringComparison.Ordinal))
+        {
+            Thread.Sleep(TimeSpan.FromSeconds(3));
+        }
+        return FakePlatform.Json("""[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}]""");
+    });
+    private WebApplication? _web;
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_web is not null)
+        {
+            await _web.DisposeAsync();
+        }
+    }
+
+    private static HttpResponseMessage Tokens(string access, string refresh) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent($$"""{"access_token":"{{access}}","refresh_token":"{{refresh}}","expires_in":900,"token_type":"Bearer"}""", Encoding.UTF8, "application/json"),
+    };
+
+    /// <summary>The scaffold's ForwardCredentials: the session's access token, for a caller who signed in.</summary>
+    private sealed class ForwardCredentials(IHttpContextAccessor accessor) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (accessor.HttpContext is { User.Identity.IsAuthenticated: true } http && await http.GetTokenAsync("access_token") is { Length: > 0 } token)
+            {
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            }
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    private sealed class Provider(Func<HttpRequestMessage, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request);
+    }
+
+    private async Task WebAsync(string? pathBase = null)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development", ApplicationName = "Levee.Web.Tests.FragmentSignIn" });
+        builder.WebHost.UseTestServer();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Identity:Authority"] = "https://identity.test/",
+            ["Identity:ClientId"] = "web",
+            ["Identity:ClientSecret"] = "web-secret",
+        });
+        builder.Services.AddSingleton<TimeProvider>(_time);
+        builder.Services.AddLeveeWeb(o => o.RunVite = false);
+        // Refreshed near its expiry alone, so a test says when.
+        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = TimeSpan.FromHours(1));
+        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
+        {
+            o.Backchannel = new HttpClient(new Provider(async request =>
+            {
+                var form = await request.Content!.ReadAsStringAsync(Ct);
+                lock (_asked)
+                {
+                    _asked.Add(form);
+                }
+                return _provider();
+            }));
+            o.Configuration = new OpenIdConnectConfiguration
+            {
+                Issuer = "https://identity.test/",
+                AuthorizationEndpoint = "https://identity.test/connect/authorize",
+                TokenEndpoint = "https://identity.test/connect/token",
+            };
+        });
+        builder.Services.AddAuthorization();
+        builder.Services.AddSingleton(s => new LeveeClient(
+            new HttpClient(new ForwardCredentials(s.GetRequiredService<IHttpContextAccessor>()) { InnerHandler = _platform }) { BaseAddress = new Uri("http://platform") },
+            LeveeCatalog.Catalog, new LeveeClientOptions { Retries = 0 }));
+        var web = builder.Build();
+        if (pathBase is not null)
+        {
+            web.UsePathBase(pathBase);
+        }
+        web.UseAuthentication();
+        web.UseAuthorization();
+        web.MapLeveeSignIn();
+        web.MapGet("/live", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+        web.MapGet("/live/two", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List), LiveEvent.Push(new SseEvent("slow"), Slow)));
+        web.MapGet("/live/each", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), _ => LiveEvent.Push(Notes, List)));
+        web.MapGet("/live/feed", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), note => LiveEvent.Html(Notes, $"<p>{note.Text}</p>")));
+        web.MapLeveeWeb<HeldApp>();
+        await web.StartAsync(Ct);
+        _web = web;
+    }
+
+    private Task<string> SessionAsync() => LeveeWebSession.CookieAsync(_web!.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person"));
+
+    /// <summary>A session as the provider issued it, refreshable: a fifteen-minute access token and a refresh token.</summary>
+    private async Task<string> RefreshableAsync(string? access = "first-access", bool expires = true)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var now = _time.GetUtcNow();
+        var properties = new AuthenticationProperties();
+        LeveeSignIn.Begin(properties, now, scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>());
+        properties.StoreTokens([
+            .. access is null ? Array.Empty<AuthenticationToken>() : [new AuthenticationToken { Name = "access_token", Value = access }],
+            new AuthenticationToken { Name = "refresh_token", Value = "first-refresh" },
+            .. expires ? [new AuthenticationToken { Name = "expires_at", Value = now.AddMinutes(15).ToString("o", CultureInfo.InvariantCulture) }] : Array.Empty<AuthenticationToken>(),
+        ]);
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "ada")], "test", "sub", null)), properties);
+        return Cookies(http.Response.Headers.SetCookie);
+    }
+
+    private static string Cookies(IEnumerable<string?> setCookie) =>
+        string.Join("; ", SetCookieHeaderValue.ParseList([.. setCookie.OfType<string>()]).Where(c => c.Value.Length > 0).Select(c => $"{c.Name}={c.Value}"));
+
+    /// <summary>Whether a response clears the session's cookie.</summary>
+    private static bool Clears(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var set)
+        && SetCookieHeaderValue.ParseList([.. set]).Any(c => c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Expires < DateTimeOffset.UtcNow);
+
+    private enum As
+    {
+        Page,
+        Htmx,
+        Stream,
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, As kind = As.Htmx, string? page = null)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + path);
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+        if (kind == As.Htmx)
+        {
+            request.Headers.Add("HX-Request", "true");
+            request.Headers.Add("HX-Current-URL", page ?? "https://web.test/acme/notes?tab=2");
+        }
+        if (kind == As.Stream)
+        {
+            request.Headers.Accept.ParseAdd("text/event-stream");
+        }
+        return await _web!.GetTestClient().SendAsync(request, Ct);
+    }
+
+    private IEnumerable<string?> Bearers(string path) =>
+        _platform.Sent.Where(r => r.RequestUri!.AbsolutePath == path).Select(r => r.Headers.Authorization?.Parameter);
+
+    /// <summary>Time passed, on the web's clock, to <paramref name="left"/> before the session's fifteen-minute token is due a refresh.</summary>
+    private void Until(TimeSpan left) => _time.Advance(TimeSpan.FromMinutes(14) - left);
+
+    [Fact]
+    public async Task A_fragment_with_a_session_is_sent_as_the_signed_in_caller()
+    {
+        await WebAsync();
+
+        using var fragment = await SendAsync("/acme/notes/held", await SessionAsync());
+
+        Assert.Equal(HttpStatusCode.OK, fragment.StatusCode);
+        Assert.Equal("<ul><li>Ship it</li></ul>", await fragment.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(["the-callers-token"], Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_fragment_with_no_session_is_sent_as_no_one_as_an_anonymous_page_is()
+    {
+        await WebAsync();
+
+        using var fragment = await SendAsync("/acme/notes/held", cookie: null);
+
+        Assert.Equal(HttpStatusCode.OK, fragment.StatusCode);
+        Assert.Equal([null], Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_fragment_whose_session_ended_sends_the_browser_to_sign_in_again_and_back_to_its_page_not_on_as_no_one()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync();
+        // Past its refresh, with no refresh token to make it: the session can't go on.
+        _time.Advance(TimeSpan.FromMinutes(59));
+
+        using var fragment = await SendAsync("/acme/notes/held", cookie);
+        using var elsewhere = await SendAsync("/acme/notes/held", cookie, page: "https://evil.test/acme/notes");
+        using var insecure = await SendAsync("/acme/notes/held", cookie, page: "http://web.test/acme/notes");
+
+        Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
+        Assert.Equal("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
+        // Both, and htmx would reload the page it just left, as no one.
+        Assert.False(fragment.Headers.Contains("HX-Refresh"));
+        Assert.True(Clears(fragment));
+        Assert.Equal("/_levee/sign-in?returnUrl=%2F", elsewhere.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/_levee/sign-in?returnUrl=%2F", insecure.Headers.GetValues("HX-Redirect").Single());
+        Assert.Empty(_platform.Sent);
+    }
+
+    [Fact]
+    public async Task Under_a_path_base_the_sign_in_and_its_way_back_are_the_webs()
+    {
+        await WebAsync("/app");
+        var cookie = await SessionAsync();
+        _time.Advance(TimeSpan.FromMinutes(59));
+
+        using var fragment = await SendAsync("/app/acme/notes/held", cookie, page: "https://web.test/app/acme/notes");
+
+        Assert.Equal("/app/_levee/sign-in?returnUrl=%2Fapp%2Facme%2Fnotes", fragment.Headers.GetValues("HX-Redirect").Single());
+    }
+
+    [Fact]
+    public async Task Sign_in_again_challenges_the_provider_back_to_the_page_and_someone_signed_in_goes_straight_back()
+    {
+        await WebAsync();
+
+        using var signedOut = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page);
+        using var signedIn = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes", await SessionAsync(), As.Page);
+        using var elsewhere = await SendAsync("/_levee/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page);
+
+        Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("/acme/notes", signedIn.Headers.Location!.ToString());
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_session_that_holds_no_access_token_or_is_refreshed_to_none_is_ended_never_sent_as_no_one()
+    {
+        await WebAsync();
+        using var none = await SendAsync("/acme/notes/held", await RefreshableAsync(access: null));
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"","expires_in":900}""", Encoding.UTF8, "application/json") };
+        var cookie = await RefreshableAsync();
+        Until(TimeSpan.Zero);
+
+        using var refreshedToNone = await SendAsync("/acme/notes/held", cookie);
+
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (none.StatusCode, refreshedToNone.StatusCode));
+        Assert.Single(_asked);
+        Assert.Empty(_platform.Sent);
+    }
+
+    [Fact]
+    public async Task A_pushed_fragment_is_sent_as_the_signed_in_caller()
+    {
+        await WebAsync();
+
+        using var stream = await SendAsync("/live", await SessionAsync(), As.Stream);
+        var body = await stream.Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("event: notes\ndata: <ul><li>Ship it</li></ul>", body, StringComparison.Ordinal);
+        Assert.Equal(["the-callers-token"], Bearers("/ops/notes.watch/events"));
+        Assert.Equal(["the-callers-token"], Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_stream_pushes_nothing_past_its_tokens_refresh_and_opened_again_is_refreshed_and_pushes_with_the_new_token()
+    {
+        await WebAsync();
+        var cookie = await RefreshableAsync();
+        Until(TimeSpan.FromMilliseconds(5));
+
+        using var due = await SendAsync("/live", cookie, As.Stream);
+        var ended = await due.Content.ReadAsStringAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var reopened = await SendAsync("/live?levee-reopened=1", cookie, As.Stream);
+        var pushed = await reopened.Content.ReadAsStringAsync(Ct);
+
+        // Ended to be opened again, not closed for good: the browser opens it again itself.
+        Assert.DoesNotContain("event: notes", ended, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", ended, StringComparison.Ordinal);
+        Assert.Contains("event: notes", pushed, StringComparison.Ordinal);
+        Assert.Equal(["next-access"], Bearers("/ops/notes.list"));
+        Assert.Contains("refresh_token=first-refresh", Assert.Single(_asked), StringComparison.Ordinal);
+
+        // The refresh token the reopened stream's cookie rotated to is the one the session spends next.
+        var rotated = Cookies(reopened.Headers.GetValues("Set-Cookie"));
+        _time.Advance(TimeSpan.FromMinutes(15));
+        using var next = await SendAsync("/acme/notes/held", rotated);
+        Assert.Equal(HttpStatusCode.OK, next.StatusCode);
+        Assert.Contains("refresh_token=next-refresh", _asked[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_burst_whose_later_render_crosses_the_tokens_refresh_sends_none_of_it()
+    {
+        await WebAsync();
+        var cookie = await RefreshableAsync();
+        Until(TimeSpan.FromSeconds(1));
+
+        var body = await (await SendAsync("/live/two", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        // The first rendered in time and the second past it: the stream ends to be opened again, sending neither.
+        Assert.Equal(2, Bearers("/ops/notes.list").Count());
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_push_made_as_it_streams_is_held_to_the_token_too_and_html_it_makes_isnt()
+    {
+        await WebAsync();
+        var cookie = await RefreshableAsync();
+        Until(TimeSpan.FromMilliseconds(5));
+
+        var each = await (await SendAsync("/live/each", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+        var feed = await (await SendAsync("/live/feed", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        Assert.DoesNotContain("event: notes", each, StringComparison.Ordinal);
+        Assert.Contains("event: notes\ndata: <p>Ship it</p>", feed, StringComparison.Ordinal);
+        Assert.Empty(Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_token_whose_expiry_no_one_said_is_refreshed_as_the_stream_opens_and_holds_it_to_nothing()
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
+        await WebAsync();
+
+        using var stream = await SendAsync("/live", await RefreshableAsync(expires: false), As.Stream);
+
+        Assert.Contains("event: notes", await stream.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(["next-access"], Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_stream_opened_on_an_ended_session_tells_its_page_to_sign_in_again()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync();
+        _time.Advance(TimeSpan.FromMinutes(59));
+
+        using var stream = await SendAsync("/live", cookie, As.Stream);
+
+        Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
+        Assert.Equal("text/event-stream", stream.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("event: levee:sign-in\ndata: /_levee/sign-in\n\n", await stream.Content.ReadAsStringAsync(Ct));
+        Assert.True(Clears(stream));
+        Assert.Empty(_platform.Sent);
+    }
+
+    [Fact]
+    public async Task A_recheck_whose_session_ended_tells_the_browser_to_sign_in_again_on_any_replica()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync();
+        _time.Advance(TimeSpan.FromMinutes(59));
+
+        // A token this replica never asked: the stream it's for is held by another.
+        using var recheck = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", cookie, As.Page);
+        using var signedIn = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", await SessionAsync(), As.Page);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, recheck.StatusCode);
+        Assert.Equal("/_levee/sign-in", recheck.Headers.GetValues("Levee-Sign-In").Single());
+        // Said to the runtime with no body, so an app's status pages leave it as it is.
+        Assert.Equal(0, recheck.Content.Headers.ContentLength);
+        Assert.True(Clears(recheck));
+        Assert.Equal(HttpStatusCode.NoContent, signedIn.StatusCode);
+    }
+}
+
+/// <summary>The root every page renders in; these tests read fragments alone.</summary>
+public sealed class HeldApp : ComponentBase;
+
+/// <summary>A fragment as a web writes one, sending through the client as the request's caller.</summary>
+[Fragment("/{tenant}/notes/held")]
+public sealed class HeldNotes : Fragment<IReadOnlyList<NoteView>>
+{
+    [Inject] public LeveeClient Platform { get; set; } = null!;
+
+    [Parameter] public string Tenant { get; set; } = "";
+
+    protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct);
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.OpenElement(0, "ul");
+        foreach (var note in Data)
+        {
+            builder.OpenElement(1, "li");
+            builder.AddContent(2, note.Text);
+            builder.CloseElement();
+        }
+        builder.CloseElement();
+    }
+}

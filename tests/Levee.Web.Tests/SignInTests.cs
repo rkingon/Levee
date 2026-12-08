@@ -246,7 +246,7 @@ public sealed class SignInTests : IAsyncDisposable
 
         Assert.Equal(0, _ran);
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
-        Assert.Equal("true", fragment.Headers.GetValues("HX-Refresh").Single());
+        Assert.Equal("/_levee/sign-in?returnUrl=%2F", fragment.Headers.GetValues("HX-Redirect").Single());
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);
