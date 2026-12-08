@@ -13,4 +13,5 @@ fenced so a superseded holder's is refused and never acknowledged.
 
 **Why:** not yet, with no consumer that needs it now. The vendors differ in what a handover can promise (Slack's
 temporary URL and per-envelope acknowledgement, Discord's resume by sequence that can be lost), so the shape waits for a
-concrete one rather than promising a seamless handover none of them gives.
+concrete one rather than promising a seamless handover none of them gives. Reopened by app-a, whose listeners need it;
+slotted into [0.11.0](../roadmap.md#0110).
