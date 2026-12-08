@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.10.1 (2026-12-08)
+
+What agents working in parallel hit first: branches that each add an operation conflict in `catalog.json` as lines,
+though not as a catalog. `dotnet levee catalog merge` is git's merge driver for it, merging entry by entry and stopping
+where the two sides can't both be kept, set up once per clone; `check` on the merged result holds what no merge of the
+file can see.
+
+**Upgrading:**
+
+- **catalog.json merges entry by entry, once a clone opts in:** add a line per published catalog to the app's
+  `.gitattributes` (`src/<App>.Host/catalog.json merge=levee-catalog`), and run
+  `git config merge.levee-catalog.driver "dotnet levee catalog merge %O %A %B %P %L"` once per clone, with the tool the
+  repository pins at 0.10.1 or later. Without it, git merges the file by lines, as before.
+
+### Levee.Cli
+- **`dotnet levee catalog merge <BASE> <OURS> <THEIRS> [PATH [MARKER-SIZE]]`:** git's merge driver for `catalog.json`, so branches that
+  each add an operation between the same neighbours no longer conflict: it merges entry by entry (an operation, an
+  event, a process, what's tested of each, the refusals every operation shares) and writes what `catalog --write`
+  would. An entry both sides changed differently, an operation each side renamed its own way, or a shared type one side
+  changed that the other's new entry carries as it was, is named and left unmerged as git merges its lines, with the fix: merge the code, take either side, then
+  `catalog --write` ([Changes made in parallel](docs/clients.md#changes-made-in-parallel)).
+- **`dotnet levee new` writes `.gitattributes`** with the Host's `src/<App>.Host/catalog.json merge=levee-catalog`,
+  added to a repository's own, and its AGENTS.md says the clone's setup line.
+
+### Docs
+- **[Changes made in parallel](docs/clients.md#changes-made-in-parallel):** the driver's setup, at a repository's root
+  and for an app in a directory of it, and why `check` has to run on the merged result before it lands: what the file
+  doesn't show (a vocabulary term changed for a member only the other branch's new type has) merges clean and stale.
+- **[Roadmap](docs/roadmap.md):** 0.11.0, what an app driving long-running work outside the platform still writes by
+  hand: a running job cancelled by a write, a step that runs for minutes, a credential handed to what isn't HTTP, a
+  vendor's answer streamed, a vendor's SDK on a provider's pipeline, a vendor's connection held open, OAuth's
+  authorization-code and refresh-token grants; with what a consumer found still open that's small. 0.12.0,
+  organizations and identity: membership at the parent level, sessions and keys, registered clients, and the inbound and
+  data shapes still missing.
+
 ## 0.10.0 (2026-12-07)
 
 What a consumer was blocked on is now Levee's. An organization has members of its own, granted, revoked and invited at its level and reaching every project under it, and staff sign in as staff, never as a tenant's member; the app decides who signs into which web at every sign-in token Levee issues. A tenant issues its own OAuth clients in its write, read on every call and admitted by the app at the token endpoint. Inbound work reaches a partition's subscopes, and a delivery the platform receives hands itself to the one partition the app routes it to. A billed send to a tenant's endpoint names its origin, a quota counts by an input's member under a keyed digest, and a unit rides on a value object and a list's numbers. Around them: a drain's rejected events replayed on the owner's ask, and `dotnet levee dev` giving each checkout a database of its own. Several are coordinated upgrades: the schema and grants first, then every Host, in the order the notes below give.
@@ -289,77 +324,3 @@ What a consumer was blocked on is now Levee's. An organization has members of it
   `tests/Levee.IntegrationTests/Upgrades/0.9.1/`, upgraded to what 0.10.0 installs.
 - **The solution packs without warnings:** the Web SDK's projects that don't pack (the examples' Host and web, the web
   sample) no longer warn that they can't be packaged.
-
-## 0.9.1 (2026-12-07)
-
-Two callers that couldn't reach a Levee app now can. A third party a member consents to (Claude's and ChatGPT's MCP connectors, any MCP client) connects through `Levee.Identity`: discovered from the resource's 401, its client id a metadata document fetched through the same checks as a tenant's endpoint, a consent page that grants access words no wider than the member holds, a `Caller.Delegate` whose token is bound to its one resource and named in the audit, and consents the member lists and revokes. A native app's guest builds before anyone signs in: a guest grant at the token endpoint, held per address or per attested device, carried into the system browser's sign-in by a single-use proof so the member keeps what the guest made. Both are opt-in; an app that turns neither on pays for neither. Around them, what a trial of both found: `dotnet levee dev` honours the launch profile's https URLs, a third-party client's loopback redirect may change its port, and a compiled example opens an MCP server to connectors.
-
-**Upgrading:**
-
-- **Third-party clients are opt-in:** an app that doesn't call `o.ThirdPartyClients()` changes nothing. One that does deploys
-  this release to every replica of its identity provider first, then turns them on, so no replica issues a person's token
-  to a client a newer one made.
-- **A Host that takes third-party clients starts only with a `[SignedIn(Caller.Delegate)]` record** where it marks its
-  others; without one, every delegate's call was refused.
-- **The audit has a `client` column**, made by the Tool's next run of Levee's schema: null for every record but a
-  delegate's.
-
-### Levee
-- **`[SignedIn(Caller.Delegate)]` and `IDelegatePrincipal`:** a third-party client acting for a member, held to the
-  partition and the access words they consented to; the audit names the client beside the member
-  ([Sign-in](docs/sign-in.md#third-party-clients)).
-- **`IConsents`:** a person's consents, listed and revoked by their own unscoped operations.
-
-### Levee.EntityFrameworkCore
-- **`LeveeAuditRecord.Client`:** the third-party client a delegate's write was made through.
-
-### Levee.Identity
-- **A native app's client, `LeveeIdentitySetup.NativeClientAsync(owner, id, displayName, redirect, guests, ct)`:** a public client signing a person in through the system browser by the authorization code flow with PKCE, sent back to a claimed `https` link or a private-use scheme the app owns (RFC 8252); any other redirect is refused as it's registered ([guide](docs/sign-in.md#a-native-app)).
-- **A native app's guest:** with `guests: true` and `Guests(...)` declared, the app starts the same guest a web does at the token endpoint, no browser (`grant_type=urn:levee:params:oauth:grant-type:guest`), and carries it into its sign-in with a proof it mints by the guest's token (`POST connect/guest/proof`: once, five minutes, its client and session) and opens after the `#` of `/Identity/Account/GuestHandoff`, where the sign-in promotes or merges it as a web's guest is ([decision](docs/decisions/a-guest-in-a-native-app.md)).
-- **`IGuestAttestation` and `GuestsPerDevicePerHour`:** a guest grant is counted per client address, or, where the app's attestation vouches for a device, per device (its key kept as a keyed HMAC); refused starts none, and past either count the grant answers 429.
-- **A web's guest (`levee_guest`) is a confidential client's alone:** a public client asking it at the authorization endpoint is sent to sign in, never started as a guest.
-- **Third-party clients a member consents to:** `o.ThirdPartyClients()` and `.LeveeResource(name, access)` on an endpoint
-  (an MCP server), per the MCP authorization specification: protected-resource metadata and a 401 naming it, discovery
-  from the issuer alone, client metadata documents fetched through a tenant's endpoint's checks, dynamic registration
-  opt-in, a consent page and a connected-apps page, and a token bound to its one resource
-  ([Sign-in](docs/sign-in.md#third-party-clients)). An MCP tool a delegate wasn't consented to answers 403
-  `insufficient_scope`, naming the word.
-- **A loopback redirect matches on any port** (`http://127.0.0.1` and `http://[::1]`, as RFC 8252 has it, and
-  `http://localhost`, which it discourages), so a local client listening on a new port each run connects; every other
-  redirect is held exactly.
-- **`t.PartitionNames(partition => new <YourNamePartition>(partition))`:** the consent page and Connected apps name a
-  member's partitions by the app's own read, sent in each, the key where it names none.
-- **`ThirdPartyClients(..., localhost: builder.Environment.IsDevelopment())`:** a client's metadata document served from
-  this machine, in Development alone with the provider on loopback; the loopback refusal's Fix names it.
-- **A sign-in code the hourly cap refused is logged at Warning**, naming the cap and never the address; the Code page
-  states the cap to everyone, and still answers alike whether this address reached it.
-
-### Levee.Cli
-- **`dotnet levee dev` listens where the Host's launch profile says, https included**, the `Project` profile `dotnet
-  watch` runs, every port of it kept from the app's Postgres; a port it picks is said as it's picked
-  ([cli](docs/reference/cli.md)).
-- **`dotnet levee dev` names its database** beside its server and roles, and says each project as its first build finishes
-  it.
-- **`dotnet levee generate operation` refuses a name the scaffold's build refuses** (CA1716: `me.who` would write a
-  namespace `Me`), and writes nothing.
-- **The scaffold's MCP server runs each call as its request's caller**, through the same `Authentication.Principal(user)`
-  as `/ops`, where it ran every call as anonymous.
-- **The scaffold logs EF's commands at Warning**, so a Host's log isn't its sweeps' SQL.
-- **The scaffold's `AGENTS.md` and the brief point at `docs/Examples`**, never Levee's own test fixtures.
-
-### Levee.Analyzers
-- **LEVEE044 knows the delegate's shape:** `(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) :
-  Principal(Subject), IDelegatePrincipal`, each of its credential's values the positional parameter's own.
-
-### Docs
-- **[Sign-in](docs/sign-in.md#a-native-app): a native app**, its client, its guest, the proof that carries it into the sign-in, and the attestation hook.
-- **[Third-party clients](docs/sign-in.md#third-party-clients)**, and why an MCP server apart from the identity provider is
-  held: an MCP server over HTTP as each request's caller, the delegate's record (`ConnectedApp`), `IConsents`' operations
-  and a partition's name, compiled; developing a connector over https; and why a delegate reaches no sub-scope yet.
-- **[From the scaffold](docs/sign-in.md#from-the-scaffold):** moving a scaffolded app to Levee.Identity, step by step,
-  each building; `levee new --sign-in` is held for 0.10.0.
-
-### Repository
-- **A release publishes when it merges:** Publish runs KeyBump's actions on every push to main and publishes each
-  release `CHANGELOG.md` has that no tag does, then tags it and makes its GitHub release; it no longer waits for a tag
-  pushed by hand. See [RELEASING.md](RELEASING.md).
