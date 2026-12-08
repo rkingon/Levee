@@ -117,7 +117,7 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
-    public async Task A_transaction_that_took_a_lower_id_and_commits_after_a_later_one_is_delivered_not_skipped()
+    public async Task A_transaction_that_took_a_lower_id_and_commits_after_a_later_one_holds_nothing_back_and_is_delivered_not_skipped()
     {
         var (drain, name) = (new RecordingDrain(), Name());
         using var host = Build((name, EventsFrom.Now, drain, null));
@@ -140,16 +140,16 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "later"), ada, Ct);
         await RunAsync(host, name);
 
-        // The later write committed, but the older transaction is still running: reading past it would skip it for good.
-        Assert.DoesNotContain(drain.Events, e => e.Scope == tenant);
-        Assert.True(Telemetry.Lag(name, NullLogger()).Held);
+        // The later write is delivered while the older transaction still runs; that one is read once it commits.
+        Assert.Equal(["notes.create"], drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation));
+        Assert.False(Telemetry.Lag(name, NullLogger()).Held);
 
         await slow.CommitAsync(Ct);
         await RunAsync(host, name);
 
         var mine = drain.Events.Where(e => e.Scope == tenant && e.Kind == "operation").Select(e => e.Operation).ToList();
-        Assert.Equal(["probe.slow", "notes.create"], mine);
-        Assert.False(Telemetry.Lag(name, NullLogger()).Held);
+        Assert.Equal(["notes.create", "probe.slow"], mine);
+        Assert.Equal(0, Telemetry.Lag(name, NullLogger()).Seconds);
     }
 
     [Fact]
@@ -251,8 +251,9 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         var mine = Assert.Single(drain.Events, e => e.Scope == tenant);
         Assert.Equal("Note Edited", mine.Event);
         Assert.True(mine.Is<EditNote>());
-        var last = await postgres.TextAsync("select txid::text || '/' || id from levee_audit order by txid desc, id desc limit 1");
-        Assert.Equal(last, await postgres.TextAsync("select txid::text || '/' || id from levee_event_cursor where drain = $1", name));
+        // What it left out is behind its cursor all the same: the next run reads none of it again.
+        Assert.Equal(0, await RunAsync(host, name));
+        Assert.Equal("", await postgres.TextAsync("select coalesce(max(pass::text), '') from levee_event_cursor where drain = $1", name));
     }
 
     [Fact]
@@ -853,9 +854,11 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_subtransactions_or_a_prepared_transactions_record_is_waited_for_not_skipped(bool prepared)
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task A_subtransactions_or_a_prepared_transactions_record_is_read_once_it_commits_and_holds_nothing_back(bool prepared, bool commits)
     {
         var (drain, name) = (new RecordingDrain(), Name());
         using var host = Build((name, EventsFrom.Now, drain, null));
@@ -878,15 +881,143 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         {
             await postgres.ExecuteAsync($"begin; select set_config('levee.scope', '{tenant}', true); select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'x', 'probe.fast', '{{}}'::jsonb); commit;");
             await RunAsync(host, name);
-            Assert.DoesNotContain(drain.Events, e => e.Scope == tenant);
+            Assert.Equal(["probe.fast"], drain.Events.Where(e => e.Scope == tenant).Select(e => e.Operation));
         }
         finally
         {
-            await Exec(prepared ? $"commit prepared '{gid}'" : "commit");
+            await Exec((prepared, commits) switch
+            {
+                (true, true) => $"commit prepared '{gid}'",
+                (true, false) => $"rollback prepared '{gid}'",
+                (false, true) => "commit",
+                _ => "rollback",
+            });
         }
         await RunAsync(host, name);
 
-        Assert.Equal(["probe.slow", "probe.fast"], drain.Events.Where(e => e.Scope == tenant).Select(e => e.Operation));
+        Assert.Equal(commits ? ["probe.fast", "probe.slow"] : ["probe.fast"], drain.Events.Where(e => e.Scope == tenant).Select(e => e.Operation));
+    }
+
+    /// <summary>Holds an audit record uncommitted, in a transaction that began before anything the test commits after it.</summary>
+    private async Task<NpgsqlTransaction> SlowAsync(NpgsqlConnection owner, string tenant)
+    {
+        await owner.OpenAsync(Ct);
+        var slow = await owner.BeginTransactionAsync(Ct);
+        await using var write = new NpgsqlCommand($"""
+            select set_config('levee.scope', '{tenant}', true);
+            select levee_audit_write('{Guid.CreateVersion7()}', '{tenant}', 'slow@{tenant}', 'probe.slow', '{"{}"}'::jsonb);
+            """, owner, slow);
+        await write.ExecuteNonQueryAsync(Ct);
+        return slow;
+    }
+
+    [Fact]
+    public async Task A_passs_batch_whose_answer_was_lost_is_delivered_again_exactly_though_an_older_transaction_committed_inside_its_range()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"levee-events-{Name()}");
+        var name = Name();
+        var files = new JsonLinesEventDrain(directory);
+        var lost = new RecordingDrain
+        {
+            Before = async (batch, ct) =>
+            {
+                await files.DeliverAsync(batch, ct);
+                throw new TimeoutException("written, and its answer lost");
+            },
+        };
+        try
+        {
+            using var host = Build((name, EventsFrom.Now, lost, o => o.BatchSize = 2));
+            await RunAsync(host, name);
+            var (tenant, ada) = NewTenant();
+            await using var owner = new NpgsqlConnection(postgres.Owner);
+            await using var slow = await SlowAsync(owner, tenant);
+            var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+            await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+            await dispatcher.SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "two"), ada, Ct);
+            await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+            var file = Assert.Single(Directory.GetFiles(directory));
+            var written = await File.ReadAllLinesAsync(file, Ct);
+            await slow.CommitAsync(Ct);
+
+            using var retry = Build((name, EventsFrom.Now, new JsonLinesEventDrain(directory), o => o.BatchSize = 1));
+            await RunAsync(retry, name);
+
+            // The same two, under the same name: the older transaction, inside its range now, is the next pass's.
+            Assert.Equal(written, await File.ReadAllLinesAsync(file, Ct));
+            Assert.Equal(2, Directory.GetFiles(directory).Length);
+            var late = Assert.Single(Directory.GetFiles(directory), f => f != file);
+            Assert.Contains("probe.slow", await File.ReadAllTextAsync(late, Ct), StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_worker_from_before_passes_is_refused_mid_pass_and_a_replay_waits_on_the_passs_batch_in_flight()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+        drain.Before = (_, _) => throw new TimeoutException("the receiver is down");
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+        var rejected = $"{Guid.CreateVersion7()}";
+        await postgres.ExecuteAsync($"""
+            insert into levee_event_rejected (drain, event_id, source, reason, event) values ('{name}', '{rejected}', 'committed', 'no', '{"{}"}'::jsonb);
+            insert into levee_event_replay (drain, event_id) values ('{name}', '{rejected}');
+            """);
+        await using var connection = new NpgsqlConnection(postgres.Drain);
+        await connection.OpenAsync(Ct);
+        async Task<long> TakeAsync()
+        {
+            await using var take = new NpgsqlCommand($"select count(*) from levee_event_replay_take('{name}', 'committed', 10)", connection);
+            return (long)(await take.ExecuteScalarAsync(Ct))!;
+        }
+
+        // What an earlier release's run writes as it pends its batch, without saying it reads by passes.
+        await using var pend = new NpgsqlCommand(
+            $"update levee_event_cursor set pending_txid = txid, pending_id = id where drain = '{name}'", connection);
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => pend.ExecuteNonQueryAsync(Ct));
+        Assert.Contains("from before Levee 0.11.0", refused.MessageText, StringComparison.Ordinal);
+        Assert.Contains("Fix:", refused.Hint, StringComparison.Ordinal);
+        Assert.Equal(0, await TakeAsync());
+        await postgres.ExecuteAsync($"delete from levee_event_rejected where drain = '{name}'");
+
+        drain.Before = null;
+        await RunAsync(host, name);
+
+        Assert.Single(drain.Events, e => e.Scope == tenant && e.Kind == "operation");
+        // Between passes the cursor is what an earlier release reads by, and it may move it.
+        await pend.ExecuteNonQueryAsync(Ct);
+    }
+
+    [Fact]
+    public async Task What_an_earlier_releases_run_delivered_between_passes_isnt_sent_again()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+        // An earlier release's run delivered it, and advanced past it as it does: its floor, by transaction and id.
+        await postgres.ExecuteAsync($"""
+            update levee_event_cursor c set txid = a.txid, id = a.id
+              from (select txid, id from levee_audit where scope = '{tenant}' order by txid desc, id desc limit 1) a where c.drain = '{name}'
+            """);
+
+        Assert.Equal(0, await RunAsync(host, name));
+        Assert.Equal(0, Telemetry.Lag(name, NullLogger()).Seconds);
+    }
+
+    [Fact]
+    public void A_drain_reading_batches_of_none_is_refused_as_its_registered()
+    {
+        var refused = Assert.Throws<ArgumentException>(() => Build((Name(), EventsFrom.Now, new RecordingDrain(), o => o.BatchSize = 0)));
+        Assert.Contains("o.BatchSize to 1 or more", refused.Message, StringComparison.Ordinal);
     }
 
     private static Microsoft.Extensions.Logging.Abstractions.NullLogger NullLogger() => Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;

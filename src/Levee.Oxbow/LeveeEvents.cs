@@ -28,7 +28,7 @@ public sealed class LeveeEventOptions
     /// <summary>The schema Levee's objects are in.</summary>
     public string Schema { get; set; } = "public";
 
-    /// <summary>How many audit records one read takes.</summary>
+    /// <summary>How many audit records one read takes: at least one.</summary>
     public int BatchSize { get; set; } = 500;
 
     /// <summary>How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows.</summary>
@@ -99,6 +99,10 @@ public static class LeveeEventsOxbowBuilderExtensions
         if (options.Interval < TimeSpan.FromSeconds(1))
         {
             throw new ArgumentException(EventChecks.IntervalUnderASecond.Format(drain, options.Interval), nameof(configure));
+        }
+        if (options.BatchSize < 1)
+        {
+            throw new ArgumentException(EventChecks.BatchUnderOne.Format(drain, options.BatchSize), nameof(configure));
         }
         var registration = new DrainRegistration(drain, from, create, options);
         var services = oxbow.Services;
@@ -198,8 +202,9 @@ internal sealed record Drain(DrainRegistration Registration, IEventDrain Sink, N
 
 /// <summary>
 /// The SQL a drain runs as its own role: its place in the audit, the records past it, and what it rejected for good. The
-/// audit is read in the order its records' transactions took their ids, and only below the oldest transaction still running
-/// (its snapshot's xmin): a transaction that took a lower id commits after a higher one, and is then read late, never skipped.
+/// audit is read in the order its records' transactions took their ids, in passes, each up to a snapshot: a transaction that
+/// took a lower id and was still running then is read by a later pass once it commits, never skipped, and waited for by none.
+/// An installation not yet upgraded to passes reads only below the oldest transaction still running, as before.
 /// </summary>
 internal static class DrainSql
 {
@@ -243,24 +248,73 @@ internal static class DrainSql
         await release.ExecuteScalarAsync(CancellationToken.None);
     }
 
+    /// <summary>
+    /// The drain's cursor, its pass included where the installation reads by them (0.11.0's upgrade): read whether or not its
+    /// columns exist, so an installation not yet upgraded reads as before.
+    /// </summary>
     public static async Task<Cursor?> CursorAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, CancellationToken ct)
     {
+        var passes = await PassesAsync(connection, transaction, schema, ct);
         await using var read = new NpgsqlCommand($"""
-            select txid::text, id, since::text, pending_txid::text, pending_id, phase = 'before', before_at, pending_at
-            from {schema}.levee_event_cursor where drain = $1
+            select txid::text, id, since::text, pending_txid::text, pending_id, phase = 'before', before_at, pending_at,
+              j ->> 'pass', j ->> 'pass_txid', (j ->> 'pass_id')::uuid, j ->> 'pass_pending_txid', (j ->> 'pass_pending_id')::uuid
+            from {schema}.levee_event_cursor c cross join lateral to_jsonb(c) j where drain = $1
             """, connection, transaction);
         read.Parameters.AddWithValue(drain);
         await using var reader = await read.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct)
-            ? new Cursor(reader.GetString(0), reader.GetGuid(1), reader.IsDBNull(2) ? null : reader.GetString(2),
-                reader.IsDBNull(3) ? null : (reader.GetString(3), reader.GetGuid(4)), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6),
-                reader.IsDBNull(7) ? null : (reader.GetFieldValue<DateTimeOffset>(7), reader.GetGuid(4)))
-            : null;
+        if (!await reader.ReadAsync(ct))
+        {
+            return null;
+        }
+        string? Text(int i) => reader.IsDBNull(i) ? null : reader.GetString(i);
+        return new Cursor(reader.GetString(0), reader.GetGuid(1), Text(2),
+            reader.IsDBNull(3) ? null : (reader.GetString(3), reader.GetGuid(4)), reader.GetBoolean(5), reader.GetFieldValue<DateTimeOffset>(6),
+            reader.IsDBNull(7) ? null : (reader.GetFieldValue<DateTimeOffset>(7), reader.GetGuid(4)))
+        {
+            Passes = passes,
+            Pass = Text(8),
+            PassAt = Text(9) is { } at ? (at, reader.GetGuid(10)) : null,
+            PassPending = Text(11) is { } pending ? (pending, reader.GetGuid(12)) : null,
+        };
+    }
+
+    /// <summary>Says this transaction reads by passes: a cursor in the middle of one refuses an update from one that doesn't.</summary>
+    public static async Task ByPassesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var mark = new NpgsqlCommand($"select set_config('{EventFacts.DrainPasses}', 'on', true)", connection, transaction);
+        await mark.ExecuteNonQueryAsync(ct);
+    }
+
+    // Where the installation reads by passes, by connection and schema: once its owner has upgraded it, it does for good.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> WithPasses = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether the drain reads by passes: its trigger is the upgrade's last step, so once it exists every column and function a
+    /// pass needs does too. Before, the drain reads as 0.10.0 did, below the oldest running transaction.
+    /// </summary>
+    private static async Task<bool> PassesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, CancellationToken ct)
+    {
+        var installation = $"{connection.ConnectionString}|{schema}";
+        if (WithPasses.ContainsKey(installation))
+        {
+            return true;
+        }
+        await using var has = new NpgsqlCommand($"""
+            select exists (select 1 from pg_catalog.pg_trigger
+              where tgrelid = to_regclass('{schema}.levee_event_cursor') and tgname = 'levee_event_cursor_passes')
+            """, connection, transaction);
+        if (!(bool)(await has.ExecuteScalarAsync(ct))!)
+        {
+            return false;
+        }
+        WithPasses.TryAdd(installation, true);
+        return true;
     }
 
     /// <summary>
-    /// The records past the cursor: the batch in flight, exactly, when one is (whatever the batch size is now), or a new batch
-    /// below the oldest running transaction. Neither includes what had committed before a drain from now started.
+    /// The records past the cursor as a drain read before passes: the batch in flight, exactly, when one is (whatever the batch
+    /// size is now), or a new batch below the oldest running transaction. Neither includes what had committed before a drain
+    /// from now started. Still how an installation not yet upgraded reads, and how a batch such a run left in flight is read again.
     /// </summary>
     public static async Task<List<AuditRow>> BatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor, int size,
         CancellationToken ct)
@@ -290,6 +344,105 @@ internal static class DrainSql
             read.Parameters.AddWithValue(size);
         }
         return await RowsAsync(read, ct);
+    }
+
+    /// <summary>The snapshot a pass opened now reads up to: taken once, and the same one kept on the cursor with its first batch.</summary>
+    public static async Task<string> SnapshotAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, CancellationToken ct)
+    {
+        await using var take = new NpgsqlCommand("select pg_current_snapshot()::text", connection, transaction);
+        return (string)(await take.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>
+    /// A pass's next batch: the records committed in its snapshot (<paramref name="pass"/>) that aren't delivered, past the floor
+    /// and the pass's place, by transaction then id; or its batch in flight, exactly, whatever the batch size is now. Delivered is
+    /// at or below the floor (<c>txid, id</c>), committed in the snapshot the last pass ended with (<c>since</c>), or committed in
+    /// this one and at or below its place. What isn't in <c>since</c> is either one of its running transactions or newer than all of
+    /// them: two index ranges, so a transaction held open for long doesn't make each pass read again what committed after it.
+    /// </summary>
+    public static async Task<List<AuditRow>> PassBatchAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor, string pass,
+        int size, CancellationToken ct)
+    {
+        var (afterTxid, afterId) = cursor.PassAt ?? (cursor.Txid, cursor.Id);
+        var bound = cursor.PassPending is null
+            ? "and a.txid < pg_snapshot_xmax($4::text::pg_snapshot)"
+            : "and (a.txid, a.id) <= ($6::xid8, $7)";
+        var limit = cursor.PassPending is null ? "order by a.txid, a.id limit $5" : "";
+        await using var read = new NpgsqlCommand($"""
+            {await ColumnsAsync(connection, transaction, schema, ct)}
+            join (
+              select k.txid, k.id from (
+                (select a.txid, a.id from {schema}.levee_audit a
+                  where a.txid in (select pg_snapshot_xip($3::text::pg_snapshot)) and (a.txid, a.id) > ($1::xid8, $2)
+                    and pg_visible_in_snapshot(a.txid, $4::text::pg_snapshot) {bound}
+                  {limit})
+                union all
+                (select a.txid, a.id from {schema}.levee_audit a
+                  where (a.txid, a.id) > ($1::xid8, $2) and a.txid >= coalesce(pg_snapshot_xmax($3::text::pg_snapshot), '0'::xid8)
+                    and pg_visible_in_snapshot(a.txid, $4::text::pg_snapshot) {bound}
+                  {limit})
+              ) k
+              {(cursor.PassPending is null ? "order by k.txid, k.id limit $5" : "")}
+            ) k on k.id = a.id
+            order by a.txid, a.id
+            """, connection, transaction);
+        read.Parameters.AddWithValue(afterTxid);
+        read.Parameters.AddWithValue(afterId);
+        read.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)cursor.Since ?? DBNull.Value });
+        read.Parameters.AddWithValue(pass);
+        read.Parameters.AddWithValue(size);
+        if (cursor.PassPending is var (pendingTxid, pendingId))
+        {
+            read.Parameters.AddWithValue(pendingTxid);
+            read.Parameters.AddWithValue(pendingId);
+        }
+        return await RowsAsync(read, ct);
+    }
+
+    /// <summary>The pass's batch about to be delivered, kept with the snapshot it was read in before it is: a retry reads exactly it again.</summary>
+    public static async Task PendPassAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, string pass, AuditRow last,
+        CancellationToken ct)
+    {
+        await using var pend = new NpgsqlCommand($"""
+            update {schema}.levee_event_cursor set pass = $2::text::pg_snapshot, pass_pending_txid = $3::xid8, pass_pending_id = $4 where drain = $1
+            """, connection, transaction);
+        pend.Parameters.AddWithValue(drain);
+        pend.Parameters.AddWithValue(pass);
+        pend.Parameters.AddWithValue(last.Txid!);
+        pend.Parameters.AddWithValue(last.Id);
+        await pend.ExecuteNonQueryAsync(ct);
+    }
+
+    public static async Task AdvancePassAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, AuditRow last,
+        CancellationToken ct)
+    {
+        await using var advance = new NpgsqlCommand($"""
+            update {schema}.levee_event_cursor set pass_txid = $2::xid8, pass_id = $3, pass_pending_txid = null, pass_pending_id = null where drain = $1
+            """, connection, transaction);
+        advance.Parameters.AddWithValue(drain);
+        advance.Parameters.AddWithValue(last.Txid!);
+        advance.Parameters.AddWithValue(last.Id);
+        await advance.ExecuteNonQueryAsync(ct);
+    }
+
+    /// <summary>
+    /// Every record committed in the pass's snapshot is delivered: it's what the next pass excludes (<c>since</c>), and the floor
+    /// rises to just below its oldest running transaction, as a drain from now is placed, so it stays what a worker from before
+    /// reads by. Its running transactions are read by the next pass, once they've committed.
+    /// </summary>
+    public static async Task EndPassAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, string drain, string pass,
+        CancellationToken ct)
+    {
+        await using var end = new NpgsqlCommand($"""
+            update {schema}.levee_event_cursor c
+              set since = s.pass, txid = greatest(c.txid, s.floor), id = case when s.floor >= c.txid then 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid else c.id end,
+                pass = null, pass_txid = null, pass_id = null, pass_pending_txid = null, pass_pending_id = null
+              from (select $2::text::pg_snapshot as pass, ((pg_snapshot_xmin($2::text::pg_snapshot)::text::numeric - 1)::text)::xid8 as floor) s
+              where c.drain = $1
+            """, connection, transaction);
+        end.Parameters.AddWithValue(drain);
+        end.Parameters.AddWithValue(pass);
+        await end.ExecuteNonQueryAsync(ct);
     }
 
     // Where the audit has its ui column (0.0.1-alpha.6), by connection and schema: once it has, it keeps it.
@@ -459,7 +612,8 @@ internal static class DrainSql
     public static async Task<bool> InFlightAsync(NpgsqlConnection connection, string schema, string drain, CancellationToken ct)
     {
         await using var read = new NpgsqlCommand($"""
-            select exists (select 1 from {schema}.levee_event_cursor where drain = $1 and (pending_txid is not null or pending_at is not null))
+            select exists (select 1 from {schema}.levee_event_cursor c where drain = $1
+              and (pending_txid is not null or pending_at is not null or to_jsonb(c) ->> 'pass_pending_txid' is not null))
             """, connection);
         read.Parameters.AddWithValue(drain);
         return (bool)(await read.ExecuteScalarAsync(ct))!;
@@ -511,6 +665,10 @@ internal static class DrainSql
             before.Parameters.AddWithValue(cursor.Id);
             return await before.ExecuteScalarAsync(ct) is double age ? (Math.Max(0, age), false) : (0, false);
         }
+        if (cursor.Passes)
+        {
+            return (await PassLagAsync(connection, transaction, schema, cursor, ct), false);
+        }
         await using var read = new NpgsqlCommand($"""
             select extract(epoch from clock_timestamp() - a.at)::float8, a.txid >= pg_snapshot_xmin(pg_current_snapshot())
             from {schema}.levee_audit a
@@ -523,6 +681,40 @@ internal static class DrainSql
         await using var reader = await read.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? (Math.Max(0, reader.GetDouble(0)), reader.GetBoolean(1)) : (0, false);
     }
+
+    /// <summary>
+    /// A drain reading by passes is held back by no running transaction: its lag is the age of the first committed record it
+    /// hasn't delivered, by transaction then id: one of <c>since</c>'s running transactions committed since, one past the pass's
+    /// place, or one of the pass's running transactions committed behind its place, which the next pass reads.
+    /// </summary>
+    private static async Task<double> PassLagAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema, Cursor cursor, CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"""
+            select extract(epoch from clock_timestamp() - x.at)::float8 from (
+              (select a.txid, a.id, a.at from {schema}.levee_audit a
+                where a.txid in (select pg_snapshot_xip($3::text::pg_snapshot)) and (a.txid, a.id) > ($1::xid8, $2)
+                  and not ($4::text is not null and pg_visible_in_snapshot(a.txid, $4::text::pg_snapshot) and (a.txid, a.id) <= ($5::xid8, $6))
+                order by a.txid, a.id limit 1)
+              union all
+              (select a.txid, a.id, a.at from {schema}.levee_audit a
+                where (a.txid, a.id) > ($5::xid8, $6) and a.txid >= coalesce(pg_snapshot_xmax($3::text::pg_snapshot), '0'::xid8)
+                order by a.txid, a.id limit 1)
+              union all
+              (select a.txid, a.id, a.at from {schema}.levee_audit a
+                where a.txid in (select pg_snapshot_xip($4::text::pg_snapshot)) and (a.txid, a.id) > ($1::xid8, $2) and (a.txid, a.id) <= ($5::xid8, $6)
+                  and a.txid >= coalesce(pg_snapshot_xmax($3::text::pg_snapshot), '0'::xid8)
+                order by a.txid, a.id limit 1)
+            ) x order by x.txid, x.id limit 1
+            """, connection, transaction);
+        var (placeTxid, placeId) = cursor.PassAt ?? (cursor.Txid, cursor.Id);
+        read.Parameters.AddWithValue(cursor.Txid);
+        read.Parameters.AddWithValue(cursor.Id);
+        read.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)cursor.Since ?? DBNull.Value });
+        read.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)cursor.Pass ?? DBNull.Value });
+        read.Parameters.AddWithValue(placeTxid);
+        read.Parameters.AddWithValue(placeId);
+        return await read.ExecuteScalarAsync(ct) is double age ? Math.Max(0, age) : 0;
+    }
 }
 
 /// <summary>
@@ -534,8 +726,20 @@ internal static class DrainSql
 internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid, Guid Id)? Pending, bool Before, DateTimeOffset BeforeAt,
     (DateTimeOffset At, Guid Id)? PendingBefore)
 {
+    /// <summary>Whether the installation reads by passes (0.11.0's upgrade); before, below the oldest running transaction.</summary>
+    public bool Passes { get; init; }
+
+    /// <summary>The snapshot the open pass reads up to; null between passes.</summary>
+    public string? Pass { get; init; }
+
+    /// <summary>The last record the open pass delivered; null until it has.</summary>
+    public (string Txid, Guid Id)? PassAt { get; init; }
+
+    /// <summary>The last record of the pass's batch in flight.</summary>
+    public (string Txid, Guid Id)? PassPending { get; init; }
+
     /// <summary>Whether a batch is in flight in the phase it's reading.</summary>
-    public bool InFlight => Before ? PendingBefore is not null : Pending is not null;
+    public bool InFlight => Before ? PendingBefore is not null : Pending is not null || PassPending is not null;
 }
 
 internal sealed record AuditRow(Guid Id, string? Txid, DateTimeOffset At, string? Scope, string Subject, string Operation, string Input, string? Result,
@@ -646,25 +850,51 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 }
                 Cursor cursor;
                 List<AuditRow> rows;
+                // The snapshot the batch was read in, read by a pass, and whether that pass opened with this read.
+                string? pass = null;
+                var opened = false;
                 await using (var reading = await connection.BeginTransactionAsync(ct))
                 {
                     cursor = await DrainSql.CursorAsync(connection, reading, schema, name, ct)
                         ?? throw new InvalidOperationException(EventChecks.NoCursor.Format(name));
-                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, reading, schema, cursor, ct);
-                    rows = await DrainSql.BatchAsync(connection, reading, schema, cursor, drain.Options.BatchSize, ct);
-                    if (rows.Count > 0 && !cursor.InFlight)
+                    if (cursor.Passes)
                     {
-                        await DrainSql.PendAsync(connection, reading, schema, name, rows[^1], ct);
+                        await DrainSql.ByPassesAsync(connection, reading, ct);
                     }
-                    else if (rows.Count == 0 && cursor.Before)
+                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, reading, schema, cursor, ct);
+                    // A batch an earlier release left in flight is delivered as it read it, exactly, before a pass opens.
+                    if (cursor.Passes && !cursor.Before && cursor.Pending is null)
                     {
-                        await DrainSql.ToTransactionsAsync(connection, reading, schema, name, ct);
+                        opened = cursor.Pass is null;
+                        pass = cursor.Pass ?? await DrainSql.SnapshotAsync(connection, reading, ct);
+                        rows = await DrainSql.PassBatchAsync(connection, reading, schema, cursor, pass, drain.Options.BatchSize, ct);
+                        if (rows.Count > 0 && cursor.PassPending is null)
+                        {
+                            await DrainSql.PendPassAsync(connection, reading, schema, name, pass, rows[^1], ct);
+                        }
+                        else if (rows.Count == 0)
+                        {
+                            await DrainSql.EndPassAsync(connection, reading, schema, name, pass, ct);
+                        }
+                    }
+                    else
+                    {
+                        rows = await DrainSql.BatchAsync(connection, reading, schema, cursor, drain.Options.BatchSize, ct);
+                        if (rows.Count > 0 && !cursor.InFlight)
+                        {
+                            await DrainSql.PendAsync(connection, reading, schema, name, rows[^1], ct);
+                        }
+                        else if (rows.Count == 0 && cursor.Before)
+                        {
+                            await DrainSql.ToTransactionsAsync(connection, reading, schema, name, ct);
+                        }
                     }
                     await reading.CommitAsync(ct);
                 }
                 if (rows.Count == 0)
                 {
-                    if (cursor.Before)
+                    // A pass that ran out was opened before what's committed since: the next one reads that.
+                    if (cursor.Before || (pass is not null && !opened))
                     {
                         continue;
                     }
@@ -673,9 +903,26 @@ internal sealed partial class DrainEventsWorker(Drains drains, TimeProvider time
                 delivered += await DeliverAsync(drain, connection, rows, ct);
                 await using (var advancing = await connection.BeginTransactionAsync(ct))
                 {
-                    await DrainSql.AdvanceAsync(connection, advancing, schema, name, rows[^1], ct);
-                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema,
-                        rows[^1].Txid is { } txid ? cursor with { Txid = txid, Id = rows[^1].Id } : cursor with { BeforeAt = rows[^1].At, Id = rows[^1].Id }, ct);
+                    if (cursor.Passes)
+                    {
+                        await DrainSql.ByPassesAsync(connection, advancing, ct);
+                    }
+                    if (pass is not null)
+                    {
+                        await DrainSql.AdvancePassAsync(connection, advancing, schema, name, rows[^1], ct);
+                        // A fresh batch short of the size read everything its snapshot holds; a retry's size says nothing of that.
+                        if (cursor.PassPending is null && rows.Count < drain.Options.BatchSize)
+                        {
+                            await DrainSql.EndPassAsync(connection, advancing, schema, name, pass, ct);
+                        }
+                    }
+                    else
+                    {
+                        await DrainSql.AdvanceAsync(connection, advancing, schema, name, rows[^1], ct);
+                    }
+                    var advanced = await DrainSql.CursorAsync(connection, advancing, schema, name, ct)
+                        ?? throw new InvalidOperationException(EventChecks.NoCursor.Format(name));
+                    (lag.Seconds, lag.Held) = await DrainSql.LagAsync(connection, advancing, schema, advanced, ct);
                     await advancing.CommitAsync(ct);
                 }
                 if ((!cursor.InFlight && !cursor.Before && rows.Count < drain.Options.BatchSize) || time.GetElapsedTime(started) >= drain.Options.RunFor)

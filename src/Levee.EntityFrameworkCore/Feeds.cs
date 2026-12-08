@@ -13,8 +13,8 @@ namespace Levee.EntityFrameworkCore;
 
 /// <summary>
 /// A feed: an app's table read in pages past a <see cref="FeedCursor"/>, in the order of the transaction that inserted each
-/// row, then its key, and only below the oldest transaction still running, as a drain reads the audit. A transaction that
-/// took a lower key and commits later is read once it has, never skipped. No order of commit is promised.
+/// row, then its key, and only below the oldest transaction still running. A transaction that took a lower key and commits
+/// later is read once it has, never skipped. No order of commit is promised.
 /// </summary>
 public static class LeveeFeedExtensions
 {

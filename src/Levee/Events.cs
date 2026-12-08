@@ -551,6 +551,9 @@ internal static class EventFacts
     public const string Committed = "committed";
     public const string Observed = "observed";
 
+    /// <summary>The setting a drain's transaction says it reads by passes with: a mid-pass cursor refuses an update without it.</summary>
+    public const string DrainPasses = "levee.drain_passes";
+
     public static string Name(Entry entry) => entry switch
     {
         Entry.Http => "http",
@@ -904,6 +907,10 @@ internal static class EventChecks
 
     public static readonly StartupCheck IntervalUnderASecond = new(Area,
         "The drain {0} runs every {1}, and Oxbow schedules at most once a second. Fix: set o.Interval to a second or more.");
+
+    public static readonly StartupCheck BatchUnderOne = new(Area,
+        "The drain {0} reads batches of {1}, so a read past its cursor finds nothing however much is waiting, and the drain takes that for caught up. "
+        + "Fix: set o.BatchSize to 1 or more (500 unless set).");
 
     public static readonly StartupCheck NameTaken = new(Area,
         "A drain named {0} is registered already: each drain's cursor is its name's. Fix: name each drain apart.");

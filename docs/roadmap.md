@@ -21,9 +21,9 @@ column needs.
   calls it from a step, through a port, outside any transaction: cancellable, alive by `ProcessContext.HeartbeatAsync`,
   rescued from a dead node. The only shape that compiles today is an `External` operation that holds its transaction
   open for the whole run ([its decision](decisions/a-step-that-runs-for-minutes.md)).
-- **A drain not held back by a vendor's wait.** A handler waiting on a vendor holds its attempt's lock, and a drain
-  waits behind it. What a drain reads is committed, so it waits for nothing it needs
-  ([its decision](decisions/a-drain-not-held-back-by-a-vendors-wait.md)).
+- **A drain not held back by a vendor's wait.** A handler waiting on a vendor holds a transaction open, and a drain read
+  only below the oldest one running. A drain reads in passes, each up to a snapshot, and reads a transaction running then
+  once it commits ([its decision](decisions/a-drain-not-held-back-by-a-vendors-wait.md)).
 
 ### Vendor calls
 

@@ -564,9 +564,11 @@ the app's tables, no write to the audit. The grant refuses the runtime role and 
 allow-list is untouched: the drain's policy names only the drain's role, and the drains' tables are granted to it alone.
 
 Each record written from alpha.5's upgrade carries the transaction that wrote it (`txid xid8 default
-pg_current_xact_id()`, from the writer's own transaction). A drain reads past its cursor in `(txid, id)` order and only below `pg_snapshot_xmin(pg_current_snapshot())`,
-the oldest transaction still running: one that took a lower id may still commit, and is read once it has, never skipped.
-The price is that a long-running transaction holds every drain back ([events.md](events.md#lag)).
+pg_current_xact_id()`, from the writer's own transaction). A drain reads in passes, in `(txid, id)` order, each up to a
+snapshot it takes as it opens: what that snapshot holds committed and the last pass's didn't. A transaction running then,
+one that took a lower id, is read by the next pass once it's committed, never skipped, and holds no drain back
+([the cursor](events.md#the-cursor)). 0.11.0's upgrade adds the pass's columns to `levee_event_cursor`, and a trigger that
+refuses a worker from before 0.11.0 the cursor's update while a pass is open; the drain's existing grant covers them.
 
 alpha.5's upgrade adds the audit's stamps (`result`, `subject_kind`, `entry`, `credential`, `trace_id`, `app_version`,
 `events`, `http`), `txid`, and the drains' tables. `txid` is a column's definition alone, its default set after: no record
@@ -733,10 +735,11 @@ identity comes through an operation or a port.
 
 "Everything since I last asked" (a client's sync, an export, a partner's poll) is a feed: a table read in pages past a
 cursor. `where id > last` or `where created_at > last` skips rows: a transaction that took a lower id or an earlier time,
-then waited on a lock or a vendor, commits after a later one, and a reader has already passed it. A feed reads as a drain
-reads the audit ([the cursor](events.md#the-cursor)): by the transaction that inserted each row, then its key, and only
-below the oldest transaction still running, so a row that commits late is read once it has, never skipped. No order of
-commit is promised.
+then waited on a lock or a vendor, commits after a later one, and a reader has already passed it. A feed reads by the
+transaction that inserted each row, then its key, and only below the oldest transaction still running, so a row that
+commits late is read once it has, never skipped. No order of commit is promised. The bound is cluster-wide: a transaction
+held open (a handler waiting on a vendor) holds every feed's next page back until it ends, which a drain's passes
+([the cursor](events.md#the-cursor)) don't.
 
 The entity is a feed in the model (`e.HasFeed()`, after its key, as [above](#you-write)), and EF's migration for it
 holds it:

@@ -473,7 +473,7 @@ internal static partial class Telemetry
     /// <summary>
     /// A drain's lag, read by two gauges for as long as the process runs: <c>levee.events.lag</c>, the age in seconds of its
     /// next undelivered committed event, and <c>levee.events.held</c>, 1 while what it could deliver next is held back by a
-    /// transaction still running (the xmin bound), 0 otherwise.
+    /// transaction still running, 0 otherwise: only ever 1 on an installation not yet upgraded to read by passes (0.11.0).
     /// </summary>
     internal static DrainLag Lag(string drain, ILogger log)
     {
@@ -487,7 +487,7 @@ internal static partial class Telemetry
                     "How old each drain's next undelivered committed event is: 0 when it's caught up.");
                 Meter.CreateObservableGauge("levee.events.held", () => Lags.Values.Select(l =>
                     new Measurement<int>(l.Held ? 1 : 0, new KeyValuePair<string, object?>("levee.drain", l.Drain))), "{drain}",
-                    "1 while a drain's next committed event is held back by a transaction still running (the oldest one's xmin), 0 otherwise.");
+                    "1 while a drain's next committed event is held back by a transaction still running, 0 otherwise: only before 0.11.0's upgrade.");
             }
             catch (Exception e)
             {

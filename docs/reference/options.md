@@ -68,7 +68,7 @@ How one drain reads the audit and its share of what's observed.
 | `ConnectionString` | `string?` |  | The drain role's connection string, verified TLS outside Development as every data source is; `DataSource` is the shape, from the app's settings. A role of its own, granted `LeveeSchema.DrainGrants(role)`, which reads every scope's audit, its cursor and its rejections; it revokes nothing, so the role is a fresh one. Never the app's runtime role, which reads one scope at a time. |
 | `DataSource` | `Func<IServiceProvider, NpgsqlDataSource>?` |  | The drain role's data source, where it's built rather than given as a string (`LeveeDataSource.Create(configuration, environment, "drain")`, or with callbacks a connection string can't carry): made once per process, and disposed with it. Set this or `ConnectionString`, never both. |
 | `Schema` | `string` | `"public"` | The schema Levee's objects are in. |
-| `BatchSize` | `int` | `500` | How many audit records one read takes. |
+| `BatchSize` | `int` | `500` | How many audit records one read takes: at least one. |
 | `Interval` | `TimeSpan` | `TimeSpan.FromSeconds(5)` | How often the drain's job runs: at least a second, as Oxbow's periodic schedule allows. |
 | `RunFor` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long one run of the job delivers before it ends and leaves the rest to the next, inside Oxbow's job timeout. |
 | `Queue` | `string?` |  | The queue the drain's job is enqueued on: one some process works. |
