@@ -26,6 +26,37 @@ connection's consent.
 - **A stale handle sends nothing:** an operation that loaded a connection's row before another removed it or replaced
   its grant can't consent or send with it ([its decision](decisions/a-stale-connection-handle-sends-nothing.md)).
 
+### What 0.11.0's published trial found
+
+What a trial of 0.11.0 from nuget.org and the published site found, most severe first. Nothing blocked a consumer.
+
+- **A member's job runs as its member in a new app:** the scaffold writes the `IJobPrincipals` its member needs, so a
+  member's first job or process step isn't refused `access.unconfigured`, and that refusal names `IJobPrincipals`, not
+  the access policy ([its decision](decisions/a-new-apps-member-job-runs-as-its-member.md)).
+- **`dotnet levee dev` serves what `generate` writes into a new folder,** as it does a file in an existing one
+  ([its decision](decisions/dev-sees-a-file-in-a-new-folder.md)).
+- **A connection's source in an app made without a Composition project:** inbound says the registration is
+  Composition's, and LEVEE013's fix says how to add one
+  ([its decision](decisions/a-connections-source-without-a-composition.md)).
+- **`Oxbow.DataProtection` named where a sealed source needs it:** in the start check's `Fix:` and inbound's "You write"
+  ([its decision](decisions/a-sealed-source-names-the-package-that-seals-it.md)).
+- **An Ed25519 source tested through the Host's route:** a test signer, or the two-part shape shown
+  ([its decision](decisions/an-ed25519-source-tested-through-the-hosts-route.md)).
+- **A signed-out visitor posting a member's form is taken to sign in,** not reloaded to an empty form
+  ([its decision](decisions/a-signed-out-visitors-post-of-a-members-form.md)).
+- **A generated form's refusal takes focus to its field,** not its submit button
+  ([its decision](decisions/a-generated-forms-refusal-takes-focus.md)).
+- **A cancelled job logged as cancelled,** not as a failed attempt at Warning
+  ([its decision](decisions/a-cancelled-job-logged-as-cancelled.md)).
+- **A job's id taken from the caller:** whether a rule refuses it
+  ([its decision](decisions/a-job-id-taken-from-the-caller.md)).
+- **The docs' own slips:** the wrong keyed send on providers labeled as wrong; the streamed answer's test written with
+  `EventData`, since a vendor's records are internal to its Adapter project; a Projection project's csproj shown on
+  shape; a rule page's link to another rule's section made to its page; `http://127.0.0.1:0` no longer a link; and the
+  messages worded right: `generate adapter`'s stream refusal naming the type as the port declares it, a kept SDK
+  transport refused once by LEVEE023 rather than three times, "an `HttpClient`, in an Adapter project", and `new`'s
+  next steps aligned.
+
 ### Membership at the parent level
 
 - **The platform administers an organization's membership.** Platform or staff operations that invite by email (a first
