@@ -171,7 +171,11 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         Result<PolledPage>? page = null;
         try
         {
-            page = await source.PollAsync(services.ServiceProvider, new InboundPoll(dispatcher, caller, connection, claim.Cursor, polled.Binding.Partition), leased.Token);
+            // Held across the poll's awaits, as a delivery's hook is: a Composition service it calls that sends as its own is refused.
+            using (AmbientOperation.Deliver(caller, $"{source.Options.Poll!.Type.Name}.PollAsync"))
+            {
+                page = await source.PollAsync(services.ServiceProvider, new InboundPoll(dispatcher, caller, connection, claim.Cursor, polled.Binding.Partition), leased.Token);
+            }
         }
         catch (OperationCanceledException) when (leased.IsCancellationRequested && !ct.IsCancellationRequested)
         {

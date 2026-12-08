@@ -149,6 +149,31 @@ public sealed class JobEnvelopeShapeTests
     }
 
     [Theory]
+    [MemberData(nameof(Envelopes))]
+    public void A_deliverys_binding_reads_back_as_written_and_a_job_queued_before_it_carries_none(string name, Type alpha3)
+    {
+        _ = alpha3;
+        var envelope = Envelope(name);
+        var bound = new DeliveryBound("public.mode_lines/1@scope:acme", null, null, "acme", null);
+        object kept = envelope switch
+        {
+            OperationJob job => job with { Bound = bound },
+            SealedOperationJob job => job with { Bound = bound },
+            ProcessJob job => job with { Bound = bound },
+            _ => ((SealedProcessJob)envelope) with { Bound = bound },
+        };
+        var written = JsonSerializer.SerializeToNode(kept, kept.GetType(), Args)!.AsObject();
+        Assert.Equal(bound, kept.GetType().GetProperty("Bound")!.GetValue(JsonSerializer.Deserialize(written.ToJsonString(), kept.GetType(), Args)));
+
+        // A job queued before it reads with none, and is written back as it was.
+        var unbound = JsonSerializer.SerializeToNode(envelope, envelope.GetType(), Args)!.AsObject();
+        Assert.False(unbound.ContainsKey("bound"));
+        var queuedBefore = JsonSerializer.Deserialize(unbound.ToJsonString(), envelope.GetType(), Args)!;
+        Assert.Null(envelope.GetType().GetProperty("Bound")!.GetValue(queuedBefore));
+        Assert.True(JsonNode.DeepEquals(unbound, JsonSerializer.SerializeToNode(queuedBefore, envelope.GetType(), Args)));
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("not a traceparent")]

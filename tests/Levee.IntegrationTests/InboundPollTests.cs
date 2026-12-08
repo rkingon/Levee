@@ -522,6 +522,27 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
         Assert.Equal("1|0|False|", await CursorsAsync(db));
     }
 
+    /// <summary>
+    /// A poll is held as a delivery's hook is: a Composition service it calls that sends as its own (the platform's setup, whom
+    /// the policy lets turn any line off) is refused before that send runs.
+    /// </summary>
+    [Fact]
+    public async Task A_poll_that_sends_as_another_caller_is_refused_before_that_send_runs()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (line, _) = await LineAsync(host);
+        Vendor(line, "s1");
+        FakeVendor.Of(line).DisablesAsSetup = true;
+
+        Assert.Equal(PollEnd.Failed, await host.PollAsync(line));
+
+        Assert.Equal("True", (await AcrossAsync(db, $"select enabled from project_lines where id = '{line}'"))!.ToString());
+        Assert.Equal("", await ReceiptsAsync(db));
+        Assert.Contains(_logs.Entries, e => e.Exception?.Message.StartsWith(
+            "HookPoll.PollAsync, run for a vendor's delivery, sent probe.hook_line as a SystemPrincipal", StringComparison.Ordinal) == true);
+    }
+
     [Fact]
     public async Task A_connection_gone_or_left_out_by_where_is_no_longer_polled_and_its_cursor_is_swept()
     {

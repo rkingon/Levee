@@ -286,6 +286,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// </summary>
     internal static void Confine(Principal principal, WorkScope scope) => Confined.AddOrUpdate(principal, scope);
 
+    /// <summary>The scope <paramref name="principal"/>'s process holds it to; null when it runs for none, or the platform's.</summary>
+    internal static WorkScope? ConfinedTo(Principal principal) => Confined.TryGetValue(principal, out var to) ? to : null;
+
     /// <summary>
     /// Where a long step reads a credential it's handed: where its process is held (the platform's, where it isn't), refused
     /// where its caller may never act there, its credential's limits don't reach, or its process wasn't confined there.

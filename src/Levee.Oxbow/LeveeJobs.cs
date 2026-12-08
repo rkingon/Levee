@@ -193,7 +193,8 @@ internal sealed record LeveeJobsOptions(bool SealSecrets);
 /// </summary>
 /// <remarks>
 /// Its deadline, its end and its timeout are what it's held to, not what it is: none is part of the unique key, so an equal job
-/// still to run keeps its own. A job enqueued before one was kept has none.
+/// still to run keeps its own. A job enqueued before one was kept has none. The binding of the delivery that enqueued it is
+/// part of what it is: equal work enqueued by no delivery may reach what the delivery's can't, so it's never answered as one.
 /// </remarks>
 [JobKind("levee_operation")]
 internal sealed record OperationJob([property: UniqueKey] string Operation, [property: UniqueKey] JsonElement Input, [property: UniqueKey] string Subject,
@@ -204,9 +205,10 @@ internal sealed record OperationJob([property: UniqueKey] string Operation, [pro
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SubjectKind? Kind = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Member = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null) : IJobArgs
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null,
+    [property: UniqueKey, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryBound? Bound = null) : IJobArgs
 {
-    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending, Kind, Member == true, Access, Guest == true);
+    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending, Kind, Member == true, Access, Guest == true, Bound);
 }
 
 /// <summary>The same, for an operation with secret inputs: encrypted at rest, decrypted only to run.</summary>
@@ -219,10 +221,11 @@ internal sealed record SealedOperationJob([property: UniqueKey] string Operation
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SubjectKind? Kind = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Member = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null,
+    [property: UniqueKey, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryBound? Bound = null)
     : IJobArgs
 {
-    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending, Kind, Member == true, Access, Guest == true);
+    public OperationEnvelope Read() => new(Operation, Input, Subject, System, Scope, TraceParent, Credential, Deadline, Ending, Kind, Member == true, Access, Guest == true, Bound);
 }
 
 /// <summary>Whether a job's or a process's caller was a member: kept with it so it's restored as one.</summary>
@@ -236,9 +239,10 @@ internal static class Members
 
 /// <summary>An operation's job as either kind carries it, sealed or not.</summary>
 internal sealed record OperationEnvelope(string Operation, JsonElement Input, string Subject, bool System, string? Scope, string? TraceParent,
-    CredentialKind? Credential, DateTimeOffset? Deadline, JobEnding? Ending, SubjectKind? Kind = null, bool Member = false, string[]? Access = null, bool Guest = false)
+    CredentialKind? Credential, DateTimeOffset? Deadline, JobEnding? Ending, SubjectKind? Kind = null, bool Member = false, string[]? Access = null, bool Guest = false,
+    DeliveryBound? Bound = null)
 {
-    public JobEndCaller Caller => new(Subject, System, Scope, Credential, Kind, Member, Access, Guest);
+    public JobEndCaller Caller => new(Subject, System, Scope, Credential, Kind, Member, Access, Guest, Bound);
 }
 
 /// <summary>
@@ -259,7 +263,8 @@ internal sealed record ProcessJob([property: UniqueKey] string Process, [propert
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Member = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null,
+    [property: UniqueKey, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryBound? Bound = null)
     : IJobArgs;
 
 [JobKind("levee_process_sealed"), EncryptArgs]
@@ -270,7 +275,8 @@ internal sealed record SealedProcessJob([property: UniqueKey] string Process, [p
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Member = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Access = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Guest = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JobEnding? Ending = null,
+    [property: UniqueKey, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeliveryBound? Bound = null)
     : IJobArgs;
 
 /// <summary>The trace a job carries from whoever enqueued it to the span that runs it.</summary>
@@ -359,11 +365,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var trace = EnqueuedBy.Current();
         var result = secret is null && !jobs.SealSecrets
             ? await client.InsertAsync(new ProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal), options?.Timeout,
-                Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal), ending),
-                insert, ct)
+                Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal), ending,
+                DeliveryBound.Of(context.Principal)), insert, ct)
             : await client.InsertAsync(new SealedProcessJob(name, stored, subject, system, scope, unscoped, trace, Dispatcher.CredentialOf(context.Principal),
                 options?.Timeout, Dispatcher.KeptKind(context.Principal, system), Members.Of(context.Principal), CredentialLimits.Stored(context.Principal), Members.Guest(context.Principal),
-                ending), insert, ct);
+                ending, DeliveryBound.Of(context.Principal)), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -471,9 +477,11 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
         var trace = EnqueuedBy.Current();
         var result = secret is null
             ? await client.InsertAsync(new OperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline, ending,
-                options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller)), insert, ct)
+                options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller), DeliveryBound.Of(caller)),
+                insert, ct)
             : await client.InsertAsync(new SealedOperationJob(descriptor.Name, input, subject, system, scope, trace, Dispatcher.CredentialOf(caller), options?.Deadline,
-                ending, options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller)), insert, ct);
+                ending, options?.Timeout, Dispatcher.KeptKind(caller, system), Members.Of(caller), CredentialLimits.Stored(caller), Members.Guest(caller),
+                DeliveryBound.Of(caller)), insert, ct);
         return new Enqueued(result.Job.Id, result.UniqueSkippedAsDuplicate);
     }
 
@@ -621,7 +629,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
-            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Attempt,
+            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Args.Bound, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value, Seal: null),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
             cancellationToken);
@@ -638,7 +646,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
 
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
         Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
-            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Attempt,
+            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Args.Bound, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken);
@@ -771,7 +779,8 @@ internal static class Run
 
     public static async Task ProcessAsync(IServiceScopeFactory scopes, Dispatcher dispatcher, ProcessInputs inputs, ILogger log,
         NpgsqlDataSource jobs, long id, JsonElement metadata, string process, JsonElement input, string subject, bool system, string? scope, bool unscoped, CredentialKind? credential,
-        SubjectKind? kind, bool member, string[]? access, bool guest, int attempt, Attempt current, ActivityContext startedBy, ProcessEnd end, CancellationToken ct)
+        SubjectKind? kind, bool member, string[]? access, bool guest, DeliveryBound? bound, int attempt, Attempt current, ActivityContext startedBy, ProcessEnd end,
+        CancellationToken ct)
     {
         if (Forged(id, metadata, subject, system, scope, unscoped) is { } forged)
         {
@@ -814,6 +823,8 @@ internal static class Run
                     {
                         Dispatcher.Confine(principal, held);
                     }
+                    // Started by a delivery's handler: held where the delivery was too, which a platform's delivery's process isn't by its confinement.
+                    bound?.Hold(principal);
                     // Each write the run sends, through its context or a helper it hands the principal to, is held to this attempt, so a
                     // run the rescuer has since taken over can't commit one. Held so, the principal is a process's run's: what it
                     // sends is held to what may run again (Sender.Process).
@@ -845,7 +856,11 @@ internal static class Run
                         ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
                     try
                     {
-                        await inputs.RunOf(process)(services, value, context, ct);
+                        // A Composition service the run calls that sends as its own is refused, as one a delivery's hook calls is.
+                        using (bound is null ? null : (AmbientOperation.HookRestore?)AmbientOperation.Deliver(principal, type.Name))
+                        {
+                            await inputs.RunOf(process)(services, value, context, ct);
+                        }
                         return null;
                     }
                     catch (Exception e)
@@ -859,7 +874,7 @@ internal static class Run
                     // recorded is still its own, never run past.
                     if (JobDiscards.Of(type) is [var discard] && dispatcher.Catalog.Find(discard)?.Name == ending.Discard)
                     {
-                        return await end.Endings.ProcessAsync(services, type, input, new JobEndCaller(subject, system, scope, credential, kind, member, access, guest),
+                        return await end.Endings.ProcessAsync(services, type, input, new JobEndCaller(subject, system, scope, credential, kind, member, access, guest, bound),
                             ending, discard, end.Attempt, startedBy, RunAs, ct);
                     }
                     if (await end.Endings.EndedAsync(end.Attempt, ct))
@@ -945,6 +960,8 @@ internal static class Run
             CredentialLimits.Keep(principal, CredentialLimits.Read(job.Access), job.Scope);
             Dispatcher.Credit(principal, job.Credential);
             Dispatcher.RecordAs(principal, job.Kind);
+            // Enqueued by a delivery's handler: what its handler sends is held where the delivery was, as the handler's own sends were.
+            job.Bound?.Hold(principal);
             // The dispatcher compares the scope it reads, once, with the one stored, and refuses a caller-scoped job moved elsewhere.
             var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy,
                 new JobRun { Deadline = job.Deadline, Target = JobTarget.Read(attempt.Metadata) }, ct);

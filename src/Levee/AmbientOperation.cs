@@ -13,7 +13,8 @@ internal static class AmbientOperation
     // so such a task is told from a call sent by no one at all.
     private static readonly AsyncLocal<Holder?> Running = new();
 
-    // A vendor's delivery's caller, across its hook's awaits, where no handler runs: ended as the hook returns, as a handler's is.
+    // A vendor's delivery's caller, across its hook's awaits, where no handler runs: a task the hook left running still sends for
+    // the delivery, so unlike a handler's it isn't ended as the hook returns.
     private static readonly AsyncLocal<HookHolder?> Hook = new();
 
     /// <summary>The handler running, or null: none, a check, or one that has ended.</summary>
@@ -42,25 +43,26 @@ internal static class AmbientOperation
     /// <summary>
     /// Who what's sent now is sent for, for holding a vendor's delivery to its caller (<c>Dispatcher.HoldToDelivery</c>): the
     /// running handler's caller, a stream's included, named by its operation; or, where nothing of a call runs, the caller of
-    /// the delivery whose hook it is (<see cref="Deliver"/>). Null in a check, or a task one of them left running.
+    /// the delivery whose hook it is (<see cref="Deliver"/>), a task the hook left running included, which sends for it still.
+    /// Null in a check, or a task a handler or a check left running.
     /// </summary>
     public static (Principal Principal, string Name)? Caller => Running.Value switch
     {
         { State: State.Handler, Context: { } context } => (context.Principal, context.Descriptor.Name),
-        null => Hook.Value is { Ended: false } hook ? (hook.Caller, hook.Name) : null,
+        null => Hook.Value is { } hook ? (hook.Caller, hook.Name) : null,
         _ => null,
     };
 
     /// <summary>
-    /// Makes <paramref name="caller"/> the caller what <paramref name="name"/> (a delivery's hook) sends outside any handler is
-    /// sent for, until the result is disposed.
+    /// Makes <paramref name="caller"/> the caller what <paramref name="name"/> (a delivery's hook, a poll's, a process a delivery
+    /// started) sends outside any handler is sent for, until the result is disposed.
     /// </summary>
     public static HookRestore Deliver(Principal caller, string name)
     {
         var outer = Hook.Value;
         var hook = new HookHolder(caller, name);
         Hook.Value = hook;
-        return new HookRestore(outer, hook);
+        return new HookRestore(outer);
     }
 
     /// <summary>
@@ -140,16 +142,10 @@ internal static class AmbientOperation
         public Principal Caller { get; } = caller;
 
         public string Name { get; } = name;
-
-        public bool Ended { get; set; }
     }
 
-    public readonly struct HookRestore(HookHolder? outer, HookHolder ended) : IDisposable
+    public readonly struct HookRestore(HookHolder? outer) : IDisposable
     {
-        public void Dispose()
-        {
-            ended.Ended = true;
-            Hook.Value = outer;
-        }
+        public void Dispose() => Hook.Value = outer;
     }
 }

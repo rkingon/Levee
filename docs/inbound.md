@@ -607,12 +607,15 @@ a new namespace, so an event id its last owner's vendor account used is another 
 
 Every operation the hook sends through its `InboundSender` is held to the binding the delivery was accepted under,
 before its handler reads anything: its scope, a scope of its partition, a partition of its parent, which the unit of work pins, or, bound to the
-platform, no tenant's scope until its hook hands it to one partition, and that partition's scopes after; so is every job
-its handlers enqueue and every stream they open, what its items send included, whatever the policy would let the caller
-reach. A payload naming another tenant is refused `scope.violation`.
-Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, and the hook itself,
-a Composition service it calls that dispatches as its own included. A send or a stream opened there as anyone else, in
-the same scope or not, is refused before it runs.
+platform, no tenant's scope until its hook hands it to one partition, and that partition's scopes after; so is every
+stream its handlers open, what its items send included, and every job they enqueue or process they start, as it's
+enqueued and again as it runs later: what its handler or its steps send, a job it enqueues next and a discard of its end
+included, whatever the policy would let the caller reach. A payload naming another tenant is refused `scope.violation`,
+by the delivery or by its job as it runs.
+Whatever runs for the delivery sends only as its caller: a handler, each item of a stream one opens, a job or a process
+it enqueued or started, the hook itself, and a task any of these left running, a Composition service one calls that
+dispatches as its own included. A send or a stream opened there as anyone else, in the same scope or not, is refused
+before it runs. A job or a process a delivery enqueued before 0.11.0 carries no binding, and runs as it did.
 
 - **`WriteAsync(step, write)`**: a write, kept under the delivery, the step and what it is, in the write's own transaction,
   so a run that dies after it committed is answered what it committed on the next attempt, its handler not run again. Its
@@ -851,7 +854,8 @@ the key its webhook's delivery would be, in the connection's namespace, so what 
 
 The poll, in a Projection, reads the connection's events since its cursor and answers them with the next cursor. Its one
 way to the vendor is a read sent as the connection, held to where its deliveries are bound, so a billed read is the
-connection's scope's:
+connection's scope's. The poll is held as the hook is, so a Composition service it calls that sends as its own is refused
+before that send runs:
 
 <!-- snippet: inbound-poll -->
 ```csharp
@@ -957,7 +961,7 @@ stop the app as it composes. A connection held open (a socket a vendor pushes ov
 - **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
-  and a send for a delivery (from its hook, a handler or a stream's item) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
+  and a send for a delivery (from its hook or its poll, a handler, a stream's item, or a job or a process it enqueued or started) as anyone but the delivery's caller (a record a Composition class sends as the system) ([run-time checks](reference/run-time-checks.md)).
 
 ## Your choice
 

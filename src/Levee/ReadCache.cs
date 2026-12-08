@@ -118,7 +118,9 @@ internal static class ReadCacheKeys
                     + (CredentialLimits.Of(principal) is { } limit ? $":{JsonSerializer.Serialize(limit.Order(StringComparer.Ordinal))}" : ""))
                 // Where a delivery holds it, a shared read's too: what an unbound caller's read reached (a nested read in no one's
                 // scope) isn't answered to one its binding would refuse it.
-                + (Dispatcher.DeliveryBinding(principal) is { } bound ? $":{JsonSerializer.Serialize(new[] { bound.Scope, bound.Parent, bound.Partition, bound.Handed ? bound.HandedTo : null })}" : "");
+                + (Dispatcher.DeliveryBinding(principal) is { } bound ? $":{JsonSerializer.Serialize(new[] { bound.Scope, bound.Parent, bound.Partition, bound.Handed ? bound.HandedTo : null })}" : "")
+                // And where a process holds it, narrower than its delivery's binding may be (one scope of a partition).
+                + (Dispatcher.ConfinedTo(principal) is { } confined ? $":confined:{JsonSerializer.Serialize(new[] { confined.Key, confined.Parent, confined.Unscoped ? "unscoped" : "" })}" : "");
         }
         catch (Exception e) when (e is NotSupportedException or JsonException or InvalidOperationException)
         {

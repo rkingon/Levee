@@ -457,7 +457,10 @@ included. An unbilled read never sets it, nor a send Levee refused before the wi
 The mark commits beside the run, before the send leaves, so a crash after it still counts.
 
 A job enqueued before 0.0.1-alpha.6.6 has no discard. A job's end needs `LeveeSchema.Upgrade` and the grants run again
-([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A worker from
+([Postgres](postgres.md)); until both have, a Host whose jobs' operations declare a discard doesn't start. A job a vendor's
+delivery enqueued keeps the delivery's binding in its end, so a discard settled later is held where the delivery was
+([Processed as the connection](inbound.md#processed-as-the-connection)): a schema from before 0.11.0 keeps none, and
+stops such a Host as it starts until it's upgraded. A worker from
 before it ignores a discard, finishing or cancelling such a job with no end recorded and none sent, so every process
 that works a queue is upgraded before any producer enqueues one.
 

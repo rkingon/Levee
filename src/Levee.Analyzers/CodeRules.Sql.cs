@@ -93,7 +93,7 @@ public sealed partial class CodeRules
         var refused = (names && Sets(text)) || CallsLevee(text)
             || PgSettingsWrite.IsMatch(SqlComment.Replace(text, " "))
             || (flat is "levee.scope" or "levee.platform" or "levee.subject" or "levee.system" or "levee.caller_scope" or "levee.parent" or "levee.job_end"
-                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" && !ReadOnly(operation));
+                or "levee.inbound" or "levee.member" or "levee.membered" or "levee.joining" or "levee.job_bound" && !ReadOnly(operation));
         if (refused)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ScopeSetting, operation.Syntax.GetLocation()));
