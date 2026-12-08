@@ -348,7 +348,7 @@ internal sealed class TransportEdge : DelegatingHandler
         // for this one. Before the admission that leaves, which judges the deadline after the store's answer.
         if (call.Held is { } held)
         {
-            await HoldAsync(held, ct);
+            await ConsentHeldAsync(held, ct);
         }
         foreach (var field in Fields)
         {
@@ -410,7 +410,7 @@ internal sealed class TransportEdge : DelegatingHandler
     }
 
     /// <summary>The store's answer whether the attempt's consent stands; a store that doesn't answer is no proof it does.</summary>
-    private static async Task HoldAsync(Func<CancellationToken, Task<OAuthHanded>> held, CancellationToken ct)
+    private static async Task ConsentHeldAsync(Func<CancellationToken, Task<OAuthHanded>> held, CancellationToken ct)
     {
         OAuthHanded handed;
         try

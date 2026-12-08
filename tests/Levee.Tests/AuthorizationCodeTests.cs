@@ -729,4 +729,52 @@ public sealed class AuthorizationCodeTests : IDisposable
         Assert.Single(_api.Sent);
         Assert.Equal(2, _recording.Hands - hands);
     }
+
+    [Fact]
+    public async Task A_refreshed_token_that_ended_as_its_ends_answer_came_back_isnt_sent()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Issues("a-2", "r-2", expiresIn: 5);
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        // After the store chose it, before the call has it.
+        _recording.Ended = () => _time.Advance(TimeSpan.FromSeconds(10));
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
+    [Fact]
+    public async Task A_reconnect_between_a_401s_refresh_and_its_retrys_handoff_leaves_the_first_answer_standing()
+    {
+        _tokens.Issues("a-1", "r-1").Issues("a-2", "r-2").Issues("b-1", "rb-1");
+        _api.Json(HttpStatusCode.Unauthorized, "{}");
+        _api.Json(HttpStatusCode.OK, Files(1));
+        await ConsentAsync();
+        _recording.Ended = () =>
+        {
+            _recording.Ended = null;
+            ConsentAsync("code-2").GetAwaiter().GetResult();
+        };
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderCredentialRefused, files.Error?.Code);
+        Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_refused_refresh_whose_end_the_store_never_answered_answers_unavailable()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Refuses("invalid_grant");
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        _recording.FailEnd = RecordingLedger.Fault.Unanswered;
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
 }

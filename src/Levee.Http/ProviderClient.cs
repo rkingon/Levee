@@ -445,8 +445,10 @@ public sealed class ProviderClient<TClient>
         {
             return first.Result;
         }
-        return (await SendOnceAsync(Held(request, grants, key, renewed, context!), action, read,
+        var retried = (await SendOnceAsync(Held(request, grants, key, renewed, context!), action, read,
             new BearerToken(renewed.Access.Value, Again: false, null, "its OAuth grant's token"), ct, written, retryOf: first, marker: renewed.Marker)).Result;
+        // Its consent changed before the retry was handed over, which sent nothing: the first send's answer stands, as it does had earlier.
+        return retried is { IsSuccess: false, Error.Code: LeveeErrors.ProviderConsentSuperseded } ? first.Result : retried;
     }
 
     private static ProviderRequest Held(ProviderRequest request, ProviderGrants grants, OAuthGrantKey key, GrantToken token, OperationContext context) =>

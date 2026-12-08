@@ -379,8 +379,10 @@ internal sealed class ProviderGrants
         {
             var refreshed = await Grants.RefreshedAsync(claim, Issued(answer.Value), call);
             return refreshed.Match(
-                // A token just refreshed is refused for good: no other is had for the call.
-                send: sent => Next.Done(GrantToken.Of(sent, Marker(key, sent.Generation), again: false)),
+                // A token just refreshed is refused for good: no other is had for the call. Judged by its life alone, never the skew.
+                send: sent => Next.Done(sent.AccessFor is { } life && life - _time.GetElapsedTime(sent.AskedAt) <= TimeSpan.Zero
+                    ? Unavailable(key, action, "the token its refresh had ended before it could be sent")
+                    : GrantToken.Of(sent, Marker(key, sent.Generation), again: false)),
                 claimed: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never claims."),
                 unopened: unopened =>
                 {
@@ -396,9 +398,16 @@ internal sealed class ProviderGrants
         var clientRefused = answer.Error.Code == LeveeErrors.ProviderCredentialRefused && seen.Status is 400 or 401;
         var unsent = !seen.Reached || clientRefused;
         var settled = await (unsent ? Grants.UnsentAsync(claim, call) : Grants.SpentAsync(claim, call));
-        return Next.Done(settled is OAuthVerdict.Superseded ? Changed(key, action, afterRefusal)
-            : unsent ? answer.Error
-            : Required(key, action, "spent: its refresh may have reached the vendor with no answer that could be kept, or the vendor refused it"));
+        var failed = unsent ? answer.Error : Required(key, action, "spent: its refresh may have reached the vendor with no answer that could be kept, or the vendor refused it");
+        return settled.Match(
+            send: _ => throw new System.Diagnostics.UnreachableException("A refresh that sent nothing or spent its token is never sent."),
+            claimed: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never claims."),
+            unopened: _ => throw new System.Diagnostics.UnreachableException("A refresh that sent nothing or spent its token opens nothing."),
+            wait: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never waits."),
+            released: _ => Next.Done(failed),
+            superseded: _ => Next.Done(Changed(key, action, afterRefusal)),
+            required: _ => Next.Done(failed),
+            unanswered: _ => Next.Done(Unavailable(key, action, "its store didn't answer the refresh's end")));
     }
 
     /// <summary>An owner whose caller has left: what it throws is logged, never unobserved.</summary>
