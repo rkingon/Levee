@@ -50,3 +50,16 @@ inbound and data shapes a consumer found still missing.
   ([held](decisions/a-held-root-named-by-its-entity-type.md)).
 - **A kept read across scopes with a platform credential exchanged over OAuth** (0.10's "not yet").
 - **`[Unit]` published in JSON Schema, OpenAPI and MCP,** not only the catalog.
+
+### What 0.11.0's audit left
+
+Findings in areas 0.11.0's release audit reached a third time, left for a design of their own rather than a fourth patch.
+
+- **LEVEE142 held to every way a long step's port is reached:** a port handed through its base interface, a port's task
+  left unawaited, `nameof` in a capture refused by mistake, and the step's name read by position so a named argument
+  hides it from `levee diff` ([its decision](decisions/levee142-holds-every-way-a-long-steps-port-is-reached.md)).
+- **A live push held to the session as it is now:** a push past the `Recheck` interval still uses the token its stream
+  opened with ([its decision](decisions/a-live-push-held-to-the-session-as-it-is-now.md)).
+- **An authorization code exchanged exactly as registered:** the token request's path kept as configured, and the
+  redirect URI sent as registered rather than normalized
+  ([its decision](decisions/an-authorization-code-exchanged-exactly-as-registered.md)).
