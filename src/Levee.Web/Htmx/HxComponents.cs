@@ -178,6 +178,9 @@ public sealed class HxForm : ComponentBase
 {
     [CascadingParameter] private HttpContext? Http { get; set; }
 
+    // Once per form: rendered again (a parent rendering twice), it keeps the key it took, the one its refusal kept included.
+    private string? _key;
+
     /// <summary>The fragment it posts to, marked <c>[Fragment(..., Method = FragmentMethod.Post)]</c>: <c>Post="@SaveNote.For(Tenant)"</c>.</summary>
     [Parameter, EditorRequired] public FragmentUrl Post { get; set; }
 
@@ -210,7 +213,7 @@ public sealed class HxForm : ComponentBase
         builder.OpenElement(7, "input");
         builder.AddAttribute(9, "type", "hidden");
         builder.AddAttribute(10, "name", PostedKey.Field);
-        builder.AddAttribute(11, "value", PostedKey.For(Http, Post));
+        builder.AddAttribute(11, "value", _key ??= PostedKey.For(Http, Post));
         builder.CloseElement();
         builder.AddContent(12, ChildContent);
         builder.CloseElement();

@@ -454,8 +454,9 @@ internal static class UiOrigin
 /// <summary>
 /// The key a web's form posted, set by <c>Levee.Web</c> for the post it answers, so a form sent again after its answer was
 /// lost repeats its writes' keys with no app code. The platform holds a claim per caller, operation and key, so each
-/// operation's first send takes the key itself and its next ones the key numbered (<c>key/2</c>), the same again when the
-/// post runs again in the same order. A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
+/// operation's first send takes the key itself and its next ones the key numbered (<c>key/2</c>), in the order the post
+/// calls <c>SendAsync</c>, which takes it before its first await: the same order again when the post runs again, for sends
+/// awaited in turn or started together over a list (<c>Task.WhenAll</c>). A key posted that isn't one is taken as it is, and refused, rather than written under a fresh one.
 /// </summary>
 internal static class FormKey
 {

@@ -1117,9 +1117,11 @@ else
   answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
 - **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
   across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
-  `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`).
-  So the form sent again after its answer was lost (the network dropped, the reader pressed again) gets the first
-  answer, within the platform's key lifetime; edited in between, it's `idempotency.mismatch`. A visitor who isn't signed
+  `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`, in
+  the order the post calls them; sends of one operation started from branches that each await first aren't ordered, so
+  give those keys of their own). So the form sent again after its answer was lost (the network dropped, the reader
+  pressed again) gets the first answer, within the platform's key lifetime; edited in between, it's
+  `idempotency.mismatch` (what a key answers: [A typed client](clients.md#a-typed-client)). A visitor who isn't signed
   in has no key the platform holds, so their write is sent as any other. The note's id is the form's too, so the same
   note sent under another key (the page loaded again) is the operation's own conflict. A transient failure is the
   `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).

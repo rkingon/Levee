@@ -15,7 +15,7 @@ internal static class PostedKey
     private static readonly object Item = new();
 
     /// <summary>
-    /// The key <paramref name="http"/>'s post carried, as it was sent (empty when sent empty or twice, which the client
+    /// The key <paramref name="http"/>'s post carried, as it was sent (empty when sent empty, twice or too long, which the client
     /// refuses rather than write under a fresh one); null when it carried none, a form from before forms had one. One the
     /// client sends is kept on the request, with the fragment it was posted to and its route's values, for the form that answers it.
     /// </summary>
@@ -30,7 +30,8 @@ internal static class PostedKey
         {
             return null;
         }
-        var key = sent is [{ } one] ? one : "";
+        // Room left for the numbered keys of an operation sent again in the post (key/2), each still one the client sends.
+        var key = sent is [{ Length: <= 240 } one] ? one : "";
         if (FormKey.IsKey(key))
         {
             http.Items[Item] = new Posted(key, fragment, route);

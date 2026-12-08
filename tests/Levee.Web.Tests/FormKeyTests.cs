@@ -17,7 +17,17 @@ namespace Levee.Web.Tests;
 /// </summary>
 public sealed partial class FormKeyTests : IAsyncDisposable
 {
-    private readonly FakePlatform _platform = new(_ => FakePlatform.Json("{}"));
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _bodies = new();
+    private readonly FakePlatform _platform;
+
+    public FormKeyTests() => _platform = new(request =>
+    {
+        if (request.Headers.TryGetValues("Idempotency-Key", out var key))
+        {
+            _bodies[key.Single()] = request.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+        }
+        return FakePlatform.Json("{}");
+    });
     private WebApplication? _web;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -105,9 +115,23 @@ public sealed partial class FormKeyTests : IAsyncDisposable
         Assert.Equal(["form-1", "form-1/2"], Sent());
     }
 
+    [Fact]
+    public async Task Writes_of_one_operation_started_together_take_their_numbered_keys_in_the_order_theyre_called()
+    {
+        var web = await WebAsync();
+
+        using var posted = await web.SendAsync(Post("/acme/keyed", "ada", ("text", "Ship it"), ("times", "3"), ("together", "true"), ("idempotency-key", "form-1")), Ct);
+
+        Assert.Equal(200, (int)posted.StatusCode);
+        Assert.Contains(Keyed.Id(0).ToString(), _bodies["form-1"], StringComparison.Ordinal);
+        Assert.Contains(Keyed.Id(1).ToString(), _bodies["form-1/2"], StringComparison.Ordinal);
+        Assert.Contains(Keyed.Id(2).ToString(), _bodies["form-1/3"], StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("café")]
+    [InlineData("no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-room-for-its-numbered-keys-no-ro")]
     public async Task A_posted_key_that_isnt_one_is_refused_nothing_sent_and_the_form_answered_with_a_fresh_one(string key)
     {
         var web = await WebAsync();
@@ -144,6 +168,17 @@ public sealed partial class FormKeyTests : IAsyncDisposable
         var fresh = Assert.Single(Keys(await done.Content.ReadAsStringAsync(Ct)));
         Assert.NotEqual("form-1", fresh);
         Assert.True(Guid.TryParse(fresh, out _));
+    }
+
+    [Fact]
+    public async Task A_refused_form_rendered_again_in_its_answer_keeps_its_key()
+    {
+        var web = await WebAsync();
+
+        using var refused = await web.SendAsync(Post("/acme/keyed", "ada", ("text", ""), ("twice", "true"), ("idempotency-key", "form-1")), Ct);
+
+        Assert.Equal(422, (int)refused.StatusCode);
+        Assert.Equal(["form-1"], Keys(await refused.Content.ReadAsStringAsync(Ct)));
     }
 
     [Fact]
@@ -199,11 +234,22 @@ public sealed partial class FormKeyTests : IAsyncDisposable
 
         [Parameter] public string? Elsewhere { get; set; }
 
+        [Parameter] public bool Together { get; set; }
+
+        [Parameter] public bool Twice { get; set; }
+
+        public static Guid Id(int i) => new($"00000000-0000-0000-0000-{i:D12}");
+
         protected override async Task<Result<Unit>> LoadAsync(CancellationToken ct)
         {
             if (string.IsNullOrEmpty(Text))
             {
                 return Refuse("text", "Write something first.");
+            }
+            if (Together)
+            {
+                var all = await Task.WhenAll(Enumerable.Range(0, Times).Select(i => Platform.SendAsync(new ArchiveNote(Tenant, Id(i)), ct)));
+                return all.FirstOrDefault(r => !r.IsSuccess, Unit.Value);
             }
             Result<Unit> sent = Unit.Value;
             for (var i = 0; i < Times && sent.IsSuccess; i++)
@@ -215,6 +261,13 @@ public sealed partial class FormKeyTests : IAsyncDisposable
 
         protected override void BuildRenderTree(RenderTreeBuilder builder)
         {
+            if (Twice)
+            {
+                builder.OpenComponent<RendersTwice>(2);
+                builder.AddComponentParameter(3, nameof(RendersTwice.Tenant), Tenant);
+                builder.CloseComponent();
+                return;
+            }
             for (var i = 0; i < Forms; i++)
             {
                 Form(builder, Tenant);
@@ -230,6 +283,26 @@ public sealed partial class FormKeyTests : IAsyncDisposable
             builder.OpenComponent<HxForm>(0);
             builder.AddComponentParameter(1, nameof(HxForm.Post), FragmentUrl.FromRoute(typeof(Keyed), "/{tenant}/keyed", FragmentMethod.Post, tenant));
             builder.CloseComponent();
+        }
+    }
+
+    /// <summary>A form whose parent renders twice: once as it starts, again after its own await.</summary>
+    private sealed class RendersTwice : ComponentBase
+    {
+        [Parameter] public string Tenant { get; set; } = "";
+
+        private int _renders;
+
+        protected override async Task OnInitializedAsync()
+        {
+            await Task.Yield();
+            _renders++;
+        }
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.AddMarkupContent(0, $"<p>{_renders}</p>");
+            Keyed.Form(builder, Tenant);
         }
     }
 
