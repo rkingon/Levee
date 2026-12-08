@@ -718,9 +718,9 @@ internal static class DrainSql
 }
 
 /// <summary>
-/// A drain's place in the audit: the last record it delivered (by its transaction, or by its time for one from before
-/// transactions were kept), the snapshot it started from (a drain from now), and the last record of the batch in flight, if
-/// one is.
+/// A drain's place in the audit: its floor, at or below which everything is delivered (by transaction, or by time for the
+/// records from before transactions were kept), the snapshot whose committed records are all delivered (where a drain from
+/// now started, then where each pass ended), the open pass, and the last record of the batch in flight, if one is.
 /// </summary>
 /// <param name="Before">Whether it's still reading the records from before the audit kept each one's transaction, by time.</param>
 internal sealed record Cursor(string Txid, Guid Id, string? Since, (string Txid, Guid Id)? Pending, bool Before, DateTimeOffset BeforeAt,
