@@ -763,10 +763,22 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
 ```
 
+### Hold factories
+
+```text wrap
+… has more than one design-time factory (…), so which configures the model its aggregates are held from is unknown. Fix: keep one IDesignTimeDbContextFactory<…> in its assembly, configured as AddDbContext configures it.
+```
+
+### Hold model unbuilt
+
+```text wrap
+…'s model couldn't be built to hold its aggregates. EF says: … With no design-time factory in its assembly, it's built on UseNpgsql() alone, not as the app configures its provider. Fix: where the mapping EF refuses needs a provider plugin (pgvector's Vector), beside … the factory dotnet ef makes it with, configured as AddDbContext configures it, plugins included: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost", o => o.UseVector()).Options); }; otherwise, the mapping EF names, in …'s OnModelCreating.
+```
+
 ### Hold unbuildable
 
 ```text wrap
-… has no constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: migrationBuilder.Sql(LeveeSchema.HoldAggregates(<yourContext>.Model)) with a … made as the app makes it.
+… has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: beside …, the factory dotnet ef makes it with, configured as AddDbContext configures it and calling the constructor … has, with what else it takes: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost").Options, <YourOtherArguments>); }
 ```
 
 ### Membership not installed

@@ -419,13 +419,21 @@ design-time factory beside it:
 
 <!-- snippet: postgres-design-time -->
 ```csharp
-// For dotnet ef alone: a migration is written from the model, with no database, so nothing connects here.
+// For dotnet ef, and for HoldAggregates, which reads the model it makes: with no database, so nothing connects here.
 internal sealed class DesignTimeAppDbContext : IDesignTimeDbContextFactory<AppDbContext>
 {
     public AppDbContext CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql("Host=localhost").Options);
 }
 ```
 <!-- end-snippet -->
+
+A provider plugin (pgvector's `UseVector`) is configured wherever the provider is, since EF needs it in each: the
+context's registration (`UseNpgsql(source, o => o.UseVector())`, its data source mapping the type too,
+`LeveeDataSource.Create(..., o => o.Builder = b => b.UseVector())`), the design-time factory
+(`UseNpgsql("Host=localhost", o => o.UseVector())`), and the owner's context that migrates, in the Tool and in a test's
+`Migrate`. Nothing of Levee's: `HoldAggregates` builds the model from the design-time factory in the context's assembly,
+calling it with no arguments. The image carries the extension: `<LeveeDevPostgresImage>` for dev
+([in development](#in-development)), and `LeveePostgresOptions.Image` for a test.
 
 Then each change to the model is a migration, with the policy of each table it adds written into it
 (`EnableScopeIsolation`, as [above](#you-write); the first also `AddLeveeSchema()`, though `dotnet levee dev` made Levee's
