@@ -174,7 +174,7 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
     }
 
     [Fact]
-    public void A_process_working_only_a_sources_holders_schedules_no_upkeep_on_their_queue()
+    public void A_process_working_only_a_sources_holders_schedules_its_upkeep_on_the_sources_delivery_queue()
     {
         static IReadOnlyList<PeriodicJob> Upkeep(params string[] queues)
         {
@@ -196,7 +196,8 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
                 .Where(j => j.Name is "levee_process_keys" or "levee_job_ends" or "levee_inbound_settle")];
         }
 
-        Assert.Empty(Upkeep("sockets"));
+        // Oxbow's leader enqueues what it registers, so a holders-only leader schedules upkeep too, where deliveries are worked.
+        Assert.Equal(["default", "default", "default"], Upkeep("sockets").Select(j => j.Options?.Queue));
         Assert.Equal(["default", "default", "default"], Upkeep("sockets", "default").Select(j => j.Options?.Queue));
     }
 
@@ -454,7 +455,8 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(Ack("e1"), await onA.ReceiveAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
 
         await onA.SendAsync(Envelope("", cursor: "2"), Ct);
-        await onA.SendAsync(Envelope("e3", cursor: "3"), Ct);
+        // The holder may have closed the socket by now: what's held is that nothing after the refused envelope is kept.
+        await Record.ExceptionAsync(() => onA.SendAsync(Envelope("e3", cursor: "3"), Ct));
 
         Assert.Equal(HoldEnd.Ended, await held.WaitAsync(TimeSpan.FromSeconds(30), Ct));
         await ClosedUnacknowledgedAsync(onA);

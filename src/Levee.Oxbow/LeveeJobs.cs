@@ -123,10 +123,13 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         {
             if (o.Queues.Count > 0)
             {
-                // Never a held socket's holders' queue, each of whose workers a holder takes for its term: a process that works
-                // only holders leaves upkeep to those working its sources' deliveries, which every held source has.
-                var holders = services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                if (o.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault() is { } upkeep)
+                // Never a held socket's holders' queue, each of whose workers a holder takes for its term. A process that works only
+                // holders still registers it, since Oxbow's leader enqueues what it registers: on a held source's delivery queue,
+                // which some process works, as its supervisor is.
+                var sources = services.Select(d => d.ImplementationInstance).OfType<InboundSource>().ToList();
+                var holders = sources.Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
+                if ((o.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault()
+                    ?? sources.Where(s => s.Options.Socket is not null).Select(s => s.Options.Queue).Order(StringComparer.Ordinal).FirstOrDefault()) is { } upkeep)
                 {
                     o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
                         new InsertOptions { Queue = upkeep });

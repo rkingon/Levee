@@ -11,7 +11,8 @@ bump: minor
   drain in the middle of one is refused before it delivers anything. Clearing a pass by hand delivers it again from its
   start, regrouped: the owner, holding the drain's lock (events.md, The cursor), clears it whole in one statement,
   `update levee_event_cursor set pass = null, pass_txid = null, pass_id = null, pass_pending_txid = null,
-  pass_pending_id = null where drain = '<drain>'`, which the table's check holds it to.
+  pass_pending_id = null where drain = '<drain>'`; the table refuses clearing `pass` while a position or a batch of it is
+  left.
 - **A drain's `BatchSize` under one is refused as the app starts.**
 
 ## Levee.Oxbow

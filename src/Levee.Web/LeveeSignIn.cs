@@ -233,8 +233,9 @@ public static partial class LeveeSignIn
     public static Caller? LeveeCaller(this ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        return user.SignedIn() && LeveeClaims.Parse(user.FindFirst(LeveeClaims.Caller)?.Value) is { } caller
-            && caller is Caller.Person or Caller.Guest or Caller.Staff ? caller : null;
+        // Named by a signed-in identity only: one that isn't may come first and name anything.
+        var named = user.Identities.Where(i => i.IsAuthenticated).Select(i => i.FindFirst(LeveeClaims.Caller)).FirstOrDefault(c => c is not null);
+        return LeveeClaims.Parse(named?.Value) is { } caller && caller is Caller.Person or Caller.Guest or Caller.Staff ? caller : null;
     }
 
     /// <summary>
