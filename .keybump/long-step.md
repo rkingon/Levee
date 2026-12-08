@@ -16,7 +16,8 @@ bump: minor
   seconds), and is handed the run's token whatever the process passes.
 
 ## Levee.Analyzers
-- **LEVEE142:** a port that runs long is called only from a long step, with the token it was handed: held nowhere (a
+- **LEVEE142:** a port that runs long is called only from a long step, with the token it was handed, which a helper it's
+  handed to is handed beside it: held nowhere (a
   member, a local, a lambda's or local function's capture, a factory's answer, a locator, an adapter made by hand), never
   made a delegate.
 - **LEVEE143:** a long step calls a port marked to run long through an adapter of its own (no set, repository, singleton,

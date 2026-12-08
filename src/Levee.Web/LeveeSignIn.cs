@@ -271,6 +271,11 @@ public static partial class LeveeSignIn
         {
             if (kept is AuthenticationProperties refreshedNow)
             {
+                // The refreshed properties whole: what the refresh dropped (an expiry no one said this time) goes too.
+                foreach (var key in context.Properties.Items.Keys.Except(refreshedNow.Items.Keys).ToList())
+                {
+                    context.Properties.Items.Remove(key);
+                }
                 foreach (var (key, value) in refreshedNow.Items)
                 {
                     context.Properties.Items[key] = value;
@@ -339,6 +344,8 @@ public static partial class LeveeSignIn
         {
             tokens["id_token"] = idToken;
         }
+        // The new token's expiry is what its answer says, or none: never the token it replaces.
+        tokens.Remove("expires_at");
         if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.TryGetInt32(out var seconds))
         {
             // Shared, it may reach a request after its token expired: never forwarded so.

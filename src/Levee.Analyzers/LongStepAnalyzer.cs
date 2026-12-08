@@ -10,7 +10,7 @@ namespace Levee.Analyzers;
 /// (<c>ProcessContext.LongStepAsync</c>), which resolves its adapter for the step alone, and with the step's token. Its value
 /// travels only as a parameter, by value: the step's lambda's, or a helper's it's handed to. Nothing holds it, or anything made
 /// of it, or its adapter (a member, a local, a lambda's or local function's capture, what a method answers, a locator's resolution); its members are never made a
-/// delegate, nor is its adapter made by hand; each takes a token, and is passed the one it was handed. LEVEE143: a long step
+/// delegate, nor is its adapter made by hand; each takes a token, and is passed the one it was handed, as is a helper it's handed to. LEVEE143: a long step
 /// calls such a port, one adapter of its own (no set, no repository, no singleton, nothing else served, nothing registered by
 /// hand), directly, from a process no other project derives from, so the catalog finds it. LEVEE144: a long step's result declares no secret, sealed or not.
 /// </summary>
@@ -270,13 +270,23 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             return;
         }
         // Judged by what it's called through: a member a marked port inherits from an unmarked one is the port's all the same.
-        if (Through(invocation.Instance, method) is not { } called)
+        string callee, shape;
+        if (Through(invocation.Instance, method) is { } called)
         {
-            return;
+            if (!InLongStep(invocation) && !HandedIn(invocation.Instance, context.ContainingSymbol))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortCalled, invocation.Syntax.GetLocation(), caller, called.Name, method.Name));
+                return;
+            }
+            (callee, shape) = ($"{called.Name}.{method.Name}", $"port.{method.Name}(<YourArguments>, ct)");
         }
-        if (!InLongStep(invocation) && !HandedIn(invocation.Instance, context.ContainingSymbol))
+        // A helper handed the port calls it with the token it's handed beside it: the step's token goes wherever the port goes.
+        else if (invocation.Arguments.Any(a => a.Value.Type is { } handed && LongPortIn(handed) is not null))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortCalled, invocation.Syntax.GetLocation(), caller, called.Name, method.Name));
+            (callee, shape) = (method.Name, $"{method.Name}(port, <YourArguments>, ct)");
+        }
+        else
+        {
             return;
         }
         foreach (var argument in invocation.Arguments.Where(a => a.Parameter?.Type.ToDisplayString() == "System.Threading.CancellationToken"))
@@ -284,7 +294,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             if (!AsHanded(argument, invocation))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUncancelled, argument.Syntax.GetLocation(), caller,
-                    argument.ArgumentKind == ArgumentKind.DefaultValue ? "nothing" : argument.Value.Syntax.ToString(), called.Name, method.Name));
+                    argument.ArgumentKind == ArgumentKind.DefaultValue ? "nothing" : argument.Value.Syntax.ToString(), callee, shape));
             }
         }
     }

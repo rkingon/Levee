@@ -830,7 +830,7 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
-… passes … as ….…'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed: (port, ct) => port.…(<YourArguments>, ct)
+… passes … as …'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed wherever the port goes: (port, ct) => …
 ```
 
 ## LEVEE143: A long step calls a port marked to run long, through an adapter of its own

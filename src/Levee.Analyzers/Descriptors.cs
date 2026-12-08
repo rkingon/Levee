@@ -764,8 +764,8 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor LongPortUncancelled = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
-        "{0} passes {1} as {2}.{3}'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. "
-        + "Fix: pass the token it was handed: (port, ct) => port.{3}(<YourArguments>, ct)");
+        "{0} passes {1} as {2}'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. "
+        + "Fix: pass the token it was handed wherever the port goes: (port, ct) => {3}");
 
     public static readonly DiagnosticDescriptor LongRepositoryMarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",

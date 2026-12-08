@@ -104,6 +104,13 @@ public sealed class LongStepTests
                 return await builds.BuildAsync(due.Repository, deadline.Token);
             }, ct);
             """), "LEVEE142", "passes deadline.Token as IBuilds.BuildAsync's token, not the one it was handed" },
+        // Handed to a helper, the port goes with the step's token: the helper passes on the one it's handed.
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, CancellationToken.None), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) => builds.BuildAsync(repository, ct);\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "passes CancellationToken.None as Build's token, not the one it was handed" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct = default) => builds.BuildAsync(repository, ct);\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "passes nothing as Build's token" },
         { "[Port(RunsLong = true)] public interface IBuilds { Task<Result<string>> BuildAsync(string repository); }", "LEVEE142", "IBuilds.BuildAsync takes no CancellationToken" },
         { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, ct), ct);"""),
             "LEVEE142", "passes ct as IBuilds.BuildAsync's token, not the one it was handed" },
