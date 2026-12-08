@@ -20,5 +20,5 @@ bump: minor
 
 ## Levee.EntityFrameworkCore
 - **`levee_event_cursor` keeps a drain's pass** (`pass`, `pass_txid`, `pass_id`, `pass_pending_txid`, `pass_pending_id`),
-  its trigger refusing a worker from before 0.11.0 while one is open; `levee_event_replay_take` waits on a pass's batch in
-  flight, whichever worker asks.
+  its trigger refusing a worker from before 0.11.0 while one is open, as `levee_event_replay_take` does; a 0.11.0 worker's
+  replay waits on a pass's batch in flight.
