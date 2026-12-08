@@ -378,7 +378,7 @@ internal sealed class OrgHooks() : HookSource("orgs")
 /// </summary>
 internal sealed class TelnyxHooks() : HookSource("telnyx")
 {
-    public static readonly DateTimeOffset SignedAt = DateTimeOffset.FromUnixTimeSeconds(1765132200);
+    private static readonly DateTimeOffset SignedAt = DateTimeOffset.FromUnixTimeSeconds(1765132200);
 
     public override string? EventId(InboundEnvelope envelope)
     {
