@@ -194,6 +194,27 @@ public sealed class AdmissionListingTests
     }
 
     [Fact]
+    public async Task What_an_admissions_construction_sends_is_held_to_a_read_and_its_cancellation_is_the_callers()
+    {
+        Result<Unit>? sent = null;
+        var (dispatcher, store, _) = Build(s => s.AddScoped<IAdmission>(sp =>
+        {
+            sent = sp.GetRequiredService<Dispatcher>().SendAsync(new Reset(), new SystemPrincipal("cron"), CancellationToken.None).GetAwaiter().GetResult();
+            return new AdmitsOnly();
+        }), new GrantingAccess());
+        var (cancelled, _, _) = Build(s => s.AddScoped<IAdmission>(_ => throw new OperationCanceledException()));
+
+        await using (var listing = dispatcher.Listing())
+        {
+            Assert.False(listing.ByCaller);
+        }
+
+        Assert.Equal(LeveeErrors.Internal, sent?.Error?.Code);
+        Assert.Equal(0, store.Commits);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelled.ListedAsync(new Granted("agent", Granted), LeveeComposition.Catalog.All, Ct));
+    }
+
+    [Fact]
     public async Task A_listing_is_by_caller_where_only_an_admission_answers_it()
     {
         var (answers, _, _) = Build(s => s.AddScoped<IAdmission, HidesEcho>(), new GrantingAccess());

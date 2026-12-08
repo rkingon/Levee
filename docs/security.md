@@ -327,11 +327,12 @@ internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmissio
   unit of work of their own: a long catalog is one transaction and one question each, never one per operation.
 - **At the caller's own scope.** A listing has no input to name a scope, so its admissions read at the caller's own: an
   `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (only what every scope shares, as the
-  operators table is). Never every scope's.
+  operators table is). Never every scope's. A caller the store refuses its own scope (a member no longer one there) is
+  answered that refusal, never the catalog.
 - **A read.** A write there fails at the database (`effects.undeclared`), and what an admission sends is held to a
   read's (LEVEE117). A listing is no operation, so what reads only within one (`IBilledSends`) fails it.
-- **Only what holds whatever the input.** An admission that decides by what's asked (a lease, a note's state) answers
-  nothing, and its operations stay listed: their calls are refused as before.
+- **Only what holds whatever the input.** An admission that decides by what's asked (a lease, a note's state) leaves
+  `ListsAsync` unimplemented, and its operations stay listed: their calls are refused as before.
 - **It only hides.** What it answers beyond what it was handed is ignored, and an operation it hides but would admit
   still runs when called.
 

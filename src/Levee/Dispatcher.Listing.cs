@@ -53,11 +53,13 @@ public sealed partial class Dispatcher
             {
                 if (_admissions is null && _unresolved is null)
                 {
+                    // An admission's factory and constructor are its code, so they run as a check's, whoever asks first.
+                    using var check = AmbientOperation.Check();
                     try
                     {
                         _admissions = [.. services.ServiceProvider.GetServices<IAdmission>().Where(Lists)];
                     }
-                    catch (Exception e)
+                    catch (Exception e) when (e is not OperationCanceledException)
                     {
                         _unresolved = e;
                     }
@@ -172,6 +174,11 @@ public sealed partial class Dispatcher
             return CallerRefused("A listing", principal, own) is null ? own : none;
         }
 
-        public ValueTask DisposeAsync() => services.DisposeAsync();
+        public async ValueTask DisposeAsync()
+        {
+            // As is what disposing them runs.
+            using var check = AmbientOperation.Check();
+            await services.DisposeAsync();
+        }
     }
 }
