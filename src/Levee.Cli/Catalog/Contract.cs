@@ -397,6 +397,9 @@ internal static class CatalogFile
 
     public static string Serialize(CatalogCommand.CatalogView catalog) => JsonSerializer.Serialize(catalog, Options) + "\n";
 
+    /// <summary>One entry as the file writes it: what two catalogs' entries are compared by, since a record holding a list isn't equal by value.</summary>
+    public static string Text<T>(T? entry) where T : class => entry is null ? "" : JsonSerializer.Serialize(entry, Options);
+
     public static void Write(string path, CatalogCommand.CatalogView catalog) =>
         File.WriteAllText(path, Serialize(catalog), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 

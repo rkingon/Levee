@@ -122,7 +122,7 @@ read the code it's compiled from before inventing:
 ### A change to an operation clients or queued jobs were built against
 
 - `[Retired]`: A member removed from a contract's record leaves its name retired there, [Retired("score")], so nothing reuses it with another shape; a new shape is a new member, newly named. ([Clients, catalog & MCP: A retired name](../clients.md#a-retired-name))
-- `dotnet levee diff`: Keep the old shape beside the new rather than strand them (a member added with a default, a new operation beside the one it replaces). `dotnet levee diff` (and `check`) fails on each change catalog.json doesn't record, naming each client, queued job or kept answer it strands, with its fix; record the change with `dotnet levee catalog --write`, in the same change, where it's reviewed. ([Clients, catalog & MCP: What strands whom](../clients.md#what-strands-whom))
+- `dotnet levee diff`: Keep the old shape beside the new rather than strand them (a member added with a default, a new operation beside the one it replaces). `dotnet levee diff` (and `check`) fails on each change catalog.json doesn't record, naming each client, queued job or kept answer it strands, with its fix; record the change with `dotnet levee catalog --write`, in the same change, where it's reviewed; branches made in parallel merge it by entry with `dotnet levee catalog merge` as git's driver. ([Clients, catalog & MCP: What strands whom](../clients.md#what-strands-whom))
 
 ### A check that needs the database (a membership row, a lease)
 
