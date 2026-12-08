@@ -31,7 +31,8 @@ internal static class VendorKey
         }
         catch (EncoderFallbackException)
         {
-            throw new ArgumentException("A send id is well-formed text: this one holds an unpaired surrogate, which its vendor's key can't tell from another's.", parameter);
+            throw new ArgumentException("A send id is well-formed text: this one holds an unpaired surrogate, which its vendor's key can't tell from another's. "
+                + "Fix: make the send id of what durably names the send (its ids), never text cut mid-character.", parameter);
         }
     }
 
