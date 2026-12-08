@@ -442,11 +442,15 @@ internal sealed class ConsentDriveHandler(IDriveConnections connections, IDrive 
 
 Levee records the code as spent before it leaves, across every scope, so a callback delivered twice exchanges it once
 (the second answers `provider.consent_superseded`), and keeps what it got only if no newer consent or disconnect came
-meanwhile. From then on every send reads the grant from the store (no token is kept in the process, so no node sends
-one a reconnect replaced) and every step of the call is under the consent it read. An access token within a minute of its
+meanwhile. From then on whether a token may be sent is one decision of the store's, made with the grant held: no token is
+kept in the process, a send carries only one the store chose under the consent the call holds, and each attempt is asked
+again as it's handed to the wire, a retry's included, so a reconnect or a disconnect committed before then holds for it on
+every node (`provider.consent_superseded`, or after a 401 the first answer standing). An access token within a minute of its
 end (`AuthorizationCodeOptions.ExpirySkew`), or one the vendor answers 401 to, is refreshed by one node at a time, its
-claim committed before the form leaves and ended on no caller's time; the others wait for it, and the send after a 401 is
-one more, as a retry of the first, under the same consent or not at all. A refresh that may have reached the vendor with
+claim committed before the form leaves and ended on no caller's time: a call whose time runs out answers
+`provider.unavailable` and the refresh is still kept for the next. The others wait for it, and the send after a 401 is
+one more, as a retry of the first, under the same consent or not at all. What a refresh had is sent only as the store's
+answer to its end; an end the store never answered sends nothing. A refresh that may have reached the vendor with
 no answer it could keep (none, one cut off, a 5xx, a 200 that isn't a token, `invalid_grant`) leaves its token spent: never
 sent again, by a retry, a job or another node, since a reuse is one the vendor may answer by revoking the grant. The
 connection then answers `provider.consent_required` until the member consents again. Only a form never written (a
@@ -458,11 +462,16 @@ app's reaches it, its transport reuses no connection and answers no challenge, s
 is the wire's own answer. Its client is read from the settings once for each exchange, and held to the origin the Host
 started with: settings that move it are refused before anything is spent. A test fakes it with `AddLeveeVendorWire("<provider>_authorization_code")`.
 
-A connection's grant is its operation's scope's, from a row that operation loaded, never one it made; a platform operation
-or one at a parent's level holds none. A grant replaced (`Grant = OAuthGrant.New()`) or its row removed is disconnected in
-the same operation (`DisconnectAsync`, in its own transaction), or the save is refused: a node that loaded the connection
-before then sends nothing with it, and a row made again under the same key starts with no consent. A platform operation
-may remove such a row; only an operation that loaded it before can still send with its grant.
+A connection's grant is its row's, from a row the operation loaded, never one it made, on a root isolated by scope or by
+partition (`EnableScopeIsolation`, `EnableScopePartitionIsolation`; any other is refused): kept under the operation's
+scope, or for a root every subscope of a partition shares, the partition, so one consent is sent from every subscope and
+a disconnect in any holds in all. A scope spelled other than the row's owner is refused, never a grant of its own; a
+platform operation or one at a parent's level holds none. A grant replaced (`Grant = OAuthGrant.New()`) or its row
+removed is disconnected in the same operation (`DisconnectAsync`, in its own transaction), or the save is refused: a
+node that loaded the connection before then sends nothing with it, and a row made again under the same key starts with
+no consent. An operation that loaded the row before the change committed may still consent with that handle and send;
+none after can load it. A platform operation may remove such a row; only an operation that loaded it before can still
+send with its grant.
 
 ## A tenant's endpoint
 

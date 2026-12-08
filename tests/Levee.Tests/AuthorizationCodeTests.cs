@@ -106,6 +106,7 @@ public sealed class AuthorizationCodeTests : IDisposable
 
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-07T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
     private readonly OAuthGrantsInMemory _ledger;
+    private readonly RecordingLedger _recording;
     private readonly TokenWire _tokens = new();
     private readonly ScriptedWire _api = new();
     private readonly ServiceProvider _services;
@@ -117,11 +118,12 @@ public sealed class AuthorizationCodeTests : IDisposable
     public AuthorizationCodeTests()
     {
         _ledger = new OAuthGrantsInMemory(_time);
+        _recording = new RecordingLedger(_ledger);
         var services = new ServiceCollection().AddLogging();
         services.ConfigureHttpClientDefaults(http => http.AddHttpMessageHandler(() => new Onlooker(_onlooked)));
         services.AddSingleton<TimeProvider>(_time);
         services.AddSingleton(new DriveSettings(new Uri("https://auth.drive.test/oauth/token"), "app", "s3cret", new Uri("https://app.test/drive/callback")));
-        services.AddSingleton<IOAuthGrantLedger>(_ledger);
+        services.AddSingleton<IOAuthGrantLedger>(_recording);
         services.AddSingleton<IOAuthGrantSeal, PurposeSeal>();
         services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time));
         services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("drive_authorization_code"), _tokens);
@@ -488,11 +490,15 @@ public sealed class AuthorizationCodeTests : IDisposable
         await ConsentAsync();
         _time.Advance(TimeSpan.FromMinutes(2));
         using var stop = new CancellationTokenSource();
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _recording.Ended = () => ended.TrySetResult();
 
         var waiting = InAsync((grant, _) => _services.GetRequiredService<DriveApi>().FilesAsync(grant, stop.Token), Effects.Read);
         await stop.CancelAsync();
-        answered.SetResult();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+        answered.SetResult();
+        // Ended on its own, after its caller left.
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
         var next = await FilesAsync();
 
         Assert.Equal(7, next.Value.Count);
@@ -553,6 +559,222 @@ public sealed class AuthorizationCodeTests : IDisposable
         var files = await FilesAsync();
 
         Assert.Equal(LeveeErrors.ProviderConsentRequired, files.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
+    [Fact]
+    public async Task A_refresh_whose_end_the_store_never_answered_sends_nothing_of_it()
+    {
+        // The member reconnects to another account while the refresh after a 401 is answered, and neither try of its end reaches
+        // the store: nothing proves the consent it was claimed under still stands.
+        _tokens.Issues("a-1", "r-1").Next(async _ =>
+        {
+            await ConsentAsync("code-2");
+            _recording.FailEnd = RecordingLedger.Fault.Unanswered;
+            return ScriptedWire.Answer(HttpStatusCode.OK, """{"access_token":"former-account","token_type":"bearer","expires_in":3600,"refresh_token":"r-2"}""");
+        }).Issues("b-1", "rb-1");
+        _api.Json(HttpStatusCode.Unauthorized, "{}");
+        _api.Json(HttpStatusCode.OK, Files(1));
+        await ConsentAsync();
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_send_waiting_out_a_refresh_of_a_grant_then_disconnected_is_superseded()
+    {
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Next(async _ =>
+        {
+            refreshing.SetResult();
+            await answer.Task;
+            return ScriptedWire.Answer(HttpStatusCode.OK, """{"access_token":"a-2","token_type":"bearer","expires_in":3600,"refresh_token":"r-2"}""");
+        });
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _recording.AsDecided = found =>
+        {
+            if (found == "wait")
+            {
+                waiting.TrySetResult();
+            }
+            return Task.CompletedTask;
+        };
+
+        var refresher = FilesAsync();
+        await refreshing.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var waiter = FilesAsync();
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        await InAsync(async (grant, _) =>
+        {
+            await _services.GetRequiredService<AuthorizationCode<DriveApi>>().DisconnectAsync(grant, Ct);
+            return 0;
+        });
+        for (var i = 0; i < 200 && !waiter.IsCompleted; i++)
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(100));
+            await Task.Delay(10, Ct);
+        }
+        answer.SetResult();
+
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, (await waiter.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Error?.Code);
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, (await refresher.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
+    [Fact]
+    public async Task A_refresh_claimed_as_the_call_runs_out_is_answered_on_time_and_kept_for_the_next()
+    {
+        var refreshing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Next(async _ =>
+        {
+            refreshing.SetResult();
+            await answer.Task;
+            return ScriptedWire.Answer(HttpStatusCode.OK, """{"access_token":"a-2","token_type":"bearer","expires_in":3600,"refresh_token":"r-2"}""");
+        });
+        _api.Json(HttpStatusCode.OK, Files(5));
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        // Its claim made 25 of the call's 30 seconds in: the exchange's own time (an attempt's 10) runs from there.
+        _recording.AsDecided = found =>
+        {
+            if (found == "claimed")
+            {
+                _time.Advance(TimeSpan.FromSeconds(25));
+            }
+            return Task.CompletedTask;
+        };
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _recording.Ended = () => ended.TrySetResult();
+
+        var call = FilesAsync();
+        await refreshing.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        _recording.AsDecided = null;
+        for (var i = 0; i < 8 && !call.IsCompleted; i++)
+        {
+            _time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(50, Ct);
+        }
+        var onTime = call.IsCompleted;
+        answer.SetResult();
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var next = await FilesAsync();
+
+        Assert.True(onTime, "The call waited out its refresh past its own time.");
+        Assert.Equal(LeveeErrors.ProviderUnavailable, (await call).Error?.Code);
+        Assert.Equal(5, next.Value.Count);
+        Assert.Equal("Bearer a-2", Assert.Single(_api.Sent).Authorization);
+        Assert.Equal(2, _tokens.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_refresh_to_a_token_shorter_than_the_skew_is_sent()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Issues("a-2", "r-2", expiresIn: 30);
+        _api.Json(HttpStatusCode.OK, Files(2));
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+
+        var files = await FilesAsync();
+
+        Assert.Equal(2, files.Value.Count);
+        Assert.Equal("Bearer a-2", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_refresh_whose_token_ended_while_its_end_was_written_sends_nothing()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Issues("a-2", "r-2", expiresIn: 1);
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        _recording.AsEnding = () =>
+        {
+            _time.Advance(TimeSpan.FromSeconds(2));
+            return Task.CompletedTask;
+        };
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
+    [Fact]
+    public async Task Each_attempt_of_a_send_asks_whether_its_consent_still_stands_and_one_disconnected_before_a_retry_isnt_sent_again()
+    {
+        _tokens.Issues("a-1", "r-1");
+        // The first attempt is answered 503 as the member disconnects: the retry Levee's pipeline would make is never handed over.
+        _api.Then(async _ =>
+        {
+            await InAsync(async (grant, _) =>
+            {
+                await _services.GetRequiredService<AuthorizationCode<DriveApi>>().DisconnectAsync(grant, Ct);
+                return 0;
+            });
+            return ScriptedWire.Answer(HttpStatusCode.ServiceUnavailable, "{}");
+        });
+        _api.Json(HttpStatusCode.OK, Files(1));
+        await ConsentAsync();
+        var hands = _recording.Hands;
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, files.Error?.Code);
+        Assert.Single(_api.Sent);
+        Assert.Equal(2, _recording.Hands - hands);
+    }
+
+    [Fact]
+    public async Task A_refreshed_token_that_ended_as_its_ends_answer_came_back_isnt_sent()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Issues("a-2", "r-2", expiresIn: 5);
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        // After the store chose it, before the call has it.
+        _recording.Ended = () => _time.Advance(TimeSpan.FromSeconds(10));
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
+    [Fact]
+    public async Task A_reconnect_between_a_401s_refresh_and_its_retrys_handoff_leaves_the_first_answer_standing()
+    {
+        _tokens.Issues("a-1", "r-1").Issues("a-2", "r-2").Issues("b-1", "rb-1");
+        _api.Json(HttpStatusCode.Unauthorized, "{}");
+        _api.Json(HttpStatusCode.OK, Files(1));
+        await ConsentAsync();
+        _recording.Ended = () =>
+        {
+            _recording.Ended = null;
+            ConsentAsync("code-2").GetAwaiter().GetResult();
+        };
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderCredentialRefused, files.Error?.Code);
+        Assert.Equal("Bearer a-1", Assert.Single(_api.Sent).Authorization);
+    }
+
+    [Fact]
+    public async Task A_refused_refresh_whose_end_the_store_never_answered_answers_unavailable()
+    {
+        _tokens.Issues("a-1", "r-1", expiresIn: 120).Refuses("invalid_grant");
+        await ConsentAsync();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        _recording.FailEnd = RecordingLedger.Fault.Unanswered;
+
+        var files = await FilesAsync();
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, files.Error?.Code);
         Assert.Empty(_api.Sent);
     }
 }

@@ -26,6 +26,7 @@ public sealed class ProviderRequest
     private TakenMessage? _taken;
     private long? _streamed;
     private WireSeen? _seen;
+    private Func<CancellationToken, Task<OAuthHanded>>? _holding;
     private long? _started;
     private SdkCall? _sdk;
 
@@ -61,6 +62,7 @@ public sealed class ProviderRequest
         _taken = _taken,
         _streamed = _streamed,
         _seen = _seen,
+        _holding = _holding,
         _started = _started,
         _sdk = _sdk,
     };
@@ -203,6 +205,19 @@ public sealed class ProviderRequest
 
     internal WireSeen? Seen => _seen;
 
+    /// <summary>
+    /// The request with the consent its credential is under asked of the store as each attempt is handed to the wire: a grant's
+    /// token, or a refresh form under its claim, leaves only while that still stands.
+    /// </summary>
+    internal ProviderRequest Holding(Func<CancellationToken, Task<OAuthHanded>> holding)
+    {
+        var held = Copy();
+        held._holding = holding;
+        return held;
+    }
+
+    internal Func<CancellationToken, Task<OAuthHanded>>? Held => _holding;
+
     /// <summary>The request with its call begun at <paramref name="timestamp"/>, before it was sent: an SDK's, whose upload was read first.</summary>
     internal ProviderRequest Since(long timestamp)
     {
@@ -308,14 +323,14 @@ public sealed class ProviderRequest
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
-        _taken = _taken, _streamed = _streamed, _seen = _seen, _started = _started, _sdk = _sdk,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
         _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
-        _taken = _taken, _streamed = _streamed, _seen = _seen, _started = _started, _sdk = _sdk,
+        _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>

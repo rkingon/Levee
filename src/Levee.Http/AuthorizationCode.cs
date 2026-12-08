@@ -113,8 +113,27 @@ public sealed class AuthorizationCode<TClient>
     }
 }
 
-/// <summary>A token Levee had for a send: under which consent and issuance, and what a once marker of it is keyed by.</summary>
-internal sealed record GrantToken(OAuthToken Access, long Generation, long Issuance, string Marker);
+/// <summary>
+/// A token Levee had for a send: under which consent and issuance, what a once marker of it is keyed by, and whether a 401 to
+/// it is had again (one just refreshed isn't). Made only from the store's decision to send it.
+/// </summary>
+internal sealed record GrantToken
+{
+    private GrantToken(OAuthToken access, long generation, long issuance, string marker, bool again) =>
+        (Access, Generation, Issuance, Marker, Again) = (access, generation, issuance, marker, again);
+
+    public OAuthToken Access { get; }
+
+    public long Generation { get; }
+
+    public long Issuance { get; }
+
+    public string Marker { get; }
+
+    public bool Again { get; }
+
+    public static GrantToken Of(OAuthVerdict.Send send, string marker, bool again) => new(send.Access, send.Generation, send.Issuance, marker, again);
+}
 
 /// <summary>
 /// A provider's users' grants, as its sends and its adapter's consents have them: every read and refresh through Levee's
@@ -214,52 +233,20 @@ internal sealed class ProviderGrants
     }
 
     /// <summary>
-    /// The token a send carries. A call's first (<paramref name="refused"/> null) reads the grant, and refreshes it where it
-    /// isn't usable; after the vendor's 401, the refused issuance is what's refreshed, never read again. Every step after the
-    /// first read is under that read's consent: a consent changed meanwhile sends nothing more, and a refused one answers
-    /// null, the first send's answer standing. Bounded by the provider's total timeout as a whole.
+    /// The token a send carries, as the store decides it: the one way a grant's token is had. A call's first
+    /// (<paramref name="refused"/> null) holds no consent yet; after the vendor's 401, the consent the first was sent under is
+    /// held and the issuance refused is never sent again. Every verdict is acted on in one place, each its own way. Bounded,
+    /// with the call's other acquisition, by the provider's total timeout from <paramref name="started"/>; a refresh claimed
+    /// within it runs on, and is ended, on no caller's time.
     /// </summary>
-    public async Task<Result<GrantToken?>> HaveAsync(OAuthGrant grant, OAuthGrantKey key, OperationContext call, GrantToken? refused, string action, CancellationToken ct)
+    public async Task<Result<GrantToken?>> HaveAsync(OAuthGrant grant, OAuthGrantKey key, OperationContext call, GrantToken? refused, long started, string action,
+        CancellationToken ct)
     {
-        var started = _time.GetTimestamp();
         var budget = _provider.Options.TotalTimeout;
         TimeSpan Left() => budget - _time.GetElapsedTime(started);
-        OAuthGrantRead pinned;
-        if (refused is null)
-        {
-            using var reading = Within(Left(), ct);
-            try
-            {
-                pinned = await Grants.ReadAsync(key, call, reading.Token);
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                return Unavailable(key, action, "its store didn't answer the grant's read in time");
-            }
-            if (pinned.Access is not null || pinned.Opened != SealedOutcome.Opened)
-            {
-                Tell(grant, call, action, pinned.Opened);
-            }
-            if (Unopened(pinned.Opened, key, action) is { } unopened)
-            {
-                return unopened;
-            }
-            if (pinned.State is OAuthGrantState.None or OAuthGrantState.Spent)
-            {
-                return Required(key, action, pinned.State == OAuthGrantState.None ? "not consented to, or disconnected" : "spent");
-            }
-            // A grant read mid-refresh waits for it: the refresh may be another call's after a 401 to this very token.
-            if (pinned is { State: OAuthGrantState.Connected, Access: { } access } && pinned.Usable(_time, _options.ExpirySkew))
-            {
-                return new GrantToken(access, pinned.Generation, pinned.Issuance, Marker(key, pinned.Generation));
-            }
-        }
-        else
-        {
-            pinned = new OAuthGrantRead(key, refused.Generation, refused.Issuance, OAuthGrantState.Connected, null, null, started, SealedOutcome.Opened);
-        }
-        // Whether the call's first send was refused: kept apart from the issuance pinned, which a newer one may replace.
+        // Whether the call's first send was refused: kept apart from the consent held, which a wait doesn't change.
         var afterRefusal = refused is not null;
+        OAuthAsk ask = refused is null ? new OAuthAsk.Fresh() : new OAuthAsk.Held(refused.Generation, refused.Issuance);
         var wait = TimeSpan.FromMilliseconds(50);
         AuthorizationCodeClient? client = null;
         while (true)
@@ -271,63 +258,109 @@ internal sealed class ProviderGrants
             ct.ThrowIfCancellationRequested();
             // Read before anything is claimed: a client refused here spends nothing.
             client ??= Client();
-            OAuthRefresh found;
-            // Never the caller's token: a begin may claim, and a claim cancelled at its commit would be one no one ends.
+            OAuthVerdict verdict;
+            // Never the caller's token: a decision may claim, and a claim cancelled at its commit would be one no one ends.
             using (var store = new CancellationTokenSource(Min(Left(), OAuthGrants.StoreTimeout)))
             {
                 try
                 {
-                    found = await Grants.BeginRefreshAsync(pinned, Lease, call, store.Token, refused: refused is not null);
+                    verdict = await Grants.DecideAsync(key, ask, Lease, _options.ExpirySkew, call, store.Token);
                 }
                 catch (Exception e) when (e is OperationCanceledException or TimeoutException or System.Data.Common.DbException)
                 {
                     // A claim may have committed with its answer lost: nothing is sent under it, and its lease runs out to spent.
-                    return Unavailable(key, action, "its store didn't answer a refresh's claim in time");
+                    return Unavailable(key, action, "its store didn't answer whether its token may be sent in time");
                 }
             }
-            switch (found)
-            {
-                case OAuthRefresh.Claimed { Claim: var claim }:
-                    return await RefreshAsync(grant, key, claim, client, call, action, afterRefusal);
-                case OAuthRefresh.Unopened { Opened: var opened }:
-                    Tell(grant, call, action, opened);
-                    return Unopened(opened, key, action) ?? Unavailable(key, action, "its refresh token didn't open");
-                case OAuthRefresh.Newer { Read: var newer }:
-                    Tell(grant, call, action, newer.Opened);
-                    if (Unopened(newer.Opened, key, action) is { } closed)
-                    {
-                        return closed;
-                    }
-                    if (newer is { Access: { } access } && newer.Usable(_time, newer.Refreshable ? _options.ExpirySkew : TimeSpan.Zero))
-                    {
-                        return new GrantToken(access, newer.Generation, newer.Issuance, Marker(key, newer.Generation));
-                    }
-                    pinned = newer;
-                    refused = null;
-                    continue;
-                case OAuthRefresh.InFlight when Left() > TimeSpan.Zero:
+            var held = ask;
+            var next = await verdict.Match<Task<Next>>(
+                send: sent =>
+                {
+                    Tell(grant, call, action, SealedOutcome.Opened);
+                    // Ended while the store's answer reached here: asked again, never sent past its end.
+                    return Task.FromResult(sent.AccessFor is { } left && left - _time.GetElapsedTime(sent.AskedAt) <= TimeSpan.Zero
+                        ? Next.Ask(new OAuthAsk.Held(sent.Generation, held is OAuthAsk.Held { Refused: var no } ? no : null))
+                        : Next.Done(GrantToken.Of(sent, Marker(key, sent.Generation), again: true)));
+                },
+                claimed: claimed => RefreshAsync(grant, key, claimed.Claim, client, call, action, afterRefusal, Left, ct),
+                unopened: unopened =>
+                {
+                    Tell(grant, call, action, unopened.Opened);
+                    return Task.FromResult(Next.Done(Unopened(unopened.Opened, key, action) ?? Unavailable(key, action, "its token didn't open")));
+                },
+                wait: async waiting =>
+                {
                     await Task.Delay(Min(wait, Left()), _time, ct);
                     wait = Min(wait * 2, TimeSpan.FromSeconds(1));
-                    continue;
-                case OAuthRefresh.InFlight:
-                    continue;
-                case OAuthRefresh.Changed:
-                    return Changed(key, action, afterRefusal);
-                default:
-                    return afterRefusal ? Result<GrantToken?>.Success(null) : Required(key, action, "spent, or disconnected");
+                    return Next.Ask(new OAuthAsk.Held(waiting.Generation, held is OAuthAsk.Held { Refused: var no } ? no : null));
+                },
+                released: _ => throw new System.Diagnostics.UnreachableException("A send's decision is never released."),
+                superseded: _ => Task.FromResult(Next.Done(Changed(key, action, afterRefusal))),
+                required: _ => Task.FromResult(Next.Done(afterRefusal ? Result<GrantToken?>.Success(null) : Required(key, action, "not consented to, disconnected, or spent"))),
+                unanswered: _ => Task.FromResult(Next.Done(Unavailable(key, action, "its store didn't answer whether its token may be sent"))));
+            if (next.Result is { } done)
+            {
+                return done;
             }
+            ask = next.Asked!;
         }
     }
 
+    /// <summary>Whether the consent <paramref name="token"/> is under still stands as an attempt carrying it is handed to the wire.</summary>
+    public Task<OAuthHanded> HandsAsync(OAuthGrantKey key, GrantToken token, OperationContext call, CancellationToken ct) =>
+        Grants.HandsAsync(key, token.Generation, call, ct);
+
+    /// <summary>A step of <see cref="HaveAsync"/>: the call's answer, or what it asks the store next.</summary>
+    private sealed record Next(Result<GrantToken?>? Result, OAuthAsk? Asked)
+    {
+        public static Next Done(Result<GrantToken?> result) => new(result, null);
+
+        public static Next Ask(OAuthAsk ask) => new(null, ask);
+    }
+
     /// <summary>
-    /// A claimed refresh, exchanged and ended on no caller's time: a caller that stops waiting never leaves its refresh token
-    /// spent. Put back unsent only where nothing of it was written to a connection, or the wire's own answer refused the
-    /// client, which is judged before the grant; anything else handed over is spent, never sent again. What it had is sent
-    /// only while the consent it was claimed under stands.
+    /// A claimed refresh, handed to its owner: exchanged and ended on no caller's time, in the operation's context entered
+    /// again (its job's deadline, its caller), with nothing of its unit, so a caller that stops waiting, or whose budget runs
+    /// out, never leaves its refresh token spent. The caller waits what's left of its budget.
     /// </summary>
-    private async Task<Result<GrantToken?>> RefreshAsync(OAuthGrant grant, OAuthGrantKey key, OAuthRefreshClaim claim, AuthorizationCodeClient client, OperationContext call,
+    private async Task<Next> RefreshAsync(OAuthGrant grant, OAuthGrantKey key, OAuthRefreshClaim claim, AuthorizationCodeClient client, OperationContext call, string action,
+        bool afterRefusal, Func<TimeSpan> left, CancellationToken ct)
+    {
+        var metered = AmbientOperation.Metered;
+        Next? ended = null;
+        var owner = AmbientOperation.Detached(async () =>
+        {
+            using (AmbientOperation.Enter(call, metered))
+            {
+                ended = await SettleAsync(grant, key, claim, client, call, action, afterRefusal);
+            }
+        });
+        try
+        {
+            await owner.WaitAsync(Max(left(), TimeSpan.Zero), _time, ct);
+        }
+        catch (TimeoutException)
+        {
+            Observe(owner, key);
+            return Next.Done(Unavailable(key, action, "its refresh is still being ended past the call's time, and the next call sends what it gets"));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Observe(owner, key);
+            throw;
+        }
+        return ended!;
+    }
+
+    /// <summary>
+    /// The claim's owner: its exchange, its end, and its connection let go, on every exit. Put back unsent only where nothing
+    /// of it was written to a connection, or the wire's own answer refused the client, which is judged before the grant;
+    /// anything else handed over is spent, never sent again. What may be sent after is the store's answer to its end alone.
+    /// </summary>
+    private async Task<Next> SettleAsync(OAuthGrant grant, OAuthGrantKey key, OAuthRefreshClaim claim, AuthorizationCodeClient client, OperationContext call,
         string action, bool afterRefusal)
     {
+        await using var end = claim.End;
         var seen = new WireSeen();
         var form = new RefreshTokenForm("refresh_token", claim.Refresh.Value,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.ClientId : null,
@@ -335,33 +368,51 @@ internal sealed class ProviderGrants
         Result<GrantAnswer> answer;
         try
         {
-            answer = await _exchanges.Value.RefreshAsync(Request(client, form).Watched(seen), CancellationToken.None);
+            answer = await _exchanges.Value.RefreshAsync(Request(client, form).Watched(seen).Holding(end.HandAsync), CancellationToken.None);
         }
         catch
         {
-            await Grants.EndRefreshAsync(claim, seen.Reached ? OAuthRefreshOutcome.Spent : OAuthRefreshOutcome.Unsent, null, call);
+            await (seen.Reached ? Grants.SpentAsync(claim, call) : Grants.UnsentAsync(claim, call));
             throw;
         }
         if (answer.IsSuccess)
         {
-            var issued = Issued(answer.Value);
-            if (await Grants.EndRefreshAsync(claim, OAuthRefreshOutcome.Refreshed, issued, call) == OAuthRefreshEnd.Changed)
-            {
-                return Changed(key, action, afterRefusal);
-            }
-            // Measured from its answer: one ended while its write was kept is none to send.
-            if (issued.Lifetime is { } lifetime && lifetime - _time.GetElapsedTime(issued.AnsweredAt) <= TimeSpan.Zero)
-            {
-                return Unavailable(key, action, "the token its refresh had ended before it could be sent");
-            }
-            // Its issuance isn't known here, and isn't needed: a 401 to a token just had is the call's answer.
-            return new GrantToken(issued.Access, claim.Generation, -1, Marker(key, claim.Generation));
+            var refreshed = await Grants.RefreshedAsync(claim, Issued(answer.Value), call);
+            return refreshed.Match(
+                // A token just refreshed is refused for good: no other is had for the call. Judged by its life alone, never the skew.
+                send: sent => Next.Done(sent.AccessFor is { } life && life - _time.GetElapsedTime(sent.AskedAt) <= TimeSpan.Zero
+                    ? Unavailable(key, action, "the token its refresh had ended before it could be sent")
+                    : GrantToken.Of(sent, Marker(key, sent.Generation), again: false)),
+                claimed: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never claims."),
+                unopened: unopened =>
+                {
+                    Tell(grant, call, action, unopened.Opened);
+                    return Next.Done(Unopened(unopened.Opened, key, action) ?? Unavailable(key, action, "its token didn't open"));
+                },
+                wait: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never waits."),
+                released: _ => Next.Done(Unavailable(key, action, "nothing its refresh had can be sent now: its token ended, or another refresh holds the grant")),
+                superseded: _ => Next.Done(Changed(key, action, afterRefusal)),
+                required: _ => Next.Done(Required(key, action, "spent: its refresh's claim ran out before it was ended")),
+                unanswered: _ => Next.Done(Unavailable(key, action, "its store didn't answer the refresh's end, so nothing proves its consent stands")));
         }
         var clientRefused = answer.Error.Code == LeveeErrors.ProviderCredentialRefused && seen.Status is 400 or 401;
         var unsent = !seen.Reached || clientRefused;
-        await Grants.EndRefreshAsync(claim, unsent ? OAuthRefreshOutcome.Unsent : OAuthRefreshOutcome.Spent, null, call);
-        return unsent ? answer.Error : Required(key, action, "spent: its refresh may have reached the vendor with no answer that could be kept, or the vendor refused it");
+        var settled = await (unsent ? Grants.UnsentAsync(claim, call) : Grants.SpentAsync(claim, call));
+        var failed = unsent ? answer.Error : Required(key, action, "spent: its refresh may have reached the vendor with no answer that could be kept, or the vendor refused it");
+        return settled.Match(
+            send: _ => throw new System.Diagnostics.UnreachableException("A refresh that sent nothing or spent its token is never sent."),
+            claimed: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never claims."),
+            unopened: _ => throw new System.Diagnostics.UnreachableException("A refresh that sent nothing or spent its token opens nothing."),
+            wait: _ => throw new System.Diagnostics.UnreachableException("A refresh's end never waits."),
+            released: _ => Next.Done(failed),
+            superseded: _ => Next.Done(Changed(key, action, afterRefusal)),
+            required: _ => Next.Done(failed),
+            unanswered: _ => Next.Done(Unavailable(key, action, "its store didn't answer the refresh's end")));
     }
+
+    /// <summary>An owner whose caller has left: what it throws is logged, never unobserved.</summary>
+    private void Observe(Task owner, OAuthGrantKey key) => owner.ContinueWith(t => ProviderCall.Unended(_log, _provider.Name, key.Row.Connection, t.Exception!),
+        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
     public async Task<Result<Unit>> ConsentAsync(OAuthGrant grant, string code, string? verifier, CancellationToken ct)
     {
@@ -388,7 +439,7 @@ internal sealed class ProviderGrants
         {
             return ProviderCall.DeadlinePassed(_provider.Name, action);
         }
-        long? turn;
+        OAuthConsentTurn? turn;
         try
         {
             using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
@@ -472,12 +523,7 @@ internal sealed class ProviderGrants
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => TimeSpan.FromTicks(Math.Max(0, Math.Min(a.Ticks, b.Ticks)));
 
-    private static CancellationTokenSource Within(TimeSpan left, CancellationToken ct)
-    {
-        var within = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        within.CancelAfter(Min(left, OAuthGrants.StoreTimeout));
-        return within;
-    }
+    private static TimeSpan Max(TimeSpan a, TimeSpan b) => a > b ? a : b;
 
     private Error? Unopened(SealedOutcome opened, OAuthGrantKey key, string action) => opened switch
     {

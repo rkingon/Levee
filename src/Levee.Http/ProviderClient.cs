@@ -400,10 +400,11 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// A send authenticated by the connection's OAuth grant: its token had before anything is recorded or sent, under the
-    /// consent the call first read, and when the vendor answers 401 to it, that issuance refreshed and sent once more, as a
-    /// retry of the first, under the same consent or not at all. A once marker of it is the consent's, so a reconnect to
-    /// another account is another marker; its record and span name the row.
+    /// A send authenticated by the connection's OAuth grant: its token the store's decision, had before anything is recorded or
+    /// sent and asked of the store again as each attempt is handed to the wire; when the vendor answers 401 to it, the
+    /// issuance refused is refreshed and sent once more, as a retry of the first, under the same consent or not at all. Both
+    /// acquisitions share one budget, the provider's total timeout from the call's start. A once marker of it is the
+    /// consent's, so a reconnect to another account is another marker; its record and span name the row.
     /// </summary>
     private async Task<Result<TResponse>> GrantedAsync<TResponse>(ProviderRequest request, OAuthGrant grant, ProviderAction action,
         Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
@@ -420,21 +421,21 @@ public sealed class ProviderClient<TClient>
         request = request.Connected(grant.Slot!.Connection);
         // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
         var written = request.Written(_provider.Wire);
-        var had = await grants.HaveAsync(grant, key, context!, refused: null, action.Name, ct);
+        var started = _time.GetTimestamp();
+        var had = await grants.HaveAsync(grant, key, context!, refused: null, started, action.Name, ct);
         if (!had.IsSuccess)
         {
             ProviderCall.Untokened(_log, _provider.Name, action.Name, had.Error.Code, context!.Descriptor.Name);
             return had.Error;
         }
         var token = had.Value!;
-        // A token just refreshed is refused for good: no other is had for the call.
-        var first = await SendOnceAsync(request, action, read, new BearerToken(token.Access.Value, Again: token.Issuance >= 0, null, "its OAuth grant's token"), ct, written,
-            marker: token.Marker);
+        var first = await SendOnceAsync(Held(request, grants, key, token, context!), action, read,
+            new BearerToken(token.Access.Value, Again: token.Again, null, "its OAuth grant's token"), ct, written, marker: token.Marker);
         if (!first.Refused)
         {
             return first.Result;
         }
-        var again = await grants.HaveAsync(grant, key, context!, refused: token, action.Name, ct);
+        var again = await grants.HaveAsync(grant, key, context!, refused: token, started, action.Name, ct);
         if (!again.IsSuccess)
         {
             ProviderCall.Untokened(_log, _provider.Name, action.Name, again.Error.Code, context!.Descriptor.Name);
@@ -444,9 +445,14 @@ public sealed class ProviderClient<TClient>
         {
             return first.Result;
         }
-        return (await SendOnceAsync(request, action, read, new BearerToken(renewed.Access.Value, Again: false, null, "its OAuth grant's token"), ct, written,
-            retryOf: first, marker: renewed.Marker)).Result;
+        var retried = (await SendOnceAsync(Held(request, grants, key, renewed, context!), action, read,
+            new BearerToken(renewed.Access.Value, Again: false, null, "its OAuth grant's token"), ct, written, retryOf: first, marker: renewed.Marker)).Result;
+        // Its consent changed before the retry was handed over, which sent nothing: the first send's answer stands, as it does had earlier.
+        return retried is { IsSuccess: false, Error.Code: LeveeErrors.ProviderConsentSuperseded } ? first.Result : retried;
     }
+
+    private static ProviderRequest Held(ProviderRequest request, ProviderGrants grants, OAuthGrantKey key, GrantToken token, OperationContext context) =>
+        request.Holding(store => grants.HandsAsync(key, token, context, store));
 
     /// <summary>
     /// The token is for the vendor the provider was registered for: a configuration of its named client after that can't move
@@ -665,6 +671,7 @@ public sealed class ProviderClient<TClient>
                 Events = _events,
                 Caller = _caller ?? AmbientOperation.Metered,
                 Once = once,
+                Held = request.Held,
                 Send = retryOf?.Send ?? new(),
                 // A billed send and a once marker already say what they reached; a read reaches nothing that matters to an end.
                 Reach = !action.Billed && action.Acts is Acts.ByKey or Acts.Idempotently && context is { Job: { Attempted: not null } job } && _reach is { } reach

@@ -344,6 +344,12 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new OnceClaimLostException();
         }
+        // Asked on every attempt, the first's included, after any backoff: a disconnect or a reconnect committed before it holds
+        // for this one. Before the admission that leaves, which judges the deadline after the store's answer.
+        if (call.Held is { } held)
+        {
+            await ConsentHeldAsync(held, ct);
+        }
         foreach (var field in Fields)
         {
             request.Headers.Remove(field);
@@ -401,6 +407,27 @@ internal sealed class TransportEdge : DelegatingHandler
             throw;
         }
         return response;
+    }
+
+    /// <summary>The store's answer whether the attempt's consent stands; a store that doesn't answer is no proof it does.</summary>
+    private static async Task ConsentHeldAsync(Func<CancellationToken, Task<OAuthHanded>> held, CancellationToken ct)
+    {
+        OAuthHanded handed;
+        try
+        {
+            using var store = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            store.CancelAfter(OAuthGrants.StoreTimeout);
+            handed = await held(store.Token);
+        }
+        catch (Exception e) when (e is System.Data.Common.DbException or TimeoutException or IOException
+            || (e is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            throw new ConsentUnheldException(null, e);
+        }
+        if (handed != OAuthHanded.Stands)
+        {
+            throw new ConsentUnheldException(handed);
+        }
     }
 
     protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) => throw ProviderRetries.Synchronous(request);
@@ -842,6 +869,21 @@ internal static class AnswerBody
 
 /// <summary>An attempt its job's deadline stopped at the transport's edge, before anything of it was handed over.</summary>
 internal sealed class DeadlinePassedException() : Exception("The job's deadline passed before the attempt was handed to the transport.");
+
+/// <summary>
+/// The consent an attempt's credential is under no longer stands, or the store didn't say, as it was to be handed to the
+/// transport: nothing of it leaves.
+/// </summary>
+internal sealed class ConsentUnheldException(OAuthHanded? handed, Exception? inner = null)
+    : Exception("The consent an attempt's credential is under didn't stand as it was handed to the transport.", inner)
+{
+    public Error Answer(string named) => handed switch
+    {
+        OAuthHanded.Superseded => Error.Conflict(LeveeErrors.ProviderConsentSuperseded, $"{named} wasn't sent: its connection's consent changed before it left."),
+        OAuthHanded.Required => Error.Forbidden(LeveeErrors.ProviderConsentRequired, $"{named} wasn't sent: its connection's consent no longer stands. The user consents again."),
+        _ => Error.Unavailable(LeveeErrors.ProviderUnavailable, $"{named} wasn't sent: the store didn't answer whether its connection's consent stands."),
+    };
+}
 
 internal sealed class ReachUnmarkedException(Exception inner) : Exception("The job's mark that its run may reach the vendor couldn't be kept, so nothing was handed to the transport.", inner);
 

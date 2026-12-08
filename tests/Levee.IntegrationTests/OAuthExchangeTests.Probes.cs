@@ -8,14 +8,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Levee.IntegrationTests;
 
-/// <summary>A member's drive, by their consent: the grant Levee keeps for the row.</summary>
+/// <summary>A member's drive, by their consent: the grant Levee keeps for the row, which every subscope of its partition shares.</summary>
 public sealed class DriveLink : IAggregateRoot
 {
-    private DriveLink(Guid id, string tenant)
+    private DriveLink(Guid id, string tenant, OAuthGrant grant)
     {
         Id = id;
         Tenant = tenant;
-        Grant = OAuthGrant.New();
+        Grant = grant;
     }
 
     public Guid Id { get; private set; }
@@ -26,7 +26,14 @@ public sealed class DriveLink : IAggregateRoot
 
     public uint Version { get; private set; }
 
-    public static DriveLink Make(Guid id, string tenant) => new(id, tenant);
+    public static DriveLink Make(Guid id, string tenant) => new(id, tenant, OAuthGrant.New());
+
+    /// <summary>Two links handed one grant value, as an app's code could: each its own row's grant all the same.</summary>
+    public static (DriveLink, DriveLink) Twins(Guid one, Guid other, string tenant)
+    {
+        var grant = OAuthGrant.New();
+        return (new(one, tenant, grant), new(other, tenant, grant));
+    }
 
     public void Regrant() => Grant = OAuthGrant.New();
 }
@@ -37,7 +44,7 @@ internal sealed class DriveLinksDb(DbContextOptions<DriveLinksDb> options) : DbC
 
     public static string Sql { get; } = $"""
         create table {Table} (id uuid primary key, tenant text not null, grant_id uuid not null);
-        {LeveeSchema.Isolation(Table, "tenant")}
+        {LeveeSchema.PartitionIsolation(Table, "tenant")}
         """;
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
@@ -126,6 +133,19 @@ public sealed record CountLinkFiles(Guid Id, string Tenant, bool Untracked = fal
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+[Operation("probe.link_twins", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record MakeTwinLinks(Guid One, Guid Other, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>Disconnects one link's grant, at both providers, and removes the other link.</summary>
+[Operation("probe.link_remove_twin", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RemoveTwin(Guid Disconnected, Guid Removed, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
 /// <summary>Disconnects the link's grant, then replaces it or removes the row as asked; refused after, to roll it all back.</summary>
 [Operation("probe.link_disconnect", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["probe.refused"])]
 public sealed record DisconnectLink(Guid Id, string Tenant, bool Disconnect = true, bool Regrant = false, bool Remove = false, bool Refuse = false, bool Photos = false)
@@ -138,8 +158,33 @@ internal sealed class MakeLinkHandler(IDriveLinks links) : IOperationHandler<Mak
 {
     public Task<Result<Unit>> HandleAsync(MakeLink operation, OperationContext context, CancellationToken ct)
     {
-        links.Add(DriveLink.Make(operation.Id, operation.Tenant));
+        links.Add(DriveLink.Make(operation.Id, context.Scope.Partition!));
         return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class MakeTwinLinksHandler(IDriveLinks links) : IOperationHandler<MakeTwinLinks, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(MakeTwinLinks operation, OperationContext context, CancellationToken ct)
+    {
+        var (one, other) = DriveLink.Twins(operation.One, operation.Other, context.Scope.Partition!);
+        links.Add(one);
+        links.Add(other);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+internal sealed class RemoveTwinHandler(IDriveLinks links, AuthorizationCode<LinkDriveApi> consents, AuthorizationCode<LinkPhotosApi> photos)
+    : IOperationHandler<RemoveTwin, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RemoveTwin operation, OperationContext context, CancellationToken ct)
+    {
+        var disconnected = await links.Links.SingleAsync(l => l.Id == operation.Disconnected, ct);
+        var removed = await links.Links.SingleAsync(l => l.Id == operation.Removed, ct);
+        await consents.DisconnectAsync(disconnected.Grant, ct);
+        await photos.DisconnectAsync(disconnected.Grant, ct);
+        links.Remove(removed);
+        return Unit.Value;
     }
 }
 
@@ -157,7 +202,7 @@ internal sealed class MakeAndConsentLinkHandler(IDriveLinks links, IFlush flush,
 {
     public async Task<Result<Unit>> HandleAsync(MakeAndConsentLink operation, OperationContext context, CancellationToken ct)
     {
-        links.Add(DriveLink.Make(operation.Id, operation.Tenant));
+        links.Add(DriveLink.Make(operation.Id, context.Scope.Partition!));
         await flush.FlushAsync(ct);
         var reloaded = await links.Links.AsNoTracking().SingleAsync(l => l.Id == operation.Id, ct);
         return await consents.ConsentAsync(reloaded.Grant, operation.Code, ct);
