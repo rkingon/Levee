@@ -184,8 +184,55 @@ public sealed partial class ProviderTests
         var left = await pay.DeafLaterAsync(new DeafSdk(PayTransport(pay)), Ct);
         gate.SetResult();
 
-        await Assert.ThrowsAnyAsync<Exception>(() => left.Value);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => left.Value);
         Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task An_sdk_request_a_handler_left_at_the_wire_as_it_answered_early_is_cancelled_as_its_action_returns()
+    {
+        var entered = new TaskCompletionSource();
+        var cancelled = new TaskCompletionSource();
+        _transport.Then(async (_, ct) =>
+        {
+            entered.SetResult();
+            await using (ct.Register(() => cancelled.TrySetResult()))
+            {
+                await Task.Delay(Timeout.Infinite, ct);
+            }
+            throw new InvalidOperationException("unreachable");
+        });
+        var early = new AnswersEarly(entered.Task);
+        var pay = Sdk<PayApi>("https://pay.vendor.test/v1/", s => s.AddSingleton(p => new PaySdk(p.GetRequiredService<ProviderClient<PayApi>>().Transport())),
+            o => (o.Retries, o.TotalTimeout, o.AttemptTimeout) = (0, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1)), client: c => c.AddHttpMessageHandler(() => early))
+            .GetRequiredService<PayApi>();
+
+        var answered = await pay.DeafAsync(new DeafSdk(PayTransport(pay)), Ct);
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.True(answered.IsSuccess);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => early.Forward!);
+    }
+
+    [Fact]
+    public async Task An_attempt_whose_own_timeout_ran_out_before_the_wire_though_no_timer_fired_is_tried_again()
+    {
+        var clock = new FakeTimeProvider();
+        _transport.Then(HttpStatusCode.OK, Quoted);
+        var stalls = 1;
+
+        var quote = await Vendor(o => (o.Retries, o.AttemptTimeout) = (1, TimeSpan.FromSeconds(5)),
+            client: c => c.AddHttpMessageHandler(() => new Advances(() =>
+            {
+                if (stalls-- > 0)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(6));
+                }
+            })),
+            more: s => s.AddSingleton<TimeProvider>(new HeldTimers(clock))).LookupAsync("p", Ct);
+
+        Assert.True(quote.IsSuccess);
+        Assert.Single(_transport.Sent);
     }
 
     [Fact]
@@ -227,6 +274,29 @@ public sealed partial class ProviderTests
         {
             await gate;
             (await base.SendAsync(request, CancellationToken.None)).Dispose();
+        }
+    }
+
+    /// <summary>A handler that forwards its attempt and, once the transport has it, answers from its cache without waiting for the wire.</summary>
+    private sealed class AnswersEarly(Task entered) : DelegatingHandler
+    {
+        public Task? Forward { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Forward = base.SendAsync(request, CancellationToken.None);
+            await entered;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"balance\":1}", Encoding.UTF8, "application/json") };
+        }
+    }
+
+    /// <summary>A handler that lets the clock run before handing each attempt on.</summary>
+    private sealed class Advances(Action advance) : DelegatingHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            advance();
+            return base.SendAsync(request, cancellationToken);
         }
     }
 

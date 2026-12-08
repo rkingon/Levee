@@ -240,18 +240,20 @@ public sealed partial class ProviderTests
 {
     private const string PayCharged = """{"id":"ch_1"}""";
 
-    private ServiceProvider Sdk<TClient>(string address, Action<IServiceCollection> sdk, Action<ProviderOptions>? options = null, IBilledSendLedger? ledger = null)
+    private ServiceProvider Sdk<TClient>(string address, Action<IServiceCollection> sdk, Action<ProviderOptions>? options = null, IBilledSendLedger? ledger = null,
+        Action<IHttpClientBuilder>? client = null)
         where TClient : class
     {
         var services = new ServiceCollection().AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         services.AddSingleton<IBilledSendLedger>(ledger ?? new Ledger(_transport));
         services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         sdk(services);
-        services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri(address), o =>
+        var builder = services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri(address), o =>
         {
             o.RetryDelay = TimeSpan.Zero;
             options?.Invoke(o);
         }).ConfigurePrimaryHttpMessageHandler(() => _transport);
+        client?.Invoke(builder);
         return services.BuildServiceProvider();
     }
 

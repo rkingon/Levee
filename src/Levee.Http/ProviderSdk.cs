@@ -102,7 +102,7 @@ internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider t
         {
             try
             {
-                taken = (await ProviderRequest.TakenAsync(request, captured.Token)).Since(started);
+                taken = (await ProviderRequest.TakenAsync(request, captured.Token)).Since(started).Within(call);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

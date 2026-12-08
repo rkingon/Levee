@@ -81,7 +81,7 @@ internal sealed partial class ProviderCall
     /// <summary>The status of the answer its action's read was handed, whatever a handler of the app's made of the wire's.</summary>
     public int? ReadStatus { get; set; }
 
-    /// <summary>The SDK call it's made in, whose end it leaves within too; null for a typed request.</summary>
+    /// <summary>The SDK call whose request it sends, whose end it leaves within too; null for a request of Levee's own making.</summary>
     public SdkCall? Scope { get; init; }
 
     /// <summary>The send it's a call of: its own, or, where it's sent again after its credential was refused, the first call's.</summary>
@@ -221,9 +221,8 @@ internal sealed partial class ProviderCall
                 : Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice.Format(Provider.Name, Action.Name)
                 : ProviderChecks.HandedTwice.Format(Provider.Name, Action.Name));
         }
-        return new Admission(this, attempt, Sending.CanBeCanceled
-            ? CancellationTokenSource.CreateLinkedTokenSource(handed, attempt.Token, Sending)
-            : CancellationTokenSource.CreateLinkedTokenSource(handed, attempt.Token));
+        // An SDK call's end cancels it too, past whatever its transport's own link to the SDK was let go when a handler answered early.
+        return new Admission(this, attempt, CancellationTokenSource.CreateLinkedTokenSource([handed, attempt.Token, Sending, Scope?.Lifetime ?? default]));
     }
 
     private void Hold(ProviderAttempt attempt, CancellationToken handed)
@@ -231,6 +230,10 @@ internal sealed partial class ProviderCall
         if (_ended || !ReferenceEquals(attempt, Current) || attempt.Closed)
         {
             throw new InvalidOperationException(ProviderChecks.SentOutsideItsAttempt.Format(Provider.Name, Action.Name));
+        }
+        if (Scope is { Closed: true })
+        {
+            throw new InvalidOperationException(SdkChecks.Undeclared.Format(Provider.Name, Request.Method));
         }
         handed.ThrowIfCancellationRequested();
         attempt.Token.ThrowIfCancellationRequested();
@@ -269,9 +272,7 @@ internal sealed partial class ProviderCall
             }
             lock (scope.Gate)
             {
-                return scope.Closed
-                    ? throw new InvalidOperationException(SdkChecks.Undeclared.Format(Provider.Name, Request.Method))
-                    : Leaving(attempt, send, token);
+                return Leaving(attempt, send, token);
             }
         }
     }
