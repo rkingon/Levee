@@ -295,6 +295,21 @@ public static class LeveeErrors
     public const string ProviderCredentialUnavailable = "provider.credential_unavailable";
 
     /// <summary>
+    /// The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its
+    /// refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps
+    /// until the user consents again.
+    /// </summary>
+    [LeveeCode(ErrorKind.Forbidden)]
+    public const string ProviderConsentRequired = "provider.consent_required";
+
+    /// <summary>
+    /// A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a
+    /// send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's.
+    /// </summary>
+    [LeveeCode(ErrorKind.Conflict)]
+    public const string ProviderConsentSuperseded = "provider.consent_superseded";
+
+    /// <summary>
     /// A tenant's endpoint URL (<c>TenantEndpoint.Of(url)</c>) the platform won't send to (not https, user info or a
     /// fragment, an IP literal a tenant may not reach): the tenant gives another.
     /// </summary>
@@ -401,7 +416,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded,
     };
 }

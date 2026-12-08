@@ -43,6 +43,11 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public EndpointResolver Endpoints { get; private set; } = null!;
 
+    /// <summary>Acme Drive's API and its token endpoint, faked apart: a member's consent is exchanged at one, sent with at the other.</summary>
+    public VendorWire Drive { get; private set; } = null!;
+
+    public VendorWire DriveTokens { get; private set; } = null!;
+
     public async ValueTask InitializeAsync()
     {
         _postgres = await LeveePostgres.StartAsync(new LeveePostgresOptions
@@ -77,7 +82,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 host.UseSetting(key, value);
             }
             // A secret no committed file holds: the test sets it as a deployment's environment does.
-            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret");
+            host.UseSetting("AcmePay:Key", "test-key").UseSetting("AcmeLedger:ClientSecret", "test-secret").UseSetting("AcmeDrive:ClientSecret", "test-secret");
             // A test sees a failure as a client does, internal and a trace to quote: what threw is in the Host's logs,
             // written here to the output of the test whose call logged it.
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
@@ -85,6 +90,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             {
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
+                Drive = services.AddLeveeVendorWire("acme_drive");
+                DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
                 Endpoints = services.AddLeveeEndpointResolver();
                 // The worker's queues besides the Host's own, so an estimate's recompute a test starts runs here too.
                 services.Configure<OxbowOptions>(o => o.WorkEstimates());

@@ -21,3 +21,20 @@ Levee.Http.ProviderReply.Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, L
 Levee.Http.ProviderStream<TEvent>
 Levee.Http.ProviderStream<TEvent>.DisposeAsync() -> System.Threading.Tasks.ValueTask
 Levee.Http.ProviderStream<TEvent>.GetAsyncEnumerator(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerator<TEvent>!
+Levee.Http.AuthorizationCode<TClient>
+Levee.Http.AuthorizationCode<TClient>.ConsentAsync(Levee.OAuthGrant! grant, string! code, System.Threading.CancellationToken ct, string? codeVerifier = null) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.Http.AuthorizationCode<TClient>.DisconnectAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!
+Levee.Http.AuthorizationCodeClient
+Levee.Http.AuthorizationCodeClient.AuthorizationCodeClient(System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void
+Levee.Http.AuthorizationCodeClient.ClientId.get -> string!
+Levee.Http.AuthorizationCodeClient.RedirectUri.get -> System.Uri!
+Levee.Http.AuthorizationCodeClient.TokenEndpoint.get -> System.Uri!
+Levee.Http.AuthorizationCodeOptions
+Levee.Http.AuthorizationCodeOptions.Authentication.get -> Levee.Http.TokenEndpointAuthentication
+Levee.Http.AuthorizationCodeOptions.Authentication.set -> void
+Levee.Http.AuthorizationCodeOptions.AuthorizationCodeOptions() -> void
+Levee.Http.AuthorizationCodeOptions.ExpirySkew.get -> System.TimeSpan
+Levee.Http.AuthorizationCodeOptions.ExpirySkew.set -> void
+override Levee.Http.AuthorizationCodeClient.ToString() -> string!
+static Levee.Http.LeveeProviderServiceCollectionExtensions.AddLeveeAuthorizationCode<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.AuthorizationCodeClient!>! client, System.Action<Levee.Http.AuthorizationCodeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!
+static Levee.Http.ProviderCredential.Granted(Levee.OAuthGrant! grant) -> Levee.Http.ProviderCredential!

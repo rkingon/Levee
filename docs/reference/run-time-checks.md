@@ -1195,6 +1195,12 @@ A … written to the wire is default(…), never made by its own parse, and its 
 … took a consent for …'s OAuth grant for a connection after disconnecting it in the same operation, whose transaction holds the grant until it ends. Fix: take the consent in an operation of its own, the callback's, once the disconnect has committed.
 ```
 
+### Consent outside external
+
+```text wrap
+…'s consent was exchanged …: it spends the user's code at the vendor. Fix: exchange it from the handler of the callback's operation, declared Effects.External, through the adapter's port.
+```
+
 ### Credential changed
 
 ```text wrap
@@ -1234,6 +1240,12 @@ A credential's connection is named by the credential itself, which a billed send
 ### Credential of its own
 
 ```text wrap
+… … carries a credential of its own beside its OAuth grant (an Authorization header by WithHeader): the grant's token is Levee's to send. Fix: send the request without it.
+```
+
+### Credential of its own
+
+```text wrap
 … … carries a credential of its own (WithCredential, or an Authorization header by WithHeader), and … authenticates by client credentials: its token is Levee's to send. Fix: send the request without it.
 ```
 
@@ -1259,6 +1271,12 @@ A credential's connection is named by the credential itself, which a billed send
 
 ```text wrap
 A request was given …'s credential after …'s: a request is authenticated by one connection, the one its billed send's record names. Fix: send it WithCredential(<yourCredential>) once, the connection chosen for this call.
+```
+
+### Disconnect outside a write
+
+```text wrap
+…'s grant was disconnected …, and a disconnect is written in the operation's own transaction. Fix: disconnect it from an operation that writes (Effects.Write), the one that replaces the connection's grant or removes the connection.
 ```
 
 ### Elsewhere
@@ -1331,6 +1349,42 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … …'s credential exchange answered success with no credential: there's nothing to authenticate the send with. Fix: answer the connection's credential, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), or the failure that kept it from being had.
+```
+
+### Grant before saved
+
+```text wrap
+… … was handed …'s OAuth grant before it was saved, so no row names it yet. Fix: make the connection in an operation of its own (the consent's start), and consent and send from the operations that load it after it commits.
+```
+
+### Grant left connected
+
+```text wrap
+….…, an OAuth grant, was … without being disconnected, so a node that loaded the connection before would still send with its consent. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), through the adapter's port.
+```
+
+### Grant missing
+
+```text wrap
+… … carries no OAuth grant, and … authenticates by its users' grants. Fix: send it WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)), the connection loaded by the operation that sends.
+```
+
+### Grant outside its operation
+
+```text wrap
+… … was handed the OAuth grant of … outside the operation that loaded it. Fix: load the connection in the operation that sends, and hand its Grant down the port as it is.
+```
+
+### Grant unregistered
+
+```text wrap
+… … carries an OAuth grant, and … isn't registered to send with one. Fix: register it .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(...)) on what AddLeveeProvider returns.
+```
+
+### Grant where it was made
+
+```text wrap
+… … was handed the OAuth grant of … in the operation that made it, which may still roll back. Fix: consent and send from an operation that loads the connection after this one commits.
 ```
 
 ### Handed twice
@@ -1517,6 +1571,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 … …'s client-credentials token was changed or added to by a handler of the provider's before it was sent: the token is Levee's. Fix: take the authentication handler off the provider's registration; AddLeveeClientCredentials sends its token.
+```
+
+### Transport unheld
+
+```text wrap
+…'s exchanges went through …, which isn't Levee's own transport for a token endpoint: one that reuses a connection, or answers a challenge, may write a refresh token twice. Fix: leave the token endpoint's transport to Levee; a test fakes it with AddLeveeVendorWire("…").
 ```
 
 ### Unacknowledged

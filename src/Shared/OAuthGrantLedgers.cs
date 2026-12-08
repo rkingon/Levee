@@ -28,7 +28,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
             var state = Effective(row, now);
             var live = state is "connected" or "refreshing";
             return Task.FromResult<OAuthGrantRow?>(new OAuthGrantRow(row.Generation, row.Issuance, State(state), live ? Copy(row.Access) : null,
-                live && row.Access is not null && row.AccessUntil is { } until ? until - now : null));
+                live && row.Access is not null && row.AccessUntil is { } until ? until - now : null, live && row.Refresh is not null));
         }
     }
 
@@ -70,7 +70,8 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         }
     }
 
-    public Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, OperationContext call, CancellationToken ct)
+    public Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, bool refused, OperationContext call,
+        CancellationToken ct)
     {
         var now = time.GetUtcNow();
         lock (_lock)
@@ -100,8 +101,15 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
                 return Task.FromResult(new OAuthRefreshBegun(OAuthRefreshFound.Newer, null, null, row.Generation, row.Issuance, Copy(row.Access),
                     row.AccessUntil - now));
             }
+            if (row.Refresh is null && !refused && row.Access is not null && (row.AccessUntil is not { } live || live > now))
+            {
+                return Task.FromResult(new OAuthRefreshBegun(OAuthRefreshFound.Newer, null, null, row.Generation, row.Issuance, Copy(row.Access),
+                    row.AccessUntil - now));
+            }
             if (row.Refresh is null)
             {
+                row.State = "spent";
+                (row.Access, row.AccessUntil) = (null, null);
                 return Answer(OAuthRefreshFound.Spent, row.Generation, row.Issuance);
             }
             row.State = "refreshing";
@@ -353,9 +361,10 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
         return Faulted(() => ledger.EndConsentAsync(key, turn, tokens, call, ct));
     }
 
-    public async Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, OperationContext call, CancellationToken ct)
+    public async Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, bool refused, OperationContext call,
+        CancellationToken ct)
     {
-        var begun = await ledger.BeginRefreshAsync(key, generation, issuance, lease, call, ct);
+        var begun = await ledger.BeginRefreshAsync(key, generation, issuance, lease, refused, call, ct);
         if (begun.Found == OAuthRefreshFound.Claimed)
         {
             Interlocked.Increment(ref _claims);
@@ -436,6 +445,7 @@ internal static class OAuthGrantConformance
         await run.ConsentChangedAsync(ct);
         await run.RecoveredWritesAsync(ct);
         await run.LifetimeKeptAsync(ct);
+        await run.AccessOnlyAsync(ct);
         await run.ScopesRefusedAsync(ct);
         run.Sealed();
     }
@@ -471,7 +481,7 @@ internal static class OAuthGrantConformance
         private WorkScope Tenant(string name) => new($"{name}-{_id}", ReadOnly: false);
 
         private static OAuthGrantKey Key(string provider = "conformance") =>
-            OAuthGrantKey.Of(provider, new OAuthConnectionRow("levee", "public", "connections", Guid.CreateVersion7()));
+            OAuthGrantKey.Of(provider, new OAuthConnectionRow("levee", "public", "connections", Guid.CreateVersion7(), Guid.CreateVersion7()));
 
         private string Code() => $"code-{_id}-{Interlocked.Increment(ref _next)}";
 
@@ -494,11 +504,11 @@ internal static class OAuthGrantConformance
         private Task<T> On<T>(int node, WorkScope scope, Func<OAuthGrants, OperationContext, Task<T>> step, CancellationToken ct, bool rollBack = false) =>
             _nodes[node].Node.InAsync(scope, call => step(_nodes[node].Grants, call), ct, rollBack);
 
-        private Task<OAuthGrant> ReadAsync(int node, WorkScope scope, OAuthGrantKey key, CancellationToken ct) =>
+        private Task<OAuthGrantRead> ReadAsync(int node, WorkScope scope, OAuthGrantKey key, CancellationToken ct) =>
             On(node, scope, (g, call) => g.ReadAsync(key, call, ct), ct);
 
         /// <summary>A connection consented to on node 0: its grant as read after.</summary>
-        private async Task<OAuthGrant> ConnectAsync(WorkScope scope, OAuthGrantKey key, string name, CancellationToken ct, TimeSpan? lifetime = null)
+        private async Task<OAuthGrantRead> ConnectAsync(WorkScope scope, OAuthGrantKey key, string name, CancellationToken ct, TimeSpan? lifetime = null)
         {
             var turn = await On(0, scope, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
             Hold(turn is not null, "a code not seen before takes a consent's turn", key);
@@ -749,6 +759,29 @@ internal static class OAuthGrantConformance
             var fresh = await ConnectAsync(tenant, lived, "lived", ct, TimeSpan.FromMinutes(10));
             Hold(fresh.AccessFor is { } left && left <= TimeSpan.FromMinutes(10) && left > TimeSpan.FromMinutes(9) && fresh.Usable(TimeProvider.System, TimeSpan.FromMinutes(1)),
                 "an access token is read with what's left of its life", lived);
+        }
+
+        /// <summary>
+        /// A consent the vendor issued no refresh token for: handed back while it lives by the store's clock, whatever the caller
+        /// judged; retired on every node once it's ended or refused, and a newer consent's isn't.
+        /// </summary>
+        public async Task AccessOnlyAsync(CancellationToken ct)
+        {
+            var tenant = Tenant("o");
+            var key = Key();
+            var turn = await On(0, tenant, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
+            await On(0, tenant, (g, call) => g.EndConsentAsync(key, turn!.Value, Issued("only", TimeSpan.FromMinutes(10), refresh: false), call), ct);
+            var read = await ReadAsync(0, tenant, key, ct);
+            Hold(read is { Refreshable: false }, "a grant with no refresh token reads as one that can't be renewed", key);
+            var live = await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
+            Hold(live is { Found: OAuthRefreshFound.Newer, Newer.Refreshable: false } && live.Newer.Access?.Value == $"access-only-{_id}",
+                "a grant with nothing to renew it is handed back while it lives, not retired", key);
+            var refused = await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct, refused: true), ct);
+            Hold(refused.Found == OAuthRefreshFound.Spent, "a grant with nothing to renew it, refused, is retired", key);
+            Hold((await ReadAsync(0, tenant, key, ct)).State == OAuthGrantState.Spent, "a retired grant reads as spent on every node", key);
+            var reconnected = await ConnectAsync(tenant, key, "again", ct);
+            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct, refused: true), ct)).Found == OAuthRefreshFound.Changed
+                && (await ReadAsync(1, tenant, key, ct)).Access?.Value == reconnected.Access?.Value, "an old consent's refusal retires nothing of a newer one", key);
         }
 
         /// <summary>Refused before any store is reached, so no unit is needed to find it.</summary>

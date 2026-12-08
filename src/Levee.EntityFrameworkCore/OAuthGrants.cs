@@ -26,7 +26,7 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             {
                 return null;
             }
-            return new OAuthGrantRow(read.GetInt64(0), read.GetInt64(1), State(read.GetString(2)), Bytes(read, 3), Interval(read, 4));
+            return new OAuthGrantRow(read.GetInt64(0), read.GetInt64(1), State(read.GetString(2)), Bytes(read, 3), Interval(read, 4), read.GetBoolean(5));
         }, ct);
 
     public Task<long?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
@@ -37,9 +37,10 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
         BesideAsync(call, key.Provider, "levee_oauth_consent_end($1, $2, $3, $4, $5, $6, $7)",
             () => [.. Key(call, key), new() { Value = turn }, .. Tokens(tokens)], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
 
-    public async Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, OperationContext call, CancellationToken ct) =>
-        await BesideAsync(call, key.Provider, "* from levee_oauth_refresh_begin($1, $2, $3, $4, $5, $6)",
-            () => [.. Key(call, key), new() { Value = generation }, new() { Value = issuance }, new() { Value = lease }], async read =>
+    public async Task<OAuthRefreshBegun> BeginRefreshAsync(OAuthGrantKey key, long generation, long issuance, TimeSpan lease, bool refused, OperationContext call,
+        CancellationToken ct) =>
+        await BesideAsync(call, key.Provider, "* from levee_oauth_refresh_begin($1, $2, $3, $4, $5, $6, $7)",
+            () => [.. Key(call, key), new() { Value = generation }, new() { Value = issuance }, new() { Value = lease }, new() { Value = refused }], async read =>
             {
                 await read.ReadAsync(ct);
                 var found = read.GetString(0) switch

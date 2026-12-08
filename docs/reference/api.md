@@ -786,6 +786,8 @@ there to write it with.
 - `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read.
+- `const ProviderConsentRequired = "provider.consent_required" -> string!`: The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps until the user consents again.
+- `const ProviderConsentSuperseded = "provider.consent_superseded" -> string!`: A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the call's credential (revoked, disabled, refused again once had afresh): nothing helps until the platform fixes the connection's credential.
 - `const ProviderCredentialUnavailable = "provider.credential_unavailable" -> string!`: The key ring's store (or its KMS) didn't answer for the sealed credential's key: nothing was sent; try again once it answers.
 - `const ProviderCredentialUnreadable = "provider.credential_unreadable" -> string!`: The sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send needs: nothing was sent; nothing helps until the tenant enters it again.
@@ -917,6 +919,10 @@ there to write it with.
 - `MembershipRoles() -> void`
 - `ParentInvitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!`
 - `Role(string! role, params string![]! access) -> Levee.MembershipRoles!`: Declares `role`, granting each of `access` (operations' access words).
+
+**`Levee.OAuthGrant`**: A user's consent at a vendor (OAuth 2.0's authorization code, and the refresh token it's exchanged for), kept by Levee for the connection it's on: a value of the app's connection aggregate, made once as the connection is with `OAuthGrant.New`, its column a UUID and its tokens sealed in Levee's own store, never on the row. An adapter consents to it, sends with it and disconnects it in the operation that loaded the connection. A connection made again, or given another `OAuthGrant.New`, starts with no consent.
+
+- `static New() -> Levee.OAuthGrant!`: A grant no one has consented to yet, for a connection being made.
 
 **`Levee.OperationAttribute`**
 
@@ -1408,7 +1414,7 @@ there to write it with.
 
 **`Levee.EntityFrameworkCore.LeveeConventionsExtensions`**
 
-- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; every `Sealed` is a `bytea` of ciphertext; and a `TenantEndpoint` is `text`, its origin and its sealed path. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
+- `static AddLeveeConventions(this Microsoft.EntityFrameworkCore.ModelConfigurationBuilder! configurationBuilder) -> Microsoft.EntityFrameworkCore.ModelConfigurationBuilder!`: Levee's conventions for the app's context, from its `ConfigureConventions`: every aggregate root's version is Postgres's `xmin`, a concurrency token, so two operations changing one aggregate at once can't both commit; every child row a root holds loads with it; every `Sealed` is a `bytea` of ciphertext; a `TenantEndpoint` is `text`, its origin and its sealed path; and an `OAuthGrant` is the `uuid` its tokens are kept under. A root that declares `uint Version { get; private set; }` reads its version there; otherwise it's a shadow property. In the context itself, so every model of it (the host's, a Tool's, a migration's) is the same.
 
 **`Levee.EntityFrameworkCore.LeveeDataSource`**: A data source for one of the database's logins, from the app's settings: the server, database and root certificate every login shares, under `Postgres`, and the login's own under `Postgres:Logins:<login>`. Verified TLS (`SSL Mode=VerifyFull`) unless the environment is Development.
 
@@ -1707,6 +1713,24 @@ there to write it with.
 - `Once = 3 -> Levee.Http.Acts`: Changes the vendor's state, and the vendor holds it to no key (a message, a call to a legacy API): Levee holds it to one send per key instead, a marker committed before anything leaves. A run that finds the marker sends nothing until a read of the vendor's (the landed callback) says the earlier send landed, which it answers, or is absent, which sends it again; sent with `SendAsync(request.WithIdempotencyKey(sendId), landed, ct)`, the key on the marker alone. Sent only from an operation declaring `Effects.External`.
 - `Reads = 0 -> Levee.Http.Acts`: Changes nothing at the vendor (a lookup, a quote, a translation): sent again, it reads again.
 
+**`Levee.Http.AuthorizationCodeClient`**: The app's client at a vendor's OAuth 2.0 token endpoint, for the authorization-code grant (RFC 6749 §4.1), made from the app's settings record, its secret marked `[property: Secret]` there: where the token endpoint is (https), who the client is, and the redirect URI its authorization requests name, which the code's exchange names again. It never prints its secret.
+
+- `AuthorizationCodeClient(System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void`
+- `ClientId { get; } -> string!`: The app's client id at the vendor.
+- `RedirectUri { get; } -> System.Uri!`: Where the vendor sends the user back with a code, as the authorization request named it.
+- `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https: `https://auth.acme.example/oauth/token`.
+
+**`Levee.Http.AuthorizationCodeOptions`**: How a provider's users' grants are exchanged, as the app's code decides it.
+
+- `Authentication { get; set; } -> Levee.Http.TokenEndpointAuthentication`: How the client authenticates at the token endpoint: HTTP Basic, which RFC 6749 has every server take, unless the vendor says otherwise.
+- `AuthorizationCodeOptions() -> void`
+- `ExpirySkew { get; set; } -> System.TimeSpan`: How long before an access token ends it's refreshed, so none is sent as it runs out: a minute. One the vendor issued no refresh token for is sent until it ends, since nothing would be had in its place.
+
+**`Levee.Http.AuthorizationCode<TClient>`**: A user's consent at `TClient`'s vendor, as an adapter takes and lets go of it: the code the vendor sent the user back with exchanged once, its grant kept by Levee for the connection, and that grant disconnected. Registered by `AddLeveeAuthorizationCode`; the sends themselves carry `ProviderCredential.Granted(connection.Grant)`.
+
+- `ConsentAsync(Levee.OAuthGrant! grant, string! code, System.Threading.CancellationToken ct, string? codeVerifier = null) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Exchanges `code`, the one the vendor sent the user back with, for `grant`'s tokens, once: the code recorded as spent before it leaves, so a callback delivered twice exchanges it once, and what it got kept only if no newer consent or disconnect came meanwhile (`provider.consent_superseded` otherwise). From the handler of an `Effects.External` operation that loaded the connection, never the one that made it. `codeVerifier` is PKCE's, where the authorization request sent its challenge.
+- `DisconnectAsync(Levee.OAuthGrant! grant, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Forgets `grant`'s tokens in the operation's own transaction, so it commits, or rolls back, with the operation's write: before the connection's grant is replaced or its row removed, which the save refuses otherwise.
+
 **`Levee.Http.ClientCredentials`**: The app's client at a vendor's OAuth 2.0 token endpoint, for the client-credentials grant (RFC 6749 §4.4), made from the app's settings record (`settings => new ClientCredentials(settings.TokenUrl, settings.ClientId, settings.ClientSecret)`), its secret marked `[property: Secret]` there: where the token endpoint is (https), and who the client is. It never prints its secret, or anything of the endpoint's address but its scheme, host and path.
 
 - `ClientCredentials(System.Uri! tokenEndpoint, string! clientId, string! clientSecret) -> void`
@@ -1723,6 +1747,7 @@ there to write it with.
 
 **`Levee.Http.LeveeProviderServiceCollectionExtensions`**
 
+- `static AddLeveeAuthorizationCode<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.AuthorizationCodeClient!>! client, System.Action<Levee.Http.AuthorizationCodeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeClientCredentials<TSettings>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, Levee.Http.ClientCredentials!>! client, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeConnectionClientCredentials<TSettings, TCredential>(this Microsoft.Extensions.DependencyInjection.IHttpClientBuilder! builder, System.Func<TSettings!, System.Uri!>! tokenEndpoint, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! clientId, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret, System.Action<Levee.Http.ClientCredentialsOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
 - `static AddLeveeEndpointProvider<TClient>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Action<Levee.Http.ProviderOptions!>? options = null, bool localhost = false) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`
@@ -1765,6 +1790,7 @@ there to write it with.
 - `static Bearer(string! connection, string! token) -> Levee.Http.ProviderCredential!`: A bearer token, sent as `Authorization: Bearer`.
 - `static Bearer<TCredential>(Levee.Sealed<TCredential!>! credential, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! token) -> Levee.Http.ProviderCredential!`
 - `static ClientCredentials<TCredential>(Levee.Sealed<TCredential!>! credential) -> Levee.Http.ProviderCredential!`
+- `static Granted(Levee.OAuthGrant! grant) -> Levee.Http.ProviderCredential!`: The connection's OAuth grant, a user's consent at the vendor: Levee has its access token from where it keeps the grant, refreshes it on whichever node needs it, and sends it as a bearer token, on a provider registered with `AddLeveeAuthorizationCode`.
 - `static Header(string! connection, string! name, string! value) -> Levee.Http.ProviderCredential!`: A key in a header of the vendor's (`X-Api-Key`, say).
 - `static Header<TCredential>(Levee.Sealed<TCredential!>! credential, string! name, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! value) -> Levee.Http.ProviderCredential!`
 - `static Headers(string! connection, params (string! Name, string! Value)[]! parts) -> Levee.Http.ProviderCredential!`: A credential the vendor reads from several headers together (an account's id and its key): one connection, every part held to the wire, kept out of every log, span and exception, refused and had again as a whole.

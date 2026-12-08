@@ -656,6 +656,16 @@ internal static class Descriptors
         "LEVEE131", "An operation that names its parent runs at its level",
         "{0} names a parent (IParentScopedOperation) but runs {1}, so the parent it names is never what it's held to. Fix: declare it [Operation(\"<your.name>\", \"<your-access>\", Level = ScopeLevel.Parent)] with no other scope, or take IParentScopedOperation off {0}");
 
+    public static readonly DiagnosticDescriptor RefreshByHand = Rule(
+        "LEVEE150", "A user's refresh token is exchanged by Levee",
+        "{0} sends OAuth's refresh-token grant by hand (grant_type refresh_token): a retry, a job's next run or another node sends the same refresh token again, a reuse the vendor may answer by revoking the user's grant, and the token is kept wherever the app keeps it. "
+        + "Fix: register the provider's users' grants, .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>)), and send the action WithCredential(ProviderCredential.Granted(<yourConnection>.Grant)): Levee refreshes the token, once across nodes");
+
+    public static readonly DiagnosticDescriptor CodeByHand = Rule(
+        "LEVEE151", "A user's authorization code is exchanged by Levee",
+        "{0} sends OAuth's authorization-code grant by hand (grant_type authorization_code): a callback delivered twice exchanges the code twice, and what it's exchanged for is kept wherever the app keeps it. "
+        + "Fix: take AuthorizationCode<<YourApi>> in the adapter and exchange it there, await <yourAuthorizationCode>.ConsentAsync(<yourConnection>.Grant, <yourCode>, <yourCancellationToken>, <yourVerifier>), the provider registered .AddLeveeAuthorizationCode<<YourSettings>>(s => new AuthorizationCodeClient(s.<YourTokenUrl>, s.<YourClientId>, s.<YourClientSecret>, s.<YourRedirectUrl>))");
+
     public static readonly DiagnosticDescriptor MalformedCredential = Rule(
         "LEVEE125", "A sealed credential is a record of secrets",
         "{0} is marked [Credential], but {1}. Fix: {2}");
@@ -820,5 +830,6 @@ internal static class Descriptors
         "LEVEE123",
         "LEVEE124", "LEVEE125", "LEVEE126", "LEVEE127", "LEVEE128", "LEVEE129", "LEVEE130", "LEVEE131",
         "LEVEE142", "LEVEE143", "LEVEE144",
+        "LEVEE150", "LEVEE151",
     ];
 }

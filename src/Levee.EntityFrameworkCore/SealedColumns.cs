@@ -29,7 +29,11 @@ internal sealed record SealedCandidate(string Mapped, string Schema, string Tabl
 /// where nothing reads the mark, nor for a credential sealed here, which this unit never sends.
 /// </summary>
 internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Database, IReadOnlyDictionary<IEntityType, string> Schemas,
-    IReadOnlySet<(IEntityType Type, IProperty Column)> Platform, object Work, IsolationTarget Target);
+    IReadOnlySet<(IEntityType Type, IProperty Column)> Platform, object Work, IsolationTarget Target)
+{
+    /// <summary>The providers whose sends carry a connection's grant: each one's a grant replaced or removed is disconnected for.</summary>
+    public IReadOnlyList<string> GrantProviders { get; init; } = [];
+}
 
 /// <summary>
 /// The <see cref="Sealed{TCredential}"/> columns of a model: each a <c>bytea</c> of ciphertext, sealed as the unit of work saves
@@ -42,9 +46,13 @@ internal static class SealedColumns
 
     private static readonly ConditionalWeakTable<IReadOnlyEntityType, IReadOnlyList<IProperty>> Endpoints = [];
 
+    private static readonly ConditionalWeakTable<IReadOnlyEntityType, IReadOnlyList<IProperty>> Grants = [];
+
     public static bool IsSealed(Type type) => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(Sealed<>);
 
     public static bool IsEndpoint(Type type) => type == typeof(TenantEndpoint);
+
+    public static bool IsGrant(Type type) => type == typeof(OAuthGrant);
 
     public static IReadOnlyList<IProperty> Of(IEntityType type) =>
         Columns.GetValue(type, t => [.. ((IEntityType)t).GetProperties().Where(p => IsSealed(p.ClrType))]);
@@ -53,8 +61,12 @@ internal static class SealedColumns
     public static IReadOnlyList<IProperty> EndpointsOf(IEntityType type) =>
         Endpoints.GetValue(type, t => [.. ((IEntityType)t).GetProperties().Where(p => IsEndpoint(p.ClrType))]);
 
-    /// <summary>Whether the entity keeps anything sealed under its row: a credential, or an endpoint's path.</summary>
-    public static bool Keeps(IEntityType type) => Of(type).Count > 0 || EndpointsOf(type).Count > 0;
+    /// <summary>The entity's OAuth grant: one at most, its tokens kept under its row by Levee's store.</summary>
+    public static IReadOnlyList<IProperty> GrantsOf(IEntityType type) =>
+        Grants.GetValue(type, t => [.. ((IEntityType)t).GetProperties().Where(p => IsGrant(p.ClrType))]);
+
+    /// <summary>Whether the entity keeps anything under its row: a credential, an endpoint's path, or an OAuth grant.</summary>
+    public static bool Keeps(IEntityType type) => Of(type).Count > 0 || EndpointsOf(type).Count > 0 || GrantsOf(type).Count > 0;
 
     /// <summary>The ciphertext a column stores: never a credential not yet sealed, which reaching the store is a bug.</summary>
     public static byte[] Stored(ISealed value) => value.Ciphertext
@@ -87,7 +99,11 @@ internal static class SealedColumns
             {
                 return SealedChecks.EndpointTwice.Format(type.ClrType.Name, one.Name, two.Name);
             }
-            if (Of(type).Concat(EndpointsOf(type)).FirstOrDefault() is not { } first)
+            if (GrantsOf(type) is [var grant, var other, ..])
+            {
+                return OAuthGrantChecks.GrantTwice.Format(type.ClrType.Name, grant.Name, other.Name);
+            }
+            if (Of(type).Concat(EndpointsOf(type)).Concat(GrantsOf(type)).FirstOrDefault() is not { } first)
             {
                 continue;
             }
@@ -110,7 +126,7 @@ internal static class SealedColumns
         {
             foreach (var complex in owner.GetComplexProperties())
             {
-                if (complex.ComplexType.GetProperties().FirstOrDefault(p => IsSealed(p.ClrType) || IsEndpoint(p.ClrType)) is { } sealedOne)
+                if (complex.ComplexType.GetProperties().FirstOrDefault(p => IsSealed(p.ClrType) || IsEndpoint(p.ClrType) || IsGrant(p.ClrType)) is { } sealedOne)
                 {
                     yield return $"{complex.Name}.{sealedOne.Name}";
                 }
@@ -131,8 +147,13 @@ internal static class SealedColumns
     /// </summary>
     public static void Seal(DbContext db, SealedUnit? sealing)
     {
-        foreach (var entry in db.ChangeTracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified).ToList())
+        foreach (var entry in db.ChangeTracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList())
         {
+            BindGrant(entry, sealing);
+            if (entry.State == EntityState.Deleted)
+            {
+                continue;
+            }
             var origin = SealEndpoint(entry, sealing);
             foreach (var column in Of(entry.Metadata))
             {
@@ -162,6 +183,47 @@ internal static class SealedColumns
                     throw new RepeatedBugException(SealedChecks.SealedCredentialMoved.Format(entry.Metadata.ClrType.Name, column.Name, value.Credential.Name));
                 }
             }
+        }
+    }
+
+    /// <summary>
+    /// The entity's OAuth grant as its save begins: a new one bound to its row and remembered as made by this unit, which never
+    /// sends with it; one copied from another row refused; and one replaced, or removed with its row, refused unless this unit
+    /// disconnected it at every provider that sends with grants, so no node sends with a grant its row no longer names. A platform's unit, which reaches no tenant's grant,
+    /// may remove the row.
+    /// </summary>
+    private static void BindGrant(EntityEntry entry, SealedUnit? sealing)
+    {
+        if (GrantsOf(entry.Metadata) is not [var column])
+        {
+            return;
+        }
+        var property = entry.Property(column);
+        var name = entry.Metadata.ClrType.Name;
+        if (property.OriginalValue is OAuthGrant { } was && entry.State != EntityState.Added
+            && (entry.State == EntityState.Deleted || property.CurrentValue is not OAuthGrant now || now.Id != was.Id)
+            && sealing?.Work is PostgresUnitOfWork { Scope: { Platform: false, Parent: null } } work && !OAuthGrants.DisconnectedIn(work, was.Id, sealing.GrantProviders))
+        {
+            throw new RepeatedBugException(OAuthGrantChecks.GrantLeftConnected.Format(name, column.Name,
+                entry.State == EntityState.Deleted ? "removed" : "replaced"));
+        }
+        if (entry.State == EntityState.Deleted || property.CurrentValue is not OAuthGrant value)
+        {
+            return;
+        }
+        if (sealing is null)
+        {
+            throw new RepeatedBugException(SealedChecks.SealedOutsideAUnit.Format(name, column.Name));
+        }
+        var slot = SlotOf(entry.Metadata, column, entry.Property(entry.Metadata.FindPrimaryKey()!.Properties[0].Name).CurrentValue, sealing);
+        if (value.Slot is null)
+        {
+            property.CurrentValue = value.Bind(slot, sealing.Work, entry.Metadata.ClrType);
+            SealedHere.Remember(sealing.Work, slot);
+        }
+        else if (value.Slot != slot)
+        {
+            throw new RepeatedBugException(SealedChecks.SealedCredentialMoved.Format(name, column.Name, nameof(OAuthGrant)));
         }
     }
 
@@ -214,6 +276,10 @@ internal static class SealedColumns
         {
             origin = read.Origin;
             Set(endpoint, entity, read.Bind(SlotOf(type, endpoint, key, sealing), sealing.Work, type.ClrType));
+        }
+        if (GrantsOf(type) is [var grant] && data.GetPropertyValue(grant) is OAuthGrant { } loaded)
+        {
+            Set(grant, entity, loaded.Bind(SlotOf(type, grant, key, sealing), sealing.Work, type.ClrType));
         }
         foreach (var column in Of(type))
         {
@@ -320,6 +386,11 @@ internal sealed class SealedAtStart<TContext> : IStartCheck
         return Task.FromResult<IReadOnlyList<string>>([]);
     }
 }
+
+internal sealed class OAuthGrantConverter() : ValueConverter<OAuthGrant, Guid>(value => value.Id, stored => OAuthGrant.Read(stored));
+
+internal sealed class OAuthGrantComparer() : ValueComparer<OAuthGrant>(
+    (a, b) => ReferenceEquals(a, b) || (a != null && b != null && a.Id == b.Id), value => value.Id.GetHashCode(), value => value);
 
 internal sealed class TenantEndpointConverter() : ValueConverter<TenantEndpoint, string>(value => value.Store(), stored => TenantEndpoint.Read(stored));
 

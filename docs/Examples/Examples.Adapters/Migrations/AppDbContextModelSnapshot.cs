@@ -383,6 +383,36 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("tenant_connections", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.DriveConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("Attempt")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Grant")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Member")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("drive_connections", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.TenantWebhook", b =>
                 {
                     b.Property<Guid>("Id")

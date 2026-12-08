@@ -84,6 +84,14 @@ public sealed class ProviderCredential
         Parts = [];
     }
 
+    private ProviderCredential(OAuthGrant grant)
+    {
+        Grant = grant;
+        Connection = grant.Slot?.Connection ?? "an OAuth grant from no row";
+        Place = CredentialPlace.Grant;
+        Parts = [];
+    }
+
     private ProviderCredential(IReadOnlyList<ISealed> sources, string member, Type credential)
     {
         Sources = sources;
@@ -96,6 +104,9 @@ public sealed class ProviderCredential
 
     /// <summary>A signed send's live slots, each a key it's signed with; none where no secret was ever set.</summary>
     internal IReadOnlyList<ISealed> Sources { get; } = [];
+
+    /// <summary>The connection's OAuth grant, its token Levee's to have and send; null for every other credential.</summary>
+    internal OAuthGrant? Grant { get; }
 
     /// <summary>The app's id for the connection the credential is kept under, which a billed send's record names.</summary>
     internal string Connection { get; }
@@ -223,6 +234,17 @@ public sealed class ProviderCredential
     /// </summary>
     public static ProviderCredential ClientCredentials<TCredential>(Sealed<TCredential> credential)
         where TCredential : class => new(credential, CredentialPlace.Client, []);
+
+    /// <summary>
+    /// The connection's OAuth grant, a user's consent at the vendor: Levee has its access token from where it keeps the grant,
+    /// refreshes it on whichever node needs it, and sends it as a bearer token, on a provider registered with
+    /// <c>AddLeveeAuthorizationCode</c>.
+    /// </summary>
+    public static ProviderCredential Granted(OAuthGrant grant)
+    {
+        ArgumentNullException.ThrowIfNull(grant);
+        return new(grant);
+    }
 
     /// <summary>
     /// A send signed as Standard Webhooks signs it (standardwebhooks.com), the outbound twin of
@@ -465,6 +487,9 @@ internal enum CredentialPlace
 
     /// <summary>Standard Webhooks' signature, computed per attempt at the wire from each part's key: nothing of it is sent as it is.</summary>
     Signed,
+
+    /// <summary>A connection's OAuth grant: the access token Levee has for it is what's sent, by the registration's rules.</summary>
+    Grant,
 }
 
 /// <summary>

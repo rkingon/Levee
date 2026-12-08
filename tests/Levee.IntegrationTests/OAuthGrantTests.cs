@@ -51,7 +51,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         return builder.Build();
     }
 
-    private static OAuthGrantKey NewKey() => OAuthGrantKey.Of("acme_files", new OAuthConnectionRow("levee", "public", "connections", Guid.CreateVersion7()));
+    private static OAuthGrantKey NewKey() => OAuthGrantKey.Of("acme_files", new OAuthConnectionRow("levee", "public", "connections", Guid.CreateVersion7(), Guid.CreateVersion7()));
 
     private static WorkScope NewTenant() => new($"t{Guid.CreateVersion7():N}", ReadOnly: false);
 
@@ -64,7 +64,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         return await check.ProblemsAsync(scope.ServiceProvider, Ct);
     }
 
-    private static async Task<OAuthGrant> ConnectAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, string name)
+    private static async Task<OAuthGrantRead> ConnectAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, string name)
     {
         var turn = await node.InAsync(tenant, call => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct), Ct);
         Assert.True(await node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!.Value, Issued(name), call), Ct));
@@ -144,7 +144,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
             select count(*) from levee_oauth_grant where connection = $1 and access_token is not null and refresh_token is not null
               and position(convert_to('access-sealed-at-rest', 'UTF8') in access_token) = 0 and position(convert_to('refresh-sealed-at-rest', 'UTF8') in refresh_token) = 0
             """, key.Connection));
-        Assert.Equal("generation,issuance,state,access_token,access_for", await postgres.TextAsync("""
+        Assert.Equal("generation,issuance,state,access_token,access_for,refreshable", await postgres.TextAsync("""
             select string_agg(p, ',' order by o) from unnest((select proargnames from pg_proc where oid = 'public.levee_oauth_grant_read(text, text, text)'::regprocedure)) with ordinality a(p, o)
             where o > 3
             """));
@@ -248,7 +248,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         var turn = (long)(await AsAppAsync("select oauth.levee_oauth_consent_begin('acme', 'acme_files', 'c1', sha256('code'::bytea))"))!;
         Assert.Equal(true, await AsAppAsync($"select oauth.levee_oauth_consent_end('acme', 'acme_files', 'c1', {turn}, '\\x01', interval '1 hour', '\\x02')"));
         Assert.Equal("connected", await AsAppAsync("select state from oauth.levee_oauth_grant_read('acme', 'acme_files', 'c1')"));
-        Assert.Equal("claimed", await AsAppAsync($"select found from oauth.levee_oauth_refresh_begin('acme', 'acme_files', 'c1', {turn}, 1, interval '1 minute')"));
+        Assert.Equal("claimed", await AsAppAsync($"select found from oauth.levee_oauth_refresh_begin('acme', 'acme_files', 'c1', {turn}, 1, interval '1 minute', false)"));
         Assert.Equal(DBNull.Value, await AsAppAsync("select oauth.levee_oauth_consent_begin('acme', 'acme_files', 'c2', sha256('code'::bytea))"));
     }
 

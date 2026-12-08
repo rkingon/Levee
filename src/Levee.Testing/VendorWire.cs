@@ -528,6 +528,8 @@ public static class VendorWireServiceCollectionExtensions
             wire.Guard = () => s.GetService<IEndpointResolver>() is EndpointResolver ? s.GetService<EndpointGuard>() : null;
             return new WireAsPrimary(wire, s.GetServices<ProviderRegistration>());
         });
+        // A token endpoint a user's grants are exchanged at is built apart from the factory: its fake is taken by its name.
+        services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey(provider), (_, _) => WireAsPrimary.Fake(wire));
         return wire;
     }
 }
@@ -602,6 +604,8 @@ internal sealed class WireAsPrimary : IHttpMessageHandlerBuilderFilter
             builder.PrimaryHandler = new Handler(_wire);
         }
     };
+
+    public static HttpMessageHandler Fake(VendorWire wire) => new Handler(wire);
 
     private sealed class Handler(VendorWire wire) : HttpMessageHandler, IFakedEndpointWire
     {

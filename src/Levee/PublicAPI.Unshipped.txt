@@ -7,3 +7,8 @@ Levee.JobCancelled
 Levee.JobCancelled.None = 0 -> Levee.JobCancelled
 Levee.JobCancelled.Running = 2 -> Levee.JobCancelled
 Levee.JobCancelled.Waiting = 1 -> Levee.JobCancelled
+Levee.OAuthGrant
+static Levee.OAuthGrant.New() -> Levee.OAuthGrant!
+override Levee.OAuthGrant.ToString() -> string!
+const Levee.LeveeErrors.ProviderConsentRequired = "provider.consent_required" -> string!
+const Levee.LeveeErrors.ProviderConsentSuperseded = "provider.consent_superseded" -> string!

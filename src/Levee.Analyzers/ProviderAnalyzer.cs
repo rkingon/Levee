@@ -42,7 +42,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
         ImmutableArray.Create(Descriptors.RawHttp, Descriptors.WebIo, Descriptors.UndeclaredAction, Descriptors.ActionTwice, Descriptors.VendorBody, Descriptors.VendorForm,
             Descriptors.VendorReadTransient, Descriptors.VendorEventTransient, Descriptors.KeyMissing, Descriptors.OnceUnprobed,
             Descriptors.KeyDiscarded, Descriptors.KeyUnneeded, Descriptors.KeyPlacedTwice, Descriptors.KeyFresh, Descriptors.KeyRewritten, Descriptors.KeyShared, Descriptors.KeyCulture,
-            Descriptors.KeyUnmarked, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient);
+            Descriptors.KeyUnmarked, Descriptors.TransportKept, Descriptors.SdkKeyMissing, Descriptors.SdkOnce, Descriptors.SdkReadTransient,
+            Descriptors.RefreshByHand, Descriptors.CodeByHand);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -171,6 +172,48 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.VendorForm, context.Operation.Syntax.GetLocation(), form.Name, member.Name,
                 (member is IPropertySymbol property ? property.Type : ((IFieldSymbol)member).Type).ToDisplayString()));
         }
+        else if (method.Name == "PostForm" && owner.ToDisplayString() == ProviderRequest && GrantType((IInvocationOperation)context.Operation) is { } grant)
+        {
+            var sender = Caller(context.ContainingSymbol);
+            context.ReportDiagnostic(Diagnostic.Create(grant == "refresh_token" ? Descriptors.RefreshByHand : Descriptors.CodeByHand,
+                context.Operation.Syntax.GetLocation(), $"{sender?.ContainingType?.Name}.{sender?.Name}"));
+        }
+    }
+
+    /// <summary>
+    /// The grant a form made in the send names, where it's one Levee makes: its <c>grant_type</c> member (by the wire's name,
+    /// its own <c>[JsonPropertyName]</c> or the member's name in any case) given the constant <c>refresh_token</c> or
+    /// <c>authorization_code</c>, as an argument of its constructor or in its initializer.
+    /// </summary>
+    private static string? GrantType(IInvocationOperation postForm)
+    {
+        if (Unwrapped(postForm.Arguments.FirstOrDefault(a => a.Parameter?.Name == "form")?.Value) is not IObjectCreationOperation made)
+        {
+            return null;
+        }
+        var values = made.Arguments.Where(a => a.Parameter is not null).Select(a => (Name: a.Parameter!.Name, Member: Positional(made, a.Parameter!), a.Value))
+            .Concat(made.Initializer?.Initializers.OfType<ISimpleAssignmentOperation>()
+                .Select(i => (Name: (i.Target as IMemberReferenceOperation)?.Member.Name ?? "", Member: (i.Target as IMemberReferenceOperation)?.Member, i.Value))
+                ?? []);
+        foreach (var (name, member, value) in values)
+        {
+            var wire = member?.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonPropertyNameAttribute")
+                ?.ConstructorArguments.FirstOrDefault().Value as string;
+            var named = wire ?? name.Replace("_", "");
+            if ((wire == "grant_type" || (wire is null && string.Equals(named, "granttype", StringComparison.OrdinalIgnoreCase)))
+                && value.ConstantValue is { HasValue: true, Value: "refresh_token" or "authorization_code" } constant)
+            {
+                return (string)constant.Value!;
+            }
+        }
+        return null;
+
+        // A positional record's parameter is its property's: the property carries any [JsonPropertyName] the wire reads.
+        static ISymbol? Positional(IObjectCreationOperation made, IParameterSymbol parameter) =>
+            made.Type?.GetMembers(parameter.Name).OfType<IPropertySymbol>().FirstOrDefault() is { } property
+                && property.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Text.Json.Serialization.JsonPropertyNameAttribute")
+                ? property
+                : parameter;
     }
 
     /// <summary>

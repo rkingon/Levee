@@ -37,13 +37,15 @@ public sealed class ProviderClient<TClient>
     private readonly ProviderCaller? _caller;
     private readonly IOnceLedger? _once;
     private readonly IJobReach? _reach;
+    private readonly ProviderGrants? _grants;
 
     /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
         ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
-        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null)
+        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null)
     {
+        _grants = grants;
         _once = once;
         _reach = reach;
         _told = told;
@@ -275,6 +277,14 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EndpointChecks.PathToEndpointProvider.Format(_provider.Name, action.Name));
         }
+        if (request.Credential is { Place: CredentialPlace.Grant } granted)
+        {
+            return await GrantedAsync(request, granted.Grant!, action, read, ct);
+        }
+        if (_grants is not null)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.GrantMissing.Format(_provider.Name, action.Name));
+        }
         if (request.Credential is { Place: CredentialPlace.Client } client)
         {
             return await ConnectedAsync(request, client, action, read, ct);
@@ -359,7 +369,9 @@ public sealed class ProviderClient<TClient>
                 ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
                 return token.Error;
             }
-            var sent = await SendOnceAsync(request, action, read, new BearerToken(token.Value, Again: refused is null, tokens), ct, written, retryOf: first);
+            var issued = token.Value;
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(issued.Value, Again: refused is null, () => tokens.Refuse(issued), "its client-credentials token"),
+                ct, written, retryOf: first);
             if (!sent.Refused)
             {
                 return sent.Result;
@@ -367,6 +379,55 @@ public sealed class ProviderClient<TClient>
             refused = token.Value;
             first = sent;
         }
+    }
+
+    /// <summary>
+    /// A send authenticated by the connection's OAuth grant: its token had before anything is recorded or sent, under the
+    /// consent the call first read, and when the vendor answers 401 to it, that issuance refreshed and sent once more, as a
+    /// retry of the first, under the same consent or not at all. A once marker of it is the consent's, so a reconnect to
+    /// another account is another marker; its record and span name the row.
+    /// </summary>
+    private async Task<Result<TResponse>> GrantedAsync<TResponse>(ProviderRequest request, OAuthGrant grant, ProviderAction action,
+        Func<ProviderReply, Result<TResponse>> read, CancellationToken ct)
+    {
+        HoldToOperation(action, AmbientOperation.Current?.Descriptor);
+        var grants = _grants ?? throw new InvalidOperationException(AuthorizationCodeChecks.GrantUnregistered.Format(_provider.Name, action.Name));
+        if (request.Authenticating is not null)
+        {
+            throw new InvalidOperationException(AuthorizationCodeChecks.CredentialOfItsOwn.Format(_provider.Name, action.Name));
+        }
+        HoldResource(action, grants.Resource);
+        var context = AmbientOperation.Current as OperationContext;
+        var key = grants.Key(grant, action.Name, context);
+        request = request.Connected(grant.Slot!.Connection);
+        // Written once, so the send after a 401 is the same bytes under the same key, whatever the record computes.
+        var written = request.Written(_provider.Wire);
+        var had = await grants.HaveAsync(grant, key, context!, refused: null, action.Name, ct);
+        if (!had.IsSuccess)
+        {
+            ProviderCall.Untokened(_log, _provider.Name, action.Name, had.Error.Code, context!.Descriptor.Name);
+            return had.Error;
+        }
+        var token = had.Value!;
+        // A token just refreshed is refused for good: no other is had for the call.
+        var first = await SendOnceAsync(request, action, read, new BearerToken(token.Access.Value, Again: token.Issuance >= 0, null, "its OAuth grant's token"), ct, written,
+            marker: token.Marker);
+        if (!first.Refused)
+        {
+            return first.Result;
+        }
+        var again = await grants.HaveAsync(grant, key, context!, refused: token, action.Name, ct);
+        if (!again.IsSuccess)
+        {
+            ProviderCall.Untokened(_log, _provider.Name, action.Name, again.Error.Code, context!.Descriptor.Name);
+            return again.Error;
+        }
+        if (again.Value is not { } renewed)
+        {
+            return first.Result;
+        }
+        return (await SendOnceAsync(request, action, read, new BearerToken(renewed.Access.Value, Again: false, null, "its OAuth grant's token"), ct, written,
+            retryOf: first, marker: renewed.Marker)).Result;
     }
 
     /// <summary>
@@ -451,6 +512,7 @@ public sealed class ProviderClient<TClient>
         var unheld = request.Exchange is not null ? "an exchange"
             : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
             : request.Credential is { Place: CredentialPlace.Client } ? "a connection's own OAuth client"
+            : request.Credential is { Place: CredentialPlace.Grant } ? "a connection's OAuth grant"
             : request.Credential is { Source: null, Place: not CredentialPlace.Signed } plain ? $"{plain}, made from text"
             : null;
         if (unheld is not null)
@@ -493,7 +555,7 @@ public sealed class ProviderClient<TClient>
         var credential = had.Value ?? throw new InvalidOperationException(ProviderChecks.ExchangeHadNone.Format(_provider.Name, action.Name));
         // What an exchange hands back is sent as one made by the action is: a connection's own client has a registration of
         // its own, and a sealed credential is opened as any is.
-        if (credential.Place == CredentialPlace.Client)
+        if (credential.Place is CredentialPlace.Client or CredentialPlace.Grant)
         {
             throw new InvalidOperationException(ProviderChecks.ConnectionClientFromAnExchange.Format(_provider.Name, action.Name));
         }
@@ -510,9 +572,10 @@ public sealed class ProviderClient<TClient>
 
     /// <param name="rehad">Whether a refusal of its credential is had again and sent once more: the first send of an exchange's.</param>
     /// <param name="retryOf">The send this one is sent again after, its credential refused.</param>
+    /// <param name="marker">What a once marker of it names in place of its connection: a grant's consent.</param>
     private async Task<Sent<TResponse>> SendOnceAsync<TResponse>(ProviderRequest request, ProviderAction action,
         Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct, ProviderBody? written = null, bool rehad = false,
-        Sent<TResponse>? retryOf = null)
+        Sent<TResponse>? retryOf = null, string? marker = null)
     {
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
@@ -528,7 +591,7 @@ public sealed class ProviderClient<TClient>
                 action.Billed ? "is billed" : $"changes the vendor's state (Acts.{action.Acts})", context.Descriptor.Name));
         }
         // What changes the vendor is held to its job's deadline: past it, nothing is recorded or sent.
-        var deadline = action.Acts == Acts.Reads ? null : context?.Deadline;
+        var deadline = action.Acts == Acts.Reads && !action.Unrepeatable ? null : context?.Deadline;
         if (deadline is { } due && _time.GetUtcNow() > due)
         {
             return new(ProviderCall.DeadlinePassed(_provider.Name, action.Name), false, "", null);
@@ -536,10 +599,10 @@ public sealed class ProviderClient<TClient>
         var address = (request.Opened is { } aimed ? new Uri(aimed.Origin) : _http.BaseAddress) ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
-        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Issued.Value, written);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value, written);
         var once = action.Acts == Acts.Once ? request.OnceRun as OnceRun<TResponse> ?? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : null;
         // Claimed once per call, before anything is recorded or sent: a send after a refused credential is under the same claim.
-        if (once is { Held: null } && await OpenAsync(once, request.Key!, snapshot.Connection, snapshot.Endpoint?.Origin, action,
+        if (once is { Held: null } && await OpenAsync(once, request.Key!, marker ?? snapshot.Connection, snapshot.Endpoint?.Origin, action,
             context ?? throw new InvalidOperationException(ProviderChecks.OnceUnrecordable.Format(_provider.Name, action.Name, operation!.Name)), ct) is { } answered)
         {
             return new(answered, false, "", null);
@@ -816,12 +879,12 @@ public sealed class ProviderClient<TClient>
             {
                 // Let go as the wire answers, before its record is kept: no send takes a token the vendor refused, a
                 // replacement's included.
-                token.Tokens.Refuse(token.Issued);
+                token.Refuse?.Invoke();
                 if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
                     return token.Again
-                        ? (call.CredentialRefused(response.StatusCode, "its client-credentials token, which is had again"), true, null)
-                        : (call.CredentialRefused(response.StatusCode, "a client-credentials token had afresh"), false, null);
+                        ? (call.CredentialRefused(response.StatusCode, $"{token.Kind}, which is had again"), true, null)
+                        : (call.CredentialRefused(response.StatusCode, $"{token.Kind}, had afresh"), false, null);
                 }
             }
             if (call.Answer.Streamed && (int)response.StatusCode is >= 200 and < 300)
@@ -891,8 +954,11 @@ public sealed class ProviderClient<TClient>
         }
     }
 
-    /// <summary>The token a send carries, and whether a 401 to it is had again (the first send) or the client refused (the second).</summary>
-    private sealed record BearerToken(ClientCredentialsToken Issued, bool Again, ProviderClientCredentials Tokens)
+    /// <summary>
+    /// The token a send carries, whether a 401 to it is had again (the first send) or the call's answer (the second), what lets it
+    /// go as the wire refuses it, and what it is, as a refusal names it.
+    /// </summary>
+    private sealed record BearerToken(string Value, bool Again, Action? Refuse, string Kind)
     {
         public override string ToString() => "a bearer token";
     }

@@ -33,6 +33,8 @@ jobs and `LeveeClient` try it again.
 | `operation.streams` | Validation | 400 | no | A subscription, sent: subscribe to it. |
 | `operation.unknown` | NotFound | 404 | no | No such operation in the catalog, or none a client may call. |
 | `platform.unreachable` | Unavailable | 503 | yes | A client couldn't reach the platform, or what answered wasn't it (a proxy's error page): try again. |
+| `provider.consent_required` | Forbidden | 403 | no | The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps until the user consents again. |
+| `provider.consent_superseded` | Conflict | 409 | no | A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's. |
 | `provider.credential_refused` | Forbidden | 403 | no | A vendor refused the call's credential (revoked, disabled, refused again once had afresh): nothing helps until the platform fixes the connection's credential. |
 | `provider.credential_unavailable` | Unavailable | 503 | yes | The key ring's store (or its KMS) didn't answer for the sealed credential's key: nothing was sent; try again once it answers. |
 | `provider.credential_unreadable` | Forbidden | 403 | no | The sealed credential doesn't open under its own row (copied, altered, its key gone from the ring), or lacks or can't carry a member the send needs: nothing was sent; nothing helps until the tenant enters it again. |
