@@ -543,8 +543,8 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck SentAsAnother = new(Area,
         "{0}, run for a vendor's delivery, sent {1} as a {2}, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. "
-        + "Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a handler or a stream with its context.Principal; "
-        + "or keep the write in its handler's own transaction.");
+        + "Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a poll with InboundPoll.ReadAsync(...), "
+        + "from a handler, a stream, or a job or process the delivery enqueued or started with its context.Principal; or keep the write in its handler's own transaction.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "A vendor's deliveries were {0} outside an operation's handler (an access policy, an admission, a task left running), where no transaction or scope holds what's reached. "
@@ -557,6 +557,20 @@ internal static class InboundChecks
     public static readonly StartupCheck UnsealedAtStart = new(Area,
         "The inbound sources {0} keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. "
         + "Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.");
+}
+
+/// <summary>
+/// A delivery's binding as a job or a process it enqueued or started keeps it, so the run is held where the delivery was:
+/// never handed, since a delivery handed to a partition enqueues nothing.
+/// </summary>
+internal sealed record DeliveryBound(string Namespace, string? Scope, string? Parent, string? Partition, string? HandedTo)
+{
+    public static DeliveryBound? Of(Principal principal) => Dispatcher.DeliveryBinding(principal) is { } binding
+        ? new(binding.Namespace, binding.Scope, binding.Parent, binding.Partition, binding.HandedTo)
+        : null;
+
+    public void Hold(Principal principal) =>
+        Dispatcher.BindToDelivery(principal, InboundBinding.Kept(Namespace, Scope, Parent, Partition) with { HandedTo = HandedTo });
 }
 
 public sealed partial class Dispatcher
@@ -575,8 +589,8 @@ public sealed partial class Dispatcher
     internal static InboundBinding? DeliveryBinding(Principal principal) => Bound.TryGetValue(principal, out var binding) ? binding : null;
 
     /// <summary>
-    /// What a delivery handed to a partition may not enqueue: a job runs later, as whoever the app restores, where nothing holds
-    /// it to that partition.
+    /// What a delivery handed to a partition may not enqueue: a handoff is its attempt's alone, and a job runs later, outside
+    /// that attempt.
     /// </summary>
     internal static Error? HandedOff(string operation, Principal principal) =>
         IsHanded(principal)

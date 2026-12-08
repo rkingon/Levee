@@ -46,6 +46,9 @@ internal sealed class FakeVendor
     /// <summary>Set, the scope a partition's poll reads in, in place of its partition's live one.</summary>
     public string? ReadIn { get; set; }
 
+    /// <summary>Set, the poll first turns its own line off through a Composition service that sends as the platform's setup.</summary>
+    public bool DisablesAsSetup { get; set; }
+
     public async Task<Result<VendorEvents>> ReadAsync(string? cursor, string? scope, CancellationToken ct)
     {
         Interlocked.Increment(ref _reads);
@@ -76,10 +79,17 @@ internal sealed class ReadVendorEventsHandler : IOperationHandler<ReadVendorEven
 }
 
 /// <summary>The vendor's events since the cursor, read as the connection: each a project's hook, named by the id its webhook names it by.</summary>
-internal sealed class HookPoll : IInboundPoll<HookBody>
+internal sealed class HookPoll(Dispatcher dispatcher) : IInboundPoll<HookBody>
 {
+    private static readonly SystemPrincipal Setup = new("setup");
+
     public async Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct)
     {
+        if (FakeVendor.Of(poll.Connection).DisablesAsSetup
+            && await dispatcher.SendAsync(new ChangeHookLine("project", poll.Connection, "disable"), Setup, ct) is { IsSuccess: false } refused)
+        {
+            return refused.Error;
+        }
         var read = await poll.ReadAsync(new ReadVendorEvents(poll.Connection, poll.Cursor), ct);
         return read.IsSuccess
             ? Result<InboundPage<HookBody>>.Success(new InboundPage<HookBody>(

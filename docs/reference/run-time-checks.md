@@ -410,7 +410,7 @@ The inbound source … connects from …, but no store of Levee's reads it here.
 ### Sent as another
 
 ```text wrap
-…, run for a vendor's delivery, sent … as a …, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a handler or a stream with its context.Principal; or keep the write in its handler's own transaction.
+…, run for a vendor's delivery, sent … as a …, not as the delivery's caller: it would run outside the delivery's binding and attempt, and again if the delivery does. Fix: send it as the delivery's caller, from the hook with InboundSender.WriteAsync(step, ...) or ReadAsync(...), from a poll with InboundPoll.ReadAsync(...), from a handler, a stream, or a job or process the delivery enqueued or started with its context.Principal; or keep the write in its handler's own transaction.
 ```
 
 ### Twice

@@ -52,6 +52,10 @@ internal sealed class NoteSource(Dispatcher dispatcher) : IInboundSource<Inbound
             "always" when !Healed.ContainsKey(id) => Error.Unavailable("probe.down", "The probe's dependency is down."),
             // Text names where: another tenant to enqueue a note into, or the id of a note a recorder writes as the system.
             "enqueue-elsewhere" => Ended(await send.WriteAsync("enqueue", new EnqueueNoteElsewhere(note.Tenant, note.Text, Guid.Parse(note.Id)), ct)),
+            // Text is "<tenant>|<note>": a job, enqueued in the delivery's tenant, that writes that note into that tenant as it runs.
+            "enqueue-relay" => Ended(await send.WriteAsync("relay", new EnqueueRelay(note.Tenant, note.Text.Split('|')[0], Guid.Parse(note.Text.Split('|')[1])), ct)),
+            "enqueue-relay-or-mark" => Ended(await send.WriteAsync("relay", new EnqueueRelay(note.Tenant, note.Text.Split('|')[0], Guid.Parse(note.Text.Split('|')[1]),
+                Discards: true), ct)),
             "nested-as-system" => Ended(await send.WriteAsync("nested", new WriteNoteAsRecorder(note.Tenant, Guid.Parse(note.Text)), ct)),
             "watch-as-system" => Ended(await send.WriteAsync("watch", new WatchNotesAsRecorder(note.Tenant), ct)),
             // What a Composition service the hook calls does when it sends as its own: the system, outside any handler.
@@ -79,6 +83,77 @@ internal sealed class EnqueueNoteElsewhereHandler(IJobs jobs) : IOperationHandle
     {
         var queued = await jobs.EnqueueAsync(new CreateNote(Guid.CreateVersion7(), operation.Elsewhere, $"queued from {operation.Note}"), null, ct);
         return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+
+/// <summary>Enqueues, in the delivery's own tenant, a job that writes a note wherever its input says: held as it's enqueued, and as it runs.</summary>
+[Operation("probe.inbound_enqueue_relay", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record EnqueueRelay(string Tenant, string Target, Guid Note, bool Discards = false) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class EnqueueRelayHandler(IJobs jobs) : IOperationHandler<EnqueueRelay, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(EnqueueRelay operation, OperationContext context, CancellationToken ct)
+    {
+        var queued = await jobs.EnqueueAsync(operation.Discards
+            ? new RelayNoteOrMark(operation.Tenant, operation.Target, operation.Note)
+            : new RelayNote(operation.Tenant, operation.Target, operation.Note), new JobOptions { MaxAttempts = 1 }, ct);
+        return queued.IsSuccess ? Unit.Value : queued.Error;
+    }
+}
+
+/// <summary>As <see cref="RelayNote"/>, its end recorded by a discard that counts the notes where it meant to write.</summary>
+[Operation("probe.inbound_relay_or_mark", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RelayNoteOrMark(string Tenant, string Target, Guid Note) : IOperation<Unit>, IScopedOperation, IDiscardedAs<MarkRelayFailed>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    public MarkRelayFailed Discarded(JobDiscarded discarded) => new(Tenant, Target, Note, discarded.ErrorCode);
+}
+
+internal sealed class RelayNoteOrMarkHandler(Dispatcher dispatcher) : IOperationHandler<RelayNoteOrMark, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RelayNoteOrMark operation, OperationContext context, CancellationToken ct)
+    {
+        var sent = await dispatcher.SendAsync(new CreateNote(operation.Note, operation.Target, "relayed"), context.Principal, ct);
+        return sent.IsSuccess ? Unit.Value : sent.Error;
+    }
+}
+
+/// <summary>A relay's end: its code, and how a count of the notes where it meant to write ended, kept in <see cref="Marked"/>.</summary>
+[Operation("probe.inbound_relay_failed", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true)]
+public sealed record MarkRelayFailed(string Tenant, string Target, Guid Note, string Code) : IOperation<Unit>, IScopedOperation
+{
+    public static readonly ConcurrentDictionary<Guid, string> Marked = new();
+
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class MarkRelayFailedHandler(Dispatcher dispatcher) : IOperationHandler<MarkRelayFailed, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(MarkRelayFailed operation, OperationContext context, CancellationToken ct)
+    {
+        var counted = await dispatcher.SendAsync(new CountNotes(operation.Target), context.Principal, ct);
+        MarkRelayFailed.Marked[operation.Note] = $"{operation.Code}|{(counted.IsSuccess ? "counted" : counted.Error.Code)}";
+        return Unit.Value;
+    }
+}
+
+/// <summary>A job in its tenant whose handler writes a note into <c>Target</c>, as the job's caller.</summary>
+[Operation("probe.inbound_relay", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record RelayNote(string Tenant, string Target, Guid Note) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class RelayNoteHandler(Dispatcher dispatcher) : IOperationHandler<RelayNote, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RelayNote operation, OperationContext context, CancellationToken ct)
+    {
+        var sent = await dispatcher.SendAsync(new CreateNote(operation.Note, operation.Target, "relayed"), context.Principal, ct);
+        return sent.IsSuccess ? Unit.Value : sent.Error;
     }
 }
 
@@ -549,6 +624,59 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal(0, await NotesAsync(direct));
         Assert.Equal("0", await postgres.TextAsync("select count(*)::text from oxbow_job where args ->> 'Operation' = 'notes.create' and args -> 'Input' ->> 'tenant' = $1", elsewhere));
     }
+
+    /// <summary>
+    /// A job a delivery enqueued in its own tenant runs later as its caller restored, whom the policy lets anywhere: held all the
+    /// same where the delivery was accepted, so what it writes into the tenant the payload names is refused as it runs.
+    /// </summary>
+    [Fact]
+    public async Task A_job_a_delivery_enqueues_is_held_where_the_delivery_was_accepted_as_it_runs()
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect(system: true);
+        var elsewhere = $"t{Guid.CreateVersion7():N}";
+        var (home, away) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, text: $"{tenant}|{home}", fail: "enqueue-relay"), "evt_relay_home"), Ct);
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, text: $"{elsewhere}|{away}", fail: "enqueue-relay"), "evt_relay_away"), Ct);
+
+        Assert.Equal("processed", await SettledAsync("evt_relay_home"));
+        Assert.Equal("processed", await SettledAsync("evt_relay_away"));
+        Assert.Equal("completed", await RelayedAsync(home));
+        Assert.Equal("cancelled", await RelayedAsync(away));
+        Assert.Equal(1, await NotesAsync(home));
+        Assert.Equal(0, await NotesAsync(away));
+        Assert.Contains(LeveeErrors.ScopeViolation, await postgres.TextAsync("select errors::text from oxbow_job where kind like 'levee_operation%' and args::text like $1",
+            $"%{away}%"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A delivery's job whose operation declares a discard runs through its end's own path, held as the delivery was; its discard
+    /// is too, and its end keeps the delivery's binding, so a discard settled later from that row alone is held the same.
+    /// </summary>
+    [Fact]
+    public async Task A_job_a_delivery_enqueues_and_its_discard_are_held_where_the_delivery_was_accepted()
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect(system: true);
+        var elsewhere = $"t{Guid.CreateVersion7():N}";
+        var away = Guid.CreateVersion7();
+
+        await http.SendAsync(Signed(connection, key, Note(Guid.CreateVersion7(), tenant, text: $"{elsewhere}|{away}", fail: "enqueue-relay-or-mark"), "evt_relay_mark"), Ct);
+
+        Assert.Equal("processed", await SettledAsync("evt_relay_mark"));
+        Assert.Equal($"{LeveeErrors.ScopeViolation}|{LeveeErrors.ScopeViolation}", await Eventually(() => Task.FromResult(MarkRelayFailed.Marked.GetValueOrDefault(away, ""))));
+        Assert.Equal(0, await NotesAsync(away));
+        Assert.Equal(tenant, await postgres.TextAsync(
+            "select e.bound ->> 'Scope' from levee_job_end e join oxbow_job j on j.id = e.job_id where j.args::text like $1", $"%{away}%"));
+    }
+
+    /// <summary>How the relay job carrying <paramref name="note"/> ended, once it has.</summary>
+    private Task<string> RelayedAsync(Guid note) => Eventually(() => postgres.TextAsync(
+        "select coalesce(max(state::text) filter (where state::text in ('completed', 'cancelled', 'discarded')), '') from oxbow_job where kind like 'levee_operation%' and args::text like $1",
+        $"%{note}%"));
 
     [Fact]
     public async Task A_delivery_that_sends_as_another_caller_is_refused_before_that_send_runs()

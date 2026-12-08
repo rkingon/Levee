@@ -78,6 +78,9 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select levee_job_end_refuse('public.oxbow_job'::regclass, 42, null, 'x', '', true, 'ops', true, null, null, 'refused', 'x', 'Conflict', 1)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_job_" + "end_delivered('public.oxbow_job'::regclass, 42)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.job_end', 'levee', true)");""", "LEVEE004")]
+    // A job's end keeps the binding of the delivery that enqueued it as the unit of work set it: the app's SQL would unbind its discard.
+    [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.job_bound', '', true)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.job_bound', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee_job_end_refuse() refused the end");""", null)]
     // A vendor's delivery is Levee's inbox's alone: the app's SQL would accept one no signature verified, or settle one unprocessed.
     [InlineData("""Db.ExecuteSqlRaw("select levee_inbound_accept('public.oxbow_job'::regclass, gen_random_uuid(), 'acme', 'ns', 'vendor', 'k', 'c1', 's', 't1', null, 'p', 'default', 5)");""", "LEVEE004")]
@@ -193,6 +196,8 @@ public sealed partial class RuleTests
     [InlineData("""const string Setting = "levee.scope"; Db.ExecuteSqlRaw("select current_setting({0}, true)", Setting);""", false)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting({0}, true)", "levee.scope");""", false)]
     [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, 'x', true)", "levee.scope");""", true)]
+    [InlineData("""Db.ExecuteSqlRaw("select set_config({0}, '', true)", "levee.job_bound");""", true)]
+    [InlineData("""Db.ExecuteSqlRaw("select current_setting({0}, true)", "levee.job_bound");""", false)]
     [InlineData("""const string Setting = "levee.scope"; var t = "x"; Db.ExecuteSqlRaw($"select set_config('{Setting}', '{t}', true)");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("set /* why not */ levee.scope = 'x'");""", true)]
     [InlineData("""Db.ExecuteSqlRaw("set -- a comment\n local levee.scope = 'x'");""", true)]
