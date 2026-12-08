@@ -15,10 +15,10 @@ public sealed record BrokenScope(string Subject) : Principal(Subject), IScopedPr
     public string ScopeKey => throw new InvalidOperationException("The app's getter.");
 }
 
-/// <summary>What the listing admissions were asked, and where.</summary>
+/// <summary>Which listing admissions were asked, in order.</summary>
 internal sealed class ListingLog
 {
-    public List<(Type Admission, int Handed, WorkScope Scope)> Asked { get; } = [];
+    public List<Type> Asked { get; } = [];
 }
 
 /// <summary>A suspended caller is refused every call, and listed none of them.</summary>
@@ -32,7 +32,7 @@ internal sealed class SuspendedAdmission(ListingLog log) : IAdmission
 
     public ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct)
     {
-        log.Asked.Add((GetType(), operations.Count, context.Scope));
+        log.Asked.Add(GetType());
         return ValueTask.FromResult(Suspended(context.Principal) ? [] : operations.AsEnumerable());
     }
 }
@@ -44,7 +44,7 @@ internal sealed class HidesEcho(ListingLog log) : IAdmission
 
     public ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct)
     {
-        log.Asked.Add((GetType(), operations.Count, context.Scope));
+        log.Asked.Add(GetType());
         return ValueTask.FromResult(operations.Where(o => o.Name != "probe.echo"));
     }
 }
@@ -110,7 +110,7 @@ public sealed class AdmissionListingTests
         Assert.Equal(catalog.Count - 5, listed.Value.Count);
         var unit = Assert.Single(store.Begun);
         Assert.True(unit is { ReadOnly: true, Unscoped: true, Key: null, Parent: null });
-        Assert.Equal([typeof(SuspendedAdmission), typeof(HidesEcho)], log.Asked.Select(a => a.Admission));
+        Assert.Equal([typeof(SuspendedAdmission), typeof(HidesEcho)], log.Asked);
     }
 
     [Fact]
