@@ -1606,7 +1606,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Read outside operation
 
 ```text wrap
-IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads. Fix: read it in an operation's handler, or an IAdmission of it: a tenant's reads its own sends, a platform operation's every scope's.
+IBilledSends is read outside any operation (its handler or an admission's check), where no scope holds what it reads: an admission's ListsAsync is no operation's. Fix: read it in an operation's handler, or an IAdmission's AdmitAsync of it: a tenant's reads its own sends, a platform operation's every scope's.
 ```
 
 ### Reserved for signing

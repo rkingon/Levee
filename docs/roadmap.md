@@ -59,7 +59,7 @@ column needs.
 
 - **A fragment held by the web's sign-in.** A fragment is held as a page is: while a session exists, it's never sent as
   no one ([its decision](decisions/a-fragment-held-by-the-webs-sign-in.md)).
-- **A catalog listed through the app's admission.** `ListsAsync` runs the app's admission too, so a caller it refuses
+- **A catalog listed through the app's admission.** An `IAdmission` answers `ListsAsync` too, so a caller it refuses
   isn't shown what it can't call ([its decision](decisions/a-catalog-listed-through-the-apps-admission.md)).
 - **A web retrying a lost write.** `LeveeClient.SendAsync` takes an idempotency key, so a web resends a write whose
   answer never came and gets the first one's ([its decision](decisions/a-web-retries-a-lost-write-by-its-key.md)).

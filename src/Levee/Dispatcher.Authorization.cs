@@ -111,54 +111,6 @@ public sealed partial class Dispatcher
         }
     }
 
-    private bool? _listsByCaller;
-
-    /// <summary>
-    /// Whether the app's policy answers <see cref="IAccessPolicy.ListsAsync"/>. A projection lists by caller only then, so one
-    /// whose policy doesn't lists as it always did, without resolving a caller it never needed.
-    /// </summary>
-    internal bool ListsByCaller => _listsByCaller ??= Answers(access);
-
-    private static bool Answers(IAccessPolicy policy)
-    {
-        var map = policy.GetType().GetInterfaceMap(typeof(IAccessPolicy));
-        var at = Array.FindIndex(map.InterfaceMethods, m => m.Name == nameof(IAccessPolicy.ListsAsync));
-        return map.TargetMethods[at].DeclaringType != typeof(IAccessPolicy);
-    }
-
-    /// <summary>
-    /// Which of <paramref name="operations"/> the access policy lists to <paramref name="principal"/>, in their order. A
-    /// policy that throws fails the listing, as it fails a call: answered internal, never as every operation.
-    /// </summary>
-    internal async Task<Result<IReadOnlyList<OperationDescriptor>>> ListedAsync(Principal principal, IEnumerable<OperationDescriptor> operations,
-        CancellationToken ct)
-    {
-        using var alone = AmbientOperation.Suspend();
-        ArgumentNullException.ThrowIfNull(principal);
-        ArgumentNullException.ThrowIfNull(operations);
-        List<OperationDescriptor> listed = [];
-        foreach (var operation in operations)
-        {
-            bool lists;
-            try
-            {
-                using (AmbientOperation.Check())
-                {
-                    lists = await access.ListsAsync(principal, operation, ct);
-                }
-            }
-            catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested))
-            {
-                return Unexpected(e, operation);
-            }
-            if (lists && (CredentialLimits.Of(principal) is not { } limit || limit.Contains(operation.Access)))
-            {
-                listed.Add(operation);
-            }
-        }
-        return Result<IReadOnlyList<OperationDescriptor>>.Success(listed);
-    }
-
     /// <summary>
     /// The admissions alone, in a read-only unit of work of their own: what a subscription, which holds no transaction while it
     /// streams, is admitted by as it opens and each time a projection checks it again.

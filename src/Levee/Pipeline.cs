@@ -452,7 +452,7 @@ public enum Join
     Index = "the app's one `IAccessPolicy`, in Composition",
     Doc = "LEVEE113")]
 [Brief("An agent's tools or a client's operations, listing only what its caller may call",
-    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation by the same access words, with no input or scope. MCP's tools/list and GET /ops leave out what it doesn't list; it never grants: each call is still AuthorizeAsync's.",
+    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation by the same access words, with no input or scope. MCP's tools/list and GET /ops leave out what it doesn't list, and what an IAdmission's ListsAsync refuses the caller whatever the input; it never grants: each call is still judged as before.",
     Index = "`ListsAsync` on the app's `IAccessPolicy`",
     Doc = "docs/security.md#What a caller is shown")]
 public interface IAccessPolicy
@@ -481,6 +481,29 @@ public interface IAdmission
 {
     /// <returns>Null to admit; the refusal otherwise.</returns>
     Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct);
+
+    /// <summary>
+    /// Which of <paramref name="operations"/> a listing of what the caller may call (MCP's <c>tools/list</c>, <c>GET /ops</c>)
+    /// still shows, once the access policy has listed them: the ones this admission wouldn't refuse whatever the input. Asked
+    /// once per listing, with every operation together, in a read-only unit of work of its own at the caller's own scope
+    /// (<see cref="ListingContext.Scope"/>). It only hides: what it answers beyond <paramref name="operations"/> is ignored,
+    /// and a call is still <see cref="AdmitAsync"/>'s. Unanswered, every operation is listed.
+    /// </summary>
+    ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct) =>
+        ValueTask.FromResult<IEnumerable<OperationDescriptor>>(operations);
+}
+
+/// <summary>
+/// Who a listing is for, and where its admissions read (<see cref="IAdmission.ListsAsync"/>). A listing has no input, so its
+/// scope is the caller's own: an <see cref="IScopedPrincipal"/>'s key, an <see cref="IParentScopedPrincipal"/>'s parent,
+/// otherwise none (<see cref="WorkScope.Unscoped"/>, what every scope shares). It's no operation: what reads only within one
+/// (<see cref="IBilledSends"/>) refuses here.
+/// </summary>
+public sealed class ListingContext(Principal principal, WorkScope scope)
+{
+    public Principal Principal { get; } = principal;
+
+    public WorkScope Scope { get; } = scope;
 }
 
 /// <summary>

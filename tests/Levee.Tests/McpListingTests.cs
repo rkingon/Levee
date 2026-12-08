@@ -210,16 +210,50 @@ public sealed class McpListingTests
     }
 
     [Fact]
-    public void A_policy_answers_listing_whether_it_implements_it_explicitly_or_inherits_it()
+    public async Task A_caller_the_apps_admission_refuses_is_listed_no_tool_and_one_it_admits_what_the_policy_lists()
     {
-        static bool ListsByCaller(IAccessPolicy policy) =>
-            DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddSingleton(policy)).GetRequiredService<Dispatcher>().ListsByCaller;
+        static ServiceProvider Admitting(string subject) => Provider(new ListingAccess(), _ => ValueTask.FromResult<Principal?>(new Granted(subject, "probe.echo")),
+            more: s => s.AddSingleton<ListingLog>().AddScoped<IAdmission, SuspendedAdmission>());
+        await using var suspended = Admitting("suspended-1");
+        await using var standing = Admitting("agent");
 
-        Assert.True(ListsByCaller(new ListingAccess()));
-        Assert.True(ListsByCaller(new ExplicitListing()));
-        Assert.True(ListsByCaller(new InheritedListing()));
-        Assert.False(ListsByCaller(new GrantingAccess()));
+        var (refused, _) = await Session(suspended, "client", List(), EchoCall);
+        var (admitted, _) = await Session(standing, "client", List());
+
+        Assert.DoesNotContain(Names(refused[0].GetProperty("result")), Ours.Contains);
+        Assert.Equal("private", refused[0].GetProperty("result").GetProperty("cacheScope").GetString());
+        Assert.Equal("admission.closed", Problem(refused[1]));
+        Assert.Equal(["probe_echo"], Names(admitted[0].GetProperty("result")).Where(Ours.Contains));
     }
+
+    [Fact]
+    public async Task A_tool_only_an_admission_hides_is_listed_to_no_one_and_still_runs_when_called()
+    {
+        await using var provider = Provider(new GrantingAccess(), _ => ValueTask.FromResult<Principal?>(new Granted("agent", "probe.echo", "probe.sneak")),
+            more: s => s.AddSingleton<ListingLog>().AddScoped<IAdmission, HidesEcho>());
+
+        var (answers, _) = await Session(provider, "client", List(), EchoCall);
+
+        Assert.Equal(Ours.Where(t => t != "probe_echo").Order(), Names(answers[0].GetProperty("result")).Where(Ours.Contains).Order());
+        Assert.False(answers[1].GetProperty("result").TryGetProperty("isError", out var error) && error.GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_policy_answers_listing_whether_it_implements_it_explicitly_or_inherits_it()
+    {
+        static async Task<bool> ListsByCaller(IAccessPolicy policy)
+        {
+            await using var listing = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s.AddSingleton(policy)).GetRequiredService<Dispatcher>().Listing();
+            return listing.ByCaller;
+        }
+
+        Assert.True(await ListsByCaller(new ListingAccess()));
+        Assert.True(await ListsByCaller(new ExplicitListing()));
+        Assert.True(await ListsByCaller(new InheritedListing()));
+        Assert.False(await ListsByCaller(new GrantingAccess()));
+    }
+
+    private const string EchoCall = """{"method":"tools/call","params":{"name":"probe_echo","arguments":{"text":"hi"}}}""";
 
     private static string List() => """{"method":"tools/list","params":{}}""";
 
