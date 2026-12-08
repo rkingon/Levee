@@ -326,7 +326,8 @@ on what it's sent must never be sent history. A drain that can't reach the datab
 first run instead. Its cursor decides after that; a changed starting point doesn't rewind it. Rewinding is the owner's
 update of `levee_event_cursor`, holding the drain's lock (`select pg_advisory_lock(hashtextextended('levee_event_cursor:'
 || '<drain>', 0))`): `txid` and `id` to resume after, `since` null, and the pass and the batch in flight cleared (`pass`,
-`pass_txid`, `pass_id`, `pass_pending_txid`, `pass_pending_id`, `pending_txid`, `pending_id`, `pending_at`); to the
+`pass_txid`, `pass_id`, `pass_pending_txid`, `pass_pending_id`, `pending_txid`, `pending_id`, `pending_at`) in the one
+update, since the table refuses a pass cleared by half; to the
 audit's first record, `phase = 'before'`, `before_at = '-infinity'` and `id` all zeros too. A replay is at least once,
 as every delivery is.
 

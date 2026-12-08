@@ -8,8 +8,10 @@ bump: minor
   `levee_event_cursor` and, last, the trigger that holds them. Until then a drain reads as before, below the oldest running
   transaction. The drain's role needs no grant again.
 - **Going back to an earlier Levee, let a 0.11.0 worker end each drain's pass first:** an earlier worker that takes a
-  drain in the middle of one is refused before it delivers anything. Clearing a pass by hand (the owner, holding the
-  drain's lock) delivers it again from its start, regrouped.
+  drain in the middle of one is refused before it delivers anything. Clearing a pass by hand delivers it again from its
+  start, regrouped: the owner, holding the drain's lock (events.md, The cursor), clears it whole in one statement,
+  `update levee_event_cursor set pass = null, pass_txid = null, pass_id = null, pass_pending_txid = null,
+  pass_pending_id = null where drain = '<drain>'`, which the table's check holds it to.
 - **A drain's `BatchSize` under one is refused as the app starts.**
 
 ## Levee.Oxbow

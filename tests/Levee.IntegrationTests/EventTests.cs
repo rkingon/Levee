@@ -1066,6 +1066,32 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task A_pass_cleared_by_half_is_refused_by_the_table_and_one_cleared_whole_is_read_again_from_its_start()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+        drain.Before = (_, _) => throw new TimeoutException("the receiver is down");
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+
+        // As a worker that reads by passes would write it, so it's the table's check that answers, not the trigger.
+        foreach (var half in new[] { "pass = null", "pass_pending_txid = null", "pass_pending_id = null" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(
+                $"begin; select set_config('levee.drain_passes', 'on', true); update levee_event_cursor set {half} where drain = '{name}'; commit;"));
+            Assert.Equal(PostgresErrorCodes.CheckViolation, refused.SqlState);
+        }
+        await postgres.ExecuteAsync(
+            $"update levee_event_cursor set pass = null, pass_txid = null, pass_id = null, pass_pending_txid = null, pass_pending_id = null where drain = '{name}'");
+        drain.Before = null;
+        await RunAsync(host, name);
+
+        Assert.Single(drain.Events, e => e.Scope == tenant && e.Kind == "operation");
+    }
+
+    [Fact]
     public async Task What_an_earlier_releases_run_delivered_between_passes_isnt_sent_again()
     {
         var (drain, name) = (new RecordingDrain(), Name());

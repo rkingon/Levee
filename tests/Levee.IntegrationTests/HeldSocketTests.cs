@@ -430,12 +430,35 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
         await onA.SendAsync(Envelope("e1", cursor: "1"), Ct);
         Assert.Equal(Ack("e1"), await onA.ReceiveAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
 
-        await onA.SendAsync(System.Text.Json.JsonSerializer.Serialize(new { id = "big", cursor = "2", body = new HookBody("acme", null, new string('x', 300 * 1024)) }), Ct);
+        // The holder may end the hold and close the socket before the vendor has written all of it: the write isn't what's held here.
+        await Record.ExceptionAsync(() => onA.SendAsync(System.Text.Json.JsonSerializer.Serialize(new { id = "big", cursor = "2", body = new HookBody("acme", null, new string('x', 300 * 1024)) }), Ct));
 
         Assert.Equal(HoldEnd.Ended, await held.WaitAsync(TimeSpan.FromSeconds(30), Ct));
         await ClosedUnacknowledgedAsync(onA);
         Assert.Equal("e1:socket", await ReceiptsAsync(db));
         // The next holder resumes after the last envelope kept, not past the one that wasn't.
+        Assert.Equal("1", await OwnerAsync(db.Owner, $"select cursor from levee_inbound_socket where connection = '{line:D}'"));
+    }
+
+    [Fact]
+    public async Task An_envelope_with_no_event_id_ends_the_hold_so_one_after_it_is_never_kept_though_its_adapter_goes_on()
+    {
+        var db = await DatabaseAsync();
+        await using var vendor = await VendorSocket.StartAsync(Ct);
+        await using var a = await StartAsync(db, "a");
+        var (line, _) = await LineAsync(a);
+        SocketVendor.For(line, vendor.Url).GoesOn = true;
+        var held = a.HoldAsync(line, over: null, Ct);
+        var onA = await vendor.ConnectedAsync(Ct).WaitAsync(TimeSpan.FromSeconds(45), Ct);
+        await onA.SendAsync(Envelope("e1", cursor: "1"), Ct);
+        Assert.Equal(Ack("e1"), await onA.ReceiveAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
+
+        await onA.SendAsync(Envelope("", cursor: "2"), Ct);
+        await onA.SendAsync(Envelope("e3", cursor: "3"), Ct);
+
+        Assert.Equal(HoldEnd.Ended, await held.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        await ClosedUnacknowledgedAsync(onA);
+        Assert.Equal("e1:socket", await ReceiptsAsync(db));
         Assert.Equal("1", await OwnerAsync(db.Owner, $"select cursor from levee_inbound_socket where connection = '{line:D}'"));
     }
 

@@ -181,7 +181,7 @@ public static partial class LeveeSignIn
         {
             return Results.BadRequest();
         }
-        return http.User.Identity?.IsAuthenticated == true
+        return http.User.SignedIn()
             ? Results.LocalRedirect(Local(returnUrl))
             : Results.Challenge(new AuthenticationProperties { RedirectUri = Local(returnUrl) }, [OpenIdConnectDefaults.AuthenticationScheme]);
     }
@@ -214,7 +214,7 @@ public static partial class LeveeSignIn
             var back = returnUrl is { Length: > 0 } ? returnUrl : "/";
             // Signed in to the web already (a person whose provider cookie lapsed, say): no guest replaces them; a guest is replaced
             // only by the one its link brought back.
-            if (httpContext.User.Identity?.IsAuthenticated == true && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))
+            if (httpContext.User.SignedIn() && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))
             {
                 return Results.LocalRedirect(back).ExecuteAsync(httpContext);
             }
@@ -233,9 +233,15 @@ public static partial class LeveeSignIn
     public static Caller? LeveeCaller(this ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        return user.Identity?.IsAuthenticated == true && LeveeClaims.Parse(user.FindFirst(LeveeClaims.Caller)?.Value) is { } caller
+        return user.SignedIn() && LeveeClaims.Parse(user.FindFirst(LeveeClaims.Caller)?.Value) is { } caller
             && caller is Caller.Person or Caller.Guest or Caller.Staff ? caller : null;
     }
+
+    /// <summary>
+    /// Whether anyone is signed in: any of the principal's identities, not only its first, which may be one that isn't. What
+    /// a web sends under a caller's name and what it sends as no one are both decided by it.
+    /// </summary>
+    internal static bool SignedIn(this ClaimsPrincipal user) => user.Identities.Any(i => i.IsAuthenticated);
 
     /// <summary>A session's own items as it begins: refreshed now, and ending a <see cref="LeveeSignInOptions.SessionLifetime"/> on.</summary>
     internal static void Begin(AuthenticationProperties properties, DateTimeOffset now, LeveeSignInOptions options)

@@ -40,8 +40,7 @@ internal static class LiveCaller
     /// </summary>
     public static string? Of(ClaimsPrincipal? user)
     {
-        // Any identity signed in, not only the first: a principal's first may be one that isn't.
-        if (user is null || !user.Identities.Any(i => i.IsAuthenticated))
+        if (user is null || !user.SignedIn())
         {
             return null;
         }
