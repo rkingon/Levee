@@ -20,7 +20,7 @@ public sealed partial class ProviderTests
 
         Assert.Equal(new Order("o-1", "ada@example.com", null), order.Value);
         var sent = Assert.Single(_transport.Sent);
-        Assert.Equal((HttpMethod.Post, "https://vendor.test/v1/orders", "k1"), (sent.Method, sent.Uri.ToString(), sent.Key));
+        Assert.Equal((HttpMethod.Post, "https://vendor.test/v1/orders", KeyIn("acme", "k1")), (sent.Method, sent.Uri.ToString(), sent.Key));
         Assert.Equal("""{"part_number":"p-1","quantity":2,"email":"ada@example.com","card_number":"4242424242424242"}""", sent.Body);
     }
 
@@ -32,7 +32,7 @@ public sealed partial class ProviderTests
         await Charging(() => Vendor().PayAsync("pay-7", Ct));
 
         var sent = Assert.Single(_transport.Sent);
-        Assert.Equal(("pay-7", null), (sent.PayKey, sent.Key));
+        Assert.Equal((KeyIn("acme", "pay-7"), null), (sent.PayKey, sent.Key));
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public sealed partial class ProviderTests
             return Results.Ok();
         });
         await vendorSite.StartAsync(Ct);
-        var services = new ServiceCollection().AddLogging();
+        var services = new ServiceCollection().AddLogging().AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         var registered = services.AddLeveeProvider<Vendor>(http => http.BaseAddress = new Uri($"{vendorSite.Urls.Single()}/v1/"))
             .AddHttpMessageHandler(() => new ApiKey());
         if (sockets)

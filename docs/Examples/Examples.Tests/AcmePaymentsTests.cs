@@ -50,7 +50,7 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
             Assert.True(charged.IsSuccess, charged.Error?.Message);
         }
         var sent = Assert.Single(_acme.Sent);
-        Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.Key));
+        Assert.Equal(("charges", "sub-1:2026-11"), (sent.Path, sent.SendId));
     }
     // end-snippet
 
@@ -66,7 +66,8 @@ public sealed class AcmePaymentsTests : IAsyncDisposable
 
             Assert.True(charged.IsSuccess, charged.Error?.Message);
         }
-        Assert.Equal([(1, "sub-1:2026-11"), (2, "sub-1:2026-11")], _acme.Sent.Select(s => (s.Attempt, s.Key)));
+        Assert.Equal([1, 2], _acme.Sent.Select(s => s.Attempt));
+        Assert.Single(_acme.Sent.Select(s => s.Key).Distinct());
         Assert.True(_acme.Sent[1].Carries("Authorization", "Bearer key-1"));
     }
     // end-snippet

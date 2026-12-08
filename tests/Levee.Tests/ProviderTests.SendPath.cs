@@ -54,6 +54,9 @@ internal sealed partial class Vendor
 
 public sealed partial class ProviderTests
 {
+    /// <summary>The key the vendor is sent for send-1 in acme's scope: what an SDK is handed to carry.</summary>
+    private static readonly string Send1 = KeyIn("acme", "send-1");
+
     private const string Part = """{"part_number":"p","price":2}""";
 
     private static HttpRequestMessage Sdk(string address, string? json = null, string type = "application/vnd.sdk+json; v=2")
@@ -116,9 +119,9 @@ public sealed partial class ProviderTests
             return message;
         }
 
-        var sent = await Charging(() => vendor.TakenOrderAsync(Keyed("send-1"), "send-1", Ct));
+        var sent = await Charging(() => vendor.TakenOrderAsync(Keyed(Send1), "send-1", Ct));
         var missing = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.TakenOrderAsync(Keyed(null), "send-1", Ct)));
-        var unkeyed = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.TakenOrderAsync(Keyed("send-1"), null, Ct)));
+        var unkeyed = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.TakenOrderAsync(Keyed(Send1), null, Ct)));
         var other = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => vendor.TakenOrderAsync(Keyed("sdk-made"), "send-1", Ct)));
 
         Assert.True(sent.IsSuccess, sent.IsSuccess ? null : sent.Error.Message);
@@ -139,16 +142,16 @@ public sealed partial class ProviderTests
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Part, Encoding.UTF8, "application/json") });
         });
         var message = Sdk("https://vendor.test/v1/orders", """{"a":1}""");
-        message.Headers.Add("X-Sdk-Key", "send-1");
+        message.Headers.Add("X-Sdk-Key", Send1);
 
         var sent = await Charging(() => Vendor().TakenOrderAsync(message, "send-1", Ct));
         var rewritten = Sdk("https://vendor.test/v1/orders", """{"a":1}""");
-        rewritten.Headers.Add("X-Sdk-Key", "send-1");
+        rewritten.Headers.Add("X-Sdk-Key", Send1);
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() =>
             Vendor(client: c => c.AddHttpMessageHandler(() => new Rekeys("X-Sdk-Key"))).TakenOrderAsync(rewritten, "send-1", Ct)));
 
         Assert.True(sent.IsSuccess);
-        Assert.Equal(["send-1"], Assert.Single(keys));
+        Assert.Equal([Send1], Assert.Single(keys));
         Assert.Contains("idempotency key, in X-Sdk-Key, was changed by a handler", refused.Message, StringComparison.Ordinal);
         Assert.Single(_transport.Sent);
     }
@@ -157,7 +160,7 @@ public sealed partial class ProviderTests
     public async Task A_taken_requests_key_in_its_body_holds_its_bytes_across_a_retry_and_a_handler_that_rewrites_it_sends_nothing()
     {
         _transport.Then(HttpStatusCode.ServiceUnavailable).Then(HttpStatusCode.OK, Part);
-        const string body = """{"request_id":"send-1","amount":1}""";
+        var body = $$"""{"request_id":"{{Send1}}","amount":1}""";
 
         var sent = await Charging(() => Vendor().TakenChargeAsync(Sdk("https://vendor.test/v1/charges", body, "application/json"), "send-1", Ct));
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() =>
@@ -384,17 +387,17 @@ public sealed partial class ProviderTests
             versions.Enqueue((request.Version, request.VersionPolicy));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Part, Encoding.UTF8, "application/json") });
         });
-        var queried = Sdk("https://vendor.test/v1/refunds?request_id=send-1");
+        var queried = Sdk($"https://vendor.test/v1/refunds?request_id={Send1}");
         queried.Version = HttpVersion.Version20;
         queried.VersionPolicy = HttpVersionPolicy.RequestVersionExact;
 
         var refunded = await Charging(() => Vendor().TakenRefundAsync(queried, "send-1", Ct));
-        var formed = await Charging(() => Vendor().TakenChargeAsync(Sdk("https://vendor.test/v1/charges", "amount=1&request_id=send-1", "application/x-www-form-urlencoded"),
+        var formed = await Charging(() => Vendor().TakenChargeAsync(Sdk("https://vendor.test/v1/charges", $"amount=1&request_id={Send1}", "application/x-www-form-urlencoded"),
             "send-1", Ct));
 
         Assert.True(refunded.IsSuccess && formed.IsSuccess);
         Assert.Equal((HttpVersion.Version20, HttpVersionPolicy.RequestVersionExact), versions.First());
-        Assert.Equal("https://vendor.test/v1/refunds?request_id=send-1", _transport.Sent.First().Uri.AbsoluteUri);
+        Assert.Equal($"https://vendor.test/v1/refunds?request_id={Send1}", _transport.Sent.First().Uri.AbsoluteUri);
     }
 
     [Theory]

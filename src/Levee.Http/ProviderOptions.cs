@@ -37,6 +37,13 @@ public sealed class ProviderOptions
     /// </summary>
     public long MaxStreamBytes { get; set; } = 16 * 1024 * 1024;
 
+    /// <summary>
+    /// Whether a keyed action's key goes to the vendor as the send id itself, as before 0.11.0, rather than made of it and its
+    /// scope. For the deploy that upgrades alone: a send made before it and sent again after would otherwise carry a new key,
+    /// a new act at the vendor. Set off once nothing sent under the send id can be sent again (docs/providers.md).
+    /// </summary>
+    public bool UnscopedKeys { get; set; }
+
     internal ProviderOptions Checked(string provider)
     {
         // The bounds Polly's own strategies hold them to, said here, at registration, with the provider's name.

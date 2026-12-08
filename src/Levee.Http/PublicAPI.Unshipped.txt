@@ -1,6 +1,6 @@
 #nullable enable
 Levee.Http.ProviderClient<TClient>.SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!
-Levee.Http.ProviderClient<TClient>.SendAsync<T>(System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!
+Levee.Http.ProviderClient<TClient>.SendAsync<T>(System.Func<string!, System.Threading.CancellationToken, System.Threading.Tasks.Task<Levee.Result<T>>!>! call, string! key, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<T>>!
 Levee.Http.ProviderClient<TClient>.StreamAsync<TEvent>(Levee.Http.ProviderRequest! request, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<Levee.Http.ProviderStream<TEvent>!>>!
 Levee.Http.ProviderClient<TClient>.StreamAsync<TResponse>(Levee.Http.ProviderRequest! request, System.Func<Levee.Http.ProviderReply!, Levee.Result<TResponse>>! read, System.Threading.CancellationToken ct, string! action = "") -> System.Threading.Tasks.Task<Levee.Result<TResponse>>!
 Levee.Http.ProviderClient<TClient>.Transport() -> System.Net.Http.HttpClient!
@@ -16,6 +16,8 @@ Levee.Http.ProviderOptions.MaxStreamBytes.get -> long
 Levee.Http.ProviderOptions.MaxStreamBytes.set -> void
 Levee.Http.ProviderOptions.StreamIdleTimeout.get -> System.TimeSpan
 Levee.Http.ProviderOptions.StreamIdleTimeout.set -> void
+Levee.Http.ProviderOptions.UnscopedKeys.get -> bool
+Levee.Http.ProviderOptions.UnscopedKeys.set -> void
 Levee.Http.ProviderReply.Events<TEvent>() -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>
 Levee.Http.ProviderReply.Events<TEvent>(System.Func<Levee.Http.ProviderEvent!, Levee.Result<TEvent>>! read, bool endsWithEvent = false) -> Levee.Result<Levee.Http.ProviderStream<TEvent>!>
 Levee.Http.ProviderStream<TEvent>

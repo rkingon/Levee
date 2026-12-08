@@ -315,8 +315,8 @@ internal static class ProviderChecks
         + "Fix: send it WithIdempotencyKey(sendId), the send id taken from what the operation was asked (its job's input), the same on every run.");
 
     public static readonly RunTimeCheck TakenKeyOther = new("Vendor calls",
-        "{0} {1} is held to its key, and the request its vendor's SDK built carries another in {2} than the key it's sent under: a key the SDK made per call is a new act on every run. "
-        + "Fix: hand the SDK the send id as its idempotency key, the same <yourSendId> the taken request is sent WithIdempotencyKey(<yourSendId>) under, taken from what the operation was asked.");
+        "{0} {1} is held to its key, and the request its vendor's SDK built carries another in {2} than the key it's sent under: a key the SDK made per call is a new act on every run, and the send id itself isn't the key the vendor is sent. "
+        + "Fix: hand the SDK the key its call is handed, <yourClient>.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct), the send id taken from what the operation was asked.");
 
     public static readonly RunTimeCheck KeyUnexpected = new("Vendor calls",
         "{0} {1} acts {2}, and was sent with an idempotency key, which it has no place for. "
@@ -351,6 +351,9 @@ internal static class ProviderActions<TClient>
 
     /// <summary>The names of the actions done once.</summary>
     public static IReadOnlyList<string> Once() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.Once).Select(a => a.Name).Order(StringComparer.Ordinal)];
+
+    /// <summary>The names of the actions held by the vendor to their key.</summary>
+    public static IReadOnlyList<string> Keyed() => [.. ByMethod.Value.Values.Where(a => a.Acts == Acts.ByKey).Select(a => a.Name).Order(StringComparer.Ordinal)];
 
     /// <summary>The names of the actions the vendor bills for.</summary>
     public static IReadOnlyList<string> Billed() => [.. ByMethod.Value.Values.Where(a => a.Billed).Select(a => a.Name).Order(StringComparer.Ordinal)];

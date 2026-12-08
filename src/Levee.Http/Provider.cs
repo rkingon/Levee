@@ -15,7 +15,7 @@ namespace Levee.Http;
     Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
     Doc = "docs/providers.md#The typed client")]
 [Brief("A vendor reached only by its SDK (AWS's, one that takes an HttpClient)",
-    Shape = "Hand the SDK <client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, <client>.SendAsync<T>(async t => await <sdkCall>(t), ct), keyed (..., sendId, ct).",
+    Shape = "Hand the SDK <client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, <client>.SendAsync<T>(async t => await <sdkCall>(t), ct), keyed SendAsync<T>(async (key, t) => await <sdkCall>(key, t), sendId, ct).",
     Index = "`ProviderClient<T>.Transport()` handed to the SDK, each SDK call in an action",
     Doc = "docs/providers.md#A vendor reached by its SDK")]
 public sealed class ProviderAttribute(string name) : Attribute

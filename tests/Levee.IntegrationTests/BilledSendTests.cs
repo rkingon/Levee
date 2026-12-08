@@ -136,6 +136,58 @@ public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal($"{sends[0].Id}", await postgres.TextAsync("select retry_of::text from levee_billed_send where scope = $1 and retry_of is not null", tenant));
     }
 
+    /// <summary>
+    /// Two tenants sending one send id through the platform's one vendor account: two keys, each an HMAC under the schema's
+    /// secret, which the runtime role reads through its function alone, an upgrade keeps, and a Host started afresh reads alike.
+    /// </summary>
+    [Fact]
+    public async Task Two_tenants_equal_send_ids_reach_the_vendor_as_two_keys_made_under_the_schemas_kept_secret()
+    {
+        var (acme, ada) = NewTenant();
+        var (globex, alan) = NewTenant();
+        _wire.Answers("p-1", 1m).Answers("p-1", 1m).Answers("p-1", 1m);
+        using (var host = Build())
+        {
+            var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+            Assert.True((await dispatcher.SendAsync(new PinMeter(acme, "p-1", "pin:7"), ada, Ct)).IsSuccess);
+            Assert.True((await dispatcher.SendAsync(new PinMeter(globex, "p-1", "pin:7"), alan, Ct)).IsSuccess);
+        }
+        var secret = Convert.FromHexString(await postgres.TextAsync($"select encode(secret, 'hex') from {LeveeSchema.VendorKeySecretTable}"));
+        await postgres.ExecuteAsync(LeveeSchema.Upgrade() + LeveeSchema.Grants("app"));
+        using (var restarted = Build())
+        {
+            Assert.True((await restarted.Services.GetRequiredService<Dispatcher>().SendAsync(new PinMeter(acme, "p-1", "pin:7"), ada, Ct)).IsSuccess);
+        }
+
+        var keys = _wire.Keys.ToList();
+        Assert.Equal([VendorKey.Of(secret, new WorkScope(acme, ReadOnly: false), "pin:7"), VendorKey.Of(secret, new WorkScope(globex, ReadOnly: false), "pin:7"),
+            VendorKey.Of(secret, new WorkScope(acme, ReadOnly: false), "pin:7")], keys);
+        Assert.NotEqual(keys[0], keys[1]);
+        Assert.Equal(secret, Convert.FromHexString(await postgres.TextAsync($"select encode(secret, 'hex') from {LeveeSchema.VendorKeySecretTable}")));
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var read = new NpgsqlCommand($"select secret from {LeveeSchema.VendorKeySecretTable}", app);
+        Assert.Equal("42501", (await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteScalarAsync(Ct))).SqlState);
+    }
+
+    [Fact]
+    public async Task A_host_with_a_keyed_action_doesnt_start_where_the_runtime_role_isnt_granted_the_secrets_reader()
+    {
+        await postgres.ExecuteAsync("revoke execute on function levee_vendor_key_secret() from app");
+        try
+        {
+            using var host = Build();
+
+            var refused = await Assert.ThrowsAnyAsync<Exception>(() => host.StartAsync(Ct));
+
+            Assert.Contains("meter pin is keyed, and the runtime role isn't granted public.levee_vendor_key_secret()", refused.ToString(), StringComparison.Ordinal);
+        }
+        finally
+        {
+            await postgres.ExecuteAsync(LeveeSchema.Grants("app"));
+        }
+    }
+
     private static async Task<(T Value, string Cache)> KeptAsync<T>(Dispatcher dispatcher, IOperation<T> operation, Member member, Traced traced)
     {
         using var root = Traced.Root();

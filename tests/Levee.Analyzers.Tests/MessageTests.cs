@@ -257,8 +257,8 @@ public sealed class MessageTests
 
         Assert.Contains("new <YourSdkClient>(<yourClient>.Transport())", kept, StringComparison.Ordinal);
         Assert.Contains("=> <yourClient>.Transport() from the SDK's HTTP client factory", kept, StringComparison.Ordinal);
-        Assert.Contains("{1}.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
-        Assert.Contains("declare it Acts.ByKey and hand both one send id, {1}.SendAsync<<YourSdkResult>>(", once, StringComparison.Ordinal);
+        Assert.Contains("{1}.SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct)", keyless, StringComparison.Ordinal);
+        Assert.Contains("declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, {1}.SendAsync<<YourSdkResult>>(", once, StringComparison.Ordinal);
         Assert.Contains("Error.Unavailable(\"<your-area>.<your-reason>\", \"<your-message>\", <yourRetryAfter>)", transient, StringComparison.Ordinal);
         // The SDK's call is handed no reply: a refusal it reads is answered by what it is.
         Assert.DoesNotContain("reply.", transient, StringComparison.Ordinal);

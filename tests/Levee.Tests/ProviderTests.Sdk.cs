@@ -123,12 +123,17 @@ internal sealed class PayApi(ProviderClient<PayApi> pay, PaySdk sdk)
 {
     [ProviderAction("charges.create", Acts.ByKey)]
     public Task<Result<string>> ChargeAsync(string sendId, CancellationToken ct) =>
-        pay.SendAsync<string>(async t => await sdk.ChargeAsync(sendId, t), sendId, ct);
+        pay.SendAsync<string>(async (key, t) => await sdk.ChargeAsync(key, t), sendId, ct);
 
     /// <summary>The SDK keys it by a key of its own, made per call.</summary>
     [ProviderAction("charges.sdk_keyed", Acts.ByKey)]
     public Task<Result<string>> SdkKeyedAsync(string sendId, CancellationToken ct) =>
-        pay.SendAsync<string>(async t => await sdk.ChargeAsync(null, t), sendId, ct);
+        pay.SendAsync<string>(async (_, t) => await sdk.ChargeAsync(null, t), sendId, ct);
+
+    /// <summary>The SDK handed the send id itself, not the key the vendor is sent.</summary>
+    [ProviderAction("charges.send_id_keyed", Acts.ByKey)]
+    public Task<Result<string>> SendIdKeyedAsync(string sendId, CancellationToken ct) =>
+        pay.SendAsync<string>(async (_, t) => await sdk.ChargeAsync(sendId, t), sendId, ct);
 
     [ProviderAction("charges.keyless", Acts.ByKey)]
     public Task<Result<string>> KeylessAsync(CancellationToken ct) =>
@@ -210,6 +215,7 @@ public sealed partial class ProviderTests
     {
         var services = new ServiceCollection().AddLogging(l => l.AddProvider(_logs).SetMinimumLevel(LogLevel.Trace));
         services.AddSingleton<IBilledSendLedger>(ledger ?? new Ledger(_transport));
+        services.AddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         sdk(services);
         services.AddLeveeProvider<TClient>(http => http.BaseAddress = new Uri(address), o =>
         {
@@ -394,11 +400,13 @@ public sealed partial class ProviderTests
 
         var charged = await Charging(() => pay.ChargeAsync("send-1", Ct));
         var sdkMade = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => pay.SdkKeyedAsync("send-2", Ct)));
+        var sendIdMade = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => pay.SendIdKeyedAsync("send-3", Ct)));
         var keyless = await Assert.ThrowsAsync<InvalidOperationException>(() => Charging(() => pay.KeylessAsync(Ct)));
 
         Assert.Equal("ch_1", charged.Value);
-        Assert.Equal(["send-1", "send-1"], _transport.Sent.Select(s => s.Key));
-        Assert.StartsWith("pay charges.sdk_keyed is held to its key, and the request its vendor's SDK built carries another in", sdkMade.Message, StringComparison.Ordinal);
+        Assert.Equal([KeyIn("acme", "send-1"), KeyIn("acme", "send-1")], _transport.Sent.Select(s => s.Key));
+        Assert.All([sdkMade, sendIdMade], e => Assert.StartsWith("pay charges.", e.Message, StringComparison.Ordinal));
+        Assert.All([sdkMade, sendIdMade], e => Assert.Contains("is held to its key, and the request its vendor's SDK built carries another in", e.Message, StringComparison.Ordinal));
         Assert.StartsWith("pay charges.keyless is held to its key, and its SDK call was sent with none", keyless.Message, StringComparison.Ordinal);
         Assert.Equal(2, _transport.Sent.Count);
     }
@@ -416,7 +424,19 @@ public sealed partial class ProviderTests
         var charged = await Charging(() => Task.WhenAll(Enumerable.Range(0, 8).Select(i => pay.ChargeAsync($"send-{i}", Ct))));
 
         Assert.All(charged, c => Assert.True(c.IsSuccess));
-        Assert.Equal(Enumerable.Range(0, 8).Select(i => $"send-{i}").Order(), _transport.Sent.Select(s => s.Key!).Order());
+        Assert.Equal(Enumerable.Range(0, 8).Select(i => KeyIn("acme", $"send-{i}")).Order(), _transport.Sent.Select(s => s.Key!).Order());
+    }
+
+    [Fact]
+    public async Task Two_scopes_sdk_calls_with_an_equal_send_id_carry_two_keys()
+    {
+        _transport.Then(HttpStatusCode.OK, PayCharged).Then(HttpStatusCode.OK, PayCharged);
+        var pay = Pay();
+
+        await In("acme", () => pay.ChargeAsync("send-1", Ct));
+        await In("globex", () => pay.ChargeAsync("send-1", Ct));
+
+        Assert.Equal([KeyIn("acme", "send-1"), KeyIn("globex", "send-1")], _transport.Sent.Select(s => s.Key));
     }
 
     [Fact]

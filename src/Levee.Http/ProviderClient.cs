@@ -38,13 +38,15 @@ public sealed class ProviderClient<TClient>
     private readonly IOnceLedger? _once;
     private readonly IJobReach? _reach;
     private readonly ProviderGrants? _grants;
+    private readonly IVendorKeyring? _keyring;
 
     /// <param name="caller">Who its sends are metered as where no handler runs (a token's exchange, on no caller's time); else the handler's call.</param>
     internal ProviderClient(HttpClient http, ProviderRegistration provider, ILogger log, TimeProvider time, IBilledSendLedger? ledger = null,
         ProviderClientCredentials? tokens = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
         ConnectionClients? connections = null, Func<Uri?>? registered = null, CredentialOpeningsTold? told = null, ObservedEvents? events = null,
-        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null)
+        ProviderCaller? caller = null, IOnceLedger? once = null, IJobReach? reach = null, ProviderGrants? grants = null, IVendorKeyring? keyring = null)
     {
+        _keyring = keyring;
         _grants = grants;
         _once = once;
         _reach = reach;
@@ -132,14 +134,30 @@ public sealed class ProviderClient<TClient>
 
     /// <summary>
     /// Makes <paramref name="call"/> as the <see cref="Acts.ByKey"/> action it's called from, as the overload without a key
-    /// does: the SDK is handed <paramref name="key"/> as its idempotency key, and its request is held to carry it, once, where
-    /// the action declares it goes.
+    /// does, keyed by <paramref name="key"/>, the send id: <paramref name="call"/> is handed the key the vendor is sent, made of
+    /// the send id and the operation's scope, to hand the SDK as its idempotency key, and the request the SDK builds is held to
+    /// carry it, once, where the action declares it goes.
     /// </summary>
     [SuppressMessage("ApiDesign", "RS0026", Justification = "The action is the compiler's to fill (CallerMemberName) and refused written by hand (LEVEE023), so no call binds to it.")]
-    public Task<Result<T>> SendAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string key, CancellationToken ct, [CallerMemberName] string action = "")
+    public async Task<Result<T>> SendAsync<T>(Func<string, CancellationToken, Task<Result<T>>> call, string key, CancellationToken ct, [CallerMemberName] string action = "")
     {
+        ArgumentNullException.ThrowIfNull(call);
         ArgumentNullException.ThrowIfNull(key);
-        return SdkAsync(call, key, ProviderActions<TClient>.Find(action), ct);
+        var declared = ProviderActions<TClient>.Find(action);
+        var vendorKey = key;
+        if (declared.Acts == Acts.ByKey && !_provider.Options.UnscopedKeys)
+        {
+            // Made before the SDK builds its request, which it may sign: the request is never rewritten after.
+            var running = AmbientOperation.Current;
+            HoldToOperation(declared, running?.Descriptor);
+            var made = await VendorKeyAsync(declared, running!, key, ct);
+            if (!made.IsSuccess)
+            {
+                return made.Error;
+            }
+            vendorKey = made.Value;
+        }
+        return await SdkAsync(t => call(vendorKey, t), key, declared, ct);
     }
 
     private async Task<Result<T>> SdkAsync<T>(Func<CancellationToken, Task<Result<T>>> call, string? key, ProviderAction action, CancellationToken ct)
@@ -570,6 +588,20 @@ public sealed class ProviderClient<TClient>
         return Opened(credential, action).Map(opened => new Had(credential, opened));
     }
 
+    /// <summary>
+    /// The call whose scope a keyed action's key is made in, or null where the vendor is sent the key as handed: an
+    /// <see cref="Acts.Once"/> action's is its marker's, kept per scope already.
+    /// </summary>
+    private ICallContext? Scoped(ProviderAction action, string? key, ICallContext? running) =>
+        action.Acts == Acts.ByKey && key is not null && !_provider.Options.UnscopedKeys ? running : null;
+
+    private async Task<Result<string>> VendorKeyAsync(ProviderAction action, ICallContext call, string sendId, CancellationToken ct)
+    {
+        var keyring = _keyring ?? throw new InvalidOperationException(VendorKeyChecks.NoKeyring.Format(_provider.Name, action.Name));
+        var secret = await keyring.SecretAsync(call, ct);
+        return secret.IsSuccess ? VendorKey.Of(secret.Value, call.Scope, sendId) : secret.Error;
+    }
+
     /// <param name="rehad">Whether a refusal of its credential is had again and sent once more: the first send of an exchange's.</param>
     /// <param name="retryOf">The send this one is sent again after, its credential refused.</param>
     /// <param name="marker">What a once marker of it names in place of its connection: a grant's consent.</param>
@@ -598,8 +630,18 @@ public sealed class ProviderClient<TClient>
         }
         var address = (request.Opened is { } aimed ? new Uri(aimed.Origin) : _http.BaseAddress) ?? throw new InvalidOperationException(
             $"{_provider.Name}'s base address isn't set: set it where it's registered, AddLeveeProvider<{typeof(TClient).Name}>(http => http.BaseAddress = ...).");
+        string? vendorKey = null;
+        if (Scoped(action, request.Key, running) is { } scope)
+        {
+            var made = await VendorKeyAsync(action, scope, request.Key!, ct);
+            if (!made.IsSuccess)
+            {
+                return new(made.Error, false, "", null);
+            }
+            vendorKey = made.Value;
+        }
         var sendId = action.Billed ? Guid.CreateVersion7() : (Guid?)null;
-        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value, written);
+        var snapshot = request.Snapshot(address, _provider.Wire, action, _provider.Name, sendId, token?.Value, written, vendorKey);
         var once = action.Acts == Acts.Once ? request.OnceRun as OnceRun<TResponse> ?? throw new InvalidOperationException(ProviderChecks.OnceUnprobed.Format(_provider.Name, action.Name)) : null;
         // Claimed once per call, before anything is recorded or sent: a send after a refused credential is under the same claim.
         if (once is { Held: null } && await OpenAsync(once, request.Key!, marker ?? snapshot.Connection, snapshot.Endpoint?.Origin, action,

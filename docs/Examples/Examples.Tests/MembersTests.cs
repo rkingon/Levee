@@ -72,7 +72,7 @@ public sealed class MembersTests(PipelineFixture pipeline)
         var invited = await Dispatcher.SendAsync(new InviteMember(tenant, address, role), by, Ct);
         Assert.True(invited.IsSuccess, invited.Error?.Message);
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!pipeline.Mail.Sent.Any(s => s.Key?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true))
+        while (!pipeline.Mail.Sent.Any(s => s.SendId?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true))
         {
             Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the invitation's email.");
             await Task.Delay(100, Ct);
@@ -156,9 +156,9 @@ public sealed class MembersTests(PipelineFixture pipeline)
 
         Assert.True(resent.IsSuccess, resent.Error?.Message);
         // Addressed to whom it invites: the vendor is handed the address the invitation names.
-        Assert.Contains("\"to\":\"eve-", pipeline.Mail.Sent.Single(s => s.Key?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true
-            && s.Key != $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}").Body, StringComparison.Ordinal);
-        Assert.Contains(pipeline.Mail.Sent, s => s.Key == $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}");
+        Assert.Contains("\"to\":\"eve-", pipeline.Mail.Sent.Single(s => s.SendId?.StartsWith($"invitation:{invited.Value.Id}:", StringComparison.Ordinal) == true
+            && s.SendId != $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}").Body, StringComparison.Ordinal);
+        Assert.Contains(pipeline.Mail.Sent, s => s.SendId == $"invitation:{invited.Value.Id}:{expires.ToUnixTimeMilliseconds()}");
     }
 
     [Fact]

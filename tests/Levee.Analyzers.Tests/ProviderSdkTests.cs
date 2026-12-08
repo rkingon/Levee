@@ -78,7 +78,7 @@ public sealed class ProviderSdkTests
         {
             [ProviderAction("charges.create", Acts.ByKey)]
             public Task<Result<string>> ChargeAsync([SendId] string sendId, CancellationToken ct) =>
-                acme.SendAsync<string>(async t => await sdk.ChargeAsync(sendId, t), sendId, ct);
+                acme.SendAsync<string>(async (key, t) => await sdk.ChargeAsync(key, t), sendId, ct);
 
             [ProviderAction("charges.find", Acts.Reads)]
             public Task<Result<string>> FindAsync(CancellationToken ct) =>
@@ -174,15 +174,15 @@ public sealed class ProviderSdkTests
 
                 [ProviderAction("charges.fresh", Acts.ByKey)]
                 public Task<Result<string>> FreshAsync(CancellationToken ct) =>
-                    acme.SendAsync<string>(async t => await sdk.ChargeAsync(null, t), Guid.NewGuid().ToString(), ct);
+                    acme.SendAsync<string>(async (_, t) => await sdk.ChargeAsync(null, t), Guid.NewGuid().ToString(), ct);
 
                 [ProviderAction("charges.once", Acts.Once)]
                 public Task<Result<string>> OnceAsync([SendId] string sendId, CancellationToken ct) =>
-                    acme.SendAsync<string>(async t => await sdk.ChargeAsync(sendId, t), sendId, ct);
+                    acme.SendAsync<string>(async (key, t) => await sdk.ChargeAsync(key, t), sendId, ct);
 
                 [ProviderAction("charges.find", Acts.Reads)]
                 public Task<Result<string>> FindAsync([SendId] string sendId, CancellationToken ct) =>
-                    acme.SendAsync<string>(async t => await sdk.ChargeAsync(sendId, t), sendId, ct);
+                    acme.SendAsync<string>(async (key, t) => await sdk.ChargeAsync(key, t), sendId, ct);
 
                 public Task<Result<string>> OutsideAsync(CancellationToken ct) =>
                     acme.SendAsync<string>(async t => await sdk.ChargeAsync(null, t), ct);
@@ -190,7 +190,7 @@ public sealed class ProviderSdkTests
             """);
 
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.KeylessAsync is held to its key, and makes its SDK call with none", StringComparison.Ordinal)
-            && m.Contains("Fix: hand the SDK and Levee one send id, a [SendId] parameter: acme.SendAsync<<YourSdkResult>>(", StringComparison.Ordinal));
+            && m.Contains("Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: acme.SendAsync<<YourSdkResult>>(", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.FreshAsync sends an idempotency key made of Guid.NewGuid()", StringComparison.Ordinal)
             && m.Contains("or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call)", StringComparison.Ordinal));
         Assert.Contains(refused, m => m.StartsWith("AcmeApi.OnceAsync acts once (Acts.Once), and makes its call through its vendor's SDK", StringComparison.Ordinal));

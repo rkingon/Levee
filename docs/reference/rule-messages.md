@@ -320,11 +320,11 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ```
 
 ```text wrap
-… is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand the SDK and Levee one send id, a [SendId] parameter: ….SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads
+… is held to its key, and makes its SDK call with none: every run of it (Levee's retry, a job's, a run after a crash) would be a new act at the vendor, or one keyed by a key the SDK made. Fix: hand Levee the send id, a [SendId] parameter, and the SDK the key its call is handed: ….SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); if it changes nothing at the vendor, declare it Acts.Reads
 ```
 
 ```text wrap
-… acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey and hand both one send id, ….SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(<yourSendId>, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read
+… acts once (Acts.Once), and makes its call through its vendor's SDK, which has no read of the vendor's Levee can run before it sends: a run after a lost answer would send it again blind, and the call is thrown. Fix: if the SDK sends the vendor's key, declare it Acts.ByKey, hand Levee the send id and the SDK the key its call is handed, ….SendAsync<<YourSdkResult>>(async (key, t) => await <yourSdkCall>(key, t), <yourSendId>, ct); otherwise send it as a typed request with its landed read
 ```
 
 ```text wrap

@@ -75,6 +75,11 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_quota_take(text, text, text, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take(text, text, text, integer, integer) to {role}';
               end if;
+              -- An installation from before 0.11.0 has no secret to make a vendor's key under until the owner upgrades it, and a keyed
+              -- action's Host doesn't start. The table isn't the role's: it reads the secret through the function alone.
+              if to_regprocedure('{VendorKeySecretFunction(schema)}') is not null then
+                execute 'grant execute on function {VendorKeySecretFunction(schema)} to {role}';
+              end if;
               -- An installation from before 0.10.0 counts no member's value until the owner upgrades it, and such a quota's operation is refused.
               if to_regprocedure('{schema}.levee_quota_take_value(text, text, bytea, integer, integer)') is not null then
                 execute 'grant execute on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) to {role}';

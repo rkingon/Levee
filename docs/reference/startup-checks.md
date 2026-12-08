@@ -984,6 +984,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … by each connection's OAuth grant, and …: each grant is kept there, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run.
 ```
 
+### Not installed
+
+```text wrap
+… keyed, and …: each key the vendor is sent is made under the installation's secret, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants); the Host starts once both have run. Until then, a provider may send its keys unscoped, as before 0.11.0, ProviderOptions.UnscopedKeys = true where its options are set.
+```
+
 ### Once key placed
 
 ```text wrap
@@ -1006,6 +1012,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 … by each connection's OAuth grant, and the runtime role holds a privilege on … itself, so a query of the app's could read or change a grant past Levee's writers. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the writers alone, and take the role out of any predefined role that reads or writes every table (pg_read_all_data, pg_write_all_data, pg_maintain).
+```
+
+### Reachable
+
+```text wrap
+… keyed, and the runtime role holds a privilege on … itself, where only levee_vendor_key_secret() should read it. Fix: as the schema's owner, run this release's grants (LeveeSchema.Grants, dotnet levee db grants), which reset the role to the function alone, and take the role out of any predefined role that reads or writes every table (pg_read_all_data, pg_write_all_data, pg_maintain).
 ```
 
 ### Resource unregistered

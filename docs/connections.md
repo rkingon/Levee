@@ -625,8 +625,8 @@ public async Task An_event_reaches_the_webhooks_endpoint_signed_by_its_secret()
 
     Assert.True(pointed.IsSuccess, pointed.Error?.Message);
     Assert.True(sent.IsSuccess, sent.Error?.Message);
-    var delivered = Assert.Single(pipeline.Webhooks.Sent, s => s.Header("webhook-id") == sendId);
-    Assert.Equal("{endpoint}", delivered.Path);
+    var delivered = Assert.Single(pipeline.Webhooks.Sent, s => s.SendId == sendId);
+    Assert.Equal(("{endpoint}", delivered.Key), (delivered.Path, delivered.Header("webhook-id")));
     Assert.True(delivered.SignedWith(Secret));
 }
 ```

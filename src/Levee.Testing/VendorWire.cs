@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Levee.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Http;
 
 namespace Levee.Testing;
@@ -401,8 +402,14 @@ public sealed class VendorSend
     /// <summary>The body as it was sent, or empty for none; a client-credentials exchange's with its client secret left out.</summary>
     public string Body { get; }
 
-    /// <summary>The idempotency key it carried where its action sends it (a header, the query, a body's member), or null for an action that isn't keyed.</summary>
+    /// <summary>
+    /// The idempotency key the vendor read where its action sends it (a header, the query, a body's member): made of
+    /// <see cref="SendId"/> and the operation's scope; null for an action that isn't keyed.
+    /// </summary>
     public string? Key => _request.Key?.Value;
+
+    /// <summary>The key the action was handed, <c>WithIdempotencyKey(...)</c> (its send id), or null for an action that isn't keyed.</summary>
+    public string? SendId => _request.Handed;
 
     /// <summary>The connection of the credential chosen for the call (<c>WithCredential</c>), or null for the provider's own.</summary>
     public string? Connection => _request.Connection;
@@ -521,6 +528,8 @@ public static class VendorWireServiceCollectionExtensions
         }
         var wire = new VendorWire(provider);
         services.AddSingleton(wire);
+        // A test of an adapter alone has no database keeping the installation's secret.
+        services.TryAddSingleton<IVendorKeyring>(FixedVendorKeyring.Testing);
         services.AddSingleton(new InboundPollsHeld(() => !wire.Background));
         // A holder's adapter would take answers another test queued, as a poll would.
         services.AddSingleton(new InboundSocketsHeld(() => false));

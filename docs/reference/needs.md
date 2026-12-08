@@ -246,7 +246,7 @@ read the code it's compiled from before inventing:
 
 ### A vendor reached only by its SDK (AWS's, one that takes an HttpClient)
 
-- `[Provider]`: Hand the SDK &lt;client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, &lt;client>.SendAsync&lt;T>(async t => await &lt;sdkCall>(t), ct), keyed (..., sendId, ct). ([Vendor calls: A vendor reached by its SDK](../providers.md#a-vendor-reached-by-its-sdk))
+- `[Provider]`: Hand the SDK &lt;client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, &lt;client>.SendAsync&lt;T>(async t => await &lt;sdkCall>(t), ct), keyed SendAsync&lt;T>(async (key, t) => await &lt;sdkCall>(key, t), sendId, ct). ([Vendor calls: A vendor reached by its SDK](../providers.md#a-vendor-reached-by-its-sdk))
 
 ### A vendor send worthless after a time (a reminder after the appointment)
 
