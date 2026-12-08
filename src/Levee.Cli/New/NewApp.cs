@@ -328,15 +328,17 @@ internal static partial class NewApp
 
     /// <summary>
     /// What finishes the app: the tool restored, then the webs' packages installed as dev installs them where Node.js runs
-    /// Vite and their manager is there (pnpm or corepack's; npm or yarn where a lockfile already there names it), so the
-    /// first build holds their scripts to the rules; then the build. Otherwise the build's own warning says what to install.
+    /// Vite and pnpm (or corepack's) is there, so the first build holds their scripts to the rules; then the build. Only the
+    /// scaffold's own workspace, pnpm's at the app's root: a lockfile the directory already had names another manager, which
+    /// the package.json's pnpm pin refuses, and another directory than the rerun line's. Otherwise the build's own warning
+    /// says what to install.
     /// </summary>
     internal static IReadOnlyList<(string Step, ProcessStartInfo Start)> Steps(string root, Func<string, bool> runs, Func<string?> node)
     {
         var webs = Dev.Find(root).Where(r => r.Web).ToList();
         var installs = webs.Count > 0 && Dev.NodeProblem(node()) is null
-            && webs.All(w => PackageManager.Of(Path.Combine(Path.GetDirectoryName(w.Project)!, "ui")) is var manager
-                && (manager.Name == PackageManager.Pnpm ? manager.Command(runs) is not null : runs(manager.Name)))
+            && webs.All(w => PackageManager.Of(Path.Combine(Path.GetDirectoryName(w.Project)!, "ui")) is { Name: PackageManager.Pnpm } manager
+                && Path.GetFullPath(manager.Root) == Path.GetFullPath(root) && manager.Command(runs) is not null)
             ? Dev.Installs(webs, runs) : [];
         return
         [

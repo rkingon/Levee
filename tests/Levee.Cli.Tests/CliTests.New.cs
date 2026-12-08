@@ -92,10 +92,13 @@ public sealed partial class CliTests
         Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, _ => false, Node)));
         Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, _ => true, () => null)));
         Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(Path.Combine(_dir, "Acme.Plain"), _ => true, Node)));
-        // A lockfile the directory already had names its own manager, installed only where it runs.
+        // A lockfile the directory already had names another manager, which the scaffold's pnpm pin refuses: left to the build's warning.
         await File.WriteAllTextAsync(Path.Combine(app, "yarn.lock"), "", TestContext.Current.CancellationToken);
-        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, file => file == "pnpm", Node)));
-        Assert.Equal(["dotnet tool restore", "yarn install", "dotnet build"], Said(NewApp.Steps(app, file => file == "yarn", Node)));
+        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, _ => true, Node)));
+        File.Delete(Path.Combine(app, "yarn.lock"));
+        // And one nearer a web than the app's root installs where the rerun line wouldn't.
+        await File.WriteAllTextAsync(Path.Combine(app, "src", "Acme.Billing.Portal", "ui", "pnpm-lock.yaml"), "", TestContext.Current.CancellationToken);
+        Assert.Equal(["dotnet tool restore", "dotnet build"], Said(NewApp.Steps(app, _ => true, Node)));
     }
 
     [Fact]
