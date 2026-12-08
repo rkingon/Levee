@@ -53,6 +53,8 @@ public sealed class LongStepTests
         { Port + Process("""var built = await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, t), ct);""")
             .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) => builds.BuildAsync(repository, ct);\n    public async Task RunAsync", StringComparison.Ordinal),
             null, null },
+        // A lambda in the step that captures nothing of the port.
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t).ContinueWith(r => r.Result, t), ct);"""), null, null },
         { Port + """
             internal sealed class ShipInternal : IProcess<Due>
             {
@@ -78,6 +80,18 @@ public sealed class LongStepTests
             IBuilds? kept = null;
             await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { kept = builds; return builds.BuildAsync(due.Repository, t); }, ct);
             """), "LEVEE142", "a local, kept" },
+        // Captured, the port outlives the step that handed it: the delegate runs once the step has ended and been recorded.
+        { Port + Process("""
+            Func<Task<Result<string>>>? later = null;
+            await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { later = () => builds.BuildAsync(due.Repository, t); return Task.FromResult(Result<string>.Success("")); }, ct);
+            await later!();
+            """), "LEVEE142", "Ship holds IBuilds as a lambda's capture, builds" },
+        { Port + Process("""
+            Func<Task<Result<string>>>? later = null;
+            await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { later = Later(builds, due.Repository, t); return Task.FromResult(Result<string>.Success("")); }, ct);
+            await later!();
+            """).Replace("    public async Task RunAsync", "    private static Func<Task<Result<string>>> Later(IBuilds builds, string repository, CancellationToken ct) { return Build; Task<Result<string>> Build() => builds.BuildAsync(repository, ct); }\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "Ship holds IBuilds as Build's capture, builds" },
         { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Later(builds.BuildAsync)(due.Repository, t), ct);""")
             .Replace("    public async Task RunAsync", "    private static Func<string, CancellationToken, Task<Result<string>>> Later(Func<string, CancellationToken, Task<Result<string>>> build) => build;\n    public async Task RunAsync", StringComparison.Ordinal),
             "LEVEE142", "makes IBuilds.BuildAsync a delegate" },

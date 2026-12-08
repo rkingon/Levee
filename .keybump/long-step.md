@@ -17,7 +17,8 @@ bump: minor
 
 ## Levee.Analyzers
 - **LEVEE142:** a port that runs long is called only from a long step, with the token it was handed: held nowhere (a
-  member, a local, a factory's answer, a locator, an adapter made by hand), never made a delegate.
+  member, a local, a lambda's or local function's capture, a factory's answer, a locator, an adapter made by hand), never
+  made a delegate.
 - **LEVEE143:** a long step calls a port marked to run long through an adapter of its own (no set, repository, singleton,
   shared adapter or hand registration), directly, from a process no other project derives from; the catalog publishes its
   result for `levee diff`.

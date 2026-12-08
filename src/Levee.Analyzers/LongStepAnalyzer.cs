@@ -9,7 +9,7 @@ namespace Levee.Analyzers;
 /// LEVEE142: a port marked to run long (<c>[Port(RunsLong = true)]</c>) is called only from a process's long step
 /// (<c>ProcessContext.LongStepAsync</c>), which resolves its adapter for the step alone, and with the step's token. Its value
 /// travels only as a parameter, by value: the step's lambda's, or a helper's it's handed to. Nothing holds it, or anything made
-/// of it, or its adapter (a member, a local, what a method answers, a locator's resolution); its members are never made a
+/// of it, or its adapter (a member, a local, a lambda's or local function's capture, what a method answers, a locator's resolution); its members are never made a
 /// delegate, nor is its adapter made by hand; each takes a token, and is passed the one it was handed. LEVEE143: a long step
 /// calls such a port, one adapter of its own (no set, no repository, no singleton, nothing else served, nothing registered by
 /// hand), directly, from a process no other project derives from, so the catalog finds it. LEVEE144: a long step's result declares no secret, sealed or not.
@@ -42,6 +42,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             start.RegisterOperationAction(c => Known.Unless(c, () => OnMethodReference(c)), OperationKind.MethodReference);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnLocal(c)), OperationKind.VariableDeclarator);
             start.RegisterOperationAction(c => Known.Unless(c, () => OnLocalMethod(c)), OperationKind.AnonymousFunction, OperationKind.LocalFunction);
+            start.RegisterOperationAction(c => Known.Unless(c, () => OnCapture(c)), OperationKind.ParameterReference);
         });
     }
 
@@ -206,6 +207,38 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortHeld, declarator.Syntax.GetLocation(), NameOf(context.ContainingSymbol), port.Name,
                 $"a local, {declarator.Symbol.Name}"));
         }
+    }
+
+    /// <summary>
+    /// The port captured by a lambda or a local function, which may run after the step that handed it the port has ended and
+    /// its adapter gone: only the function whose parameter it is uses it.
+    /// </summary>
+    private static void OnCapture(OperationAnalysisContext context)
+    {
+        var reference = (IParameterReferenceOperation)context.Operation;
+        if (LongPortIn(reference.Parameter.Type) is not { } port || Capturer(reference) is not { } capturer
+            || SymbolEqualityComparer.Default.Equals(capturer, reference.Parameter.ContainingSymbol))
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortHeld, reference.Syntax.GetLocation(), NameOf(context.ContainingSymbol), port.Name,
+            capturer.MethodKind == MethodKind.LocalFunction ? $"{capturer.Name}'s capture, {reference.Parameter.Name}" : $"a lambda's capture, {reference.Parameter.Name}"));
+    }
+
+    /// <summary>The lambda or local function <paramref name="operation"/> is directly in, or null in a method's own body.</summary>
+    private static IMethodSymbol? Capturer(IOperation operation)
+    {
+        for (var at = operation.Parent; at is not null; at = at.Parent)
+        {
+            switch (at)
+            {
+                case IAnonymousFunctionOperation lambda:
+                    return lambda.Symbol;
+                case ILocalFunctionOperation local:
+                    return local.Symbol;
+            }
+        }
+        return null;
     }
 
     private static bool IsLongStep(IMethodSymbol method) =>
