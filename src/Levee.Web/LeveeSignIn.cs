@@ -181,7 +181,7 @@ public static partial class LeveeSignIn
         {
             return Results.BadRequest();
         }
-        return http.User.Identity?.IsAuthenticated == true
+        return http.User.SignedIn()
             ? Results.LocalRedirect(Local(returnUrl))
             : Results.Challenge(new AuthenticationProperties { RedirectUri = Local(returnUrl) }, [OpenIdConnectDefaults.AuthenticationScheme]);
     }
@@ -214,7 +214,7 @@ public static partial class LeveeSignIn
             var back = returnUrl is { Length: > 0 } ? returnUrl : "/";
             // Signed in to the web already (a person whose provider cookie lapsed, say): no guest replaces them; a guest is replaced
             // only by the one its link brought back.
-            if (httpContext.User.Identity?.IsAuthenticated == true && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))
+            if (httpContext.User.SignedIn() && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))
             {
                 return Results.LocalRedirect(back).ExecuteAsync(httpContext);
             }
@@ -233,9 +233,16 @@ public static partial class LeveeSignIn
     public static Caller? LeveeCaller(this ClaimsPrincipal user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        return user.Identity?.IsAuthenticated == true && LeveeClaims.Parse(user.FindFirst(LeveeClaims.Caller)?.Value) is { } caller
-            && caller is Caller.Person or Caller.Guest or Caller.Staff ? caller : null;
+        // Named by a signed-in identity only: one that isn't may come first and name anything.
+        var named = user.Identities.Where(i => i.IsAuthenticated).Select(i => i.FindFirst(LeveeClaims.Caller)).FirstOrDefault(c => c is not null);
+        return LeveeClaims.Parse(named?.Value) is { } caller && caller is Caller.Person or Caller.Guest or Caller.Staff ? caller : null;
     }
+
+    /// <summary>
+    /// Whether anyone is signed in: any of the principal's identities, not only its first, which may be one that isn't. What
+    /// a web sends under a caller's name and what it sends as no one are both decided by it.
+    /// </summary>
+    internal static bool SignedIn(this ClaimsPrincipal user) => user.Identities.Any(i => i.IsAuthenticated);
 
     /// <summary>A session's own items as it begins: refreshed now, and ending a <see cref="LeveeSignInOptions.SessionLifetime"/> on.</summary>
     internal static void Begin(AuthenticationProperties properties, DateTimeOffset now, LeveeSignInOptions options)
@@ -271,6 +278,11 @@ public static partial class LeveeSignIn
         {
             if (kept is AuthenticationProperties refreshedNow)
             {
+                // The refreshed properties whole: what the refresh dropped (an expiry no one said this time) goes too.
+                foreach (var key in context.Properties.Items.Keys.Except(refreshedNow.Items.Keys).ToList())
+                {
+                    context.Properties.Items.Remove(key);
+                }
                 foreach (var (key, value) in refreshedNow.Items)
                 {
                     context.Properties.Items[key] = value;
@@ -339,6 +351,8 @@ public static partial class LeveeSignIn
         {
             tokens["id_token"] = idToken;
         }
+        // The new token's expiry is what its answer says, or none: never the token it replaces.
+        tokens.Remove("expires_at");
         if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.TryGetInt32(out var seconds))
         {
             // Shared, it may reach a request after its token expired: never forwarded so.
@@ -358,11 +372,12 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
-    /// How long this request's session token goes on before a request would refresh it, or its session end if that's sooner;
-    /// past that point already (the provider out of reach, holding while the token does), until the token expires. Null
-    /// without this sign-in. A live page's stream, which can't refresh what it opened with, ends there to be opened again.
+    /// How long this request's session goes on for what it opened: until its token is due a refresh, or its session ends if
+    /// that's sooner; past the refresh already (the provider out of reach, holding while the token does), until the token
+    /// expires; a token whose expiry nobody said, until the session ends. Null without this sign-in. A live page's stream,
+    /// which can't refresh what it opened with, ends there to be opened again.
     /// </summary>
-    internal static async Task<TimeSpan?> TokenLeftAsync(HttpContext http)
+    internal static async Task<TimeSpan?> SessionLeftAsync(HttpContext http)
     {
         if (http.RequestServices.GetService<LeveeSignInOptions>() is null
             || await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is not { Succeeded: true, Properties: { } properties })
@@ -370,12 +385,12 @@ public static partial class LeveeSignIn
             return null;
         }
         var (expires, refreshed, ends) = Times(properties);
-        // A token whose expiry nobody said is refreshed by each request, and held to nothing here.
+        var now = Now(http);
+        // Refreshed by each request, so only the session's end holds it.
         if (expires == DateTimeOffset.MinValue)
         {
-            return null;
+            return ends - now;
         }
-        var now = Now(http);
         var due = expires - NearExpiry(expires - refreshed);
         if (due <= now)
         {

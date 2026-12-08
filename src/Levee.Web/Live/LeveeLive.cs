@@ -148,7 +148,7 @@ public static class LeveeLive
                 return;
             }
             // A push is sent with the session's token as the stream opened, which nothing refreshes while it's open.
-            var due = await LeveeSignIn.TokenLeftAsync(httpContext) is { } left ? DateTimeOffset.UtcNow + left : DateTimeOffset.MaxValue;
+            var due = await LeveeSignIn.SessionLeftAsync(httpContext) is { } left ? DateTimeOffset.UtcNow + left : DateTimeOffset.MaxValue;
             var opened = await client.SubscribeAsync(subscription, ended.Token);
             if (!opened.IsSuccess)
             {

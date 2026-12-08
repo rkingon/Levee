@@ -156,6 +156,11 @@ public sealed class ProviderReply
         {
             handed.Content.Headers.TryAddWithoutValidation(name, values);
         }
+        // Read only once the body was: a checksum the vendor sends after it is the SDK's to check.
+        foreach (var (name, values) in _response.TrailingHeaders)
+        {
+            handed.TrailingHeaders.TryAddWithoutValidation(name, values);
+        }
         return handed;
     }
 }

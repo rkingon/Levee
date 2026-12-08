@@ -641,8 +641,9 @@ internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
 ```
 <!-- end-snippet -->
 
-The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is,
-since what the vendor did can't be undone. A failure past the first event is thrown from the enumeration as
+The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is
+(Levee's retries, a handler of the provider's, a credential had again for a read that answers it refused), since what the
+vendor did can't be undone. A failure past the first event is thrown from the enumeration as
 `OperationFailedException` with Levee's code, and a handler that lets it go answers that error, rolled back, as if it had
 returned it. The stream's call ends once: at its last event, on a failure, or as it's let go of (an enumeration stopped
 early, the stream disposed, or nothing read for its idle timeout). An action done once (`Acts.Once`) isn't streamed: no
@@ -1206,6 +1207,7 @@ port's setting to the Host's `appsettings.json` when nothing of it is there and 
 ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); a method that marks none is refused, the
 mark shown. `once` writes each action's landed read too, a 404 taken for none, and its test keeps the markers
 (`AddLeveeOnceRecorder()`) and sends again one left unanswered ([its decision](decisions/scaffolding-adapters-whose-actions-act.md)).
+A port method answering a stream (`IAsyncEnumerable<T>`) is refused: its action is [written by hand](#a-streamed-answer).
 
 Each method answers `not_implemented` and each test holds the port's answer to a value left unwritten
 (`Unwritten<ShippingRate>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is

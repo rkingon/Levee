@@ -113,6 +113,17 @@ internal sealed class PaySdk(HttpClient http, bool retries = false)
     }
 }
 
+/// <summary>A vendor's SDK that checks the checksum the vendor sends after the body, in a trailer.</summary>
+internal sealed class BalanceSdk(HttpClient http)
+{
+    public async Task<string> ChecksumAsync(CancellationToken ct)
+    {
+        using var response = await http.GetAsync("https://pay.vendor.test/v1/balance", ct);
+        await response.Content.ReadAsByteArrayAsync(ct);
+        return response.TrailingHeaders.TryGetValues("X-Checksum", out var sum) ? sum.Single() : "none";
+    }
+}
+
 internal sealed class PayException(HttpStatusCode status) : Exception($"pay answered {(int)status}")
 {
     public HttpStatusCode Status { get; } = status;
@@ -134,6 +145,10 @@ internal sealed class PayApi(ProviderClient<PayApi> pay, PaySdk sdk)
     [ProviderAction("charges.send_id_keyed", Acts.ByKey)]
     public Task<Result<string>> SendIdKeyedAsync(string sendId, CancellationToken ct) =>
         pay.SendAsync<string>(async (_, t) => await sdk.ChargeAsync(sendId, t), sendId, ct);
+
+    [ProviderAction("balance.read", Acts.Reads)]
+    public Task<Result<string>> ChecksumAsync(BalanceSdk balance, CancellationToken ct) =>
+        pay.SendAsync<string>(async t => await balance.ChecksumAsync(t), ct);
 
     [ProviderAction("charges.keyless", Acts.ByKey)]
     public Task<Result<string>> KeylessAsync(CancellationToken ct) =>
@@ -274,6 +289,22 @@ public sealed partial class ProviderTests
         Assert.All(_transport.Sent, s => Assert.Equal("https://s3.vendor.test/bucket/k?x-id=PutObject", s.Uri.AbsoluteUri));
         var span = Assert.Single(traced.Spans, s => s.DisplayName == "aws_s3 objects.put");
         Assert.Equal(2, span.GetTagItem("levee.provider.attempts"));
+    }
+
+    [Fact]
+    public async Task An_sdk_is_handed_the_trailers_its_answer_ends_with()
+    {
+        _transport.Then((_, _) =>
+        {
+            var answered = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{}") };
+            answered.TrailingHeaders.TryAddWithoutValidation("X-Checksum", "sha256=abc");
+            return Task.FromResult(answered);
+        });
+        var services = Sdk<PayApi>("https://pay.vendor.test/v1/", s => s.AddSingleton(p => new PaySdk(p.GetRequiredService<ProviderClient<PayApi>>().Transport())));
+
+        var checksum = await services.GetRequiredService<PayApi>().ChecksumAsync(new BalanceSdk(services.GetRequiredService<ProviderClient<PayApi>>().Transport()), Ct);
+
+        Assert.Equal("sha256=abc", checksum.Value);
     }
 
     [Fact]
@@ -465,6 +496,21 @@ public sealed partial class ProviderTests
         Assert.Equal(LeveeErrors.ProviderUnavailable, stalled.Error?.Code);
         Assert.StartsWith("pay's SDK sent a POST request outside", closed.Message, StringComparison.Ordinal);
         Assert.Empty(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task An_sdk_calls_upload_and_its_send_are_held_to_one_deadline()
+    {
+        _transport.Then(async (_, ct) =>
+        {
+            await Task.Delay(400, ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(PayCharged, Encoding.UTF8, "application/json") };
+        });
+
+        var late = await Pay(options: o => (o.TotalTimeout, o.AttemptTimeout) = (TimeSpan.FromMilliseconds(600), TimeSpan.FromMilliseconds(600)))
+            .ReadAsync(new HeldUpload(Task.Delay(400, Ct)), Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, late.Error?.Code);
     }
 
     [Fact]

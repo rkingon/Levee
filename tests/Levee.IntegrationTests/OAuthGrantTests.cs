@@ -163,15 +163,15 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         // without waiting on the unit's own lock on the row.
         var claim = await node.InAsync(tenant, async call =>
         {
-            var claimed = await grants.BeginRefreshAsync(read, TimeSpan.FromMilliseconds(500), call, Ct);
+            var claimed = Assert.IsType<OAuthRefresh.Claimed>(await grants.BeginRefreshAsync(read, TimeSpan.FromMilliseconds(500), call, Ct)).Claim;
             await grants.DisconnectAsync(key, call, Ct);
             Assert.Equal(OAuthGrantState.None, (await grants.ReadAsync(key, call, Ct)).State);
-            Assert.False(await grants.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("d1"), call).WaitAsync(TimeSpan.FromSeconds(5), Ct));
-            Assert.Equal(OAuthRefreshFound.Changed, (await grants.BeginRefreshAsync(read, TimeSpan.FromSeconds(30), call, Ct)).Found);
+            Assert.Equal(OAuthRefreshEnd.Changed, await grants.EndRefreshAsync(claimed, OAuthRefreshOutcome.Refreshed, Issued("d1"), call).WaitAsync(TimeSpan.FromSeconds(5), Ct));
+            Assert.IsType<OAuthRefresh.Changed>(await grants.BeginRefreshAsync(read, TimeSpan.FromSeconds(30), call, Ct));
             Assert.StartsWith("oauth.conformance took a consent for acme_files's OAuth grant for a connection after disconnecting it in the same operation",
                 Assert.Throws<InvalidOperationException>(() => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct).GetAwaiter().GetResult()).Message,
                 StringComparison.Ordinal);
-            return claimed.Claim!;
+            return claimed;
         }, Ct, rollBack: true);
         Assert.NotNull(claim);
         Assert.Equal(OAuthGrantState.Refreshing, (await node.InAsync(tenant, call => grants.ReadAsync(key, call, Ct), Ct)).State);
@@ -256,7 +256,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
     public async Task Before_its_upgrade_a_Host_keeping_grants_doesnt_start_and_after_it_does()
     {
         using var host = Build();
-        await postgres.ExecuteAsync("drop function levee_oauth_refresh_end(text, text, text, uuid, text, bytea, interval, bytea)");
+        await postgres.ExecuteAsync("drop function levee_oauth_refresh_end(text, text, text, uuid, bigint, text, bytea, interval, bytea)");
         try
         {
             Assert.Contains(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()),

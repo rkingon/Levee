@@ -1028,8 +1028,10 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
             """);
         await using var connection = new NpgsqlConnection(postgres.Drain);
         await connection.OpenAsync(Ct);
-        async Task<long> TakeAsync()
+        async Task<long> TakeAsync(bool byPasses)
         {
+            await using var says = new NpgsqlCommand($"select set_config('levee.drain_passes', '{(byPasses ? "on" : "")}', false)", connection);
+            await says.ExecuteNonQueryAsync(Ct);
             await using var take = new NpgsqlCommand($"select count(*) from levee_event_replay_take('{name}', 'committed', 10)", connection);
             return (long)(await take.ExecuteScalarAsync(Ct))!;
         }
@@ -1040,15 +1042,53 @@ public sealed class EventTests(PostgresFixture postgres) : IClassFixture<Postgre
         var refused = await Assert.ThrowsAsync<PostgresException>(() => pend.ExecuteNonQueryAsync(Ct));
         Assert.Contains("from before Levee 0.11.0", refused.MessageText, StringComparison.Ordinal);
         Assert.Contains("Fix:", refused.Hint, StringComparison.Ordinal);
-        Assert.Equal(0, await TakeAsync());
+        // Its run takes a replay before its batch: refused there too, with the pass's batch in flight or between two.
+        Assert.Contains("from before Levee 0.11.0", (await Assert.ThrowsAsync<PostgresException>(() => TakeAsync(byPasses: false))).MessageText, StringComparison.Ordinal);
+        await using (var between = await connection.BeginTransactionAsync(Ct))
+        {
+            await using var delivered = new NpgsqlCommand($"""
+                select set_config('levee.drain_passes', 'on', true);
+                update levee_event_cursor set pass_pending_txid = null, pass_pending_id = null where drain = '{name}';
+                """, connection, between);
+            await delivered.ExecuteNonQueryAsync(Ct);
+            Assert.Contains("from before Levee 0.11.0", (await Assert.ThrowsAsync<PostgresException>(() => TakeAsync(byPasses: false))).MessageText, StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await TakeAsync(byPasses: true));
         await postgres.ExecuteAsync($"delete from levee_event_rejected where drain = '{name}'");
 
         drain.Before = null;
         await RunAsync(host, name);
 
         Assert.Single(drain.Events, e => e.Scope == tenant && e.Kind == "operation");
-        // Between passes the cursor is what an earlier release reads by, and it may move it.
+        // Between passes the cursor is what an earlier release reads by, and it may move it and take a replay.
+        Assert.Equal(0, await TakeAsync(byPasses: false));
         await pend.ExecuteNonQueryAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_pass_cleared_by_half_is_refused_by_the_table_and_one_cleared_whole_is_read_again_from_its_start()
+    {
+        var (drain, name) = (new RecordingDrain(), Name());
+        using var host = Build((name, EventsFrom.Now, drain, null));
+        await RunAsync(host, name);
+        var (tenant, ada) = NewTenant();
+        await host.Services.GetRequiredService<Dispatcher>().SendAsync(new CreateNote(Guid.CreateVersion7(), tenant, "one"), ada, Ct);
+        drain.Before = (_, _) => throw new TimeoutException("the receiver is down");
+        await Assert.ThrowsAsync<TimeoutException>(() => RunAsync(host, name));
+
+        // As a worker that reads by passes would write it, so it's the table's check that answers, not the trigger.
+        foreach (var half in new[] { "pass = null", "pass_pending_txid = null", "pass_pending_id = null" })
+        {
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(
+                $"begin; select set_config('levee.drain_passes', 'on', true); update levee_event_cursor set {half} where drain = '{name}'; commit;"));
+            Assert.Equal(PostgresErrorCodes.CheckViolation, refused.SqlState);
+        }
+        await postgres.ExecuteAsync(
+            $"update levee_event_cursor set pass = null, pass_txid = null, pass_id = null, pass_pending_txid = null, pass_pending_id = null where drain = '{name}'");
+        drain.Before = null;
+        await RunAsync(host, name);
+
+        Assert.Single(drain.Events, e => e.Scope == tenant && e.Kind == "operation");
     }
 
     [Fact]

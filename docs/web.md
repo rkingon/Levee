@@ -946,7 +946,8 @@ is the first paint, and the stream pushes the list again when notes change.
   ended, to open again, which checks as it opens. A page rendered for no one is asked nothing: it shows what anyone may.
 - **Pushed with a token that holds.** The stream keeps the session's access token it opened with, which nothing refreshes
   while it's open (the browser's next request does, and only that request can set the cookie). So under `AddLeveeSignIn`
-  nothing is pushed once the token is due a refresh (near its expiry, or the session's end): the stream ends there, the
+  nothing is pushed once the token is due a refresh (near its expiry, or the session's end, and with no expiry said by
+  the provider, the session's end): the stream ends there, the
   browser opens it again, its request refreshes the session, and the page is brought up to date. A push its own `each`
   makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
   HTML go on, carrying no token. A session that ended is answered `levee:sign-in`

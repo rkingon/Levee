@@ -66,8 +66,8 @@ public sealed class ProviderActionAttribute(string name, Acts acts) : Attribute
 
     /// <summary>
     /// The top-level member of its body, as the wire names it, an <see cref="Acts.ByKey"/> action's key is in, where the
-    /// vendor reads it there: the body carries it, equal to the key <see cref="ProviderRequest.WithIdempotencyKey"/> is
-    /// handed, and every attempt sends that body unchanged. One place of the three.
+    /// vendor reads it there: the body carries the send id <see cref="ProviderRequest.WithIdempotencyKey"/> is handed, Levee
+    /// writes the vendor's key in its place, and every attempt sends that body. One place of the three.
     /// </summary>
     public string? KeyMember { get; set; }
 
@@ -104,11 +104,11 @@ public enum Acts
     Idempotently,
 
     /// <summary>
-    /// Changes the vendor's state, held by the vendor to the idempotency key it carries
-    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>), taken from what the operation was asked, so every send of it,
-    /// from every run, carries the same key and the vendor acts once. The key names one send the app means: a send id the
-    /// operation that decided to send made and kept, since two sends about one thing are two acts. Sent only from an
-    /// operation declaring <see cref="Effects.External"/>.
+    /// Changes the vendor's state, held by the vendor to the idempotency key it carries, made of its send id
+    /// (<see cref="ProviderRequest.WithIdempotencyKey"/>) and the operation's scope, so every send of it, from every run,
+    /// carries the same key and the vendor acts once, and two tenants' equal send ids are two keys. The send id names one
+    /// send the app means: one the operation that decided to send made and kept, since two sends about one thing are two
+    /// acts. Sent only from an operation declaring <see cref="Effects.External"/>.
     /// </summary>
     ByKey,
 

@@ -60,7 +60,7 @@ internal sealed class SdkCall(ProviderRegistration provider, ProviderAction acti
 /// or disposes it, changes nothing. A request no action of its provider's is running is never sent, and neither is a
 /// second in one action's call (the SDK's own retry, or an operation it makes in several requests).
 /// </summary>
-internal sealed class SdkTransport(ProviderRegistration provider) : HttpMessageHandler
+internal sealed class SdkTransport(ProviderRegistration provider, TimeProvider time) : HttpMessageHandler
 {
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
@@ -74,14 +74,16 @@ internal sealed class SdkTransport(ProviderRegistration provider) : HttpMessageH
         {
             throw new InvalidOperationException(SdkChecks.SentAgain.Format(provider.Name, call.Action.Name));
         }
+        // The call's one deadline runs from here, through the SDK's upload and the send after it: a stream that stalls is the
+        // call's failure, not a hang, and what it took is what the send has left.
+        var started = time.GetTimestamp();
         ProviderRequest taken;
-        // The SDK's upload is read within the call's one deadline: a stream that stalls is the call's failure, not a hang.
-        using (var captured = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        using (var deadline = new CancellationTokenSource(provider.Options.TotalTimeout, time))
+        using (var captured = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token))
         {
-            captured.CancelAfter(provider.Options.TotalTimeout);
             try
             {
-                taken = await ProviderRequest.TakenAsync(request, captured.Token);
+                taken = (await ProviderRequest.TakenAsync(request, captured.Token)).Since(started);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {

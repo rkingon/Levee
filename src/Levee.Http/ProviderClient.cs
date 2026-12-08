@@ -120,7 +120,7 @@ public sealed class ProviderClient<TClient>
     /// with its timeouts, retries, failures, records and logs; one made outside any such call is never sent. It holds no
     /// connection: an SDK that caches it, or disposes it, changes nothing. Set the SDK's own retries off (Levee's are the call's).
     /// </summary>
-    public HttpClient Transport() => new(new SdkTransport(_provider)) { Timeout = Timeout.InfiniteTimeSpan };
+    public HttpClient Transport() => new(new SdkTransport(_provider, _time)) { Timeout = Timeout.InfiniteTimeSpan };
 
     /// <summary>
     /// Makes <paramref name="call"/>, one call of the vendor's SDK over <see cref="Transport"/>, as the action it's called from:
@@ -142,7 +142,7 @@ public sealed class ProviderClient<TClient>
     public async Task<Result<T>> SendAsync<T>(Func<string, CancellationToken, Task<Result<T>>> call, string key, CancellationToken ct, [CallerMemberName] string action = "")
     {
         ArgumentNullException.ThrowIfNull(call);
-        ArgumentNullException.ThrowIfNull(key);
+        VendorKey.Hold(key, nameof(key));
         var declared = ProviderActions<TClient>.Find(action);
         var vendorKey = key;
         if (declared.Acts == Acts.ByKey && !_provider.Options.UnscopedKeys)
@@ -656,7 +656,7 @@ public sealed class ProviderClient<TClient>
         OpenAnswer? opened = null;
         try
         {
-            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString())
+            var call = new ProviderCall(_provider, action, snapshot, operation?.Name, activity, _log, _time, recorded?.Id.ToString(), request.Started)
             {
                 Answer = (request.StreamCap is { } cap ? AnswerRead.Stream(cap, _provider.Options.MaxAnswerBytes) : AnswerRead.Whole(_provider.Options.MaxAnswerBytes)) with { Bodiless = snapshot.Method == HttpMethod.Head },
                 Deadline = deadline,
@@ -664,6 +664,7 @@ public sealed class ProviderClient<TClient>
                 Events = _events,
                 Caller = _caller ?? AmbientOperation.Metered,
                 Once = once,
+                Send = retryOf?.Send ?? new(),
                 // A billed send and a once marker already say what they reached; a read reaches nothing that matters to an end.
                 Reach = !action.Billed && action.Acts is Acts.ByKey or Acts.Idempotently && context is { Job: { Attempted: not null } job } && _reach is { } reach
                     ? t => reach.ReachAsync(context, job, t)
@@ -689,7 +690,8 @@ public sealed class ProviderClient<TClient>
             {
                 (var result, var tokenRefused, opened) = await ExchangeAsync(call, read, token, end => Ending(call, end, activity, before), ct);
                 ended = Ended(call, result.IsSuccess ? null : result.Error.Code);
-                var refused = tokenRefused || (rehad && ProviderCall.RefusedCredential(result));
+                // A send whose streamed answer opened is never sent again: its refusal is the call's answer.
+                var refused = !call.Send.Opened && (tokenRefused || (rehad && ProviderCall.RefusedCredential(result)));
                 if (once is not null)
                 {
                     landing = Landing(call, ProviderCall.RefusedCredential(result));
@@ -708,7 +710,7 @@ public sealed class ProviderClient<TClient>
                 {
                     call.Ended(result);
                 }
-                return new(result, refused, call.Id, recorded?.Id);
+                return new(result, refused, call.Id, recorded?.Id) { Send = call.Send };
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -1006,7 +1008,11 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>One send's end: its result, whether its credential was refused and is had again, its call's id and its billed send's.</summary>
-    private sealed record Sent<TResponse>(Result<TResponse> Result, bool Refused, string Call, Guid? SendId);
+    private sealed record Sent<TResponse>(Result<TResponse> Result, bool Refused, string Call, Guid? SendId)
+    {
+        /// <summary>The send it's a call of, which a call after its refused credential goes on: none where nothing was sent.</summary>
+        public ProviderSend? Send { get; init; }
+    }
 
     private static Result<TResponse> Succeeded<TResponse>(ProviderReply reply)
         where TResponse : notnull =>

@@ -2,6 +2,11 @@
 bump: minor
 ---
 
+## Upgrading
+- **Hold a socket only once every process that works its source's delivery queue runs 0.11.0:** the owner upgrades the
+  schema and grants, then those processes, then the Host that holds the source. A worker from before 0.11.0 takes a
+  socket's delivery for a webhook's, and settles it `inbound.binding_changed` where its connection has no webhook key.
+
 ## Levee
 - **A vendor's socket held open, by one node at a time:** `o.HoldFrom<TRoot>(where)` and `o.HeldBy<TPort>(term, queue)` on
   `AddLeveeInbound`, `TPort` a port of the app's over `IInboundSocket`, marked `[Port(RunsLong = true)]`, whose adapter

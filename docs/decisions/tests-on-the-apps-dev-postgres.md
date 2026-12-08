@@ -8,8 +8,9 @@ from: a consumer
 
 Built: `LeveePostgresOptions.Image` is, by default, the image `dotnet levee dev` runs: the app's `<LeveeDevPostgresImage>`,
 named once in `Directory.Build.props`, which `Levee.targets` carries into each Test project's run, and `postgres:17-alpine`
-where the app names none. A fixture's own `Image` is used over it. A shared server is still one per image, each fixture a
-database of its own on it. An image on Postgres before 16, which Levee's schema doesn't run on, is refused as its
+where the app names none. A fixture's own `Image` is used over it. Shared servers are pooled by image, each fixture a
+database of its own on one: a fixture takes a server whose setup or drop isn't running, and another starts only when
+every one of that image is busy with one. An image on Postgres before 16, which Levee's schema doesn't run on, is refused as its
 container starts, naming where it was named, rather than failing in the schema on a function it lacks; what the app's
 own migrations need of the image (`create extension vector`) fails there, as it does in development.
 

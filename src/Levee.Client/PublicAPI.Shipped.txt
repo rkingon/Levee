@@ -64,3 +64,4 @@ static Levee.Client.DeviceAuthorization.operator !=(Levee.Client.DeviceAuthoriza
 static Levee.Client.DeviceAuthorization.operator ==(Levee.Client.DeviceAuthorization? left, Levee.Client.DeviceAuthorization? right) -> bool
 static Levee.Client.DeviceTokens.operator !=(Levee.Client.DeviceTokens? left, Levee.Client.DeviceTokens? right) -> bool
 static Levee.Client.DeviceTokens.operator ==(Levee.Client.DeviceTokens? left, Levee.Client.DeviceTokens? right) -> bool
+Levee.Client.LeveeClient.SendAsync<TResult>(Levee.IOperation<TResult>! operation, string? idempotencyKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!

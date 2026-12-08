@@ -58,6 +58,20 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task A_send_id_that_isnt_well_formed_text_is_refused_before_anything_is_sent_since_its_key_would_be_anothers()
+    {
+        _transport.Then(HttpStatusCode.OK, Charged);
+
+        var typed = await Assert.ThrowsAsync<ArgumentException>(() => In("acme", () => Vendor().OrderAsync(Ordered, "order-paid:\uD800", Ct)));
+        var sdk = await Assert.ThrowsAsync<ArgumentException>(() => Charging(() => new PayApi(PayClient(), new PaySdk(PayClient().Transport())).ChargeAsync("send-\uDC00", Ct)));
+        await In("acme", () => Vendor().OrderAsync(Ordered, "order-paid:�", Ct));
+
+        Assert.StartsWith("A send id is well-formed text", typed.Message, StringComparison.Ordinal);
+        Assert.StartsWith("A send id is well-formed text", sdk.Message, StringComparison.Ordinal);
+        Assert.Equal([KeyIn("acme", "order-paid:�")], _transport.Sent.Select(s => s.Key));
+    }
+
+    [Fact]
     public async Task Unscoped_keys_send_the_send_id_itself_and_switching_them_off_is_a_new_key()
     {
         _transport.Then(HttpStatusCode.OK, Charged).Then(HttpStatusCode.OK, Charged);

@@ -118,22 +118,27 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
         }
     }
 
-    public Task<bool> EndRefreshAsync(OAuthGrantKey key, Guid claim, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens, OperationContext call, CancellationToken ct)
+    public Task<OAuthRefreshEnd> EndRefreshAsync(OAuthGrantKey key, Guid claim, long generation, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens,
+        OperationContext call, CancellationToken ct)
     {
         var arrived = time.GetUtcNow();
         lock (_lock)
         {
             if (!_grants.TryGetValue(Of(key, call), out var row))
             {
-                return Task.FromResult(false);
+                return Task.FromResult(OAuthRefreshEnd.Changed);
             }
             if (row.EndedClaim == claim)
             {
-                return Task.FromResult(true);
+                return Task.FromResult(OAuthRefreshEnd.Kept);
+            }
+            if (row.Generation != generation)
+            {
+                return Task.FromResult(OAuthRefreshEnd.Changed);
             }
             if (row.Claim != claim || row.State != "refreshing" || row.ClaimedUntil <= time.GetUtcNow())
             {
-                return Task.FromResult(false);
+                return Task.FromResult(OAuthRefreshEnd.Lapsed);
             }
             switch (outcome)
             {
@@ -152,7 +157,7 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
                     break;
             }
             (row.Claim, row.ClaimedUntil, row.EndedClaim) = (null, null, claim);
-            return Task.FromResult(true);
+            return Task.FromResult(OAuthRefreshEnd.Kept);
         }
     }
 
@@ -372,10 +377,11 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
         return begun;
     }
 
-    public Task<bool> EndRefreshAsync(OAuthGrantKey key, Guid claim, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens, OperationContext call, CancellationToken ct)
+    public Task<OAuthRefreshEnd> EndRefreshAsync(OAuthGrantKey key, Guid claim, long generation, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens,
+        OperationContext call, CancellationToken ct)
     {
         Record(tokens);
-        return Faulted(() => ledger.EndRefreshAsync(key, claim, outcome, tokens, call, ct));
+        return Faulted(() => ledger.EndRefreshAsync(key, claim, generation, outcome, tokens, call, ct));
     }
 
     public Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct) => ledger.DisconnectAsync(key, call, ct);
@@ -391,7 +397,7 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
         }
     }
 
-    private async Task<bool> Faulted(Func<Task<bool>> end)
+    private async Task<T> Faulted<T>(Func<Task<T>> end)
     {
         var fault = FailEnd;
         FailEnd = Fault.None;
@@ -460,6 +466,12 @@ internal static class OAuthGrantConformance
 
     private sealed class Run
     {
+        /// <summary>The claim a refresh made: one that didn't is a guarantee broken.</summary>
+        private static OAuthRefreshClaim Claim(OAuthRefresh found) =>
+            (found as OAuthRefresh.Claimed)?.Claim ?? throw new InvalidOperationException($"A refresh expected to claim was found {found}.");
+
+        private static bool Kept(OAuthRefreshEnd end) => end == OAuthRefreshEnd.Kept;
+
         private readonly (IOAuthGrantNode Node, RecordingLedger Ledger, OAuthGrants Grants)[] _nodes;
         private readonly List<string> _plain = [];
         private readonly string _id = Guid.NewGuid().ToString("N")[..12];
@@ -565,7 +577,7 @@ internal static class OAuthGrantConformance
 
             // Its answer lost, the end sent again after a refresh rotated the grant: acknowledged, nothing written again.
             var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(connected, Lease, call, ct), ct);
-            Hold(await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("rotated"), call), ct), "a refresh under its claim is kept", key);
+            Hold(Kept(await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued("rotated"), call), ct)), "a refresh under its claim is kept", key);
             Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second.Value, Issued("replayed"), call), ct), "a consent's end sent again is acknowledged", key);
             Hold((await ReadAsync(1, tenant, key, ct)).Access?.Value == $"access-rotated-{_id}", "a consent's end sent again writes nothing over a later refresh", key);
 
@@ -583,23 +595,23 @@ internal static class OAuthGrantConformance
             var key = Key();
             var read = await ConnectAsync(tenant, key, "r0", ct);
             var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
-            Hold(claimed.Claim?.Refresh.Value == $"refresh-r0-{_id}", "a claim hands out the refresh token the consent kept", key);
-            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)).Found == OAuthRefreshFound.InFlight,
+            Hold((claimed as OAuthRefresh.Claimed)?.Claim.Refresh.Value == $"refresh-r0-{_id}", "a claim hands out the refresh token the consent kept", key);
+            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)) is OAuthRefresh.InFlight,
                 "a refresh claimed on one node is in flight on another, committed before its exchange", key);
             var during = await ReadAsync(1, tenant, key, ct);
             Hold(during.State == OAuthGrantState.Refreshing && during.Access?.Value == read.Access!.Value, "a refresh under way reads the access token it replaces", key);
-            Hold(await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("r1"), call), ct), "a refresh's end under its claim is kept", key);
-            Hold(await On(1, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("r1-again"), call), ct),
+            Hold(Kept(await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued("r1"), call), ct)), "a refresh's end under its claim is kept", key);
+            Hold(Kept(await On(1, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued("r1-again"), call), ct)),
                 "a refresh's end sent again under its claim is acknowledged", key);
             var after = await ReadAsync(1, tenant, key, ct);
             Hold(after.Issuance == read.Issuance + 1 && after.Access?.Value == $"access-r1-{_id}", "a refresh's end is one issuance, applied once", key);
             var next = await On(1, tenant, (g, call) => g.BeginRefreshAsync(after, Lease, call, ct), ct);
-            Hold(next.Claim?.Refresh.Value == $"refresh-r1-{_id}", "the next claim hands out the refresh token the vendor rotated to", key);
-            Hold(await On(1, tenant, (g, call) => g.EndRefreshAsync(next.Claim!, OAuthRefreshOutcome.Refreshed,
-                Issued("r2") with { Refresh = null }, call), ct), "a refresh the vendor didn't rotate is kept", key);
+            Hold((next as OAuthRefresh.Claimed)?.Claim.Refresh.Value == $"refresh-r1-{_id}", "the next claim hands out the refresh token the vendor rotated to", key);
+            Hold(Kept(await On(1, tenant, (g, call) => g.EndRefreshAsync(Claim(next), OAuthRefreshOutcome.Refreshed,
+                Issued("r2") with { Refresh = null }, call), ct)), "a refresh the vendor didn't rotate is kept", key);
             var unrotated = await ReadAsync(0, tenant, key, ct);
             var kept = await On(0, tenant, (g, call) => g.BeginRefreshAsync(unrotated, Lease, call, ct), ct);
-            Hold(kept.Claim?.Refresh.Value == $"refresh-r1-{_id}", "a refresh token the vendor didn't rotate is kept as it was", key);
+            Hold((kept as OAuthRefresh.Claimed)?.Claim.Refresh.Value == $"refresh-r1-{_id}", "a refresh token the vendor didn't rotate is kept as it was", key);
         }
 
         public async Task OneClaimOfManyAsync(CancellationToken ct)
@@ -616,9 +628,9 @@ internal static class OAuthGrantConformance
             }, ct)).ToList();
             gate.SetResult();
             var found = await Task.WhenAll(all);
-            var claims = found.Count(f => f.Found == OAuthRefreshFound.Claimed);
+            var claims = found.Count(f => f is OAuthRefresh.Claimed);
             Hold(claims == 1 && _nodes.Sum(n => n.Ledger.Claims) - before == 1, $"eight refreshes of one issuance at once, on two nodes, make one claim, not {claims}", key);
-            Hold(found.All(f => f.Found is OAuthRefreshFound.Claimed or OAuthRefreshFound.InFlight), "the rest find it in flight", key);
+            Hold(found.All(f => f is OAuthRefresh.Claimed or OAuthRefresh.InFlight), "the rest find it in flight", key);
         }
 
         public async Task LeaseRanOutAsync(CancellationToken ct)
@@ -628,11 +640,11 @@ internal static class OAuthGrantConformance
             var read = await ConnectAsync(tenant, key, "l0", ct);
             var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, TimeSpan.FromMilliseconds(300), call, ct), ct);
             await Task.Delay(TimeSpan.FromMilliseconds(800), ct);
-            Hold(!await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("l1"), call), ct),
-                "a refresh whose lease ran out writes nothing", key);
+            Hold(await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued("l1"), call), ct) == OAuthRefreshEnd.Lapsed,
+                "a refresh whose lease ran out writes nothing, and says its consent stands", key);
             var after = await ReadAsync(1, tenant, key, ct);
             Hold(after.State == OAuthGrantState.Spent && after.Access is null, "a claim whose lease ran out reads as spent", key);
-            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)).Found == OAuthRefreshFound.Spent,
+            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)) is OAuthRefresh.Spent,
                 "a spent refresh token is never handed out again", key);
             Hold((await ReadAsync(0, tenant, key, ct)).State == OAuthGrantState.Spent, "a spent grant stays spent", key);
         }
@@ -643,12 +655,12 @@ internal static class OAuthGrantConformance
             var key = Key();
             var read = await ConnectAsync(tenant, key, "s0", ct);
             var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
-            Hold(await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Unsent, null, call), ct), "a refresh that sent nothing ends", key);
+            Hold(Kept(await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Unsent, null, call), ct)), "a refresh that sent nothing ends", key);
             var again = await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
-            Hold(again.Claim?.Refresh.Value == $"refresh-s0-{_id}", "a refresh token that was never sent is the next claim's", key);
-            Hold(await On(1, tenant, (g, call) => g.EndRefreshAsync(again.Claim!, OAuthRefreshOutcome.Spent, null, call), ct), "a refresh that may have reached the vendor ends spent", key);
+            Hold((again as OAuthRefresh.Claimed)?.Claim.Refresh.Value == $"refresh-s0-{_id}", "a refresh token that was never sent is the next claim's", key);
+            Hold(Kept(await On(1, tenant, (g, call) => g.EndRefreshAsync(Claim(again), OAuthRefreshOutcome.Spent, null, call), ct)), "a refresh that may have reached the vendor ends spent", key);
             Hold((await ReadAsync(0, tenant, key, ct)) is { State: OAuthGrantState.Spent, Access: null }, "a spent grant reads as spent, with no token", key);
-            Hold((await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)).Found == OAuthRefreshFound.Spent,
+            Hold((await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)) is OAuthRefresh.Spent,
                 "a spent refresh token is never handed out again", key);
             var reconnected = await ConnectAsync(tenant, key, "s1", ct);
             Hold(reconnected.State == OAuthGrantState.Connected, "a new consent connects a spent grant", key);
@@ -660,30 +672,30 @@ internal static class OAuthGrantConformance
             var key = Key();
             var read = await ConnectAsync(tenant, key, "n0", ct);
             var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
-            await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("n1"), call), ct);
+            await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued("n1"), call), ct);
             var newer = await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
-            Hold(newer.Found == OAuthRefreshFound.Newer && newer.Newer?.Access?.Value == $"access-n1-{_id}", "a refresh of an issuance since replaced is handed the newer", key);
+            Hold(newer is OAuthRefresh.Newer { Read.Access.Value: var newerAccess } && newerAccess == $"access-n1-{_id}", "a refresh of an issuance since replaced is handed the newer", key);
 
             // The newer one has ended: refreshed as the caller's own would be, or found as it stands.
             var ended = Key();
             var stale = await ConnectAsync(tenant, ended, "e0", ct);
             var first = await On(0, tenant, (g, call) => g.BeginRefreshAsync(stale, Lease, call, ct), ct);
-            await On(0, tenant, (g, call) => g.EndRefreshAsync(first.Claim!, OAuthRefreshOutcome.Refreshed, Issued("e1", TimeSpan.FromMilliseconds(400)), call), ct);
+            await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(first), OAuthRefreshOutcome.Refreshed, Issued("e1", TimeSpan.FromMilliseconds(400)), call), ct);
             await Task.Delay(TimeSpan.FromMilliseconds(800), ct);
             var second = await On(1, tenant, (g, call) => g.BeginRefreshAsync(stale, Lease, call, ct), ct);
-            Hold(second.Claim?.Refresh.Value == $"refresh-e1-{_id}", "a refresh of a replaced issuance whose replacement has ended claims", ended);
-            Hold((await On(0, tenant, (g, call) => g.BeginRefreshAsync(stale, Lease, call, ct), ct)).Found == OAuthRefreshFound.InFlight,
+            Hold((second as OAuthRefresh.Claimed)?.Claim.Refresh.Value == $"refresh-e1-{_id}", "a refresh of a replaced issuance whose replacement has ended claims", ended);
+            Hold((await On(0, tenant, (g, call) => g.BeginRefreshAsync(stale, Lease, call, ct), ct)) is OAuthRefresh.InFlight,
                 "a refresh of a replaced issuance finds its replacement's refresh in flight", ended);
-            await On(1, tenant, (g, call) => g.EndRefreshAsync(second.Claim!, OAuthRefreshOutcome.Spent, null, call), ct);
-            Hold((await On(0, tenant, (g, call) => g.BeginRefreshAsync(stale, Lease, call, ct), ct)).Found == OAuthRefreshFound.Spent,
+            await On(1, tenant, (g, call) => g.EndRefreshAsync(Claim(second), OAuthRefreshOutcome.Spent, null, call), ct);
+            Hold((await On(0, tenant, (g, call) => g.BeginRefreshAsync(stale, Lease, call, ct), ct)) is OAuthRefresh.Spent,
                 "a refresh of a replaced issuance finds its replacement spent", ended);
 
             // Refused, then let go unsent by another: the refused token is never handed back as newer.
             var refused = Key();
             var held = await ConnectAsync(tenant, refused, "x0", ct);
             var let = await On(0, tenant, (g, call) => g.BeginRefreshAsync(held, Lease, call, ct), ct);
-            await On(0, tenant, (g, call) => g.EndRefreshAsync(let.Claim!, OAuthRefreshOutcome.Unsent, null, call), ct);
-            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(held, Lease, call, ct), ct)).Found == OAuthRefreshFound.Claimed,
+            await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(let), OAuthRefreshOutcome.Unsent, null, call), ct);
+            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(held, Lease, call, ct), ct)) is OAuthRefresh.Claimed,
                 "a refresh after another's let go unsent claims, never the refused token back", refused);
         }
 
@@ -695,9 +707,9 @@ internal static class OAuthGrantConformance
             var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
             var reconnected = await ConnectAsync(tenant, key, "g1", ct);
             Hold(reconnected.Generation > read.Generation, "a reconnect is a generation past the one it replaces", key);
-            Hold(!await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued("g-late"), call), ct),
-                "a refresh claimed before a reconnect writes nothing after it", key);
-            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)).Found == OAuthRefreshFound.Changed,
+            Hold(await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued("g-late"), call), ct) == OAuthRefreshEnd.Changed,
+                "a refresh claimed before a reconnect writes nothing after it, and says the consent changed", key);
+            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct)) is OAuthRefresh.Changed,
                 "a refresh of a grant read before a reconnect finds the consent changed", key);
             Hold((await ReadAsync(1, tenant, key, ct)).Access?.Value == $"access-g1-{_id}", "a reconnect's grant is the one read after it", key);
         }
@@ -711,7 +723,7 @@ internal static class OAuthGrantConformance
                 var read = await ConnectAsync(tenant, key, $"w{fault}", ct);
                 var claimed = await On(0, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
                 _nodes[0].Ledger.FailEnd = fault;
-                Hold(await On(0, tenant, (g, call) => g.EndRefreshAsync(claimed.Claim!, OAuthRefreshOutcome.Refreshed, Issued($"w{fault}1"), call), ct),
+                Hold(Kept(await On(0, tenant, (g, call) => g.EndRefreshAsync(Claim(claimed), OAuthRefreshOutcome.Refreshed, Issued($"w{fault}1"), call), ct)),
                     $"a refresh's end that failed ({fault}) is kept by its second write under the same claim", key);
                 var after = await ReadAsync(1, tenant, key, ct);
                 Hold(after.Issuance == read.Issuance + 1 && after.Access?.Value == $"access-w{fault}1-{_id}", $"a refresh's end recovered ({fault}) is applied once", key);
@@ -726,9 +738,9 @@ internal static class OAuthGrantConformance
             {
                 _nodes[0].Ledger.FailEnd = RecordingLedger.Fault.BeforeCommit;
                 _nodes[0].Ledger.AsItFails = () => g.DisconnectAsync(disconnected, call, ct);
-                return await g.EndRefreshAsync(claim.Claim!, OAuthRefreshOutcome.Refreshed, Issued("wd1"), call).WaitAsync(TimeSpan.FromSeconds(10), ct);
+                return await g.EndRefreshAsync(Claim(claim), OAuthRefreshOutcome.Refreshed, Issued("wd1"), call).WaitAsync(TimeSpan.FromSeconds(10), ct);
             }, ct, rollBack: true);
-            Hold(!kept && _nodes[0].Ledger.Ends == ends, "a refresh's end isn't tried again once its own unit disconnected the grant", disconnected);
+            Hold(kept == OAuthRefreshEnd.Changed && _nodes[0].Ledger.Ends == ends, "a refresh's end isn't tried again once its own unit disconnected the grant", disconnected);
         }
 
         public async Task LifetimeKeptAsync(CancellationToken ct)
@@ -774,13 +786,13 @@ internal static class OAuthGrantConformance
             var read = await ReadAsync(0, tenant, key, ct);
             Hold(read is { Refreshable: false }, "a grant with no refresh token reads as one that can't be renewed", key);
             var live = await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct), ct);
-            Hold(live is { Found: OAuthRefreshFound.Newer, Newer.Refreshable: false } && live.Newer.Access?.Value == $"access-only-{_id}",
+            Hold(live is OAuthRefresh.Newer { Read: { Refreshable: false, Access.Value: var only } } && only == $"access-only-{_id}",
                 "a grant with nothing to renew it is handed back while it lives, not retired", key);
             var refused = await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct, refused: true), ct);
-            Hold(refused.Found == OAuthRefreshFound.Spent, "a grant with nothing to renew it, refused, is retired", key);
+            Hold(refused is OAuthRefresh.Spent, "a grant with nothing to renew it, refused, is retired", key);
             Hold((await ReadAsync(0, tenant, key, ct)).State == OAuthGrantState.Spent, "a retired grant reads as spent on every node", key);
             var reconnected = await ConnectAsync(tenant, key, "again", ct);
-            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct, refused: true), ct)).Found == OAuthRefreshFound.Changed
+            Hold((await On(1, tenant, (g, call) => g.BeginRefreshAsync(read, Lease, call, ct, refused: true), ct)) is OAuthRefresh.Changed
                 && (await ReadAsync(1, tenant, key, ct)).Access?.Value == reconnected.Access?.Value, "an old consent's refusal retires nothing of a newer one", key);
         }
 

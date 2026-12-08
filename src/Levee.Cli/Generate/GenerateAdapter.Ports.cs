@@ -118,6 +118,12 @@ internal static partial class GenerateAdapter
             throw new CliException($"{port.Name}.{method.Name} answers {Shown(returns)}, and a vendor can fail: a port a vendor serves answers Task<Result<T>> (or ValueTask<Result<T>>), "
                 + "so the vendor's failure reaches the handler as an Error. Fix: declare it so, or write this adapter by hand.");
         }
+        // Scaffolded as a whole answer, a stream would wait out the vendor and be read at once.
+        if (result.GetGenericArguments()[0] is { IsGenericType: true } carried && carried.GetGenericTypeDefinition().FullName == "System.Collections.Generic.IAsyncEnumerable`1")
+        {
+            throw new CliException($"{port.Name}.{method.Name} answers a stream, {Shown(returns)}, and this writes only actions answered whole. "
+                + "Fix: write this adapter by hand, its action answering ProviderStream<T> from StreamAsync (providers.md#a-streamed-answer).");
+        }
         var parameters = method.GetParameters();
         if (parameters.FirstOrDefault(p => p.ParameterType.IsByRef) is { } byRef)
         {

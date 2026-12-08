@@ -57,13 +57,24 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
                     Bytes(read, 5), Interval(read, 6));
             }, ct);
 
-    public Task<bool> EndRefreshAsync(OAuthGrantKey key, Guid claim, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens, OperationContext call, CancellationToken ct) =>
-        BesideAsync(call, key.Provider, "levee_oauth_refresh_end($1, $2, $3, $4, $5, $6, $7, $8)",
+    public Task<OAuthRefreshEnd> EndRefreshAsync(OAuthGrantKey key, Guid claim, long generation, OAuthRefreshOutcome outcome, OAuthSealedTokens? tokens,
+        OperationContext call, CancellationToken ct) =>
+        BesideAsync(call, key.Provider, "levee_oauth_refresh_end($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             () => [
-                .. Key(call, key), new() { Value = claim },
+                .. Key(call, key), new() { Value = claim }, new() { Value = generation },
                 new() { Value = outcome switch { OAuthRefreshOutcome.Refreshed => "refreshed", OAuthRefreshOutcome.Unsent => "unsent", _ => "spent" } },
                 .. Tokens(tokens),
-            ], async read => await read.ReadAsync(ct) && read.GetBoolean(0), ct);
+            ], async read =>
+            {
+                await read.ReadAsync(ct);
+                return read.GetString(0) switch
+                {
+                    "kept" => OAuthRefreshEnd.Kept,
+                    "changed" => OAuthRefreshEnd.Changed,
+                    "lapsed" => OAuthRefreshEnd.Lapsed,
+                    var other => throw new InvalidOperationException($"levee_oauth_refresh_end answered {other}, which isn't how a refresh ends."),
+                };
+            }, ct);
 
     public async Task DisconnectAsync(OAuthGrantKey key, OperationContext call, CancellationToken ct)
     {

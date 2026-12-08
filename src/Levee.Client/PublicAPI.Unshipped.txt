@@ -1,2 +1,1 @@
 #nullable enable
-Levee.Client.LeveeClient.SendAsync<TResult>(Levee.IOperation<TResult>! operation, string? idempotencyKey, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!

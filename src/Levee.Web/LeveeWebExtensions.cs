@@ -78,7 +78,7 @@ public static class LeveeWebApplicationExtensions
         app.Use(async (http, next) =>
         {
             using (UiOrigin.Use(web, (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText, http.Request.Headers["HX-Trigger"], http.Request.Headers["HX-Trigger-Name"]))
-            using (SentAsNoOne.Use(() => http.User.Identity?.IsAuthenticated != true))
+            using (SentAsNoOne.Use(() => !http.User.SignedIn()))
             {
                 try
                 {

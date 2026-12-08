@@ -35,6 +35,9 @@ public sealed class SocketVendor
     /// <summary>Whether the acknowledgement fails, as a socket that broke after the envelope was read.</summary>
     public bool AckFails { get; set; }
 
+    /// <summary>Whether the adapter goes on to the next envelope when one it frames is refused, as one catching its own framing error would.</summary>
+    public bool GoesOn { get; set; }
+
     /// <summary>Times the adapter was handed the credential.</summary>
     public int Uses => _uses;
 
@@ -110,9 +113,18 @@ internal sealed class ProjectSocket(ICredentialHandover handover, SocketNode nod
                             var id = envelope.RootElement.GetProperty("id").GetString()!;
                             var cursor = envelope.RootElement.TryGetProperty("cursor", out var at) ? at.GetString() : null;
                             var body = Encoding.UTF8.GetBytes(envelope.RootElement.GetProperty("body").GetRawText());
-                            if (!await socket.AcceptAsync(id, body, cursor, a => vendor.AckFails
+                            bool accepted;
+                            try
+                            {
+                                accepted = await socket.AcceptAsync(id, body, cursor, a => vendor.AckFails
                                     ? throw new WebSocketException("The socket broke before the acknowledgement.")
-                                    : ws.SendAsync(Encoding.UTF8.GetBytes($$"""{"ack":"{{id}}"}"""), WebSocketMessageType.Text, true, a), t))
+                                    : ws.SendAsync(Encoding.UTF8.GetBytes($$"""{"ack":"{{id}}"}"""), WebSocketMessageType.Text, true, a), t);
+                            }
+                            catch (ArgumentException) when (vendor.GoesOn)
+                            {
+                                continue;
+                            }
+                            if (!accepted && !vendor.GoesOn)
                             {
                                 return Unit.Value;
                             }

@@ -623,6 +623,7 @@ internal static class DrainSql
     public static async Task<List<(string Event, bool Fresh)>> TakeReplayAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string schema,
         string drain, string source, int size, CancellationToken ct)
     {
+        await ByPassesAsync(connection, transaction, ct);
         await using var take = new NpgsqlCommand($"select event::text, fresh from {schema}.levee_event_replay_take($1, $2, $3)", connection, transaction);
         take.Parameters.AddWithValue(drain);
         take.Parameters.AddWithValue(source);

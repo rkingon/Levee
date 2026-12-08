@@ -44,7 +44,7 @@ internal sealed class AcmeChatSocket(ICredentialHandover handover, AcmeChatSetti
                     var id = envelope.RootElement.GetProperty("envelope_id").GetString()!;
                     var body = Encoding.UTF8.GetBytes(envelope.RootElement.GetProperty("payload").GetRawText());
                     var acknowledged = await socket.AcceptAsync(envelope.RootElement.GetProperty("event_id").GetString()!, body, cursor: null,
-                        a => ws.SendAsync(Encoding.UTF8.GetBytes($$"""{"envelope_id":"{{id}}"}"""), WebSocketMessageType.Text, true, a), t);
+                        a => ws.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string, string> { ["envelope_id"] = id }), WebSocketMessageType.Text, true, a), t);
                     if (!acknowledged)
                     {
                         return Unit.Value;

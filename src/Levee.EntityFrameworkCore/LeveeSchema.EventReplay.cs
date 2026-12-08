@@ -59,6 +59,10 @@ public static partial class LeveeSchema
               #variable_conflict use_column
               declare v_fresh boolean := false;
               begin
+                -- An earlier worker is refused here too, since a replay is the first thing its run delivers.
+                if exists (select 1 from {{schema}}.{{EventCursorTable}} c where c.drain = p_drain and c.pass is not null) then
+                  {{PassRefused("p_drain")}}
+                end if;
                 -- A pass's batch in flight is delivered again first, whichever worker runs the drain.
                 if exists (select 1 from {{schema}}.{{EventCursorTable}} c where c.drain = p_drain and c.pass_pending_txid is not null) then
                   return;
@@ -95,16 +99,14 @@ public static partial class LeveeSchema
             revoke all on function {{EventReplayFunctions(schema)[0]}} from public;
             revoke all on function {{EventReplayFunctions(schema)[1]}} from public;
             -- A worker from before 0.11.0 reads below the oldest running transaction and would advance over a pass's place: it's
-            -- refused while a pass is open, before it delivers anything, and runs again where it may. Made last, in one statement:
+            -- refused while a pass is open, here and at the replay's take, before it delivers anything, and runs again where it may. Made last, in one statement:
             -- a drain reads by passes once this trigger exists, so everything a pass needs, the replay's wait included, is in place.
             create or replace function {{schema}}.levee_event_cursor_passes() returns trigger
               language plpgsql set search_path = {{schema}}, pg_temp
               as $$
               begin
-                if NEW.pass is not null and coalesce(current_setting('{{EventFacts.DrainPasses}}', true), '') <> 'on' then
-                  raise exception 'The drain %''s cursor is in the middle of a pass, and a worker from before Levee 0.11.0 can''t read it', NEW.drain
-                    using hint = 'Fix: run every process that works the drains'' queue on Levee 0.11.0 or later. To go back to an earlier '
-                      || 'Levee, let a 0.11.0 worker end the pass first (events.md, The cursor).';
+                if NEW.pass is not null then
+                  {{PassRefused("NEW.drain")}}
                 end if;
                 return NEW;
               end $$;
@@ -112,4 +114,13 @@ public static partial class LeveeSchema
             create or replace trigger levee_event_cursor_passes before update on {{schema}}.{{EventCursorTable}}
               for each row execute function {{schema}}.levee_event_cursor_passes();
             """;
+
+    /// <summary>A worker that doesn't say it reads by passes refused, wherever it would first act on a drain whose pass is open.</summary>
+    private static string PassRefused(string drain) => $$"""
+        if coalesce(current_setting('{{EventFacts.DrainPasses}}', true), '') <> 'on' then
+                    raise exception 'The drain %''s cursor is in the middle of a pass, and a worker from before Levee 0.11.0 can''t read it', {{drain}}
+                      using hint = 'Fix: run every process that works the drains'' queue on Levee 0.11.0 or later. To go back to an earlier '
+                        || 'Levee, let a 0.11.0 worker end the pass first (events.md, The cursor).';
+                  end if;
+        """;
 }

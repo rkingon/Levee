@@ -13,4 +13,4 @@ bump: minor
   a webhook's delivery is kept. A successor takes the claim over once the accepts in flight under it commit; from then a
   superseded holder's accept keeps nothing and is answered nothing it could acknowledge, a duplicate included. A
   delivery's `via` admits `socket`, processed with its root and `where` but no webhook key. The next
-  `LeveeSchema.Upgrade` and grants install it; nothing refuses to start without it.
+  `LeveeSchema.Upgrade` and grants install it; a Host with a held socket's source doesn't start until both have run.

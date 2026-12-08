@@ -19,6 +19,8 @@ public sealed partial class FormKeyTests
     [Theory]
     [InlineData(null, null)]
     [InlineData("ada", "form-1")]
+    // Signed in by an identity that isn't the principal's first, as a sign-in's second scheme makes it.
+    [InlineData("ada behind", "form-1")]
     public async Task Through_a_web_a_forms_write_goes_under_its_key_only_for_a_visitor_signed_in(string? visitor, string? key)
     {
         var platform = new FakePlatform(request => request.Headers.Contains("Idempotency-Key") && request.Headers.Authorization is null
@@ -62,7 +64,10 @@ public sealed partial class FormKeyTests
         {
             if (http.Request.Headers["X-Visitor"] is [{ } visitor])
             {
-                http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", visitor)], "test"));
+                var signedIn = new ClaimsIdentity([new Claim("sub", visitor.Split(' ')[0])], "test");
+                http.User = visitor.EndsWith(" behind", StringComparison.Ordinal)
+                    ? new ClaimsPrincipal([new ClaimsIdentity(), signedIn])
+                    : new ClaimsPrincipal(signedIn);
             }
             return next(http);
         });

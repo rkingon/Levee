@@ -138,6 +138,14 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         web.MapGet("/live/two", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List), LiveEvent.Push(new SseEvent("slow"), Slow)));
         web.MapGet("/live/each", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), _ => LiveEvent.Push(Notes, List)));
         web.MapGet("/live/feed", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), note => LiveEvent.Html(Notes, $"<p>{note.Text}</p>")));
+        // A later authentication in the same request, by a handler of its own, reads the cookie as it came.
+        web.MapGet("/again", async (HttpContext http) =>
+        {
+            await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            var handlers = new AuthenticationHandlerProvider(http.RequestServices.GetRequiredService<IAuthenticationSchemeProvider>());
+            var again = await (await handlers.GetHandlerAsync(http, CookieAuthenticationDefaults.AuthenticationScheme))!.AuthenticateAsync();
+            return $"{again.Properties?.GetTokenValue("access_token")} expires {again.Properties?.GetTokenValue("expires_at") ?? "unsaid"}";
+        });
         web.MapLeveeWeb<HeldApp>();
         await web.StartAsync(Ct);
         _web = web;
@@ -363,7 +371,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_token_whose_expiry_no_one_said_is_refreshed_as_the_stream_opens_and_holds_it_to_nothing()
+    public async Task A_token_whose_expiry_no_one_said_is_refreshed_as_the_stream_opens_and_holds_it_to_the_sessions_end()
     {
         _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
         await WebAsync();
@@ -372,6 +380,40 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Contains("event: notes", await stream.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(["next-access"], Bearers("/ops/notes.list"));
+    }
+
+    [Fact]
+    public async Task A_token_refreshed_with_no_expiry_said_keeps_none_of_the_expiry_of_the_token_it_replaced()
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
+        await WebAsync();
+        var cookie = await RefreshableAsync();
+        _time.Advance(TimeSpan.FromMinutes(16));
+
+        using var stream = await SendAsync("/live", cookie, As.Stream);
+
+        // Held to the session's end, not ended at once by the expired token's time.
+        Assert.Contains("event: notes", await stream.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(["next-access"], Bearers("/ops/notes.list"));
+        // Nor does a later authentication of a request take it back from the cookie as it came.
+        var again = await (await SendAsync("/again", cookie, As.Page)).Content.ReadAsStringAsync(Ct);
+        Assert.Equal("next-access expires unsaid", again);
+    }
+
+    [Fact]
+    public async Task A_token_whose_expiry_no_one_said_pushes_nothing_rendered_past_the_sessions_end()
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","refresh_token":"next-refresh"}""", Encoding.UTF8, "application/json") };
+        await WebAsync();
+        var cookie = await RefreshableAsync(expires: false);
+        _time.Advance(new LeveeSignInOptions().SessionLifetime - TimeSpan.FromSeconds(1));
+
+        var body = await (await SendAsync("/live/two", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        // The second render outlasts the session: the stream ends sending neither, as a token due a refresh does.
+        Assert.Equal(2, Bearers("/ops/notes.list").Count());
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
     }
 
     [Fact]

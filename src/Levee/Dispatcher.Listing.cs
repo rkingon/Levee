@@ -134,22 +134,18 @@ public sealed partial class Dispatcher
                 var scope = ListingScope(principal);
                 var context = new ListingContext(principal, scope);
                 await using var unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+                // Each is handed what the policy listed, never what another left, so none's answer hangs on their order.
+                var shown = listed.ToHashSet();
                 foreach (var admission in admissions)
                 {
-                    HashSet<OperationDescriptor> kept;
                     // Enumerated inside the check, since an iterator's code is the admission's.
                     using (AmbientOperation.Check())
                     {
                         // A copy: what it does with what it's handed never changes what's intersected.
-                        kept = [.. await admission.ListsAsync([.. listed], context, ct)];
-                    }
-                    listed = [.. listed.Where(kept.Contains)];
-                    if (listed.Count == 0)
-                    {
-                        break;
+                        shown.IntersectWith(await admission.ListsAsync([.. listed], context, ct));
                     }
                 }
-                return listed;
+                return listed.Where(shown.Contains).ToList();
             }
             catch (Exception e) when (factory?.Classify(e) is { } error)
             {

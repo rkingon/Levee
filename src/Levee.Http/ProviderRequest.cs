@@ -26,6 +26,7 @@ public sealed class ProviderRequest
     private TakenMessage? _taken;
     private long? _streamed;
     private WireSeen? _seen;
+    private long? _started;
 
     private ProviderRequest(HttpMethod method, string path, object? body = null, Type? bodyType = null, bool form = false)
     {
@@ -59,6 +60,7 @@ public sealed class ProviderRequest
         _taken = _taken,
         _streamed = _streamed,
         _seen = _seen,
+        _started = _started,
     };
 
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
@@ -199,6 +201,17 @@ public sealed class ProviderRequest
 
     internal WireSeen? Seen => _seen;
 
+    /// <summary>The request with its call begun at <paramref name="timestamp"/>, before it was sent: an SDK's, whose upload was read first.</summary>
+    internal ProviderRequest Since(long timestamp)
+    {
+        var since = Copy();
+        since._started = timestamp;
+        return since;
+    }
+
+    /// <summary>When its call began, on the provider's clock, where that was before it was sent; null for a call begun as it's sent.</summary>
+    internal long? Started => _started;
+
     /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
     internal string? Key => _key;
 
@@ -219,15 +232,17 @@ public sealed class ProviderRequest
     }
 
     /// <summary>
-    /// The same request carrying <paramref name="key"/>, the vendor's idempotency key, where its <see cref="Acts.ByKey"/>
-    /// action names: its header, or its query parameter, which this adds; or its body's member, which the body carries
-    /// itself and this is held to; for an <see cref="Acts.Once"/> action, its marker's, sent nowhere. What makes every send of
-    /// it one act at the vendor. Taken from what the operation was asked (an order's id, the operation's own key), never made
-    /// where it's sent: a key made afresh is a new act each run. The request it's called on is unchanged: send what it returns.
+    /// The same request sent under <paramref name="key"/>, its send id: what makes every send of it one act at the vendor.
+    /// For an <see cref="Acts.ByKey"/> action the vendor is sent a key Levee makes of the send id and the operation's scope
+    /// under the installation's secret (the send id itself under <see cref="ProviderOptions.UnscopedKeys"/>), where the action
+    /// names: its header, or its query parameter, which this adds; or its body's member, where the body carries the send id
+    /// and Levee writes the key in its place. For an <see cref="Acts.Once"/> action, its marker's, sent nowhere. Taken from
+    /// what the operation was asked (an order's id, the operation's own key), never made where it's sent: one made afresh is
+    /// a new act each run. Well-formed text. The request it's called on is unchanged: send what it returns.
     /// </summary>
     public ProviderRequest WithIdempotencyKey(string key)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        VendorKey.Hold(key, nameof(key));
         return Copy(key: key);
     }
 

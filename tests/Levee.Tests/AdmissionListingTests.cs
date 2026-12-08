@@ -19,6 +19,9 @@ public sealed record BrokenScope(string Subject) : Principal(Subject), IScopedPr
 internal sealed class ListingLog
 {
     public List<Type> Asked { get; } = [];
+
+    /// <summary>How many operations each was handed, in order.</summary>
+    public List<int> Handed { get; } = [];
 }
 
 /// <summary>A suspended caller is refused every call, and listed none of them.</summary>
@@ -33,6 +36,7 @@ internal sealed class SuspendedAdmission(ListingLog log) : IAdmission
     public ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct)
     {
         log.Asked.Add(GetType());
+        log.Handed.Add(operations.Count);
         return ValueTask.FromResult(Suspended(context.Principal) ? [] : operations.AsEnumerable());
     }
 }
@@ -45,6 +49,7 @@ internal sealed class HidesEcho(ListingLog log) : IAdmission
     public ValueTask<IEnumerable<OperationDescriptor>> ListsAsync(IReadOnlyList<OperationDescriptor> operations, ListingContext context, CancellationToken ct)
     {
         log.Asked.Add(GetType());
+        log.Handed.Add(operations.Count);
         return ValueTask.FromResult(operations.Where(o => o.Name != "probe.echo"));
     }
 }
@@ -111,6 +116,18 @@ public sealed class AdmissionListingTests
         var unit = Assert.Single(store.Begun);
         Assert.True(unit is { ReadOnly: true, Unscoped: true, Key: null, Parent: null });
         Assert.Equal([typeof(SuspendedAdmission), typeof(HidesEcho)], log.Asked);
+    }
+
+    [Fact]
+    public async Task Every_admission_is_handed_what_the_policy_listed_whatever_one_before_it_hides()
+    {
+        var (dispatcher, _, log) = Build(s => s.AddScoped<IAdmission, SuspendedAdmission>().AddScoped<IAdmission, HidesEcho>());
+
+        var suspended = await dispatcher.ListedAsync(new Granted("suspended-1", Granted), LeveeComposition.Catalog.All, Ct);
+
+        Assert.Empty(suspended.Value);
+        Assert.Equal([typeof(SuspendedAdmission), typeof(HidesEcho)], log.Asked);
+        Assert.Equal([Granted.Length, Granted.Length], log.Handed);
     }
 
     [Fact]

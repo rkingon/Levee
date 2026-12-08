@@ -44,6 +44,12 @@ internal sealed partial class Vendor
     public Task<Result<ProviderStream<Delta>>> OnceChatAsync(string key, CancellationToken ct) =>
         vendor.StreamAsync<Delta>(ProviderRequest.Post("chat").WithIdempotencyKey(key), ct);
 
+    /// <summary>Its credential had by an exchange, and an answer of 202 read as its credential refused, the stream's bytes arrived.</summary>
+    [ProviderAction("chat.exchanged", Acts.Reads)]
+    public Task<Result<int>> ExchangedChatAsync(ProviderCredentialExchange exchange, CancellationToken ct) =>
+        vendor.StreamAsync(ProviderRequest.Post("chat").WithCredential(exchange), reply =>
+            reply.Status == HttpStatusCode.Accepted ? reply.CredentialRefused() : Result<int>.Success(1), ct);
+
     [ProviderAction("chat.whole", Acts.Reads)]
     public Task<Result<ProviderStream<Delta>>> WholeChatAsync(CancellationToken ct) => vendor.SendAsync(ProviderRequest.Post("chat"), reply => reply.Events<Delta>(), ct);
 }
@@ -58,7 +64,8 @@ public sealed partial class ProviderTests
         return new HttpResponseMessage(status) { Content = content };
     }
 
-    private static HttpResponseMessage EventStream(string events) => EventStream(new ByteArrayContent(Encoding.UTF8.GetBytes(events)));
+    private static HttpResponseMessage EventStream(string events, HttpStatusCode status = HttpStatusCode.OK) =>
+        EventStream(new ByteArrayContent(Encoding.UTF8.GetBytes(events)), status);
 
     private static async Task<List<T>> All<T>(IAsyncEnumerable<T> stream, CancellationToken ct = default)
     {
@@ -204,6 +211,66 @@ public sealed partial class ProviderTests
         Assert.Null(broke.InnerException);
         Assert.Equal(LeveeErrors.ProviderUnavailable, Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
         Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_stream_whose_first_bytes_arrived_is_never_sent_again_whatever_fails_after_them()
+    {
+        _transport.Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"a\"}\n\n"))).Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"b\"}\n\n")));
+
+        var broke = await Vendor(o => o.Retries = 2, client: c => c.AddHttpMessageHandler(() => new BreaksAfterTheWire())).ChatAsync(Ct);
+
+        Assert.Equal(LeveeErrors.ProviderUnavailable, broke.Error?.Code);
+        Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_stream_whose_first_bytes_arrived_is_never_handed_to_the_wire_again_by_a_handler_of_the_apps()
+    {
+        _transport.Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"a\"}\n\n"))).Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"b\"}\n\n")));
+
+        var again = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(client: c => c.AddHttpMessageHandler(() => new SendsTwice())).ChatAsync(Ct));
+
+        Assert.StartsWith("vendor chat's answer is streamed, and was sent to the vendor again after its first bytes arrived", again.Message, StringComparison.Ordinal);
+        Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_stream_whose_first_bytes_arrived_read_as_its_credential_refused_is_never_had_again_and_sent()
+    {
+        _transport.Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"a\"}\n\n", HttpStatusCode.Accepted)))
+            .Then((_, _) => Task.FromResult(EventStream("data: {\"text\":\"b\"}\n\n", HttpStatusCode.Accepted)));
+        var had = 0;
+
+        var refused = await Vendor().ExchangedChatAsync((_, _) =>
+        {
+            had++;
+            return Task.FromResult(Result<ProviderCredential>.Success(ProviderCredential.Bearer("conn-acme", $"token-{had}")));
+        }, Ct);
+
+        Assert.Equal(LeveeErrors.ProviderCredentialRefused, refused.Error?.Code);
+        Assert.Equal(1, had);
+        Assert.Single(_transport.Sent);
+    }
+
+    /// <summary>A handler of the app's that sends an attempt once more, whatever the first was answered.</summary>
+    private sealed class SendsTwice : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            (await base.SendAsync(request, cancellationToken)).Dispose();
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>A handler of the app's whose own read of an answer fails after the wire answered it.</summary>
+    private sealed class BreaksAfterTheWire : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            using var answered = await base.SendAsync(request, cancellationToken);
+            throw new IOException("the handler's own read broke");
+        }
     }
 
     [Theory]

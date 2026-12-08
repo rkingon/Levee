@@ -16,6 +16,26 @@ internal static class VendorKey
     // Every key ever sent depends on these bytes: the encoding is frozen, and its vectors are tested.
     private static readonly byte[] Domain = "levee.vendor-key.1"u8.ToArray();
 
+    private static readonly UTF8Encoding Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Refuses a send id that isn't well-formed text where it's handed to Levee: UTF-8 writes an unpaired surrogate as it
+    /// writes U+FFFD, so two such send ids would be one key at the vendor, one act for two sends.
+    /// </summary>
+    public static void Hold(string sendId, string parameter)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sendId, parameter);
+        try
+        {
+            Strict.GetByteCount(sendId);
+        }
+        catch (EncoderFallbackException)
+        {
+            throw new ArgumentException("A send id is well-formed text: this one holds an unpaired surrogate, which its vendor's key can't tell from another's. "
+                + "Fix: make the send id of what durably names the send (its ids), never text cut mid-character.", parameter);
+        }
+    }
+
     public static string Of(byte[] secret, WorkScope scope, string sendId)
     {
         ArgumentNullException.ThrowIfNull(secret);

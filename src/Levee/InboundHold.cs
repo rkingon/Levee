@@ -62,12 +62,12 @@ public sealed class InboundSocket
     /// An envelope the vendor pushed, named by the vendor's id for its event, its body the source's record as the vendor wrote it,
     /// with <paramref name="cursor"/> where a resume would start after it, when the vendor has one. Kept before
     /// <paramref name="acknowledge"/> runs, which runs only once it's kept or was kept already: false, nothing acknowledged, once
-    /// the hold has ended (another holder took over, its term ended, its connection changed, an envelope couldn't be kept), when
-    /// the adapter returns. One at a time: a second waits for the first's acknowledgement.
+    /// the hold has ended (another holder took over, its term ended, its connection changed, an envelope couldn't be kept: no
+    /// event id, or a body over <see cref="InboundOptions.MaxBytes"/>), when the adapter returns. One at a time: a second waits for
+    /// the first's acknowledgement.
     /// </summary>
     public async Task<bool> AcceptAsync(string eventId, ReadOnlyMemory<byte> body, string? cursor, Func<CancellationToken, Task>? acknowledge, CancellationToken ct)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(eventId);
         try
         {
             await _hold.Acknowledging.WaitAsync(ct);
@@ -84,9 +84,10 @@ public sealed class InboundSocket
             {
                 return false;
             }
-            if (body.Length > _maxBytes)
+            // An envelope that can't be kept ends the hold, whatever's wrong with it: one after it would move the cursor past it.
+            if (Unkept(eventId, body) is { } why)
             {
-                InboundSocketHolder.LogTooLarge(_log, _hold.Source.Name, body.Length, _maxBytes);
+                InboundSocketHolder.LogUnkept(_log, _hold.Source.Name, why);
                 End(superseded: false);
                 return false;
             }
@@ -116,6 +117,11 @@ public sealed class InboundSocket
             _hold.Acknowledging.Release();
         }
     }
+
+    private string? Unkept(string? eventId, ReadOnlyMemory<byte> body) =>
+        string.IsNullOrWhiteSpace(eventId) ? "no event id"
+        : body.Length > _maxBytes ? $"{body.Length} bytes, over its MaxBytes of {_maxBytes}"
+        : null;
 
     /// <summary>The hold ended: nothing after this is kept, and the adapter's token is cancelled.</summary>
     internal void End(bool superseded)
@@ -346,8 +352,8 @@ internal sealed partial class InboundSocketHolder
     }
 
     [LoggerMessage(Level = LogLevel.Error,
-        Message = "{Source}'s socket brought an envelope of {Bytes} bytes, over its MaxBytes of {MaxBytes}: it isn't kept or acknowledged, and its holder ends")]
-    internal static partial void LogTooLarge(ILogger logger, string source, int bytes, int maxBytes);
+        Message = "{Source}'s socket brought an envelope with {Why}: it isn't kept or acknowledged, and its holder ends")]
+    internal static partial void LogUnkept(ILogger logger, string source, string why);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Source}'s socket is held here for up to {Term}")]
     private static partial void LogHeld(ILogger logger, string source, TimeSpan term);

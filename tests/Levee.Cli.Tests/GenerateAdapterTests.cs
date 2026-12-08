@@ -470,6 +470,7 @@ public sealed class GenerateAdapterTests : IDisposable
     [InlineData("--port", "IClock", "IClock.Now isn't a method an adapter answers from a vendor")]
     [InlineData("--port", "ISingle", "ISingle has exactly one adapter, Embedded")]
     [InlineData("--port", "IFeed", "IFeed<T> is generic, and an adapter serves a port whose signatures are its own. Fix: ")]
+    [InlineData("--port", "IReplies", "IReplies.ReplyAsync answers a stream, Task<Result<IAsyncEnumerable<String>>>, and this writes only actions answered whole. Fix: ")]
     [InlineData("--port", "IByRef", "IByRef.TryAsync takes found by reference, and a vendor's answer comes back in the Result. Fix: ")]
     [InlineData("--port", "ILookups", "ILookups declares Lookup and LookupAsync, which name one action of the vendor's (lookup). Fix: ")]
     [InlineData("--port", "IFeeds", "IFeeds's set has an unnamed adapter, Bulk, and a set names every adapter or none (LEVEE108). Fix: ")]
@@ -492,6 +493,9 @@ public sealed class GenerateAdapterTests : IDisposable
 
             [Port(SelectedBy = "Providers:Feed")]
             public interface IFeed<T> { Task<Result<T>> NextAsync(CancellationToken ct); }
+
+            [Port(SelectedBy = "Providers:Replies")]
+            public interface IReplies { Task<Result<IAsyncEnumerable<string>>> ReplyAsync(string prompt, CancellationToken ct); }
 
             [Port(SelectedBy = "Providers:ByRef")]
             public interface IByRef { Task<Result<int>> TryAsync(ref int found); }

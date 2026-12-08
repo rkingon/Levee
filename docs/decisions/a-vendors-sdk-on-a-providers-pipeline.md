@@ -9,8 +9,9 @@ supersedes: vendor-sdk-that-takes-an-httpclient
 
 Built: a typed client hands its vendor's SDK its transport, `ProviderClient<T>.Transport()`, given straight to the SDK (its
 `HttpClient` parameter, or returned from its HTTP client factory, as AWS's asks) and held nowhere else (LEVEE023). Each SDK
-call is made in one of the client's actions, `SendAsync(t => <the SDK's call>, ct)`, keyed by the send id handed to both
-where the action is `Acts.ByKey`, and its one request is that action's call: the provider's timeouts, retries, failures,
+call is made in one of the client's actions, `SendAsync(t => <the SDK's call>, ct)`, or, where the action is `Acts.ByKey`,
+`SendAsync((key, t) => <the SDK's call with key>, sendId, ct)`, Levee handed the send id and the SDK the key Levee makes of
+it; its one request is that action's call: the provider's timeouts, retries, failures,
 billed record and logs. A request the SDK makes outside any action, or a second in one call (its own retry), is refused
 before anything leaves; nothing an SDK sends is undeclared. An action done once is never an SDK's call.
 
