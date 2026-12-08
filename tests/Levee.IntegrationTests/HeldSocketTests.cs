@@ -257,17 +257,30 @@ public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(Ack("e2"), await onA.ReceiveAsync(Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct));
         await Until(async () => await HooksAsync(db) == "e1,e2", "A processed what it kept");
 
-        // A dies: cut from its database, its job left running, its claim live until its lease lapses.
-        proxy.Cut();
+        // A dies mid-supervision: its supervisor held waiting on the source's lock, then cut from its database, so its supervisor's
+        // job and its holder's are left running, its claim live until its lease lapses.
+        await using (var supervising = new NpgsqlConnection(db.Owner))
+        {
+            await supervising.OpenAsync(Ct);
+            await using var hold = new NpgsqlCommand($"select pg_advisory_lock(hashtext('{LeveeSchema.InboundSocketJobKind}'), hashtext('sockets'))", supervising);
+            await hold.ExecuteNonQueryAsync(Ct);
+            await Until(async () => await OwnerAsync(db.Owner, """
+                select true from pg_locks l join pg_stat_activity s using (pid)
+                where l.locktype = 'advisory' and not l.granted and s.application_name = 'held-a'
+                """) is true, "A's supervisor waiting");
+            proxy.Cut();
+        }
         await onA.SendAsync(Envelope("e3", cursor: "3"), Ct);
         await ClosedUnacknowledgedAsync(onA);
         var stopping = a.DisposeAsync();
         Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where kind = '{LeveeSchema.InboundSocketJobKind}' and args ->> 'over' is null"));
+        var supervisor = (long)(await OwnerAsync(db.Owner, "select id from oxbow_job where kind = 'levee_inbound_socket' and state = 'running'"))!;
 
-        // B's supervisor replaces it over the lapsed claim, while A's job still says it's running.
+        // B's supervisor replaces it over the lapsed claim, while A's jobs still say they're running.
         await using var b = await StartAsync(db, "b", supervised: true, lease: lease);
         var onB = await vendor.ConnectedAsync(Ct).WaitAsync(TimeSpan.FromSeconds(45), Ct);
         Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where kind = '{LeveeSchema.InboundSocketJobKind}' and args ->> 'over' is null"));
+        Assert.Equal("running", await OwnerAsync(db.Owner, $"select state::text from oxbow_job where id = {supervisor}"));
         // Resumed from what A last committed, never past what it didn't.
         Assert.Equal("2", await OwnerAsync(db.Owner, $"select cursor from levee_inbound_socket where connection = '{line:D}'"));
         await onB.SendAsync(Envelope("e3", cursor: "3"), Ct);
