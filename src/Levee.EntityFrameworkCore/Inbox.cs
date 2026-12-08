@@ -69,10 +69,10 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         PerformAsync("levee_inbound_sweep({0}, {1}, {2})", [source, retain, replay], ct);
 
     public async Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
-        CancellationToken ct) =>
+        TimeSpan stale, CancellationToken ct) =>
         await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select d as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[]) d",
-            jobs, source, queue, connections.Select(c => c.Namespace).ToArray(), connections.Select(c => c.Connection).ToArray())).ToListAsync(ct);
+            $"select d as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}) d",
+            jobs, source, queue, connections.Select(c => c.Namespace).ToArray(), connections.Select(c => c.Connection).ToArray(), stale)).ToListAsync(ct);
 
     public async Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct)
     {
@@ -218,7 +218,7 @@ internal static class InboxChecksAtStart
 
     /// <summary>
     /// What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted. A
-    /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's, a held socket 0.11.0's.
+    /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's and 0.11.0's fan-out, a held socket 0.11.0's.
     /// </summary>
     public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, bool polled, bool held, CancellationToken ct)
     {
@@ -229,6 +229,7 @@ internal static class InboxChecksAtStart
         var schema = db.LeveeSchemaName();
         var functions = LeveeSchema.InboundFunctions(schema);
         string[] polls = polled ? LeveeSchema.InboundPollFunctions(schema) : [];
+        string[] fanOut = polled ? [LeveeSchema.InboundPollDue(schema)] : [];
         string[] sockets = held ? LeveeSchema.InboundSocketFunctions(schema) : [];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
@@ -250,10 +251,11 @@ internal static class InboxChecksAtStart
                 or to_regclass('{{schema}}.{{LeveeSchema.InboundPlatformWriteTable}}') is null
                 then 'unpartitioned'
               when exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null) then 'missing'
-              when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
+              when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null and not f = any({3}::text[]))
                 or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and a.attname = '{{LeveeSchema.InboundReopenedColumn}}' and not a.attisdropped)
                 then 'unpolled'
+              when exists (select 1 from unnest({3}::text[]) f where to_regprocedure(f) is null) then 'stranding'
               when ({{(held ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundSocketTable}}')
                   and a.attname = 'held_until' and not a.attisdropped))
                 or exists (select 1 from unnest({2}::text[]) f where to_regprocedure(f) is null)
@@ -263,7 +265,7 @@ internal static class InboxChecksAtStart
               when exists (select 1 from unnest({0}::text[] || {1}::text[] || {2}::text[]) f where not has_function_privilege(to_regprocedure(f), 'execute'))
                 then 'ungranted'
               else 'ok' end as "Value"
-            """, new object[] { functions, polls, sockets })).SingleAsync(ct);
+            """, new object[] { functions, polls, sockets, fanOut })).SingleAsync(ct);
         var named = string.Join(", ", sources);
         return found switch
         {
@@ -271,6 +273,7 @@ internal static class InboxChecksAtStart
             "stale" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.0.1-alpha.6.9, which binds a delivery to the platform"),
             "unpartitioned" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.10.0, which binds a delivery from a partition's root to the partition, any of its scopes, and hands a platform's delivery to one partition"),
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
+            "stranding" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which polls a connection again once a poll a node left running holds its lease no longer"),
             "unheld" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which holds a vendor's socket open, a term at a time"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,

@@ -144,8 +144,8 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.10.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)') is not null then
+              -- An installation from before 0.11.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
+              if to_regprocedure('{InboundPollDue(schema)}') is not null then
                 execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.11.0 holds no vendor's socket until the owner upgrades it.

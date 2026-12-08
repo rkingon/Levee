@@ -141,7 +141,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             Roots(unit, source).ListAsync(source.Name, source.Options.Root!, token), ct);
         var keys = listed.ToDictionary(c => c.Binding.Namespace, c => c.Key, StringComparer.Ordinal);
         var due = await OwnAsync((inbox, token) => inbox.PollDueAsync(jobs, source.Name, source.Options.Queue, [.. keys.Select(k => (k.Key, k.Value.ToString("D")))],
-            token), ct);
+            source.Options.PollLease, token), ct);
         return [.. due.Select(n => keys[n])];
     }
 

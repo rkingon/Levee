@@ -215,10 +215,11 @@ internal interface IInbox
 
     /// <summary>
     /// The namespaces of the source's connections due a poll, of those its roots name now, each given a poll job unless one is
-    /// still to run: a cursor no root names any longer (gone, left out by <c>where</c>, or reassigned) is swept.
+    /// still to run, or running and started within <paramref name="stale"/>: a cursor no root names any longer (gone, left out by
+    /// <c>where</c>, or reassigned) is swept.
     /// </summary>
     Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
-        CancellationToken ct);
+        TimeSpan stale, CancellationToken ct);
 
     /// <summary>The connection's lease, unless another poll holds it or it's backing off: null then.</summary>
     Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct);

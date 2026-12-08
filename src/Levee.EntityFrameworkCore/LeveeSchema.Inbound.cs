@@ -261,8 +261,12 @@ public static partial class LeveeSchema
               end $$;
             -- A source's connections due a poll, of those its roots name now (each namespace with its connection): a cursor no
             -- root names any longer (gone, left out by where, reassigned) is swept; one leased or backing off isn't due; each due
-            -- is given a poll job, inserted as the owner, unless one is still to run. Levee's own, as the platform.
-            create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_connections text[])
+            -- is given a poll job, inserted as the owner, unless one is still to run, or running and started within p_stale (its
+            -- lease): one older holds nothing, its node dead until Oxbow rescues it (0.11.0). One fan-out of a source at a time,
+            -- so two never both find a connection with none. Levee's own, as the platform.
+            drop function if exists {{schema}}.levee_inbound_poll_due(regclass, text, text, text[], text[]);
+            create or replace function {{schema}}.levee_inbound_poll_due(p_jobs regclass, p_source text, p_queue text, p_namespaces text[], p_connections text[],
+              p_stale interval)
               returns setof text language plpgsql security definer set search_path = {{schema}}, pg_temp
               as $$
               declare r record;
@@ -270,14 +274,16 @@ public static partial class LeveeSchema
               begin
                 perform {{schema}}.levee_inbound_poll_guard();
                 perform {{schema}}.levee_job_end_hold_of(p_jobs);
+                perform pg_advisory_xact_lock(hashtext('{{InboundPollJobKind}}'), hashtext(p_source));
                 delete from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and not (c.namespace = any(p_namespaces));
                 for r in select n.namespace, n.connection from unnest(p_namespaces, p_connections) as n(namespace, connection)
                     where not exists (select 1 from {{schema}}.{{InboundCursorTable}} c where c.source = p_source and c.namespace = n.namespace
                       and (c.claimed_until > clock_timestamp() or c.next_at > clock_timestamp()))
                     order by n.namespace loop
                   execute format('select true from %s where kind = $1 and args ->> ''source'' = $2 and args ->> ''connection'' = $3 '
-                    || 'and state::text in (''available'', ''pending'', ''running'', ''scheduled'', ''retryable'') limit 1', p_jobs)
-                    into v_queued using '{{InboundPollJobKind}}', p_source, r.connection;
+                    || 'and (state::text in (''available'', ''pending'', ''scheduled'', ''retryable'') '
+                    || 'or (state::text = ''running'' and attempted_at > clock_timestamp() - $4)) limit 1', p_jobs)
+                    into v_queued using '{{InboundPollJobKind}}', p_source, r.connection, p_stale;
                   if v_queued is null then
                     execute format('insert into %s (kind, args, queue, max_attempts) values ($1, $2, $3, 1)', p_jobs)
                       using '{{InboundPollJobKind}}', jsonb_build_object('source', p_source, 'connection', r.connection), p_queue;
@@ -851,12 +857,15 @@ public static partial class LeveeSchema
     /// <summary>What the runtime role is granted of a vendor's polls (0.9.0): every one of their functions it calls.</summary>
     internal static string[] InboundPollFunctions(string schema) =>
     [
-        $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[])",
+        InboundPollDue(schema),
         $"{schema}.levee_inbound_poll_claim(text, text, text, interval)",
         $"{schema}.levee_inbound_poll_accept(regclass, text, text, uuid, text, text, jsonb, text, text, text, text, text, text, integer)",
         $"{schema}.levee_inbound_poll_refused(text, text, uuid, text, interval)",
         $"{schema}.levee_inbound_poll_release(text, text, uuid)",
     ];
+
+    /// <summary>A poll's fan-out as 0.11.0 made it, holding back no connection behind a poll its node left running.</summary>
+    internal static string InboundPollDue(string schema) => $"{schema}.levee_inbound_poll_due(regclass, text, text, text[], text[], interval)";
 
     /// <summary>Each held socket's claim and cursor (0.11.0), by source and namespace.</summary>
     internal const string InboundSocketTable = "levee_inbound_socket";
