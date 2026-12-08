@@ -3,10 +3,11 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decisions, manifest, pages, parseDecision, read, root } from '../src/lib/source.mjs';
+import { decisions, manifest, pages, parseDecision, read, repo, root } from '../src/lib/source.mjs';
 import { leaks, quoted } from './leaks.mjs';
 import { expand, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
-import { tool, versioned } from '../src/lib/llms.mjs';
+import { ref, tool, versioned } from '../src/lib/llms.mjs';
+import { relinker } from '../src/lib/sync.mjs';
 import { lands, published, reaches, releasedTags } from './moved.mjs';
 import { brokenLinks, decisionProblems, guideProblems, linkedFiles, siteAnchors, staleSnippets, startPages } from './docs.mjs';
 
@@ -95,6 +96,13 @@ test('a snippet outside every project the solution builds is refused', () => {
 	assert.equal(unbuilt('docs/Examples/Wrong/Levee004.cs', projects, exists), undefined);
 	assert.match(unbuilt('docs/Examples/Loose.cs', projects, exists), /in no project/);
 	assert.match(unbuilt('docs/Examples/Examples.Stray/X.cs', projects, exists), /doesn't build/);
+});
+
+test("a page's link to main's files on GitHub names the tree its build is of, as its relative links do", () => {
+	const relinked = relinker(new Map())(read('docs/quickstart.md'), 'docs/quickstart.md');
+	assert.ok(relinked.includes(`(${repo}/blob/${ref}/CHANGELOG.md)`), 'the changelog link names the build\'s tree');
+	assert.doesNotMatch(relinked, /github\.com\/rkingon\/Levee\/(blob|tree)\/main\//);
+	assert.equal(relinker(new Map())('[c](https://github.com/rkingon/Levee/tree/main/docs/changelog)', 'docs/roadmap.md'), `[c](${repo}/tree/${ref}/docs/changelog)`);
 });
 
 test("a page's pinned tool is pinned to a release: the docs' own, or the latest before them", () => {

@@ -226,8 +226,8 @@ internal static partial class NewApp
 
     private const string HttpPrincipal = """
             // A caller signed in is a member of their tenant, by the claims sub and tenant: the app's shape, which each web's
-            // Development sign-in asks for by the same names. One who isn't is Levee's own anonymous caller, which the dispatcher
-            // answers 401 for what needs one (its own scope, every tenant's). Null answers 401: signed in, but naming no tenant.
+            // Development sign-in asks for by the same names. One who isn't is Levee's own anonymous caller, answered 401 for
+            // what needs a caller. Null answers 401: signed in, but naming no tenant.
             public static Principal? Principal(ClaimsPrincipal? user)
             {
                 if (user?.Identity?.IsAuthenticated != true)
@@ -280,7 +280,7 @@ internal static partial class NewApp
 
             [Fact]
             public async Task A_member_is_refused_another_tenants_scope() =>
-                Assert.Equal(ErrorKind.Forbidden, (await Authorize("member", Ada, new WorkScope("globex", ReadOnly: false)))?.Kind);
+                Assert.Equal((ErrorKind.Forbidden, "access.denied"), await Authorize("member", Ada, new WorkScope("globex", ReadOnly: false)) is { } refused ? (refused.Kind, refused.Code) : default);
 
             [Fact]
             public async Task A_member_is_refused_every_tenants_scope_which_is_an_operators() =>
@@ -298,8 +298,11 @@ internal static partial class NewApp
                 Assert.Null(await Authorize("anyone", anonymous, new WorkScope(null, ReadOnly: true) { Unscoped = true }));
                 Assert.NotNull(await Authorize("anyone", anonymous, new WorkScope("acme", ReadOnly: true)));
                 Assert.NotNull(await Authorize("anyone", anonymous, new WorkScope(null, ReadOnly: true)));
-                Assert.NotNull(await Authorize("member", anonymous, new WorkScope("acme", ReadOnly: true)));
             }
+
+            [Fact]
+            public async Task No_caller_is_refused_as_unauthenticated_not_forbidden() =>
+                Assert.Equal(ErrorKind.Unauthenticated, (await Authorize("member", new AnonymousPrincipal(), new WorkScope("acme", ReadOnly: true)))?.Kind);
         }
 
         """;
@@ -309,9 +312,9 @@ internal static partial class NewApp
         /// <summary>
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
         /// closed until it's written here. A tenant's operation grants a caller whose own tenant is request.Scope.Key, which
-        /// AccessPolicyTests holds it to.
+        /// AccessPolicyTests holds it to. No caller is 401, and a caller it doesn't grant 403.
         /// </summary>
-        [Refuses("access.unconfigured")]
+        [Refuses("access.denied", "access.unconfigured")]
         {{visibility}} sealed class AccessPolicy : IAccessPolicy
         {
             public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
@@ -321,6 +324,8 @@ internal static partial class NewApp
                     // is an operator's, and no operator is written here yet.
                     ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
                     ("member", Member member) when request.Scope is { Platform: false, Key: { } tenant } && tenant == member.Tenant => null,
+                    (var access, AnonymousPrincipal) => Error.Unauthenticated($"'{access}' needs a caller who's signed in: sign in first."),
+                    ("member", Member) => Error.Forbidden("access.denied", "A member acts in their own tenant's scope only."),
                     var (access, _) => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
                 });
         }

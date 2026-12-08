@@ -18,7 +18,10 @@ Until then, each change has left its notes in `.keybump/` (`dotnet keybump relea
 make).
 
 1. **Trial the branch** packed into a local feed (`dotnet pack Levee.slnx -c Release -p:Version=<version> -o <feed>`),
-   with its docs at that commit. What it finds is fixed on the branch, with its notes.
+   with its docs at that commit. What it finds is fixed on the branch, with its notes. Each trial, this one and step 7's,
+   runs with fresh `NUGET_PACKAGES`, `NUGET_HTTP_CACHE_PATH` and `DOTNET_CLI_HOME`: the SDK's tool-resolver cache, under
+   `DOTNET_CLI_HOME`, keeps the path a tool's version was first restored to, which `dotnet tool restore` doesn't replace,
+   so a published trial after this one at the same version would run the local build.
 2. **Ship the public API:** move each package's `PublicAPI.Unshipped.txt` entries into its `PublicAPI.Shipped.txt`,
    leaving `#nullable enable` alone in Unshipped.
 3. **Snapshot the release before it** into `tests/Levee.IntegrationTests/Upgrades/<previous>/`: `schema.sql` and
@@ -34,4 +37,5 @@ make).
    `v<version>` and make its GitHub release, so a tag is never ahead of its packages; a failed run is resumed by the next
    push, or by re-running it. Nothing is tagged by hand. The site workflow then builds the tag's docs at `/v/<version>/`,
    and at the root when it's the latest.
-7. **Trial the published release** from NuGet and the deployed site. What only it finds is the next fix release's.
+7. **Trial the published release** from NuGet and the deployed site, in its own fresh caches (step 1). What only it
+   finds is the next fix release's.

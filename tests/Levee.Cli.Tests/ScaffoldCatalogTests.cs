@@ -48,6 +48,8 @@ public sealed class ScaffoldCatalogTests
     {
         Assert.All(NewApp.Placeholders, p => Assert.True(NewApp.Scaffolded(p("Acme.Billing"))));
         Assert.True(NewApp.Scaffolded(NewApp.Placeholders[0]("Acme").ReplaceLineEndings("\r\n")));
+        // Each a release's own: one derived from another that no longer matches what it replaced would be a copy.
+        Assert.Equal(NewApp.Placeholders.Count, NewApp.Placeholders.Select(p => p("Acme")).Distinct(StringComparer.Ordinal).Count());
 
         var scaffold = NewApp.Placeholders[^1]("Acme.Billing");
         Assert.False(NewApp.Scaffolded(scaffold.Replace("platform's time", "platform's clock", StringComparison.Ordinal)));

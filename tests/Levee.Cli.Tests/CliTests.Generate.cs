@@ -97,7 +97,38 @@ public sealed partial class CliTests
     [InlineData("IReadOnlyList<NoteView,>")]
     [InlineData("noteView")]
     [InlineData("Product View")]
-    public void A_result_that_isnt_a_type_is_refused(string result) => Assert.Null(Levee.Cli.GenerateOperation.TypeNames(result));
+    [InlineData("IReadOnlyList<noteView>")]
+    [InlineData("object")]
+    [InlineData("nint")]
+    [InlineData("int<int>")]
+    [InlineData("int??")]
+    [InlineData("List<NoteView>??")]
+    public void A_result_that_isnt_a_type_is_refused(string result) => Assert.Null(Levee.Cli.GenerateOperation.ResultNames(result));
+
+    [Theory]
+    [InlineData("int")]
+    [InlineData("string?")]
+    [InlineData("Nullable<int>")]
+    [InlineData("IReadOnlyList<long>")]
+    [InlineData("IReadOnlyDictionary<string, decimal?>")]
+    [InlineData("List<NoteView>?")]
+    public void A_result_may_name_a_scalar_by_its_keyword(string result) => Assert.NotNull(Levee.Cli.GenerateOperation.ResultNames(result));
+
+    [Fact]
+    public async Task Generate_answers_with_a_scalar_named_by_its_keyword_declaring_nothing()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "invoices.count", "CountInvoices", "--access", "member", "--summary", "How many invoices a tenant has.",
+            "--scoped-by", "Tenant", "--result", "int");
+
+        Assert.Equal((0, ""), (code, error));
+        var contract = Read("Acme", "src", "Acme.Contracts", "Invoices", "CountInvoices.cs");
+        Assert.Contains("public sealed record CountInvoices(string Tenant) : IOperation<int>, IScopedOperation", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record int", contract, StringComparison.Ordinal);
+        Assert.Contains("IOperationHandler<CountInvoices, int>", Read("Acme", "src", "Acme.Application", "Invoices", "CountInvoicesHandler.cs"), StringComparison.Ordinal);
+    }
 
     [Fact]
     public async Task Generate_a_subscription_its_handler_watching_reading_then_following()

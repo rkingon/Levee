@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Levee.Web.Vite;
 
 namespace Levee.Cli;
 
@@ -57,10 +59,9 @@ internal static partial class NewApp
               cd {cd}{(choices.Build == false ? "\n  dotnet tool restore && dotnet build" : "")}
               dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule's fix
               dotnet test                        # the pipeline test, on Postgres in Docker
-              dotnet run --project src/{name}.Host   # with Postgres__Host, Postgres__Database and Postgres__RootCertificate set, and Postgres__Logins__app__Username/Password{(choices.Shape.Jobs ? " (and __jobs__)" : "")}
               {(webs.Count > 0
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
-                  : "dotnet levee generate web Site      # a web: pages through the typed client, its Vite project, a test")}
+                  : "dotnet levee dev                   # the Host under dotnet watch, on the app's Postgres in Docker\n  dotnet levee generate web Site      # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
               dotnet levee db schema{jobs,-7}     # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
               dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
@@ -299,21 +300,17 @@ internal static partial class NewApp
     /// <summary>The pinned tool restored and the app built, as its first <c>cd</c> would; a failure leaves the scaffold for its rerun.</summary>
     private static async Task<int> FinishAsync(string root, string cd, TextWriter output, TextWriter error, CancellationToken ct)
     {
-        (string Step, string[] Args)[] steps =
-        [
-            ("dotnet tool restore", ["tool", "restore"]),
-            ("dotnet build", ["build", "-nologo", .. Child.NoBuildServers]),
-        ];
-        for (var i = 0; i < steps.Length; i++)
+        var steps = Steps(root, PackageManager.Runs, Dev.NodeVersion);
+        for (var i = 0; i < steps.Count; i++)
         {
             output.WriteLine($"\n  {steps[i].Step}");
-            var code = (await Child.RunAsync(Child.Dotnet(steps[i].Args, root), Child.Build, ct, line => Said(output, line), line => Said(error, line))).Code;
+            var code = (await Child.RunAsync(steps[i].Start, Child.Build, ct, line => Said(output, line), line => Said(error, line))).Code;
             if (code != 0)
             {
                 error.WriteLine($"""
 
                     {steps[i].Step} failed (exit {code}): what it said is above. The app is written and left in place.
-                    Fix: correct what it names (a package source it couldn't reach, a version it couldn't find), then rerun: cd {cd} && {string.Join(" && ", steps[i..].Select(s => s.Step))}
+                    Fix: correct what it names (a package source it couldn't reach, a version it couldn't find), then rerun: cd {cd} && {string.Join(" && ", steps.Skip(i).Select(s => s.Step))}
                     """);
                 return code;
             }
@@ -327,6 +324,28 @@ internal static partial class NewApp
                 writer.WriteLine($"    {line}");
             }
         }
+    }
+
+    /// <summary>
+    /// What finishes the app: the tool restored, then the webs' packages installed as dev installs them where Node.js runs
+    /// Vite and pnpm (or corepack's) is there, so the first build holds their scripts to the rules; then the build. Only the
+    /// scaffold's own workspace, pnpm's at the app's root: a lockfile the directory already had names another manager, which
+    /// the package.json's pnpm pin refuses, and another directory than the rerun line's. Otherwise the build's own warning
+    /// says what to install.
+    /// </summary>
+    internal static IReadOnlyList<(string Step, ProcessStartInfo Start)> Steps(string root, Func<string, bool> runs, Func<string?> node)
+    {
+        var webs = Dev.Find(root).Where(r => r.Web).ToList();
+        var installs = webs.Count > 0 && Dev.NodeProblem(node()) is null
+            && webs.All(w => PackageManager.Of(Path.Combine(Path.GetDirectoryName(w.Project)!, "ui")) is { Name: PackageManager.Pnpm } manager
+                && Path.GetFullPath(manager.Root) == Path.GetFullPath(root) && manager.Command(runs) is not null)
+            ? Dev.Installs(webs, runs) : [];
+        return
+        [
+            ("dotnet tool restore", Child.Dotnet(["tool", "restore"], root)),
+            .. installs.Select(i => (string.Join(' ', i.Command), Dev.Start(i.Command, i.Directory))),
+            ("dotnet build", Child.Dotnet(["build", "-nologo", .. Child.NoBuildServers], root)),
+        ];
     }
 
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$")]
@@ -726,58 +745,69 @@ internal static partial class NewApp
 
             """,
         // 0.8.0
-        name => $$"""
-            {
-              "operations": [
-                {
-                  "name": "health.ping",
-                  "access": "anyone",
-                  "effects": "read",
-                  "idempotency": "safe",
-                  "platform": false,
-                  "scope": "unscoped",
-                  "internal": false,
-                  "streams": false,
-                  "handled": true,
-                  "summary": "Answers with the platform's time.",
-                  "type": "{{name}}.Contracts.Health.Ping",
-                  "result": "{{name}}.Contracts.Health.Pong",
-                  "replayable": true,
-                  "errors": [],
+        Catalog080,
+        // 0.11.0: the policy refuses a member elsewhere access.denied.
+        name => Catalog080(name).Replace("""
                   "refusals": [
                     "access.unconfigured"
-                  ],
-                  "types": {
-                    "{{name}}.Contracts.Health.Ping": {
-                      "kind": "record",
-                      "members": []
-                    },
-                    "{{name}}.Contracts.Health.Pong": {
-                      "kind": "record",
-                      "members": [
-                        {
-                          "name": "at",
-                          "type": "DateTimeOffset"
-                        }
-                      ]
-                    }
-                  }
-                }
+            """, """
+                  "refusals": [
+                    "access.denied",
+                    "access.unconfigured"
+            """, StringComparison.Ordinal),
+    ];
+
+    private static string Catalog080(string name) => $$"""
+        {
+          "operations": [
+            {
+              "name": "health.ping",
+              "access": "anyone",
+              "effects": "read",
+              "idempotency": "safe",
+              "platform": false,
+              "scope": "unscoped",
+              "internal": false,
+              "streams": false,
+              "handled": true,
+              "summary": "Answers with the platform's time.",
+              "type": "{{name}}.Contracts.Health.Ping",
+              "result": "{{name}}.Contracts.Health.Pong",
+              "replayable": true,
+              "errors": [],
+              "refusals": [
+                "access.unconfigured"
               ],
-              "events": [],
-              "tested": {
-                "operations": {
-                  "health.ping": {
-                    "sent": true,
-                    "codes": []
-                  }
+              "types": {
+                "{{name}}.Contracts.Health.Ping": {
+                  "kind": "record",
+                  "members": []
                 },
-                "vendors": {}
+                "{{name}}.Contracts.Health.Pong": {
+                  "kind": "record",
+                  "members": [
+                    {
+                      "name": "at",
+                      "type": "DateTimeOffset"
+                    }
+                  ]
+                }
               }
             }
+          ],
+          "events": [],
+          "tested": {
+            "operations": {
+              "health.ping": {
+                "sent": true,
+                "codes": []
+              }
+            },
+            "vendors": {}
+          }
+        }
 
-            """,
-    ];
+        """;
 
     /// <summary>
     /// Whether the catalog is exactly one a release's scaffold wrote: a placeholder no client or job was built on, so the

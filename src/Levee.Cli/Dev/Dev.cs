@@ -394,7 +394,7 @@ internal static partial class Dev
         + "provides it, is on the PATH. Fix: run corepack enable (corepack ships with Node.js 22 and 24; npm install -g corepack adds it to a "
         + "later one), or install pnpm 10 (npm install -g pnpm@10).";
 
-    private static ProcessStartInfo Start(IReadOnlyList<string> command, string directory)
+    internal static ProcessStartInfo Start(IReadOnlyList<string> command, string directory)
     {
         var start = OperatingSystem.IsWindows() ? new ProcessStartInfo("cmd.exe", ["/c", .. command]) : new ProcessStartInfo(command[0], command.Skip(1));
         start.WorkingDirectory = directory;
@@ -425,7 +425,7 @@ internal static partial class Dev
             : $"dotnet levee dev runs each web's Vite, and Node.js {version.Trim()} is older than Vite runs on. Fix: install Node.js 22 LTS (https://nodejs.org); Vite needs Node.js 20.19 or 22.12 and later.";
     }
 
-    private static string? NodeVersion()
+    internal static string? NodeVersion()
     {
         try
         {
