@@ -1741,6 +1741,12 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 … …'s read opened its answer's events and answered something else: nothing reads them, and the call can't end as they do. Fix: answer what reply.Events(...) answers, and map its events in the adapter, outside the read: (await <yourApi>.<YourAction>(<yourArguments>, ct)).Map(stream => stream.Select(<yourMapping>)).
 ```
 
+### Stream sent again
+
+```text wrap
+… …'s answer is streamed, and was sent to the vendor again after its first bytes arrived: the vendor has begun answering it, and would take the second as a request of its own. Fix: send each attempt once from the provider's handlers (base.SendAsync once); a streamed answer that opened is never sent again, by Levee's retries or after its credential is refused.
+```
+
 ### Taken key other
 
 ```text wrap

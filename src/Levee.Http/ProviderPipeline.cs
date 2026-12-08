@@ -319,15 +319,9 @@ internal sealed class TransportEdge : DelegatingHandler
         {
             throw new DeadlinePassedException();
         }
-        // An attempt is handed over once where it may not be sent again: a handler of the app's that resends it sends a charge
-        // nothing records, an act the marker doesn't hold, or what an exchange already spent.
-        if (call.HandOff() > 1 && call.Action.Resend == Resend.BeforeTheWire)
-        {
-            var (provider, action) = (call.Provider.Name, call.Action.Name);
-            throw new InvalidOperationException(call.Action.Billed ? ProviderChecks.BilledHandedTwice.Format(provider, action)
-                : call.Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice.Format(provider, action)
-                : ProviderChecks.HandedTwice.Format(provider, action));
-        }
+        // What may not leave again doesn't, whoever sends it: a handler of the app's that resends an attempt sends a charge nothing
+        // records, an act the marker doesn't hold, what an exchange already spent, or a stream the vendor has begun answering.
+        call.HandOff();
         // A run that lost its claim (its lease ran out, and another took the marker) hands nothing over.
         if (call.Once is { } once && !await once.HandAsync(cancellationToken))
         {

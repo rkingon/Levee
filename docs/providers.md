@@ -641,8 +641,9 @@ internal sealed class AcmeReplies(AcmeChatApi acme) : IReplies
 ```
 <!-- end-snippet -->
 
-The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is,
-since what the vendor did can't be undone. A failure past the first event is thrown from the enumeration as
+The request asks for `text/event-stream`, and is sent again only before its answer's first byte; after it, nothing is
+(Levee's retries, a handler of the provider's, a credential had again for a read that answers it refused), since what the
+vendor did can't be undone. A failure past the first event is thrown from the enumeration as
 `OperationFailedException` with Levee's code, and a handler that lets it go answers that error, rolled back, as if it had
 returned it. The stream's call ends once: at its last event, on a failure, or as it's let go of (an enumeration stopped
 early, the stream disposed, or nothing read for its idle timeout). An action done once (`Acts.Once`) isn't streamed: no

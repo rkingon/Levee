@@ -22,7 +22,6 @@ internal sealed partial class ProviderCall
     private int _attempts;
     private int _reached;
     private int _everReached;
-    private int _opened;
     private int _status;
     private int _handoffs;
     private int _wireStatus;
@@ -81,6 +80,9 @@ internal sealed partial class ProviderCall
     /// <summary>The call whose handler sends it, as the dispatcher observed it; null outside any handler.</summary>
     public ProviderCaller? Caller { get; init; }
 
+    /// <summary>The send it's a call of: its own, or, where it's sent again after its credential was refused, the first call's.</summary>
+    public ProviderSend Send { get; init; } = new();
+
     /// <summary>The call of an <see cref="Acts.Once"/> action it's a send of, whose claim is held as each attempt is handed over.</summary>
     public OnceRun? Once { get; init; }
 
@@ -125,12 +127,12 @@ internal sealed partial class ProviderCall
     public bool MayHaveReached => Volatile.Read(ref _reached) == 1;
 
     /// <summary>
-    /// Whether the current attempt may be sent again within the call: never once a streamed answer's first bytes arrived,
-    /// whatever fails after them (a handler of the app's, the attempt's timeout), since the vendor has begun answering it;
-    /// otherwise always, unless its action may not be repeated (<see cref="Resend.BeforeTheWire"/>) and it may have reached
-    /// the vendor. Its caller's retry (a job's) is the one that sends such a call again, as a run of its own.
+    /// Whether the current attempt may be sent again within the call: never once its send's streamed answer opened
+    /// (<see cref="ProviderSend.Opened"/>); otherwise always, unless its action may not be repeated
+    /// (<see cref="Resend.BeforeTheWire"/>) and it may have reached the vendor. Its caller's retry (a job's) is the one that
+    /// sends such a call again, as a run of its own.
     /// </summary>
-    public bool MaySendAgain => Volatile.Read(ref _opened) == 0 && (Action.Resend == Resend.Freely || !MayHaveReached);
+    public bool MaySendAgain => !Send.Opened && (Action.Resend == Resend.Freely || !MayHaveReached);
 
     /// <summary>What's left of <paramref name="total"/>, the call's one deadline, measured from when it began; never none, so a call begun past it is timed out at once.</summary>
     public TimeSpan Left(TimeSpan total) => total - _time.GetElapsedTime(_started) is var left && left > TimeSpan.Zero ? left : TimeSpan.FromTicks(1);
@@ -140,7 +142,7 @@ internal sealed partial class ProviderCall
     {
         if (await Answer.HoldAsync(response, ct))
         {
-            Volatile.Write(ref _opened, 1);
+            Send.Open();
         }
     }
 
@@ -174,8 +176,24 @@ internal sealed partial class ProviderCall
 
     public void WireFailed(Exception failure) => Volatile.Write(ref _wireFailure, Failure(failure)?.Code ?? LeveeErrors.Internal);
 
-    /// <summary>The current attempt handed to the wire once more: how many times it has been.</summary>
-    public int HandOff() => Interlocked.Increment(ref _handoffs);
+    /// <summary>
+    /// The current attempt handed to the transport once more, and refused if it may not leave again: never once its send's
+    /// streamed answer opened, whichever call, attempt or handler sends it; and once within its attempt where its action may
+    /// not be sent again once it may have reached the vendor (<see cref="Resend.BeforeTheWire"/>).
+    /// </summary>
+    public void HandOff()
+    {
+        if (Send.Opened)
+        {
+            throw new InvalidOperationException(ProviderChecks.StreamSentAgain.Format(Provider.Name, Action.Name));
+        }
+        if (Interlocked.Increment(ref _handoffs) > 1 && Action.Resend == Resend.BeforeTheWire)
+        {
+            throw new InvalidOperationException(Action.Billed ? ProviderChecks.BilledHandedTwice.Format(Provider.Name, Action.Name)
+                : Action.Acts == Acts.Once ? ProviderChecks.OnceHandedTwice.Format(Provider.Name, Action.Name)
+                : ProviderChecks.HandedTwice.Format(Provider.Name, Action.Name));
+        }
+    }
 
     public long Timestamp() => _time.GetTimestamp();
 
@@ -500,4 +518,19 @@ internal sealed partial class ProviderCall
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Provider} {Action}'s answer isn't its {Record}: {Failure} (call {Call})")]
     private static partial void LogUnread(ILogger logger, string provider, string action, string record, string failure, string call);
+}
+
+/// <summary>
+/// One send of an action, across every call made of it (its credential refused and had again is a call of its own): what may
+/// leave of it. Once a streamed answer of it opened, the vendor has begun answering it, so nothing of it leaves again,
+/// whatever fails after (a handler of the app's, an attempt's timeout, a read that answers its credential refused).
+/// </summary>
+internal sealed class ProviderSend
+{
+    private int _opened;
+
+    /// <summary>Whether a streamed answer of it opened: its first bytes arrived.</summary>
+    public bool Opened => Volatile.Read(ref _opened) == 1;
+
+    public void Open() => Volatile.Write(ref _opened, 1);
 }
