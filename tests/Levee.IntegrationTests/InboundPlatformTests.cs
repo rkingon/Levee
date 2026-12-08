@@ -140,15 +140,21 @@ internal sealed class StartProbeRunHandler(IJobs jobs) : IOperationHandler<Start
 public sealed record ProbeRun(string Id, string Into);
 
 /// <summary>Writes into a project, or publishes to the catalog, as the system's process: how each send ended, by its run's id.</summary>
-internal sealed class ProbeRunProcess : IProcess<ProbeRun>
+internal sealed class ProbeRunProcess(Dispatcher dispatcher) : IProcess<ProbeRun>
 {
+    private static readonly SystemPrincipal Another = new("another");
+
     public static readonly ConcurrentDictionary<string, string> Ended = new();
 
     public async Task RunAsync(ProbeRun input, ProcessContext context, CancellationToken ct)
     {
-        var sent = input.Into == "platform"
-            ? await context.SendAsync(new PublishProbePlan(Guid.Parse(input.Id), "from a process"), ct)
-            : await context.SendAsync(new WriteHandedText(input.Into, "from a process"), ct);
+        var sent = input.Into switch
+        {
+            "platform" => await context.SendAsync(new PublishProbePlan(Guid.Parse(input.Id), "from a process"), ct),
+            // What a Composition service the process calls does when it sends as its own: the platform's work, at its level.
+            "as-another" => await dispatcher.SendAsync(new PublishProbePlan(Guid.Parse(input.Id), "as another"), Another, ct),
+            _ => await context.SendAsync(new WriteHandedText(input.Into, "from a process"), ct),
+        };
         Ended[input.Id] = sent.IsSuccess ? "ok" : sent.Error.Code;
     }
 }
@@ -481,6 +487,23 @@ public sealed class InboundPlatformTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal(LeveeErrors.ScopeViolation, await RanAsync(into));
         Assert.Equal("ok", await RanAsync(publish));
         Assert.Equal("0|1", await OwnerAsync(db.Owner, $"select (select count(*) from texts) || '|' || (select count(*) from plans where id = '{publish}')"));
+    }
+
+    /// <summary>A process a delivery starts sends only as its caller: a send as another principal, at its own level, is refused before it runs.</summary>
+    [Fact]
+    public async Task A_process_a_platforms_delivery_starts_that_sends_as_another_caller_is_refused_before_that_send_runs()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await StartAsync(db);
+        using var http = app.GetTestClient();
+        var run = Guid.CreateVersion7().ToString();
+        var eventId = Event();
+
+        await http.SendAsync(Signed(eventId, new CatalogChange(run, "as-another", "start-run")), Ct);
+
+        Assert.Equal("processed", await SettledAsync(db, eventId));
+        Assert.Equal(LeveeErrors.Internal, await RanAsync(run));
+        Assert.Equal("0", await OwnerAsync(db.Owner, $"select count(*)::text from plans where id = '{run}'"));
     }
 
     private static async Task<string> RanAsync(string run)
