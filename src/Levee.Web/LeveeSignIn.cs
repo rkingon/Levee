@@ -466,6 +466,8 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         {
             _http.Response.StatusCode = StatusCodes.Status401Unauthorized;
             _http.Response.Headers[LeveeSignIn.SignInHeader] = signIn;
+            // An answer for the runtime, not a page: the app's status pages would re-execute it into a sign-in challenge.
+            _http.Response.ContentLength = 0;
             return true;
         }
         if (HttpMethods.IsGet(request.Method) && !request.IsHtmx() && IsStream(request))

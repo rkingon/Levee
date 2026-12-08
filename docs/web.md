@@ -948,7 +948,8 @@ is the first paint, and the stream pushes the list again when notes change.
   while it's open (the browser's next request does, and only that request can set the cookie). So under `AddLeveeSignIn`
   nothing is pushed once the token is due a refresh (near its expiry, or the session's end): the stream ends there, the
   browser opens it again, its request refreshes the session, and the page is brought up to date. A push its own `each`
-  makes is held the same; signals and HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
+  makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
+  HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
   as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
 - **A pushed list's rows have stable ids.** The morph matches what the push brings to what the page holds by `id`, then

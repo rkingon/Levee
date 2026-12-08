@@ -375,8 +375,9 @@ public static class LeveeLive
         /// <summary>
         /// A burst's events, each signal and push once (its last), each HTML as it came; the pushes rendered as the page's
         /// caller, one whose data is what the page showed left out, unless a change in the same burst sends it. Expired once
-        /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: the stream
-        /// ends there to be opened again, rather than closed for good.
+        /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: nothing of the
+        /// burst is sent, and the stream ends there to be opened again, which brings the page up to date, rather than closed
+        /// for good.
         /// </summary>
         private static async Task<(IReadOnlyList<SseItem<string>> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
             HttpContext http, DateTimeOffset due, CancellationToken ct)
@@ -412,7 +413,7 @@ public static class LeveeLive
                 }
                 if (DateTimeOffset.UtcNow >= due)
                 {
-                    return (sent, null, true);
+                    return ([], null, true);
                 }
                 try
                 {
@@ -420,7 +421,7 @@ public static class LeveeLive
                     // Its load may have been sent past it, however late the render began.
                     if (DateTimeOffset.UtcNow >= due)
                     {
-                        return (sent, null, true);
+                        return ([], null, true);
                     }
                     if (showed is null || digest != showed)
                     {
@@ -429,7 +430,7 @@ public static class LeveeLive
                 }
                 catch (FragmentFailedException failed)
                 {
-                    return (sent, failed.Error, failed.Error.Kind == ErrorKind.Unauthenticated && DateTimeOffset.UtcNow >= due);
+                    return failed.Error.Kind == ErrorKind.Unauthenticated && DateTimeOffset.UtcNow >= due ? ([], null, true) : (sent, failed.Error, false);
                 }
             }
             return (sent, null, false);

@@ -43,9 +43,20 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     private readonly FakeTimeProvider _time = new(DateTimeOffset.Parse("2026-12-06T12:00:00Z", CultureInfo.InvariantCulture));
     private readonly List<string> _asked = [];
     private Func<HttpResponseMessage> _provider = () => Tokens("next-access", "next-refresh");
-    private readonly FakePlatform _platform = new(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
-        ? FakePlatform.Events(Following + Note)
-        : FakePlatform.Json("""[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}]"""));
+    private static readonly FragmentUrl Slow = FragmentUrl.FromRoute(typeof(HeldNotes), "/{tenant}/notes/held", FragmentMethod.Get, "slow");
+
+    private readonly FakePlatform _platform = new(r =>
+    {
+        if (r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal))
+        {
+            return FakePlatform.Events(Following + Note);
+        }
+        if (r.Content!.ReadAsStringAsync().GetAwaiter().GetResult().Contains("slow", StringComparison.Ordinal))
+        {
+            Thread.Sleep(TimeSpan.FromSeconds(3));
+        }
+        return FakePlatform.Json("""[{"id":"5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10","text":"Ship it","createdAt":"2026-11-29T09:00:00Z"}]""");
+    });
     private WebApplication? _web;
 
     public async ValueTask DisposeAsync()
@@ -124,6 +135,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         web.UseAuthorization();
         web.MapLeveeSignIn();
         web.MapGet("/live", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+        web.MapGet("/live/two", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List), LiveEvent.Push(new SseEvent("slow"), Slow)));
         web.MapGet("/live/each", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), _ => LiveEvent.Push(Notes, List)));
         web.MapGet("/live/feed", (LeveeClient platform) => platform.Live(new WatchNotes("acme"), note => LiveEvent.Html(Notes, $"<p>{note.Text}</p>")));
         web.MapLeveeWeb<HeldApp>();
@@ -320,6 +332,22 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_burst_whose_later_render_crosses_the_tokens_refresh_sends_none_of_it()
+    {
+        await WebAsync();
+        var cookie = await RefreshableAsync();
+        Until(TimeSpan.FromSeconds(1));
+
+        var body = await (await SendAsync("/live/two", cookie, As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        // The first rendered in time and the second past it: the stream ends to be opened again, sending neither.
+        Assert.Equal(2, Bearers("/ops/notes.list").Count());
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_push_made_as_it_streams_is_held_to_the_token_too_and_html_it_makes_isnt()
     {
         await WebAsync();
@@ -375,6 +403,8 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.Unauthorized, recheck.StatusCode);
         Assert.Equal("/_levee/sign-in", recheck.Headers.GetValues("Levee-Sign-In").Single());
+        // Said to the runtime with no body, so an app's status pages leave it as it is.
+        Assert.Equal(0, recheck.Content.Headers.ContentLength);
         Assert.True(Clears(recheck));
         Assert.Equal(HttpStatusCode.NoContent, signedIn.StatusCode);
     }
