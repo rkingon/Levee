@@ -159,12 +159,19 @@ public static partial class LeveeOxbowServiceCollectionExtensions
                         });
                 }
                 // One supervisor per held source, on its deliveries' queue, never its holders' (each takes a worker for its term).
+                // Unique within a lease, not while one runs: a dead node's supervisor stays running until Oxbow rescues it (an hour by
+                // default), and would hold back every dead holder's replacement that long. Two at once are safe:
+                // levee_inbound_socket_due runs one per source at a time.
                 var sockets = InboundSocketsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundSocketsHeld>());
                 foreach (var heldOpen in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => !sockets && s.Options.Socket is not null))
                 {
                     var name = heldOpen.Name;
                     o.AddPeriodicJob($"levee_inbound_socket:{name}", PeriodicSchedule.Every(InboundSocketHolder.Supervision(heldOpen)), () => new SuperviseInboundSockets(name),
-                        new InsertOptions { Queue = heldOpen.Options.Queue, MaxAttempts = 1, Unique = new UniqueOptions { ByArgs = true, ByState = PollInboundWorker.LiveStates } });
+                        new InsertOptions
+                        {
+                            Queue = heldOpen.Options.Queue, MaxAttempts = 1,
+                            Unique = new UniqueOptions { ByArgs = true, ByPeriod = InboundSocketHolder.Lease(heldOpen), ByState = PollInboundWorker.LiveStates },
+                        });
                 }
             }
         });
