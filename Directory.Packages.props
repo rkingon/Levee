@@ -49,6 +49,8 @@
     <PackageVersion Include="Microsoft.Extensions.TimeProvider.Testing" Version="10.0.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageVersion Include="Testcontainers.PostgreSql" Version="4.17.0" />
+    <!-- A provider plugin, as an app with a vector column configures it: the tests' alone, never a package's. -->
+    <PackageVersion Include="Pgvector.EntityFrameworkCore" Version="0.3.0" />
     <!-- An app's exporter, as the scaffold's Host wires it: Levee's own packages never reference OpenTelemetry. -->
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />

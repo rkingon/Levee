@@ -6,8 +6,22 @@ internal static class PostgresChecks
     private const string Area = "Postgres";
 
     public static readonly RunTimeCheck HoldUnbuildable = new(Area,
-        "{0} has no constructor that takes only its DbContextOptions<{0}>, so its model can't be read to hold its aggregates. Fix: "
-        + "migrationBuilder.Sql(LeveeSchema.HoldAggregates(<yourContext>.Model)) with a {0} made as the app makes it.");
+        "{0} has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<{0}>, so its model can't "
+        + "be read to hold its aggregates. Fix: beside {0}, the factory dotnet ef makes it with, configured as AddDbContext configures it "
+        + "and calling the constructor {0} has, with what else it takes: internal sealed class DesignTime{0} : IDesignTimeDbContextFactory<{0}> "
+        + "{{ public {0} CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<{0}>().UseNpgsql(\"Host=localhost\").Options, <its other arguments>); }}");
+
+    public static readonly RunTimeCheck HoldFactories = new(Area,
+        "{0} has more than one design-time factory ({1}), so which configures the model its aggregates are held from is unknown. "
+        + "Fix: keep one IDesignTimeDbContextFactory<{0}> in its assembly, configured as AddDbContext configures it.");
+
+    public static readonly RunTimeCheck HoldModelUnbuilt = new(Area,
+        "{0}'s model couldn't be built to hold its aggregates. EF says: {1} With no design-time factory in its assembly, it's built on "
+        + "UseNpgsql() alone, not as the app configures its provider. Fix: where the mapping EF refuses needs a provider plugin (pgvector's "
+        + "Vector), beside {0} the factory dotnet ef makes it with, configured as AddDbContext configures it, plugins included: internal "
+        + "sealed class DesignTime{0} : IDesignTimeDbContextFactory<{0}> {{ public {0} CreateDbContext(string[] args) => "
+        + "new(new DbContextOptionsBuilder<{0}>().UseNpgsql(\"Host=localhost\", o => o.UseVector()).Options); }}; otherwise, the "
+        + "mapping EF names, in {0}'s OnModelCreating.");
 
     public static readonly RunTimeCheck QuotaUncounted = new(Area,
         "The quota {0} can't be counted: {1}'s Levee schema has no {2} the runtime role may run. Fix: "
