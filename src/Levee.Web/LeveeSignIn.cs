@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Net.ServerSentEvents;
 using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Antiforgery;
@@ -55,6 +56,21 @@ public static partial class LeveeSignIn
     /// guest a link it keeps, to come back to itself from another browser, short of verifying.
     /// </summary>
     public const string GuestLinkPath = "/_levee/guest/link";
+
+    /// <summary>
+    /// Where a browser whose session ended is sent to sign in again (<c>?returnUrl=</c> a path of this web's, back to it once
+    /// signed in): the provider's sign-in, or straight back for someone signed in already. Development's sign-in page has the
+    /// same path.
+    /// </summary>
+    public const string SignInPath = "/_levee/sign-in";
+
+    /// <summary>A live page's stream telling its browser the session ended: its data is <see cref="SignInPath"/>, under the web's path base.</summary>
+    internal const string SignInEvent = "levee:sign-in";
+
+    /// <summary>A live page's recheck answered the same, 401 with <see cref="SignInPath"/>, under the web's path base.</summary>
+    internal const string SignInHeader = "Levee-Sign-In";
+
+    internal static readonly Error SessionEnded = Error.Of(ErrorKind.Unauthenticated, LeveeErrors.Unauthenticated, "The session ended; sign in again.");
 
     /// <summary>The authorization request's parameter that starts a guest, as Levee.Identity reads it.</summary>
     private const string GuestParameter = "levee_guest";
@@ -145,6 +161,7 @@ public static partial class LeveeSignIn
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         endpoints.MapPost(SignOutPath, SignOutAsync);
+        endpoints.MapGet(SignInPath, (string? returnUrl, HttpContext http) => SignIn(returnUrl, http)).AllowAnonymous();
         endpoints.MapGet(GuestPath, (string? returnUrl, string? resume) => new GuestResult(returnUrl, resume == "1")).AllowAnonymous();
         endpoints.MapGet(GuestLinkPath, GuestLink).AllowAnonymous();
         return endpoints;
@@ -157,6 +174,17 @@ public static partial class LeveeSignIn
     /// path of this web's is refused, 400. Someone already signed in stays who they are.
     /// </summary>
     public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl, resume: false);
+
+    private static IResult SignIn(string? returnUrl, HttpContext http)
+    {
+        if (returnUrl is { Length: > 0 } && !IsLocal(returnUrl))
+        {
+            return Results.BadRequest();
+        }
+        return http.User.Identity?.IsAuthenticated == true
+            ? Results.LocalRedirect(Local(returnUrl))
+            : Results.Challenge(new AuthenticationProperties { RedirectUri = Local(returnUrl) }, [OpenIdConnectDefaults.AuthenticationScheme]);
+    }
 
     /// <summary>The provider's page that makes this browser's guest its link back, for this web, at <paramref name="returnUrl"/>.</summary>
     private static IResult GuestLink(string? returnUrl, Microsoft.Extensions.Options.IOptionsMonitor<OpenIdConnectOptions> oidc)
@@ -259,11 +287,9 @@ public static partial class LeveeSignIn
         var now = Now(context.HttpContext);
         var options = context.HttpContext.RequestServices.GetRequiredService<LeveeSignInOptions>();
         var properties = context.Properties;
-        var expires = properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e)
-            ? e : DateTimeOffset.MinValue;
-        var refreshed = properties.Items.TryGetValue(Refreshed, out var r) && long.TryParse(r, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue;
-        var ends = properties.Items.TryGetValue(Ends, out var d) && long.TryParse(d, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue;
-        if (now >= ends)
+        var (expires, refreshed, ends) = Times(properties);
+        // A session that forwards no token would send its caller on as no one.
+        if (now >= ends || properties.GetTokenValue("access_token") is not { Length: > 0 })
         {
             await EndAsync(context);
             return;
@@ -297,7 +323,8 @@ public static partial class LeveeSignIn
         }
         // Every request sharing the answer keeps it as of when it was asked for, so none stretches the token's life.
         now = shared.At;
-        if (answer.ValueKind != JsonValueKind.Object || answer.TryGetProperty("error", out _) || !answer.TryGetProperty("access_token", out var access))
+        if (answer.ValueKind != JsonValueKind.Object || answer.TryGetProperty("error", out _) || !answer.TryGetProperty("access_token", out var access)
+            || access.ValueKind != JsonValueKind.String || access.GetString() is not { Length: > 0 })
         {
             await EndAsync(context);
             return;
@@ -330,15 +357,50 @@ public static partial class LeveeSignIn
         context.HttpContext.Items[KeptThisRequest] = properties;
     }
 
+    /// <summary>
+    /// How long this request's session token goes on before a request would refresh it, or its session end if that's sooner;
+    /// past that point already (the provider out of reach, holding while the token does), until the token expires. Null
+    /// without this sign-in. A live page's stream, which can't refresh what it opened with, ends there to be opened again.
+    /// </summary>
+    internal static async Task<TimeSpan?> TokenLeftAsync(HttpContext http)
+    {
+        if (http.RequestServices.GetService<LeveeSignInOptions>() is null
+            || await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is not { Succeeded: true, Properties: { } properties })
+        {
+            return null;
+        }
+        var (expires, refreshed, ends) = Times(properties);
+        // A token whose expiry nobody said is refreshed by each request, and held to nothing here.
+        if (expires == DateTimeOffset.MinValue)
+        {
+            return null;
+        }
+        var now = Now(http);
+        var due = expires - NearExpiry(expires - refreshed);
+        if (due <= now)
+        {
+            due = expires;
+        }
+        return (ends < due ? ends : due) - now;
+    }
+
+    private static (DateTimeOffset Expires, DateTimeOffset Refreshed, DateTimeOffset Ends) Times(AuthenticationProperties properties) =>
+    (
+        properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue,
+        properties.Items.TryGetValue(Refreshed, out var r) && long.TryParse(r, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue,
+        properties.Items.TryGetValue(Ends, out var d) && long.TryParse(d, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue
+    );
+
     /// <summary>How near its expiry a token is refreshed: the last quarter of its lifetime, at most its last minute.</summary>
     internal static TimeSpan NearExpiry(TimeSpan lifetime) =>
         lifetime <= TimeSpan.Zero ? TimeSpan.FromMinutes(1) : TimeSpan.FromTicks(Math.Min(TimeSpan.FromMinutes(1).Ticks, lifetime.Ticks / 4));
 
-    private static async Task EndAsync(CookieValidatePrincipalContext context)
+    // SessionGuard clears the cookie as it answers the request.
+    private static Task EndAsync(CookieValidatePrincipalContext context)
     {
         context.HttpContext.Items[KeptThisRequest] = false;
         context.RejectPrincipal();
-        await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        return Task.CompletedTask;
     }
 
     /// <summary>Whether this request's session ended as it was authenticated (its refresh refused, its lifetime over).</summary>
@@ -362,8 +424,10 @@ public static partial class LeveeSignIn
 
 /// <summary>
 /// A request whose session ended as it was authenticated is answered as signed out before any endpoint runs, so nothing it
-/// would have sent goes to the platform as no one: a page is sent to sign in again and back, htmx is told to reload, anything
-/// else is 401. Runs in <c>UseAuthentication</c>, as OpenID Connect's callbacks do.
+/// would have sent goes to the platform as no one, and the browser is sent to sign in again and back to its page, as a
+/// page's own request is: a page by the challenge, htmx by <c>HX-Redirect</c> to <see cref="LeveeSignIn.SignInPath"/>, a live
+/// page's stream by <c>levee:sign-in</c>; anything else is 401. Runs in <c>UseAuthentication</c>, as OpenID Connect's
+/// callbacks do.
 /// </summary>
 internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> cookies, IOptionsMonitor<OpenIdConnectOptions> provider) : IAuthenticationRequestHandler
 {
@@ -390,22 +454,52 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         }
         var session = await _http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         // A cookie that no longer holds (its session over, its key ring gone) is a session ended too, never no one.
-        if (session.Failure is not null)
-        {
-            await _http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        }
-        else if (!LeveeSignIn.EndedThisRequest(_http))
+        if (session.Failure is null && !LeveeSignIn.EndedThisRequest(_http))
         {
             return false;
         }
-        if (HttpMethods.IsGet(request.Method) && !request.IsHtmx())
+        await _http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        var signIn = $"{request.PathBase}{LeveeSignIn.SignInPath}";
+        // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
+        // opening again as no one.
+        if (request.Path == LiveCaller.RecheckPath)
+        {
+            _http.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            _http.Response.Headers[LeveeSignIn.SignInHeader] = signIn;
+            return true;
+        }
+        if (HttpMethods.IsGet(request.Method) && !request.IsHtmx() && IsStream(request))
+        {
+            await TypedResults.ServerSentEvents(new[] { new SseItem<string>(signIn, LeveeSignIn.SignInEvent) }.ToAsyncEnumerable()).ExecuteAsync(_http);
+            return true;
+        }
+        if (request.IsHtmx())
+        {
+            await LeveeResults.SignInAgain(LeveeSignIn.SessionEnded, $"{signIn}?returnUrl={Uri.EscapeDataString(Page(request))}").ExecuteAsync(_http);
+            return true;
+        }
+        if (HttpMethods.IsGet(request.Method))
         {
             await _http.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = LeveeSignIn.Back(request) });
             return true;
         }
-        await LeveeResults.Failure(Error.Of(ErrorKind.Unauthenticated, LeveeErrors.Unauthenticated, "The session ended; sign in again.")).ExecuteAsync(_http);
+        await LeveeResults.Failure(LeveeSignIn.SessionEnded).ExecuteAsync(_http);
         return true;
     }
+
+    /// <summary>An EventSource's request: a live page's stream.</summary>
+    private static bool IsStream(HttpRequest request) =>
+        Microsoft.Net.Http.Headers.MediaTypeHeaderValue.TryParseList(request.Headers.Accept, out var accepts)
+        && accepts.Any(a => a.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
+    private static string Page(HttpRequest request) =>
+        Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page)
+        && string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(page.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
+        && LeveeSignIn.IsLocal(page.PathAndQuery)
+            ? page.PathAndQuery
+            : $"{request.PathBase}/";
 
     public Task<AuthenticateResult> AuthenticateAsync() => Task.FromResult(AuthenticateResult.NoResult());
 

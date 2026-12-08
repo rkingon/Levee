@@ -189,7 +189,8 @@ once never sees. `Fragment<TData>` renders only once the load has ended, and the
   which ends the render the same way (`var notes = await Platform.SendAsync(new ListNotes(Tenant), ct).OrFail();`).
 - **A post's refusal** is its form's `Refused`: a validation failure, the platform's or the web's own
   (`return Refuse("text", "Write something first.");`), answered 422 ([Failures and 422](#failures-and-422)).
-- **What a live page's stream pushes** renders through the same load, as the page's caller
+- **What a live page's stream pushes** renders through the same load, as the page's caller, with its session's token
+  while it holds
   ([Live pages](#live-pages)); so does a fragment a page renders inline, as its region's first paint.
 - **A fragment that sends nothing** (a form the web refuses on its own, a post that only raises an event) stays a plain
   component, its work in `OnInitialized`, which nothing renders before. The `HttpContext` is a cascading parameter, as in
@@ -943,6 +944,12 @@ is the first paint, and the stream pushes the list again when notes change.
   last event is `levee:closed`, `live.caller_changed`, nothing more is read or pushed for whoever it was, and the page
   loads again as whoever is signed in, or as no one. A browser that doesn't answer before the next recheck has its stream
   ended, to open again, which checks as it opens. A page rendered for no one is asked nothing: it shows what anyone may.
+- **Pushed with a token that holds.** The stream keeps the session's access token it opened with, which nothing refreshes
+  while it's open (the browser's next request does, and only that request can set the cookie). So under `AddLeveeSignIn`
+  nothing is pushed once the token is due a refresh (near its expiry, or the session's end): the stream ends there, the
+  browser opens it again, its request refreshes the session, and the page is brought up to date. A push its own `each`
+  makes is held the same; signals and HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
+  as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
 - **Kept open through proxies:** an idle stream sends a keep-alive every `LeveeWebOptions.LiveKeepAlive`.
 - **A pushed list's rows have stable ids.** The morph matches what the push brings to what the page holds by `id`, then
   by position: a row inserted above, with no ids, is matched to the next row's place, and the button the reader focused
@@ -1191,9 +1198,13 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
   the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
   for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh refused again ends the session, and so does a cookie that no longer holds (its session over): that
-  request is answered as signed out before anything of the app's runs, a page sent to sign in again and back, htmx told to
-  reload (401 `unauthenticated`, `HX-Refresh`), anything else 401. It's never sent on to the platform as no one.
+  sessions. A refresh refused again ends the session, and so do a cookie that no longer holds (its session over) and a
+  session that holds no access token: that request is answered before anything of the app's runs, its cookie cleared, and
+  the browser sent to sign in again and back to the page it was on, as the page's own request is. A page is sent there
+  itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to `/_levee/sign-in?returnUrl=<the page>`
+  (`LeveeSignIn.SignInPath`, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a live page's stream is
+  answered `levee:sign-in`, and its recheck 401 saying where, on whichever replica it lands; anything else is 401. A
+  fragment is never sent on to the platform as no one, nor its page reloaded as no one.
 - **A guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
   provider makes a guest with no page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
   `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An
