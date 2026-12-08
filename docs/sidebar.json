@@ -241,7 +241,11 @@
         "product-events": "decisions/#built",
         "gaps-the-audits-and-trials-found": "decisions/#built",
         "0100": "decisions/#built",
-        "0110": "decisions/#built"
+        "0110": "decisions/#built",
+        "vendor-calls": "decisions/#built",
+        "webs-and-clients": "decisions/#built",
+        "postgres-and-development": "decisions/#built",
+        "inbound-1": "decisions/#built"
       }
     },
     "sign-in": {
