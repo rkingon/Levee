@@ -1206,6 +1206,7 @@ port's setting to the Host's `appsettings.json` when nothing of it is there and 
 ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)); a method that marks none is refused, the
 mark shown. `once` writes each action's landed read too, a 404 taken for none, and its test keeps the markers
 (`AddLeveeOnceRecorder()`) and sends again one left unanswered ([its decision](decisions/scaffolding-adapters-whose-actions-act.md)).
+A port method answering a stream (`IAsyncEnumerable<T>`) is refused: its action is [written by hand](#a-streamed-answer).
 
 Each method answers `not_implemented` and each test holds the port's answer to a value left unwritten
 (`Unwritten<ShippingRate>(...)`, which throws), so what's written builds and each test is red until the vendor's answer is
