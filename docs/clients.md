@@ -86,7 +86,9 @@ across its retries, so what it commits in its own transaction, and each write it
 ([A record that outlives its operation's rollback](operations.md#a-record-that-outlives-its-operations-rollback)), is
 written once; with keys off, a write is sent once,
 never retried. A key is held by a caller who signs in, so a client of anonymous callers sets `IdempotencyKeys = false`:
-an anonymous caller's key is `idempotency.invalid_key`.
+an anonymous caller's key is `idempotency.invalid_key`. A web whose visitors may sign in leaves keys on: a signed-out
+visitor's write goes with no key, once, any key it was given dropped, and a signed-in one's with its key
+([decision](decisions/a-signed-out-visitors-write-goes-with-no-key.md)).
 
 A caller that sends a write again itself, after its answer was lost, gives the key: `SendAsync(operation, key, ct)`,
 kept across the client's own retries too. Sent again with that key by the same caller, in the same scope, with the same

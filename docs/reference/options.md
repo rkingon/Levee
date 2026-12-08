@@ -100,7 +100,7 @@ What of sign-in is the app's to choose; the rest is composed the same way in eve
 | `Retries` | `int` | `2` | How many times a transient failure (`Transient`) is tried again before it's answered. A write is retried under the idempotency key it was first sent with, so a retry after a lost response gets the first result. What one did outside the platform (`External`) is harmless to repeat, as it declares (`Idempotent`, LEVEE105). |
 | `RetryDelay` | `TimeSpan` | `TimeSpan.FromMilliseconds(200)` | The wait before the first retry, doubled each time, unless the failure says when to come back. |
 | `RetryWindow` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How long after its first send a call is still sent again. A write's key is the platform's for its `LeveeOptions.IdempotencyKeyLifetime` (24 hours, from just before its commit), so a window well inside that is what makes a retry find the first result rather than write again. |
-| `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. |
+| `IdempotencyKeys` | `bool` | `true` | Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried. A web (Levee.Web) whose visitors may sign in leaves it on: a signed-out visitor's write goes with no key, and once. |
 
 ## Levee.Web
 

@@ -32,6 +32,7 @@ public sealed class LeveeClientOptions
     /// <summary>
     /// Whether each write carries an idempotency key. Off for a client that sends as no one (what anyone may do), whose
     /// caller the platform can't tell apart from anyone else's, so it holds no key: its writes are sent once, never retried.
+    /// A web (Levee.Web) whose visitors may sign in leaves it on: a signed-out visitor's write goes with no key, and once.
     /// </summary>
     public bool IdempotencyKeys { get; set; } = true;
 
@@ -73,7 +74,8 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
     /// <c>idempotency.mismatch</c>, though a change only to a <c>[Secret]</c> member of it isn't other input. Null is the
     /// key the other overload sends; a read ignores it. Refused before it's sent
     /// (<c>idempotency.invalid_key</c>) when it isn't 1 to 255 visible ASCII characters, which a header carries intact, or
-    /// the client holds no keys (<see cref="LeveeClientOptions.IdempotencyKeys"/>).
+    /// the client holds no keys (<see cref="LeveeClientOptions.IdempotencyKeys"/>). From a web, a signed-out visitor's write
+    /// goes with no key, this one dropped, and is sent once.
     /// </summary>
     public async Task<Result<TResult>> SendAsync<TResult>(IOperation<TResult> operation, string? idempotencyKey, CancellationToken ct)
     {
@@ -103,7 +105,7 @@ public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, Levee
             }
         }
         var body = System.Text.Encoding.UTF8.GetBytes(input.GetRawText());
-        var key = descriptor.ReadOnly || !_options.IdempotencyKeys ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
+        var key = descriptor.ReadOnly || !_options.IdempotencyKeys || SentAsNoOne.Now ? null : idempotencyKey ?? Guid.CreateVersion7().ToString();
         var ui = UiOrigin.Header;
         var retries = descriptor.MayTryAgain(writesHeld: key is not null) ? _options.Retries : 0;
         var answered = await WithRetriesAsync<object?>(retries, async () =>
@@ -492,6 +494,42 @@ internal static class FormKey
     private sealed class Restore(Posted? before) : IDisposable
     {
         public void Dispose() => Current.Value = before;
+    }
+}
+
+/// <summary>
+/// Whether the calls in this async flow are sent as no one: a web's visitor who didn't sign in (Levee.Web, from its
+/// <c>HttpContext</c>), asked as each call is sent, as the web's handler forwarding credentials asks. The platform holds a key
+/// only for a caller who signs in, since every anonymous caller is one subject, so such a write carries none and is sent once.
+/// </summary>
+internal static class SentAsNoOne
+{
+    // A holder, ended with its request, rather than the question itself: a task the request started captured this AsyncLocal's
+    // value, and once the request ends its forwarding handler finds no HttpContext and sends it as no one (IHttpContextAccessor's pattern).
+    private static readonly AsyncLocal<Holder?> Current = new();
+
+    public static bool Now => Current.Value is { } holder && (holder.NoOne is not { } noOne || noOne());
+
+    public static IDisposable Use(Func<bool> noOne)
+    {
+        var before = Current.Value;
+        var holder = new Holder { NoOne = noOne };
+        Current.Value = holder;
+        return new Restore(holder, before);
+    }
+
+    private sealed class Holder
+    {
+        public Func<bool>? NoOne { get; set; }
+    }
+
+    private sealed class Restore(Holder holder, Holder? before) : IDisposable
+    {
+        public void Dispose()
+        {
+            holder.NoOne = null;
+            Current.Value = before;
+        }
     }
 }
 

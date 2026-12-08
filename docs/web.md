@@ -1122,9 +1122,9 @@ else
   give those keys of their own). So the form sent again after its answer was lost (the network dropped, the reader
   pressed again) gets the first answer, within the platform's key lifetime; edited in between, it's
   `idempotency.mismatch` (what a key answers: [A typed client](clients.md#a-typed-client)). A visitor who isn't signed
-  in has no key the platform holds, so their write is sent as any other. The note's id is the form's too, so the same
-  note sent under another key (the page loaded again) is the operation's own conflict. A transient failure is the
-  `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
+  in has no key the platform holds, so their write goes with none and is sent once, never retried. The note's id is the
+  form's too, so the same note sent under another key (the page loaded again) is the operation's own conflict. A
+  transient failure is the `LeveeClient`'s to retry, under the same key ([A typed client](clients.md#a-typed-client)).
 
 ## Signing in
 
