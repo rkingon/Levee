@@ -58,6 +58,9 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     private TimeSpan _slow = TimeSpan.FromSeconds(3);
     private bool _slowFails;
 
+    /// <summary>What a live request's response is written through, in place of its own.</summary>
+    private Func<Stream, Stream>? _body;
+
     /// <summary>The subscription's answers in turn, the last for every one after; one that ends at once by default.</summary>
     private readonly Queue<Func<HttpResponseMessage>> _events = new();
 
@@ -172,6 +175,10 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             if (http.Request.Path.StartsWithSegments("/live", StringComparison.Ordinal))
             {
                 _time.Advance(Once(ref _asItOpens));
+                if (_body is not null)
+                {
+                    http.Response.Body = _body(http.Response.Body);
+                }
             }
             return next(http);
         });
@@ -575,6 +582,105 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Contains("event: notes\ndata: <p>Ship it</p>", feed, StringComparison.Ordinal);
         Assert.Empty(Bearers("/ops/notes.list"));
         Assert.Empty(_asked);
+    }
+
+    /// <summary>
+    /// A stream whose callback made a push, then nothing: it ends as its token is due a refresh, for the browser to open it
+    /// again, not at its next push, however long that is.
+    /// </summary>
+    [Fact]
+    public async Task An_idle_stream_whose_callback_pushed_ends_as_its_token_is_due_a_refresh()
+    {
+        await WebAsync(recheck: TimeSpan.FromMinutes(5), live: o => (o.LiveCoalesce, o.LiveRecheck, o.LiveKeepAlive) = (TimeSpan.Zero, TimeSpan.FromDays(1), TimeSpan.FromHours(1)));
+        var cookie = await RefreshableAsync();
+        var held = new System.IO.Pipelines.Pipe();
+        _events.Enqueue(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } });
+        await held.Writer.WriteAsync(Encoding.UTF8.GetBytes(Following + Note), Ct);
+
+        using var stream = await SendAsync("/live/each", cookie, As.Stream, completion: HttpCompletionOption.ResponseHeadersRead);
+        await using var body = await stream.Content.ReadAsStreamAsync(Ct);
+        var said = new StringBuilder();
+        await ReadAsync(body, said, s => Pushes(s) == 1);
+        var pushed = said.Length;
+        // Its end, or a keep-alive an hour on, which would be the stream held open past the token.
+        var rest = ReadAsync(body, said, s => s.IndexOf("levee:keepalive", pushed, StringComparison.Ordinal) >= 0);
+        for (var waited = 0; !rest.IsCompleted; waited += 20)
+        {
+            Assert.True(waited < 5_000, "It didn't end.");
+            _time.Advance(TimeSpan.FromMinutes(6));
+            await Task.Delay(20, Ct);
+        }
+        await rest;
+        await held.Writer.CompleteAsync();
+
+        Assert.DoesNotContain("levee:keepalive", said.ToString()[pushed..], StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", said.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A burst rendered in time, its first push's write held up by the browser past the token's refresh: the stream ends
+    /// there, its next push not sent.
+    /// </summary>
+    [Fact]
+    public async Task A_push_whose_turn_comes_past_the_tokens_refresh_is_not_sent_though_it_rendered_in_time()
+    {
+        var (cookie, past) = await DueAsync(Deadline.TokensRefresh);
+        _slow = TimeSpan.Zero;
+        var paused = new Paused("event: notes");
+        _body = response => paused.Over(response);
+
+        var streaming = SendAsync("/live/two", cookie, As.Stream);
+        await paused.Reached.WaitAsync(Ct);
+        _time.Advance(past);
+        paused.Release();
+        var body = await (await streaming).Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(2, Bearers("/ops/notes.list").Count());
+        Assert.Contains("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>A response that holds the first write saying <paramref name="awaited"/> until it's released, as a browser slow to read does.</summary>
+    private sealed class Paused(string awaited)
+    {
+        private readonly string _awaited = awaited;
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reached => _reached.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public Stream Over(Stream response) => new Writes(this, response);
+
+        private sealed class Writes(Paused paused, Stream response) : Stream
+        {
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() => response.Flush();
+            public override Task FlushAsync(CancellationToken cancellationToken) => response.FlushAsync(cancellationToken);
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await response.WriteAsync(buffer, cancellationToken);
+                if (Encoding.UTF8.GetString(buffer.Span).Contains(paused._awaited, StringComparison.Ordinal) && paused._reached.TrySetResult())
+                {
+                    await response.FlushAsync(cancellationToken);
+                    await paused._released.Task.WaitAsync(cancellationToken);
+                }
+            }
+        }
     }
 
     [Fact]

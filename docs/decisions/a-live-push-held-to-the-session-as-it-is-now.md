@@ -10,7 +10,9 @@ Built: a live page's stream pushes with the token it opened with no longer than 
 `AddLeveeSignIn`, nothing is pushed past the first of `LeveeSignInOptions.Recheck` after the session's last refresh, the
 token near its expiry, and the session's end; the stream ends there, and the browser opens it again with a request that
 refreshes the session, or is sent to sign in again. A burst whose render crosses that instant sends none of it, whatever
-the render answered. A stream opened while the provider couldn't be asked holds while its token does, as any request
+the render answered, and a push rendered in time isn't written once its turn comes past it. A stream is held to it from
+the first push it has to send, whether its events are named or its callback makes them, so one that goes idle still ends
+when due. A stream opened while the provider couldn't be asked holds while its token does, as any request
 does: until that token's expiry.
 
 **Which recheck governs:** `LeveeSignInOptions.Recheck` governs the token a push is rendered with. `LeveeWebOptions.LiveRecheck`
