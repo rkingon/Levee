@@ -13,6 +13,64 @@ namespace Levee.IntegrationTests;
 
 public sealed partial class ChildRowTests
 {
+    /// <summary>
+    /// A crew's hand polled per child by a key that isn't its own to its crew: one of the same owner would name another crew's
+    /// connection, so it's refused at start; by its own key, it isn't.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_part_polled_by_a_key_other_than_its_own_roots_fails_the_hosts_start(bool own)
+    {
+        const string Crews = "polled_crews";
+        const string Hands = "polled_hands";
+        if (await postgres.CountAsync("select count(*) from pg_class where relname = $1", Crews) == 0)
+        {
+            await postgres.ExecuteAsync($"""
+                create table {Crews} (id uuid primary key, tenant text not null);
+                {LeveeSchema.Isolation(Crews, "tenant")}
+                create table {Hands} (id uuid primary key, crew_id uuid not null references {Crews} (id) on delete cascade, tenant text not null);
+                {LeveeSchema.Isolation(Hands, "tenant")}
+                {LeveeSchema.ChildOf(Hands, "crew_id", Crews, "id", "tenant")}
+                """);
+        }
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<PolledCrewsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<PolledCrewsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        builder.Services.AddLeveeInbound<CrewHooks, CrewEvent>("crews", o =>
+        {
+            o.PollFrom<Crew>();
+            if (own)
+            {
+                o.PolledPer<Crew, Hand>(h => h.CrewId, h => h.Tenant);
+            }
+            else
+            {
+                o.PolledPer<Crew, Hand>(h => h.Id, h => h.Tenant);
+            }
+            o.PolledBy<CrewHooks>(TimeSpan.FromHours(1));
+        });
+        using var host = builder.Build();
+
+        var problems = new List<string>();
+        foreach (var check in host.Services.GetServices<IStartCheck>())
+        {
+            problems.AddRange(await check.ProblemsAsync(host.Services, Ct));
+        }
+
+        const string Refused = "The inbound source crews polls Hand per child of Crew by Id, but Hand is a part of Crew's aggregate";
+        if (own)
+        {
+            Assert.DoesNotContain(problems, p => p.Contains("is a part of", StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(problems, p => p.StartsWith(Refused, StringComparison.Ordinal) && p.Contains("o.PolledPer<Crew, Hand>(c => c.CrewId", StringComparison.Ordinal));
+        }
+    }
+
     public static TheoryData<string, string> Unheld() => new()
     {
         { nameof(UnkeyedCrewsDb), "unkeyed_hands, where Crew's Hands are kept, has no validated key to unkeyed_crews, over columns that can't be null, of Crew's id and its scope (tenant)" },
@@ -229,6 +287,20 @@ internal sealed class NullableCrewsDb(DbContextOptions<NullableCrewsDb> options)
 
 /// <summary>Its hands keyed to a crew's scope by a key never validated.</summary>
 internal sealed class UnvalidatedCrewsDb(DbContextOptions<UnvalidatedCrewsDb> options) : CrewsDb(options, "unvalidated_crews", "unvalidated_hands");
+
+/// <summary>Its hands held to its crews, as Levee's own policies and key hold a child.</summary>
+internal sealed class PolledCrewsDb(DbContextOptions<PolledCrewsDb> options) : CrewsDb(options, "polled_crews", "polled_hands");
+
+public sealed record CrewEvent(string Text);
+
+/// <summary>A crew's hands, each polled on its own.</summary>
+internal sealed class CrewHooks : IInboundHook<CrewEvent>, IInboundPoll<CrewEvent>
+{
+    public Task<Result<InboundPage<CrewEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        Task.FromResult(Result<InboundPage<CrewEvent>>.Success(new InboundPage<CrewEvent>([], poll.Cursor)));
+
+    public Task<Result<Unit>> DeliverAsync(CrewEvent record, InboundDelivery delivery, InboundSender send, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
 
 public sealed class Firm : IAggregateRoot
 {

@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -116,7 +119,10 @@ public sealed class NewAppTests : IDisposable
 
         // The default: HTTP, jobs, the Host its own composition root.
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
-        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration);", plain, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));", plain, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
+        Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.Tests", "JobPrincipalsTests.cs")));
         Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Mcp", plain, StringComparison.Ordinal);
@@ -127,6 +133,9 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("WithLeveeOperations(request => ValueTask.FromResult(Authentication.Principal(request.User)));", full, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", full, StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);
+        // Working no queue, it runs no job, so nothing restores one.
+        Assert.DoesNotContain("JobPrincipal", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_dir, "Full", "tests", "Full.Tests", "JobPrincipalsTests.cs")));
         Assert.Contains("<LeveeRole>Composition</LeveeRole>", Read("Full", "src", "Full.Composition", "Full.Composition.csproj"), StringComparison.Ordinal);
         Assert.Contains("../Full.Composition/Full.Composition.csproj", Read("Full", "src", "Full.Host", "Full.Host.csproj"), StringComparison.Ordinal);
         Assert.Contains("internal sealed class AccessPolicy", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
@@ -143,6 +152,35 @@ public sealed class NewAppTests : IDisposable
         var solution = Read("Full", "Full.slnx");
         Assert.Contains("src/Full.Composition/Full.Composition.csproj", solution, StringComparison.Ordinal);
         Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Plain", "src/Plain.Host/AccessPolicy.cs", "Plain.Host")]
+    [InlineData("Full", "src/Full.Composition/AccessPolicy.cs", "Full.Composition")]
+    public async Task The_policy_grants_an_owners_work_in_a_tenant_or_at_a_parents_level_never_across_every_scope(string app, string file, string space)
+    {
+        Assert.Equal(0, (await Run(null, app == "Full" ? ["new", app, "--composition", "--no-build"] : ["new", app, "--no-build"])).Code);
+        var ct = TestContext.Current.CancellationToken;
+        var compiled = CSharpCompilation.Create(app, [CSharpSyntaxTree.ParseText(Generated.Usings, cancellationToken: ct),
+                CSharpSyntaxTree.ParseText(Read([app, .. file.Split('/')]), cancellationToken: ct)],
+            // A Host's: ASP.NET's shared framework beside the runtime's.
+            [.. Generated.Framework(Generated.Runtime), .. Generated.Framework(Path.Combine(Generated.Runtime, "..", "..", "Microsoft.AspNetCore.App", Path.GetFileName(Generated.Runtime))),
+                MetadataReference.CreateFromFile(typeof(IAccessPolicy).Assembly.Location)],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var image = new MemoryStream();
+        var emitted = compiled.Emit(image, cancellationToken: ct);
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        var assembly = System.Reflection.Assembly.Load(image.ToArray());
+        var policy = (IAccessPolicy)Activator.CreateInstance(assembly.GetType($"{space}.AccessPolicy", throwOnError: true)!, nonPublic: true)!;
+        var ada = (Principal)Activator.CreateInstance(assembly.GetType($"{space}.Member", throwOnError: true)!, "ada")!;
+        var write = OperationDescriptor.Create<Sample.Contracts.CreateNoteLater, Unit>("notes.write", "An owner's write.", "owner", Effects.Write, Idempotency.Idempotent, platform: false);
+        async Task<string?> Asked(WorkScope scope) =>
+            (await policy.AuthorizeAsync(new AccessRequest(ada, write, new Sample.Contracts.CreateNoteLater("acme", "hi"), scope), ct))?.Code;
+
+        Assert.Null(await Asked(new WorkScope("acme", ReadOnly: false)));
+        Assert.Null(await Asked(new WorkScope(null, ReadOnly: false) { Parent = "globex" }));
+        Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false)));
+        Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false) { Unscoped = true }));
     }
 
     private static IEnumerable<string> Shells() => new[] { "/bin/sh", "/bin/zsh", "/bin/bash" }.Where(File.Exists);

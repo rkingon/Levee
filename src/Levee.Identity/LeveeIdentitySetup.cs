@@ -160,7 +160,7 @@ public static class LeveeIdentitySetup
         return new() { ClientId = clientId, ClientSecret = secret, ClientType = ClientTypes.Confidential, ConsentType = ConsentTypes.Implicit };
     }
 
-    // Its access words are its token's, never OAuth scopes it asks for: a client is issued what it was registered for.
+    // Its access words are its token's, each also a scope its token request may narrow it to.
     private static OpenIddictApplicationDescriptor Server(string clientId, string secret, IReadOnlyCollection<string> access)
     {
         ArgumentNullException.ThrowIfNull(access);
@@ -170,6 +170,8 @@ public static class LeveeIdentitySetup
         }
         var client = Client(clientId, secret);
         client.Permissions.UnionWith([Permissions.Endpoints.Token, Permissions.Endpoints.Revocation, Permissions.GrantTypes.ClientCredentials]);
+        // Each word a token request's scope= may narrow it to.
+        client.Permissions.UnionWith(RegisteredClientCopies.ScopePermissions(access));
         client.Properties[IdentityEndpoints.AccessProperty] = JsonSerializer.SerializeToElement(access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
         return client;
     }
@@ -178,12 +180,30 @@ public static class LeveeIdentitySetup
     private static async Task SaveAsync(NpgsqlDataSource owner, OpenIddictApplicationDescriptor client, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        if (client.ClientId!.StartsWith(ClientText.AdoptedLead, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(IdentitySetupChecks.ClientLed.Format(client.ClientId!, ClientText.AdoptedLead), nameof(client));
+        }
+        // Held until the save commits, as an adoption of the same id holds it, so the two never both find the id free.
+        await using var held = await owner.OpenConnectionAsync(ct);
+        await using var reservation = await held.BeginTransactionAsync(ct);
+        await using (var hold = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1, 0))", held, reservation))
+        {
+            hold.Parameters.Add(new NpgsqlParameter { Value = ClientText.Reservation(client.ClientId!) });
+            await hold.ExecuteNonQueryAsync(ct);
+        }
+        if (await LeveeOwner.RegisteredClientHolderAsync(reservation, client.ClientId!, besides: null, ct) is not null)
+        {
+            throw new InvalidOperationException(IdentitySetupChecks.ClientRegistered.Format(client.ClientId!));
+        }
+        // On the reservation's own connection and transaction, so the save holds one connection, and commits with the reservation.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<LeveeIdentityServerDb>(o => Stores.Server(o, owner));
+        services.AddDbContext<LeveeIdentityServerDb>(o => o.UseNpgsql(held).UseOpenIddict());
         services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>());
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<LeveeIdentityServerDb>().Database.UseTransactionAsync(reservation, ct);
         var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
         if (await applications.FindByClientIdAsync(client.ClientId!, ct) is { } found)
         {
@@ -202,9 +222,10 @@ public static class LeveeIdentitySetup
         {
             await applications.CreateAsync(client, ct);
         }
+        await reservation.CommitAsync(ct);
     }
 
-    private static LeveeUsersDb Users(NpgsqlDataSource owner)
+    internal static LeveeUsersDb Users(NpgsqlDataSource owner)
     {
         var options = new DbContextOptionsBuilder<LeveeUsersDb>();
         Stores.Users(options, owner);
@@ -222,7 +243,11 @@ public static class LeveeIdentitySetup
 
 internal static class IdentitySetupChecks
 {
+    public static readonly RunTimeCheck ClientLed = new("Security",
+        "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "
+        + "issued to it could be taken for one of theirs. Fix: give the Tool's client an id of its own, <YourClientId>.");
+
     public static readonly RunTimeCheck ClientRegistered = new("Security",
-        "The Tool registered the client {0}, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. "
+        "The Tool registered the client {0}, and a registered client's row holds it (IRegisteredClients, or LeveeOwner.AdoptClientAsync), so its row, not the Tool, holds it. "
         + "Fix: give the Tool's client an id of its own, <YourClientId>.");
 }

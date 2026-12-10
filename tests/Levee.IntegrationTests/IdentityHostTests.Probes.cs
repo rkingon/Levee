@@ -37,8 +37,11 @@ internal sealed class IdentityAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("signed-in", Person or Integration or Backoffice or Visitor or StaffMember) when request.Scope.Unscoped => null,
-            ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null,
+            ("sign-in", SystemPrincipal { Subject: "levee.identity" } or ParentClientAdmitter) => null,
+            // The database holds an organization's client to the projects under it, and Levee to its own words.
+            ("integration" or "signed-in" or "anywhere", OrgIntegration) => null,
             ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
+            ("staff-admin", SystemPrincipal { Subject: "platform-admin" } or Backoffice) when request.Scope.Platform => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
             ("integration" or "keys", Integration client) when request.Scope.Key == client.ScopeKey => null,
@@ -316,7 +319,8 @@ internal static class Staffing
 /// members and guests, a staff tool (<c>staff-cli-*</c>) only staff, any other client whoever signs in, as what they are.
 /// </summary>
 [Operation("identity.decide_sign_in", "sign-in", Internal = true, Unscoped = true, Errors = ["probe.unavailable"])]
-public sealed record DecideSignIn(string Subject, string Client, string Method, string? Provider, [property: Personal] string? Domain, bool ThirdParty = false)
+public sealed record DecideSignIn(string Subject, string Client, string Method, string? Provider, [property: Personal] string? Domain, bool ThirdParty = false,
+    string? Session = null, IReadOnlyList<string>? Standing = null, bool Granted = false)
     : IOperation<SignInAs>;
 
 internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, SignInAs>
@@ -333,7 +337,9 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
         {
             _ when Staffing.RefusedClients.ContainsKey(operation.Client) => SignInAs.Refused,
             (_, "guest") => operation.Client is "web" or "app" ? SignInAs.Guest : SignInAs.Refused,
-            ("admin", _) => staff ? SignInAs.Staff : SignInAs.Refused,
+            ("admin", _) => staff || operation.Granted ? SignInAs.Staff : SignInAs.Refused,
+            // Only a member, or someone invited to be one, so the invitation can be accepted.
+            ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,
             ("web", _) => staff ? SignInAs.Refused : SignInAs.Person,
             ({ } client, _) when client.StartsWith("staff-cli", StringComparison.Ordinal) => staff ? SignInAs.Staff : SignInAs.Refused,
             _ => staff ? SignInAs.Staff : SignInAs.Person,
@@ -423,4 +429,53 @@ internal sealed class RevokeConsentInReadHandler(IConsents consents) : IOperatio
 {
     public async Task<Result<bool>> HandleAsync(RevokeConsentInRead operation, OperationContext context, CancellationToken ct) =>
         await consents.RevokeAsync(operation.Id, ct);
+}
+
+/// <summary>Each session the app was told signed out, and sessions whose telling fails once.</summary>
+internal static class SignedOut
+{
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<(string Subject, string Session)> Told = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingOnce = new();
+}
+
+/// <summary>What the app keeps per session, ended as its person signs out.</summary>
+[Operation("identity.forget_session", "sign-in", Internal = true, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
+    Errors = ["probe.unavailable"])]
+public sealed record ForgetSession(string Subject, string Session) : IOperation<Unit>;
+
+internal sealed class ForgetSessionHandler : IOperationHandler<ForgetSession, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ForgetSession operation, OperationContext context, CancellationToken ct)
+    {
+        if (SignedOut.FailingOnce.TryRemove(operation.Session, out _))
+        {
+            return Task.FromResult<Result<Unit>>(Error.Unavailable("probe.unavailable", "The session store couldn't be reached."));
+        }
+        SignedOut.Told.Enqueue((operation.Subject, operation.Session));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>A sign-out's operation declared as a read, which sign-in refuses to send.</summary>
+[Operation("identity.read_session", "sign-in", Internal = true, Unscoped = true)]
+public sealed record ReadSession(string Session) : IOperation<Unit>;
+
+internal sealed class ReadSessionHandler : IOperationHandler<ReadSession, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ReadSession operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
+/// <summary>A signed-in caller's stream that says one thing and stays open: only its credential ends it.</summary>
+[Operation("identity.watch_signed_in", "signed-in", Unscoped = true)]
+public sealed record WatchSignedIn : ISubscription<int>;
+
+internal sealed class WatchSignedInHandler : ISubscriptionHandler<WatchSignedIn, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(WatchSignedIn subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return 1;
+        await Task.Delay(Timeout.Infinite, ct);
+    }
 }

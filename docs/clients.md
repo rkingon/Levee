@@ -104,6 +104,31 @@ client. Anything that isn't the platform's own answer (a connection refused, a b
 `platform.unreachable`, Unavailable; the caller's cancellation is thrown. `SubscribeAsync` opens a subscription's stream
 ([Subscriptions](subscriptions.md)).
 
+## Over HTTP
+
+What `Levee.Client` sends is plain HTTP, for a caller in any language. Each operation is `POST /ops/{name}`, its input the
+JSON body, members camelCase as `GET /ops` lists its schema; an empty body is an operation with no input. The caller is
+its bearer token, and a write sent again carries the first send's `Idempotency-Key`. Done, it's 200 and the result as
+JSON:
+
+```shell
+curl -X POST http://localhost:5100/ops/notes.create \
+  -H "Authorization: Bearer $TOKEN" -H "Idempotency-Key: note-0193b1f4" \
+  -d '{"id":"0193b1f4-7c2e-7a51-9d3e-2f6a1c8b4e10","tenant":"acme","text":"Call Ada back"}'
+```
+
+```json
+{"id":"0193b1f4-7c2e-7a51-9d3e-2f6a1c8b4e10","text":"Call Ada back","createdAt":"2026-12-10T09:30:00+00:00"}
+```
+
+Refused, it's `application/problem+json` ([Failures](failures.md#every-kind-of-failure)), its status the kind's (400
+validation, 401, 403, 404, 409, 503, 500 for `internal`; 429 for `quota.exceeded`) and its `code` what a caller branches
+on:
+
+```json
+{"title":"Bad Request","status":400,"detail":"A note holds at most 2000 characters.","code":"notes.too_long","kind":"validation","transient":false,"trace":"4bf92f3577b34da6a3ce929d0e0e4736","errors":null}
+```
+
 ## A public API
 
 A public API, with routes and versions outside customers rely on, is designed in a `Projection` project

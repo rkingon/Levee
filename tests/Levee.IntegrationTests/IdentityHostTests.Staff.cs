@@ -16,7 +16,9 @@ namespace Levee.IntegrationTests;
 public sealed partial class IdentityHostTests
 {
     private static void Decided(SignInMethods m) => m.Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Method, attempt.Login?.Provider,
-        attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value, attempt.ThirdParty));
+        attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value, attempt.ThirdParty, attempt.Session,
+        [.. attempt.Memberships.Select(m => $"{(m.Level == ScopeLevel.Parent ? "parent" : "member")}:{m.Partition}:{m.Role}"),
+            .. attempt.Invitations.Select(i => $"{(i.Level == ScopeLevel.Parent ? "parent-invited" : "invited")}:{i.Partition}:{i.Role}")], attempt.Staff));
 
     /// <summary>The browser signed in on the provider's own page, before any client asks.</summary>
     private static async Task PasswordAsync(HttpClient http, string email, string password)
@@ -326,6 +328,36 @@ public sealed partial class IdentityHostTests
             Assert.Contains("denied", byGuest.Headers.Location?.ToString() ?? "", StringComparison.Ordinal);
         }
         Assert.Equal("access_denied", Error(await PollAsync(device, cli, person)));
+    }
+
+    [Fact]
+    public async Task A_device_decision_that_cant_answer_leaves_the_code_pending_for_the_person_to_allow_again()
+    {
+        var db = await DatabaseAsync();
+        var cli = $"cli-{Guid.CreateVersion7():N}";
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.DeviceClientAsync(source, cli, "Acme CLI", Ct);
+        }
+        await using var app = await HostAsync(db, m => Decided(m.Passwords()));
+        var bo = await UserAsync(app, "bo.device@example.test", "Correct-horse-20");
+        using var device = Client(app);
+        using var browser = Client(app);
+        await PasswordAsync(browser, "bo.device@example.test", "Correct-horse-20");
+        var asked = await DeviceAsync(device, cli);
+        var code = asked.GetProperty("user_code").GetString()!;
+
+        Staffing.FailingOnce[bo] = true;
+        using var unanswered = await AnswerAsync(browser, code, allow: true);
+        var meanwhile = Error(await PollAsync(device, cli, asked));
+        using var allowed = await AnswerAsync(browser, code, allow: true);
+        var tokens = await PollAsync(device, cli, asked);
+
+        Assert.Equal(HttpStatusCode.OK, unanswered.StatusCode);
+        Assert.Contains("couldn&#x27;t be decided just now", await unanswered.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal("authorization_pending", meanwhile);
+        Assert.Contains("allowed", allowed.Headers.Location?.ToString() ?? "", StringComparison.Ordinal);
+        Assert.Equal(("Person", bo), ((await WhoAsync(device, tokens)).Kind, (await WhoAsync(device, tokens)).Subject));
     }
 
     [Fact]

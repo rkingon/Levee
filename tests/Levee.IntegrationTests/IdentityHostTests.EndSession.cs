@@ -6,7 +6,7 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// Ending the provider's session: at once for a client that names who's signing out (the ID token it was given, even once
-/// its session was revoked), for itself; asked first otherwise.
+/// its session was revoked), for itself; asked first otherwise, while the browser's sign-in is live.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -40,7 +40,10 @@ public sealed partial class IdentityHostTests
         var tokens = await SignInAsync(http, "fay@example.test", "Correct-horse-7");
         var hint = tokens.GetProperty("id_token").GetString()!;
         var others = (await SignInAsync(someoneElse, "gus@example.test", "Correct-horse-8")).GetProperty("id_token").GetString()!;
-        // The web revokes the session first, which revokes its ID token's entry with it.
+
+        using var noHint = await EndSessionAsync(http, hint: null, WebSignedOut);
+        using var anotherPerson = await EndSessionAsync(http, others, WebSignedOut);
+        // The web revokes the session first, which revokes its ID token's entry with it, and ends its sign-in.
         using (var revoked = await http.PostAsync("connect/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
                {
                    ["client_id"] = "web", ["client_secret"] = "web-secret", ["token"] = tokens.GetProperty("refresh_token").GetString()!,
@@ -49,15 +52,13 @@ public sealed partial class IdentityHostTests
         {
             Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
         }
-
-        using var noHint = await EndSessionAsync(http, hint: null, WebSignedOut);
+        // Its sign-in ended, nothing's left on the browser to ask about: a hint bound to another client signs out nothing more.
         using var anotherClient = await EndSessionAsync(http, hint, OtherSignedOut);
-        using var anotherPerson = await EndSessionAsync(http, others, WebSignedOut);
         using var itself = await EndSessionAsync(http, hint, WebSignedOut);
 
         Assert.True(AsksFirst(noHint));
-        Assert.True(AsksFirst(anotherClient));
         Assert.True(AsksFirst(anotherPerson));
+        Assert.StartsWith(OtherSignedOut, anotherClient.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Redirect, itself.StatusCode);
         Assert.StartsWith(WebSignedOut, itself.Headers.Location!.ToString(), StringComparison.Ordinal);
     }

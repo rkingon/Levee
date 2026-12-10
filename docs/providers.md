@@ -165,11 +165,13 @@ request built in the send, `.WithIdempotencyKey(...)` on it, the key a tree of `
 values of the action's own parameters that nothing can change once made, one of them its send id, marked `[SendId]`.
 Each part is text the culture can't change (a string, a `Guid`, a `bool`, a `char`, an unsigned integer); anything else
 (a signed id, an amount, a date) is taken as a string the caller made, since a key written one way on one worker and
-another on the next is a new act at the vendor.
+another on the next is a new act at the vendor. The key itself is a string: a part that isn't one is interpolated, with no
+format (`.WithIdempotencyKey($"{orderId}")`, `$"capture-{orderId}"`), never passed as it is.
 [LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client) has the whole language.
 
 <!-- snippet: levee023-wrong -->
 ```csharp
+// Wrong: a fresh key on every attempt, so a retry the vendor already took is charged again.
 [ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, CancellationToken ct) =>
     acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
@@ -689,7 +691,9 @@ provider, a tenant's endpoint's and a token endpoint's included, and for a body 
 billed send's record keeps the vendor's status, since the vendor answered. The total timeout is the call's one deadline:
 the client's own `HttpClient.Timeout` is off, whatever its registration sets. A streamed answer is held to them up to its first byte; after
 it, to `StreamIdleTimeout` (30 seconds with nothing reaching its reader, a vendor's keep-alive included) and
-`MaxStreamBytes` (16 MiB) instead, so a long answer outlives the total timeout. A model slow to its first token raises
+`MaxStreamBytes` (16 MiB) instead, so a long answer outlives the total timeout. Both timeouts run on the composition's
+`TimeProvider`: a test registers a `FakeTimeProvider` and advances it past `StreamIdleTimeout` once the events before the
+silence are read. A model slow to its first token raises
 `AttemptTimeout`. `ProviderOptions` sets them per
 deployment, checked as the client is registered.
 
@@ -1152,7 +1156,8 @@ A streamed answer is tested as it's read, its break included:
 [Fact]
 public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_reader()
 {
-    _acme.Streams(HttpStatusCode.OK, events => events.Event(new AcmeDelta("Hel")).Event(new AcmeDelta("lo")))
+    // As Acme writes each event on the wire: its records are the adapter's own, internal to it.
+    _acme.Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").EventData("""{"text":"lo"}"""))
         .Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").BreaksOff());
     var replies = _services.GetRequiredService<IReplies>();
 
@@ -1285,3 +1290,7 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
+- [`Naming` for a vendor whose members are PascalCase](decisions/a-providers-members-in-pascalcase.md): `[JsonPropertyName]`
+  on each member a record sends.
+- [`generate adapter` for a port that both sends and reads, or takes a sealed credential](decisions/generate-adapter-acts-per-method-and-a-sealed-port.md):
+  held; generate it for a port of one kind, or write the adapter by hand.

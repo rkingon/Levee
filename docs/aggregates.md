@@ -175,7 +175,24 @@ modelBuilder.Entity<Member>(e =>
 
 `AddLeveeConventions()` maps every root's version, and every child's, to Postgres's `xmin`; auto-includes each child
 collection; and leaves a child's `Guid` id the app's (`context.NewId()`), where EF's convention would take a new child
-with its id set for one already written. The repository loads a team the plain way, and its members come with it:
+with its id set for one already written.
+
+A handler reaches a team through its repository, a port declared in Application: `IRepository<T>` of the root, with no
+`[Port]`, its methods the app's own ([LEVEE010](rules.md#levee010-ports-are-declared-in-application)):
+
+<!-- snippet: team-port -->
+```csharp
+public interface ITeams : IRepository<Team>
+{
+    void Add(Team team);
+
+    /// <summary>The team with every member it has.</summary>
+    Task<Team?> FindAsync(TeamId id, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+Its adapter loads a team the plain way, and its members come with it:
 
 <!-- snippet: team-repository -->
 ```csharp

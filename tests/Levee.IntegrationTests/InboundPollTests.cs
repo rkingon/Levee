@@ -75,9 +75,12 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         await postgres.ExecuteAsync($"create database {name}");
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
+        // A release before 0.12.0 makes no partition's read-only table: its kept lines are a partition's own.
+        var roots = InboundRootsDb.Sql.Replace(LeveeSchema.PartitionReadOnly("kept_lines", "tenant"), LeveeSchema.PartitionIsolation("kept_lines", "tenant"),
+            StringComparison.Ordinal);
         await OwnerAsync(owner, $"""
             {await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct)}
-            {InboundRootsDb.Sql}
+            {roots}
             {PostgresFixture.Held<InboundRootsDb>()}
             {await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct)}
             """);
@@ -602,7 +605,7 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("project", disabled, "disable"), Setup, Ct)).IsSuccess);
         await AcrossAsync(db, $"delete from project_lines where id = '{deleted}'");
 
-        Assert.Equal([kept], await host.Poller.DueAsync(host.Source, Ct));
+        Assert.Equal([kept], (await host.Poller.DueAsync(host.Source, Ct)).Select(t => t.Key));
         Assert.Equal($"public.project_lines/{kept:D}@scope:acme", (string)(await OwnerAsync(db.Owner, "select string_agg(namespace, ',') from levee_inbound_cursor"))!);
         Assert.Equal(PollEnd.Gone, await host.PollAsync(disabled));
         Assert.Equal(PollEnd.Gone, await host.PollAsync(deleted));
@@ -753,6 +756,57 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
 
         await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
         await OwnerAsync(db.Owner, PostgresFixture.Grants);
+        await using var host = await StartAsync(db, keyless: true);
+        var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
+        VendorIn(line, "t1", "u1");
+
+        Assert.Equal("processed", await SettledAsync(db, "u1"));
+    }
+
+    /// <summary>
+    /// A 0.11.0 inbox: a Host of 0.12.0 starts on it only once it's upgraded; a poll a 0.11.0 Host claimed before the upgrade keeps
+    /// its page through 0.11.0's own signatures after it, as the connection's cursor whole, beside a child's of its own.
+    /// </summary>
+    [Fact]
+    public async Task A_polled_host_starts_on_a_0_11_0_inbox_only_once_upgraded_and_a_poll_claimed_before_keeps_its_page_after()
+    {
+        var db = await InstalledAsync("0.11.0");
+        var ns = $"public.mode_lines/{Guid.CreateVersion7():D}@scope:t1";
+        async Task<string?> AsRuntimeAsync(string sql, params object[] parameters)
+        {
+            await using var connection = new NpgsqlConnection(db.App);
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using (var mark = new NpgsqlCommand("select set_config('levee.inbound', 'levee', true), set_config('levee.platform', 'on', true)", connection, transaction))
+            {
+                await mark.ExecuteNonQueryAsync(Ct);
+            }
+            await using var command = new NpgsqlCommand(sql, connection, transaction);
+            foreach (var p in parameters)
+            {
+                command.Parameters.Add(new NpgsqlParameter { Value = p });
+            }
+            var value = (await command.ExecuteScalarAsync(Ct))?.ToString();
+            await transaction.CommitAsync(Ct);
+            return value;
+        }
+        var claimed = await AsRuntimeAsync("select (levee_inbound_poll_claim('modes', $1, 'c1', interval '5 minutes') ->> 'claim')", ns);
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(db, keyless: true));
+        Assert.Contains("is from before 0.12.0, which keeps a cursor per child of a connection", refused.Message, StringComparison.Ordinal);
+
+        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, PostgresFixture.Grants);
+        var child = await AsRuntimeAsync("select (levee_inbound_poll_claim('modes', $1, 'n1', 'c1', interval '5 minutes') ->> 'claim')", ns);
+        var kept = await AsRuntimeAsync("""
+            select levee_inbound_poll_accept('public.oxbow_job'::regclass, 'modes', $1, $2::uuid, null, 'next', '[]'::jsonb, 'c1', 'connection/c1', 't1', null, null,
+              'default', 5) ->> 'held'
+            """, ns, claimed!);
+
+        Assert.Equal("true", kept);
+        Assert.NotNull(child);
+        Assert.Equal("|next|f,n1|-|t", (string?)await OwnerAsync(db.Owner,
+            "select string_agg(child || '|' || coalesce(cursor, '-') || '|' || (claim is not null)::text::char, ',' order by child) from levee_inbound_cursor"));
         await using var host = await StartAsync(db, keyless: true);
         var (line, _) = await LineAsync(host, project: "t1", keyed: false, kind: "mode");
         VendorIn(line, "t1", "u1");

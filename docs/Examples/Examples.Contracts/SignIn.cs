@@ -21,7 +21,29 @@ public sealed record KeepGuestWork(string Partition, string Member) : IOperation
 
 // begin-snippet: sign-in-decision
 // Who signs into which web, as what: asked by Levee as the system as someone signs into a client, and again for every token
-// it issues, so what it reads is read each time, never kept.
+// it issues, so what it reads is read each time, never kept. Granted: the platform's staff grant holds them; Belongs: a
+// membership, or an invitation to one.
 [Operation("sign_in.decide", "sign-in", Summary = "Decides who signs into which web, and as what.", Internal = true, Unscoped = true)]
-public sealed record DecideSignIn(string Subject, string Client, bool Guest, bool ThirdParty) : IOperation<SignInAs>;
+public sealed record DecideSignIn(string Subject, string Client, bool Guest, bool ThirdParty, bool Granted = false, bool Belongs = false) : IOperation<SignInAs>;
+// end-snippet
+
+// begin-snippet: staff-grant
+// The platform's grants of staff: to one address, or to every verified email at a domain. Whoever one matches as they sign
+// in is staff where the sign-in decision admits them, held to the grant from then on.
+[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address.", Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaff([property: Personal] string Address) : IOperation<StaffGranted>;
+
+[Operation("staff.grant_domain", "platform-admin", Summary = "Grants staff to every verified email at a domain.", Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaffDomain(string Domain) : IOperation<StaffGranted>;
+
+public sealed record StaffGranted(Guid Grant);
+// end-snippet
+
+// begin-snippet: sign-out
+// A person signed out: what the app keeps for that sign-in (its sid) ends with it. Sent once by Levee, as the system.
+[Operation("sign_in.signed_out", "sign-in", Summary = "Ends what the app keeps for a sign-in that signed out.", Internal = true, Unscoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record SignedOut(string Subject, string Session) : IOperation<Unit>;
 // end-snippet

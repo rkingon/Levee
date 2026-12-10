@@ -3,8 +3,10 @@ using System.Text.Json;
 using Levee.Identity;
 using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -126,6 +128,55 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
         Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
+    }
+
+    [Fact]
+    public async Task More_than_a_page_of_promotions_past_their_window_hold_back_no_promotion_decided_since()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        // The test's sweeps alone, so none of the Host's comes between.
+        await using var app = await HostAsync(db, Guests,
+            services: s =>
+            {
+                s.AddSingleton<TimeProvider>(clock);
+                s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(IdentitySweep)));
+            },
+            levee: o => o.IdempotencyKeyLifetime = SignInCaller.ShortestLifetime);
+        List<string> stranded = [];
+        using (var scope = app.Services.CreateScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            for (var i = 0; i < 3; i++)
+            {
+                var user = new IdentityUser();
+                user.UserName = user.Id;
+                Assert.True((await users.CreateAsync(user)).Succeeded);
+                stranded.Add(user.Id);
+            }
+        }
+        await OwnerAsync(db, string.Concat(stranded.Select((subject, i) => $"""
+            insert into identity.levee_guests (subject, member, proof, decided_at)
+              values ('{subject}', '{subject}', 'email:stranded-{i}@example.test', now() - interval '1 hour' - interval '{i} seconds');
+            """)));
+        using var http = Client(app);
+        var guest = await GuestAsync(http);
+        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
+        var address = Address();
+        using (var scope = app.Services.CreateScope())
+        {
+            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<GuestStore>().DecideAsync(subject, subject, Accounts.Proof(CodeChannel.Email, address), Ct));
+        }
+        clock.Advance(SignInCaller.Settle + TimeSpan.FromMinutes(1));
+
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            await IdentitySweep.ResumeAsync(scope.ServiceProvider, clock.GetUtcNow(), Ct, page: 2);
+        }
+
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
+        Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
+        Assert.All(stranded, s => Assert.False(Outbox.Promotions.ContainsKey($"{s}->{s}")));
     }
 
     [Fact]

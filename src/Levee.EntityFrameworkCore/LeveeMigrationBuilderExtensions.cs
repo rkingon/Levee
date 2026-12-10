@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Levee.EntityFrameworkCore;
 
 [Brief("Rows belonging above the tenant (an organization's members, read by each of its projects)",
-    Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"); the partitions' table, after its own, EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
+    Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
     Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
     Doc = "docs/postgres.md#Setup, as the owner")]
 public static class LeveeMigrationBuilderExtensions
@@ -52,6 +52,18 @@ public static class LeveeMigrationBuilderExtensions
     }
 
     /// <summary>
+    /// <see cref="LeveeSchema.PartitionReadOnly"/>: <paramref name="table"/> read by every subscope of the partition its
+    /// <paramref name="column"/> names (a project's own row, its plan), written by the platform alone.
+    /// </summary>
+    public static MigrationBuilder EnableScopePartitionReadOnly(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.PartitionReadOnly(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
     /// <see cref="LeveeSchema.ParentIsolation"/>: <paramref name="table"/> a parent's own rows (an organization's members),
     /// read by every partition whose parent <paramref name="column"/> names, written by the platform alone.
     /// </summary>
@@ -66,7 +78,8 @@ public static class LeveeMigrationBuilderExtensions
     /// <summary>
     /// <see cref="LeveeSchema.ScopeParents"/>: <paramref name="table"/> names each partition's parent, a row per partition
     /// (a project, in <paramref name="partitionColumn"/>, under its organization, in <paramref name="parentColumn"/>). After
-    /// the table's own <see cref="EnableScopeParentIsolation"/>.
+    /// the table's own policy, one only the platform writes: <see cref="EnableScopePartitionReadOnly"/>,
+    /// <see cref="EnableScopeParentIsolation"/> or <see cref="ShareAcrossScopes"/>.
     /// </summary>
     public static MigrationBuilder EnableScopeParents(this MigrationBuilder migrationBuilder, string table, string partitionColumn, string parentColumn,
         string schema = "public")

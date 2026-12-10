@@ -123,7 +123,11 @@ public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
 ```
 <!-- end-snippet -->
 
-A test joins its collection, makes a principal in a tenant of its own, and sends operations as it:
+A test joins its collection, makes a principal in a tenant of its own, and sends operations as it. The docs' app holds
+its `Member` to one tenant by its token (`new Member("ada", tenant)`), and its policy refuses another tenant's
+`access.denied`; the scaffold's member is a person alone (`new Member("ada")`), made a member of a tenant by the fixture
+(`await pipeline.MemberAsync(tenant, "ada")`), and refused a tenant it isn't one of `scope.member` before any policy is
+asked ([the access policy's own tests](#the-access-policys-own-tests)):
 
 <!-- snippet: pipeline-test -->
 ```csharp
@@ -197,9 +201,20 @@ unit of work, the handler, the audit and the commit. The test constructs the pri
 Host for that) and sends as it: how a request becomes a principal is the Host's authentication, not the operation's.
 HTTP and MCP are projections of the catalog with no logic of their own, so an operation's test needs neither.
 
+An invitation's acceptance (`Joins = Join.Invited`) is matched against the person's verified addresses, which are the
+provider's; a pipeline test of it gives each person theirs, in place of the provider's, with Levee.Testing's book:
+
+<!-- snippet: verified-address-book -->
+```csharp
+var addresses = services.AddLeveeVerifiedAddressBook(); // in place of the provider's
+addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation sent as them is matched against it
+```
+<!-- end-snippet -->
+
 A failure is asserted by its kind and code, the contract a client branches on, never by its message:
 `Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long")`, from Levee.Testing, on the send's own result (inline,
-or the local the send initializes), returning the error for whatever else the test asserts of it.
+or the local the send initializes), returning the error for whatever else the test asserts of it. A subscription's
+refusal as it opens is asserted the same way, on what its `SubscribeAsync` answered.
 
 ## What the catalog declares, a test asserts
 
@@ -212,7 +227,8 @@ test deleted is an outcome named, and a helper it left behind counts for nothing
 
 An operation a webhook's delivery sends runs as the connection it came for, which Levee alone makes; a test sends it as
 that caller with Levee.Testing's `InboundCallers.InScope(...)` or `InboundCallers.UnderParent(...)`, so what the access
-policy grants the connection is what admits it.
+policy grants the connection is what admits it: `InboundCallers.InScope("<your-source>", "public.<your_table>", connection,
+scope)`, its table as the database names it, schema first, and its connection the key a handler reads back from its caller.
 
 A Test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
 Host builds the app's Test projects and writes what they assert under `tested`, and `dotnet levee diff` (and `check`)
@@ -221,12 +237,14 @@ fails when an outcome a test asserted, still declared, is asserted by none
 
 ## The access policy's own tests
 
-The access policy is the app's, so no rule knows whose scope a caller may act in: its tests do. The scaffold's
-`AccessPolicyTests` holds its default to it (a member granted their own tenant's scope, refused another's and the
-platform's; an anonymous caller refused all but no one's scope), so deleting the tenant comparison fails a test, not
-the build. `AccessRequests.For("member", new Member("ada", "acme"), new WorkScope("globex", ReadOnly: false))`, from
-Levee.Testing, is the request the dispatcher asks; each grant the policy gains gets its tests the same way, the scope
-it's for and the scopes it isn't ([the decision](decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md)).
+The access policy is the app's, so no rule knows what a caller may do: its tests do. The scaffold's member is a person
+the database holds to their memberships, so its `AccessPolicyTests` holds what's the policy's (a member granted by kind;
+an owner's work only in a tenant or at a parent's level, where the database checks their role, never across every
+scope; an anonymous caller refused all but no one's scope; a job nothing restores refused naming `IJobPrincipals`), and widening a grant fails a test, not the build; which tenant a
+member reaches is a pipeline test's, through a membership the fixture grants (`pipeline.MemberAsync(tenant, subject,
+role)`, as the owner). `AccessRequests.For("owner", new Member("ada"), new WorkScope(null, ReadOnly: false) { Unscoped =
+true })`, from Levee.Testing, is the request the dispatcher asks; each grant the policy gains gets its tests the same way,
+the scope it's for and the scopes it isn't ([the decision](decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md)).
 
 ## Only declared errors
 
@@ -263,8 +281,10 @@ the server as a deployment's do ([TLS to Postgres](postgres.md#tls-to-postgres))
 the app's own (its own container, roles, migrations and grants) adds nothing but a copy that drifts. `LeveePostgresOptions`
 says how it's made, in the order it's made:
 
-- `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. Off when the app's
-  migrations add it (`migrationBuilder.AddLeveeSchema()`).
+- `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. The app's first
+  migration adds it all the same, as production needs ([Migrations](postgres.md#migrations)), and either makes only
+  what's missing, so the scaffold's fixture leaves it on until that migration exists; off, the test proves the migration
+  adds it.
 - `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
   them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
   does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, and
@@ -348,6 +368,12 @@ A vendor a job or a process calls is faked in the fixture's own Host, the one th
 (`ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"))`): a Host a test makes for itself
 works the same queue beside it, so the fixture's would take the job and send it to the real vendor.
 
+That wire is every test's of the collection, its answers taken in turn: an answer a test queued and never had taken (it
+failed before its send) would answer the next test's send, and one failure would fail every test after it. So a test that
+queues on it starts with `pipeline.Mail.Reset()` (in its class's constructor), which drops what's left queued, an
+`EveryTime()` included, and what the wire was sent. A test waits for what its jobs send before it ends, so none of its jobs
+is left to take the next test's answer.
+
 A process's test that never interrupts it proves only that it runs, not that it resumes. Interrupt it on purpose,
 where it matters (a vendor down for one step, answering with the wait it names, so the run stops there and is run again
 after it), then assert what resuming promises: the run completes, what the earlier steps did isn't done again, and the
@@ -400,9 +426,11 @@ a collection shares, and take the next answer on the wire it reads through: one 
 Host with any vendor's wire faked (`AddLeveeVendorWire`) schedules no poll and runs none already queued. A test polls a
 connection when it means to, through the wire: it queues the poll's page as the vendor's answer, then
 `await pipeline.Acme.PollAsync("<source>", connection, ct)`, which takes the connection's lease, reads the vendor as the
-connection and keeps the page with its cursor (`InboundPollEnd.Kept`), or says why not (`Held` while another poll holds it or
-it backs off after a refusal, `Refused`, `Gone`). What it kept is processed on the Host's worker, so the test then waits for
-what that commits, as a job's test does.
+connection and keeps the page with its cursor (`InboundPollEnd.Kept`), or says why not (`Refused`, `Gone`, or `Held`: another
+poll holds it, it backs off after a refusal, or, for a child polled by its age, its age's step since its last kept poll hasn't
+passed, on the database's clock). What it kept is processed on the Host's worker, its deliveries at once, so the test then
+waits for what that commits, as a job's test does. A child polled by its age is polled once in a test, every status the test
+means to deliver on that page ([A status by its age](inbound.md#a-status-by-its-age)).
 
 A suite that wants the schedule itself (a poll every second, its page answered `EveryTime()`) tells the wire during
 composition, `services.AddLeveeVendorWire("acme").PollsInBackground()`, in a fixture of its own ([Several fixtures, one
@@ -482,3 +510,7 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   clone holds none of what's granted on the database it was cloned from.
 - [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
   tests.
+- [A `Sealed<TCredential>` for an adapter's test of its own](decisions/a-sealed-credential-in-a-standalone-adapter-test.md):
+  held; an adapter whose port takes one is tested through the pipeline, its credential sealed under its row.
+- [Helpers for an organization's member and a client's token over HTTP](decisions/testing-a-parent-member-and-a-client-token.md):
+  held; `LeveeOwner.GrantParentMembershipAsync` beside `MemberAsync`, and the Host's own `connect/token`.

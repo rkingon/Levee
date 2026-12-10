@@ -1,6 +1,7 @@
 using Examples.Composition;
 using Examples.Contracts;
 using Examples.Tests.Declared;
+using Examples.Tool;
 using Levee;
 using Levee.EntityFrameworkCore;
 using Levee.Testing;
@@ -162,6 +163,25 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_organizations_owner_registers_its_client_and_its_admission_reads_the_organization()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        await Owner.RunAsync(pipeline, $"insert into levee_scope_parent (partition, parent) values ('{organization}-help', '{organization}')", Ct);
+        Assert.True((await Dispatcher.SendAsync(new CreateOrganization(organization, ada.Subject), new SystemPrincipal("signup"), Ct)).IsSuccess);
+
+        var registered = await Dispatcher.SendAsync(new RegisterOrganizationClient(Guid.CreateVersion7(), organization), ada, Ct);
+        var stranger = await Dispatcher.SendAsync(new RegisterOrganizationClient(Guid.CreateVersion7(), organization), bo, Ct);
+        var admitted = await Dispatcher.SendAsync(new AdmitOrganizationClient(organization), SignInCallers.ParentClientAdmission(organization), Ct);
+        var elsewhere = await Dispatcher.SendAsync(new AdmitOrganizationClient($"{organization}-other"), SignInCallers.ParentClientAdmission(organization), Ct);
+
+        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
+        Assert.True(admitted.Value);
+        Outcomes.Failed(elsewhere, ErrorKind.Forbidden, LeveeErrors.ParentElsewhere);
+    }
+
+    [Fact]
     public async Task An_organizations_owner_grants_a_member_who_reaches_every_project_under_it()
     {
         var organization = $"org-{Guid.NewGuid():N}";
@@ -187,6 +207,50 @@ public sealed class MembersTests(PipelineFixture pipeline)
         Outcomes.Failed(inProject, ErrorKind.Forbidden, LeveeErrors.RoleRefused);
         Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
         Outcomes.Failed(uninvited, ErrorKind.Forbidden, LeveeErrors.Uninvited);
+    }
+
+    [Fact]
+    public async Task The_platforms_staff_invite_a_new_organizations_first_owner_who_accepts_at_its_level()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var staff = new Operator($"ops-{Guid.NewGuid():N}");
+        await Owner.RunAsync(pipeline, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
+            """, Ct);
+        var email = $"gia-{Guid.NewGuid():N}@example.test";
+        var gia = await SignedUpAsync(email);
+
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), staff, Ct);
+        var accepted = await Dispatcher.SendAsync(new AcceptOrganizationInvitation(organization), gia, Ct);
+        var members = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), staff, Ct);
+        // A member's reach is their own organizations: the platform's read is never theirs.
+        var byMember = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), gia, Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal(new MyTenant(organization, "owner"), accepted.Value);
+        Assert.Equal([new OrganizationMember(gia.Subject, "owner")], members.Value);
+        Assert.False(byMember.IsSuccess);
+    }
+
+    [Fact]
+    public async Task The_back_office_the_Tool_registers_invites_an_organizations_first_owner_where_platform_admin_alone_cant()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var email = $"hal-{Guid.NewGuid():N}@example.test";
+        var registered = new BackOffice($"backoffice-{Guid.NewGuid():N}", OwnerWork.PlatformAccess.ToHashSet(StringComparer.Ordinal));
+        var platformAdminAlone = registered with { Access = new HashSet<string>(["platform-admin"], StringComparer.Ordinal) };
+        // The back office is recorded as an operator, which this app admits only from its operators.
+        await Owner.RunAsync(pipeline, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{registered.Subject}', now());
+            """, Ct);
+
+        var refused = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), platformAdminAlone, Ct);
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), registered, Ct);
+
+        Outcomes.Failed(refused, ErrorKind.Forbidden, LeveeErrors.AccessBeyondIssuer);
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
     }
 
     [Fact]

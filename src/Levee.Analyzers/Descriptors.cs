@@ -82,7 +82,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor ScopeSetting = Rule(
         "LEVEE004", "Only the dispatcher saves and commits",
-        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations");
+        "This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations");
 
     public static readonly DiagnosticDescriptor SignalByHand = Rule(
         "LEVEE022", "Change signals go only through IChangeSignals",
@@ -154,7 +154,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor HostReach = Rule(
         "LEVEE013", "The Host reaches the application only through the dispatcher",
-        "{0} is {1}'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; move wiring that needs {0} into Composition, and owner work (migrations) into a Tool");
+        "{0} is {1}'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; owner work (migrations) is a Tool's; {2}");
 
     public static readonly DiagnosticDescriptor CompositionSurface = Rule(
         "LEVEE014", "Composition exposes only registration",
@@ -235,7 +235,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RawHttp = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
+        "{0} in an {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
@@ -695,13 +695,13 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0}'s {1} reads its answer by {2}, and no test here answers it on {0}'s wire, so what the adapter makes of it is held to nothing. "
-        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(
         "LEVEE128", "A code is asserted on the send that answered it",
-        "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send here answered, so it counts for no operation's code. "
-        + "Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
+        "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send or subscription here answered, so it counts for no operation's code. "
+        + "Fix: assert the result of the call that sent it, inline or from the local that call initializes: var result = await <yourDispatcher>.{2}; Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
 
     public static readonly DiagnosticDescriptor OutcomeCodeNotConstant = Rule(
         "LEVEE128", "A code is asserted on the send that answered it",
@@ -762,10 +762,40 @@ internal static class Descriptors
         "{0}.{1} takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
         + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
 
+    public static readonly DiagnosticDescriptor LongPortNotTask = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}.{1} returns {2}, and {0} runs for minutes outside the platform: the long step waits only for a task, so an adapter's {1} that answers anything else, an async void above all, may still run when the step ends and disposes it. "
+        + "Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+
+    public static readonly DiagnosticDescriptor LongPortIndexerUntimed = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}'s indexer takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
+        + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] {{ get; }}");
+
+    public static readonly DiagnosticDescriptor LongPortNotMethod = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}.{1} is {2}, whose accessors take no CancellationToken, and {0} runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. "
+        + "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);");
+
     public static readonly DiagnosticDescriptor LongPortUncancelled = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0} passes {1} as {2}'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. "
         + "Fix: pass the token it was handed wherever the port goes: (port, ct) => {3}");
+
+    public static readonly DiagnosticDescriptor LongPortWidened = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} hands {1} on as {2}, and nothing follows {1} through what isn't it: whatever holds it as {2} holds the port, and calls it outside the step, after its adapter is gone. "
+        + "Fix: hand it on only as {1} itself, by value, with the step's token: <YourHelper>({1} port, <YourArguments>, CancellationToken ct)");
+
+    public static readonly DiagnosticDescriptor LongPortUnawaited = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} neither awaits {1}'s task where it calls it nor returns it, so the long step can end, and its adapter be disposed, while {1} still runs. "
+        + "Fix: await it where it's called: await {2};");
+
+    public static readonly DiagnosticDescriptor LongPortUnwaitable = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} {2}, and it's handed {1}, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while {1} still runs. "
+        + "Fix: return a Task the step awaits: async Task<Result<<YourResult>>> {0}({1} port, <YourArguments>, CancellationToken ct)");
 
     public static readonly DiagnosticDescriptor LongRepositoryMarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
@@ -781,6 +811,11 @@ internal static class Descriptors
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
         "{0} runs long step {1}, and {0} {2}, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. "
         + "Fix: run it from the process's own RunAsync, the process sealed or internal.");
+
+    public static readonly DiagnosticDescriptor LongStepOpen = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "Long step {0} calls {1}, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. "
+        + "Fix: name the marked port: context.LongStepAsync<<YourPort>, <YourResult>>(\"{0}\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);");
 
     public static readonly DiagnosticDescriptor LongStepUnmarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",

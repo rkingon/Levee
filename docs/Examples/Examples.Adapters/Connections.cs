@@ -17,6 +17,8 @@ internal static class ConnectionModel
 
     public const string PlatformAccountsTable = "platform_accounts";
 
+    public const string SentMessagesTable = "sent_messages";
+
     // begin-snippet: connection-mapping
     // A sealed credential is a column of its own, its ciphertext (AddLeveeConventions maps it); the row keyed by an id the app
     // picks, which the ciphertext is bound to.
@@ -28,6 +30,8 @@ internal static class ConnectionModel
             e.Property(c => c.Id).ValueGeneratedNever();
         });
     // end-snippet
+
+    public static void MapSentMessages(this ModelBuilder modelBuilder) => modelBuilder.Entity<SentMessage>(e => e.ToTable(SentMessagesTable));
 
     // Keyed as a tenant's connection is: by the id the app picks, which every sealed key on the row is bound to.
     public static void MapWebhookAccounts(this ModelBuilder modelBuilder)
@@ -55,6 +59,12 @@ internal sealed class EfTenantConnections(AppDbContext db) : ITenantConnections
     public Task<TenantConnection?> FindAsync(Guid id, CancellationToken ct) => db.Set<TenantConnection>().SingleOrDefaultAsync(c => c.Id == id, ct);
 }
 
+internal sealed class EfSentMessages(AppDbContext db) : ISentMessages
+{
+    public Task<SentMessage?> FindAsync(Guid connection, string acmeId, CancellationToken ct) =>
+        db.Set<SentMessage>().SingleOrDefaultAsync(m => m.Connection == connection && m.AcmeId == acmeId, ct);
+}
+
 // begin-snippet: connection-send
 // The tenant's account goes where Acme reads it, opened as it's sent: what goes in each header is a member of the account, by name,
 // and the send is recorded as this connection.
@@ -74,6 +84,9 @@ internal sealed class AcmeFeeds(AcmeLookupsApi lookups) : IAcmeFeeds
 {
     public Task<Result<Examples.Contracts.AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct) =>
         lookups.FeedAsync(feed, cursor, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct);
+
+    public Task<Result<Examples.Contracts.AcmeStatuses>> StatusesAsync(string acmeId, string? since, Sealed<AcmeAccount> account, CancellationToken ct) =>
+        lookups.StatusesAsync(acmeId, since, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct);
 }
 
 // begin-snippet: connection-basic

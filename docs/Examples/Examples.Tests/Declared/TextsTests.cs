@@ -39,7 +39,7 @@ public sealed class TextsTests(PipelineFixture pipeline)
             """, Ct);
 
         var routed = await Dispatcher.SendAsync(new RouteText("+15550100", "+15550111", "SALES"), line, Ct);
-        var elsewhere = await Dispatcher.SendAsync(new ReceiveText(second, "texts", "evt-2", "+15550100", "+15550111", "Again"), line, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new ReceiveText(second, "evt-2", "+15550100", "+15550111", "Again"), line, Ct);
         var asMember = await Dispatcher.SendAsync(new RouteText("+15550100", "+15550111", "HELP"), ada, Ct);
 
         Assert.Equal(first, routed.Value.Project);

@@ -245,7 +245,7 @@ public sealed partial class IdentityHostTests
 
         var forPerson = await ProofAsync(native, Access(person));
         var forNoOne = await ProofAsync(native, null);
-        // Its session revoked: no proof from its token, and none it minted before is spent.
+        // Its session revoked: its token, of a sign-in now ended, is no one's, and no proof it minted before is spent.
         var (_, minted) = await ProofAsync(native, Access(guest));
         using var revoke = await native.PostAsync("connect/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
         {
@@ -258,7 +258,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Forbidden, forPerson.Status);
         Assert.Equal(HttpStatusCode.Unauthorized, forNoOne.Status);
         Assert.Equal(HttpStatusCode.OK, revoke.StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, afterRevoke.Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, afterRevoke.Status);
         Assert.Contains("expired, or was already used", await revoked.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 

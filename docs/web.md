@@ -313,8 +313,8 @@ One command to a signed-in page: `dotnet levee dev` at the app's root, with Dock
 installs the webs' packages, builds, starts the app's development Postgres and sets it up as its owner would (the roles,
 Levee's schema, Oxbow's tables, the app's migrations, the grants: [Postgres](postgres.md#in-development)), gives the Host
 its connection strings, and runs the Host and every web under `dotnet watch`. Once each listens it lists where; open a
-web, sign in at `/_levee/sign-in` with a subject and a tenant, and a page sends a member's operations through the Host,
-in that tenant, on that database. It says what it did to the database in one line:
+web, sign in at `/_levee/sign-in` with a subject, and a page sends that person's operations through the Host, in the
+tenants their memberships name, on that database. It says what it did to the database in one line:
 
 ```text
 Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_billing, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. Its owner is postgres, password levee. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
@@ -328,12 +328,17 @@ runs every Host and web of the app, installing first, once at the root, what any
 install the workspace together, and starting each watch once the one before it has built, so no two start by building the
 projects they share together ([the CLI](reference/cli.md)).
 
+A web maps its fragments' routes once, as it starts. `dotnet watch` applies a new `[Fragment]` component, or a changed
+route, to the running web without restarting it, so its route isn't mapped until the web starts again:
+stop `dotnet levee dev` and run it again (`dotnet watch` alone restarts on Ctrl+R)
+([why](decisions/a-new-fragment-routed-without-a-restart.md)).
+
 No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
 `launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
-variable `Levee__Platform`), each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
+variable `Levee__Platform`), and as its `Identity:Authority` where the Host references Levee.Identity, each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
 at sign-in, its links, its CORS) and every listening Host's, its own too, as `Levee:Hosts:<Host>` (`Levee:Hosts:Api`, for
 a gateway calling the API, a worker calling the platform), and once every process listens, `dev` lists where to open
 each. A web or Host `dev` doesn't run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the
@@ -946,9 +951,13 @@ is the first paint, and the stream pushes the list again when notes change.
   ended, to open again, which checks as it opens. A page rendered for no one is asked nothing: it shows what anyone may.
 - **Pushed with a token that holds.** The stream keeps the session's access token it opened with, which nothing refreshes
   while it's open (the browser's next request does, and only that request can set the cookie). So under `AddLeveeSignIn`
-  nothing is pushed once the token is due a refresh (near its expiry, or the session's end, and with no expiry said by
-  the provider, the session's end): the stream ends there, the
-  browser opens it again, its request refreshes the session, and the page is brought up to date. A push its own `each`
+  nothing is pushed once the token is due a refresh, as any other request would refresh it: the sign-in's `Recheck` after
+  the session's last refresh, near the token's expiry, or the session's end, whichever comes first. A burst whose render
+  crosses it sends none of it, whatever the render answered. The stream ends there, the browser opens it again, its
+  request refreshes the session, and the page is brought up to date. A recheck the browser answers
+  (`LeveeWebOptions.LiveRecheck`) says who is signed in, never which token is current: the same person answering, their
+  cookie holding a token since refreshed, doesn't extend the stream past it. A stream opened while the provider can't be
+  asked holds while its token does, as any request does: until that token's expiry. A push its own `each`
   makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
   HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
   as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
@@ -1120,10 +1129,14 @@ else
   a platform's failure. An endpoint of the app's own (a post from elsewhere) answers the same way with
   `LeveeResults.Answer(result, ok, invalid)` and `LeveeResults.Invalid<TForm>()`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
-  shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
-  alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
+  shows with its trace. Signed out (a visitor posting a form whose operation needs a caller), the browser goes to the
+  web's sign-in and back to the page, Development's or the identity provider's alike; a web with neither (a public
+  site) reloads the page. **To a whole page** it's the status alone, for the app's status pages
+  (`UseStatusCodePagesWithReExecute`).
 - **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
-  answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
+  answer brought, whose description is its error: the element htmx settled, never the form the swap took away. Focus
+  already on a refused field stays there; anywhere else (the submit button htmx gave it back to, a field that wasn't
+  refused) it moves.
 - **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
   across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
   `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`, in
@@ -1142,9 +1155,10 @@ over the app's identity provider) and keeps the access token the sign-in saved; 
 project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`) when the
 caller signed in, and nothing when they didn't, so what anyone may do goes through as no one, with or without an
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
-`Member` of the token's tenant, as the scaffold writes it). No web decides who anyone is, and a browser never sends the
+`Member` of the token's `sub`, as the scaffold writes it, a member of the tenants their memberships name). No web decides who anyone is, and a browser never sends the
 platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
-the app's own.
+the app's own. The cookie holding the session's tokens is about 10 KB, past a proxy's default header limit: raise it
+where the web is deployed ([Deploying](deploying.md#every-replica)).
 
 Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
 The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
@@ -1153,8 +1167,9 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
 - **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn(fields)` and `app.MapLeveeDevelopmentSignIn()`.
   `/_levee/sign-in` asks for each field, no password, and signs you in with a cookie holding a Development token that
   carries them, which `ForwardCredentials` forwards as it would the provider's. Each field is a claim the Host reads,
-  named as the identity provider's token names it: the scaffold's are `new("sub", "Subject", "ada")` and
-  `new("tenant", "Tenant", "acme")` (a name, a label, what the form holds before you type). A field left empty is
+  named as the identity provider's token names it: the scaffold's is `new DevelopmentSignInField("sub", "Subject", "ada")`
+  (a name, a label, what the form holds before you type), the subject alone, since where a person belongs is their
+  memberships, never a claim. A field left empty is
   left out; none at all is the form again. `POST /_levee/sign-out` signs out. The cookie is named for the web
   (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in development, where a browser
   sends each the cookies the others set, so signing into one never signs you out of another.
@@ -1197,7 +1212,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   `Identity:ClientSecret`), answering the provider at `/signin-oidc` and `/signout-callback-oidc`, the two addresses the
   Tool registers the web with (`LeveeIdentitySetup.WebClientAsync(owner, id, secret, <web>/signin-oidc,
   <web>/signout-callback-oidc, ct)`). The provider's address is https, or the web doesn't start; in Development alone it
-  may be http, as `dotnet levee dev` serves the Host, with no code of the app's. `MapLeveeSignIn` maps
+  may be http, as `dotnet levee dev` serves the Host, with no code of the app's. Under `dev` the web's `Identity:Authority`
+  is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity;
+  a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (the session's every
   token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
   `returnUrl` it posted (a path of the web's own).
@@ -1262,12 +1279,13 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
 - **Adding Levee.Identity to an app whose web already exists:** the web's `Program.cs` registers
   `AddAuthentication().AddLeveeSignIn(builder.Configuration)` and maps `MapLeveeSignIn()` in every environment, in place of
   `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn` (Development's stand-in, behind `IsDevelopment()`), and sets
-  `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret` in each environment's settings. Its test's
+  `Identity:ClientId` and `Identity:ClientSecret` in each environment's settings, and `Identity:Authority` in each but
+  Development, where `dotnet levee dev` sets it. Its test's
   factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
   and the test that posted to `/_levee/sign-in` sends the cookie above instead, asserting the platform was sent
   `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.
 - **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
-  `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
+  `Authorization: Bearer <token>`: `dotnet levee token sub=ada` prints one carrying those claims, in order,
   the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
   sign-in makes, honored by the Host's `AddLeveeDevelopment()` alone, so only in Development:
 
@@ -1275,12 +1293,12 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
 ```csharp
 using var http = host.GetTestClient();
 // Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
-http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")));
+http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada")));
 ```
 <!-- end-snippet -->
 
 ```shell
-curl -H "Authorization: Bearer $(dotnet levee token sub=ada tenant=acme)" http://localhost:5100/ops/health.ping
+curl -X POST -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://localhost:5100/ops/health.ping
 ```
 
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no
@@ -1488,3 +1506,5 @@ export default class XEditor extends LeveeElement {
 - [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
   that owns its children, or a separate frontend under the `Web` role
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
+- [A new fragment routed without a restart](decisions/a-new-fragment-routed-without-a-restart.md): restart the web
+  after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).

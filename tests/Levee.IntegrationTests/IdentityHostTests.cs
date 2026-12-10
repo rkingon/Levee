@@ -60,7 +60,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             await grants.ExecuteNonQueryAsync(Ct);
         }
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
-        await LeveeIdentitySetup.PlatformClientAsync(source, "backoffice", "backoffice-secret", ["signed-in"], Ct);
+        await LeveeIdentitySetup.PlatformClientAsync(source, "backoffice", "backoffice-secret", ["signed-in", "staff-admin"], Ct);
         await LeveeIdentitySetup.WebClientAsync(source, "web", "web-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), Ct);
         // A second web on the same provider (an Admin beside the Console), its own client.
         await LeveeIdentitySetup.WebClientAsync(source, "admin", "admin-secret", new Uri(Web), new Uri("https://admin.test/signout-callback-oidc"), Ct);
@@ -69,13 +69,13 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         return new(name, owner);
     }
 
-    private string Certificate(string purpose, X509KeyUsageFlags usage)
+    private string Certificate(string purpose, X509KeyUsageFlags usage, int days = 1, int minutesValid = 5, DateTimeOffset? expires = null, DateTimeOffset? from = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest($"CN=Levee test {purpose}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, critical: true));
-        using var made = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
-        var path = Path.Combine(_keys, $"{purpose}.pfx");
+        using var made = request.CreateSelfSigned(from ?? DateTimeOffset.UtcNow.AddMinutes(-minutesValid), expires ?? DateTimeOffset.UtcNow.AddDays(days));
+        var path = Path.Combine(_keys, $"{purpose}-{Guid.NewGuid():N}.pfx");
         File.WriteAllBytes(path, made.Export(X509ContentType.Pkcs12, "test"));
         return path;
     }
@@ -83,7 +83,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     /// <summary>A Host as an app composes it outside Development: its role, the identity role, certificates of its own.</summary>
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
-        string environment = "Production", string? application = null)
+        string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
+        Action<LeveeOptions>? levee = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -110,9 +111,20 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             ["Identity:Encryption:Password"] = "test",
             ["Sample:BannedWords"] = "none",
         });
+        if (settings is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(settings);
+        }
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(roles
-            ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin"))));
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            levee?.Invoke(o);
+            o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin")));
+            if (staff)
+            {
+                o.Staff();
+            }
+        });
         // The Sample's context, whose roots the catalog's versioned operations name, so the Host starts.
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();

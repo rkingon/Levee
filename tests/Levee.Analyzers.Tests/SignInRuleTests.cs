@@ -85,6 +85,7 @@ public sealed class SignInRuleTests
         [SignedIn(Caller.Platform)] internal sealed record Staff(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal { public override SubjectKind Kind => SubjectKind.Operator; }
         [SignedIn(Caller.Guest)] public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
         [SignedIn(Caller.Delegate)] public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+        [SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
         """;
 
     [Fact]
@@ -95,13 +96,15 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         Assert.Contains("public static class LeveeSignIn", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && Access(user) is { } access => new global::App.Integration(Subject: subject, ScopeKey: scope, Access: access),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Access(user) is { } access => new global::App.Staff(Subject: subject, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Member(Subject: subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"client\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Access(user) is { } access => new global::App.Integration(Subject: subject, ScopeKey: scope, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"platform\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Access(user) is { } access => new global::App.Staff(Subject: subject, Access: access),", mapping, StringComparison.Ordinal);
         // A guest's scope is its own subject, or the token is no one's; a guest is no credential's, so it carries no access words.
-        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Visitor(Subject: subject, ScopeKey: scope),", mapping, StringComparison.Ordinal);
         // A delegate: its member, the partition and the words they consented to, and the client acting, each once.
-        Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
+        // An organization's client: its parent once, no scope key, and its words.
+        Assert.Contains("\"parent_client\" when !user.HasClaim(c => c.Type == \"levee_scope\") && Single(user, \"levee_parent\") is { } parent && Access(user) is { } access => new global::App.OrgIntegration(Subject: subject, ParentKey: parent, Access: access),", mapping, StringComparison.Ordinal);
         Assert.Contains("_ => null,", mapping, StringComparison.Ordinal);
     }
 
@@ -121,11 +124,11 @@ public sealed class SignInRuleTests
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id == "LEVEE044");
         var mapping = Assert.Single(output.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.SignIn.g.cs", StringComparison.Ordinal)).ToString();
         // A record that takes the session id is made only from a token that carries one.
-        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") && Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
-        Assert.Contains("\"staff\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Operator(Subject: subject),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"person\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && Single(user, \"sid\") is { } session => new global::App.Member(Subject: subject, SessionId: session),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"guest\" when scope == subject && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") && Single(user, \"sid\") is { } session => new global::App.Visitor(Subject: subject, ScopeKey: scope, SessionId: session),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"staff\" when !user.HasClaim(c => c.Type == \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && !user.HasClaim(c => c.Type == \"levee_access\") => new global::App.Operator(Subject: subject),", mapping, StringComparison.Ordinal);
         // Beside staff, a delegate is mapped as before: no session id, its session the member's consent.
-        Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
+        Assert.Contains("\"delegate\" when scope is not null && !Several(user, \"levee_scope\") && !user.HasClaim(c => c.Type == \"levee_parent\") && Single(user, \"levee_client\") is { } client && Access(user) is { } access => new global::App.Connector(Subject: subject, ScopeKey: scope, Client: client, Access: access),", mapping, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -194,6 +197,14 @@ public sealed class SignInRuleTests
         "Connector is marked [SignedIn(Caller.Delegate)], but it has no constructor taking the subject, the scope key, the client and the access words, (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access). Fix")]
     [InlineData("Composition", "[SignedIn(Caller.Staff)] public sealed record Operator(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal { public override SubjectKind Kind => SubjectKind.Operator; }",
         "Operator is marked [SignedIn(Caller.Staff)], but it's an IMemberPrincipal, and staff hold no membership")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal;",
+        "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it isn't an IParentScopedPrincipal. Fix: internal sealed record OrgIntegration(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal { string IParentScopedPrincipal.ParentKey => \"another-org\"; }",
+        "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but its ParentKey isn't the positional parameter's own property, so it could hold the caller to another parent")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, string ParentKey, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IScopedPrincipal, IAccessLimitedPrincipal;",
+        "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it's an IScopedPrincipal, and a parent's client is held to its parent's partitions")]
+    [InlineData("Composition", "[SignedIn(Caller.ParentClient)] public sealed record OrgIntegration(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal { public string ParentKey => \"org\"; }",
+        "OrgIntegration is marked [SignedIn(Caller.ParentClient)], but it has no constructor taking the subject, the parent key and the access words, (string Subject, string ParentKey, IReadOnlySet<string> Access)")]
     public async Task A_record_marked_where_or_as_the_mapping_cant_make_it_is_refused(string role, string code, string saying)
     {
         var output = await Compile(role, code);

@@ -91,7 +91,11 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
+        services.TryAddSingleton<StaffUnit>();
+        services.AddScoped<TokenHolds>();
+        services.AddScoped<SessionEnds>();
         services.AddScoped<ClientAdmissions>();
+        services.AddSingleton<IPostConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ClientScopes>();
         services.TryAddSingleton<RegisteredClientUnit>();
         services.AddHttpContextAccessor();
         services.TryAddScoped<IRequestCredential, IdentityRequestCredential>();
@@ -140,11 +144,13 @@ public static class LeveeIdentityServiceCollectionExtensions
                 }
                 LeveeIntrospection.Compose(o);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
+                o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
-                o.AddEventHandler(RegisteredClientIntrospection.Descriptor);
+                o.AddEventHandler(HeldTokens.Introspected);
+                o.AddEventHandler(ClientScopesUnlisted.Descriptor);
                 composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
@@ -154,7 +160,15 @@ public static class LeveeIdentityServiceCollectionExtensions
                 {
                     o.SetIssuer(issuer);
                 }
-                o.AddSigningCertificate(signing).AddEncryptionCertificate(encryption);
+                // Every one validates (and decrypts); OpenIddict signs (and encrypts) with the valid one that expires last.
+                foreach (var certificate in signing)
+                {
+                    o.AddSigningCertificate(certificate);
+                }
+                foreach (var certificate in encryption)
+                {
+                    o.AddEncryptionCertificate(certificate);
+                }
                 var host = o.UseAspNetCore().EnableAuthorizationEndpointPassthrough().EnableTokenEndpointPassthrough().EnableEndSessionEndpointPassthrough()
                     .EnableEndUserVerificationEndpointPassthrough();
                 if (environment.IsDevelopment())
@@ -166,10 +180,9 @@ public static class LeveeIdentityServiceCollectionExtensions
             {
                 o.UseLocalServer();
                 o.AddAudiences(Audience);
-                // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
-                o.AddEventHandler(GuestTokens.Descriptor);
-                // A registered client's token is read against its row (those tokens alone), so a client revoked stops at once.
-                o.AddEventHandler(RegisteredClientTokens.Descriptor);
+                // A token is read against whatever it's held to (its guest, its registered client, its staff grant, its session) as
+                // it's used, so what's revoked stops at once.
+                o.AddEventHandler(HeldTokens.Validated);
                 o.UseAspNetCore();
                 if (options.ThirdParty is not null)
                 {
@@ -209,6 +222,16 @@ public static class LeveeIdentityServiceCollectionExtensions
                         await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
+                    // A sign-in ended for every client (its web revoked it, or it signed out elsewhere) signs no one in here
+                    // either; who it was is kept for this request alone, so the sign-out it's ending in still names it.
+                    if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
+                        && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
+                    {
+                        EndedCookie.Keep(context.HttpContext, context.Principal, session);
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
+                        return;
+                    }
                     await stamp(context);
                 };
             });
@@ -221,20 +244,65 @@ public static class LeveeIdentityServiceCollectionExtensions
         return authentication;
     }
 
-    private static (X509Certificate2 Signing, X509Certificate2 Encryption) Certificates(IConfiguration configuration, IHostEnvironment environment)
+    private static (IReadOnlyList<X509Certificate2> Signing, IReadOnlyList<X509Certificate2> Encryption) Certificates(IConfiguration configuration,
+        IHostEnvironment environment)
     {
-        if (environment.IsDevelopment() && configuration["Identity:Signing:Path"] is null)
+        if (environment.IsDevelopment() && Paths(configuration, "Signing").Count == 0)
         {
-            return (DevelopmentCertificates.Load(environment.ApplicationName, "signing", X509KeyUsageFlags.DigitalSignature),
-                DevelopmentCertificates.Load(environment.ApplicationName, "encryption", X509KeyUsageFlags.KeyEncipherment));
+            return ([DevelopmentCertificates.Load(environment.ApplicationName, "signing", X509KeyUsageFlags.DigitalSignature)],
+                [DevelopmentCertificates.Load(environment.ApplicationName, "encryption", X509KeyUsageFlags.KeyEncipherment)]);
         }
         return (Load(configuration, "Signing", environment), Load(configuration, "Encryption", environment));
     }
 
-    private static X509Certificate2 Load(IConfiguration configuration, string purpose, IHostEnvironment environment) =>
-        configuration[$"Identity:{purpose}:Path"] is { Length: > 0 } path
-            ? X509CertificateLoader.LoadPkcs12FromFile(path, configuration[$"Identity:{purpose}:Password"])
-            : throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
+    /// <summary>
+    /// A purpose's certificates: <c>Identity:{purpose}:Path</c>, and each of <c>Identity:{purpose}:0:Path</c>, <c>:1:Path</c>
+    /// and on, so a new one is added beside the one it replaces and the old taken out once nothing it issued is still honored.
+    /// </summary>
+    private static IReadOnlyList<X509Certificate2> Load(IConfiguration configuration, string purpose, IHostEnvironment environment)
+    {
+        var paths = Paths(configuration, purpose);
+        if (paths.Count == 0)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
+        }
+        var loaded = paths.Select(p => (p.Path, Certificate: Read(p.Key, p.Path, p.Password))).ToList();
+        // OpenIddict orders the certificates once, as it starts, and uses the valid one that expires last (of two together, the
+        // one given first): none valid only from later and the newest outliving the rest is what keeps "the newest signs" true;
+        // an older one expired is never that one, so it's tolerated.
+        var now = DateTime.Now;
+        if (loaded.FirstOrDefault(c => c.Certificate.NotBefore > now) is { Path: not null } staged)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateStaged.Format(purpose, staged.Path,
+                staged.Certificate.NotBefore.ToUniversalTime().ToString("u", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        var newest = loaded.OrderByDescending(c => c.Certificate.NotBefore).ThenByDescending(c => c.Certificate.NotAfter).First();
+        if (loaded.FirstOrDefault(c => c.Certificate != newest.Certificate && c.Certificate.NotAfter >= newest.Certificate.NotAfter) is { Path: not null } outliving)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateOutlived.Format(purpose, outliving.Path, newest.Path));
+        }
+        return [.. loaded.Select(c => c.Certificate)];
+    }
+
+    private static X509Certificate2 Read(string key, string path, string? password)
+    {
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12FromFile(path, password);
+        }
+        catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateUnreadable.Format(key, path, e.Message), e);
+        }
+    }
+
+    private static List<(string Key, string Path, string? Password)> Paths(IConfiguration configuration, string purpose)
+    {
+        var section = configuration.GetSection($"Identity:{purpose}");
+        return [.. new[] { section }.Concat(section.GetChildren().Where(c => int.TryParse(c.Key, out _)).OrderBy(c => int.Parse(c.Key, System.Globalization.CultureInfo.InvariantCulture)))
+            .Where(c => !string.IsNullOrEmpty(c["Path"]))
+            .Select(c => (c.Path, c["Path"]!, c["Password"]))];
+    }
 }
 
 /// <summary>How each store connects: the identity role's data source, its migrations recorded in a table of its own.</summary>
@@ -297,8 +365,22 @@ internal static class IdentityChecks
         + "Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in "
         + "the ways it declares (a passkey, a code).");
 
+    public static readonly StartupCheck CertificateOutlived = new("Security",
+        "AddLeveeIdentity's {0} certificate {1} expires no sooner than {2}, the one valid from last, so {1} would be the one in use. "
+        + "Fix: replace {2} with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
+
+    public static readonly StartupCheck CertificateStaged = new("Security",
+        "AddLeveeIdentity's {0} certificate {1} isn't valid until {2}, and OpenIddict chooses the certificate it uses once, as the Host starts, "
+        + "so a Host started before then would never move to it. "
+        + "Fix: add {1} to Identity:{0} once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.");
+
+    public static readonly StartupCheck CertificateUnreadable = new("Security",
+        "AddLeveeIdentity couldn't read the certificate {1} that {0}:Path names: {2} "
+        + "Fix: a PKCS#12 file the Host can read at {0}:Path, its password at {0}:Password.");
+
     public static readonly StartupCheck CertificateUnset = new("Security",
         "AddLeveeIdentity has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "
-        + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's; "
+        + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's "
+        + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
 }

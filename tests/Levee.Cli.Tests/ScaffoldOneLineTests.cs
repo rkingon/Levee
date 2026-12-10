@@ -152,7 +152,7 @@ public sealed class ScaffoldOneLineTests : IDisposable
         var tests = await Processes.DotnetAsync(shaped, [Path.Combine(shaped, "tests", "Acme.Shaped.Tests", "bin", "Debug", "net10.0", "Acme.Shaped.Tests.dll"),
             "-class", "Acme.Shaped.Tests.Health.PingTests", "-class", "Acme.Shaped.Tests.AccessPolicyTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
-        // The policy's own tests, where the Composition project holds it.
-        Assert.Equal(Enumerable.Repeat("Pass", 7), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
+        // The policy's own tests, where the Composition project holds it: working no queue, it restores no job, so none of a job's.
+        Assert.Equal(Enumerable.Repeat("Pass", 6), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
     }
 }

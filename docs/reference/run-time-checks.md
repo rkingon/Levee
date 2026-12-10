@@ -263,10 +263,40 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 
 ## Inbound
 
+### Aged unchilded
+
+```text wrap
+The inbound source … is polled by age (InboundCadence.ByAge), but … isn't polled per child with an age: nothing says how old its connection is. Fix: o.PolledPer<…, <YourItem>>(i => i.<YourRootKey>, i => i.<YourVendorId>, where: i => !i.<YourSettled>, age: i => i.<YourSentAt>); or poll it every so often, o.PolledBy<<YourPoll>>(<YourInterval>).
+```
+
+### Child not a property
+
+```text wrap
+The inbound source …'s PolledPer names …, which isn't one of …'s own properties: Levee reads a child's root key, name and age from its row's columns. Fix: name each property itself, o.PolledPer<<YourRoot>, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
+```
+
+### Child of no root
+
+```text wrap
+The inbound source … polls … per child of …, which isn't one of its roots: a child is polled as its root's connection. Fix: connect from … beside PolledPer, o.PollFrom<…>("<your-root>", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<<YourRoot>, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
+```
+
+### Child twice
+
+```text wrap
+The inbound source … names …'s children twice: each root is polled per one kind of child. Fix: one o.PolledPer<…, <YourChild>>(c => c.<YourRootKey>, c => c.<YourVendorName>, where: c => c.<YourEnabled>) per root.
+```
+
+### Child unpolled
+
+```text wrap
+The inbound source … names … as children to poll, but no poll: nothing would read them. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.
+```
+
 ### Connect twice
 
 ```text wrap
-The inbound source … names its connection twice (two of Connect, ConnectFrom and PollFrom): a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold.
+The inbound source … names its connection twice (Connect beside a root, or one root type twice): a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold; each root type once.
 ```
 
 ### Decision unreadable
@@ -305,6 +335,12 @@ The inbound source … is held by …, which isn't an interface marked [Port(Run
 The inbound source … is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.
 ```
 
+### Held from several
+
+```text wrap
+The inbound source … is held open (HeldBy), but connects from several roots (…): its socket's adapter opens one root's credential. Fix: hold it from one root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), and register a source of its own for another.
+```
+
 ### Held out of bounds
 
 ```text wrap
@@ -321,6 +357,12 @@ The inbound sources … and … share a queue between one's socket holders and t
 
 ```text wrap
 The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+```
+
+### Kept unrooted
+
+```text wrap
+The inbound source … kept a delivery for a root none of its roots here (…) is: this Host's configuration hasn't it yet, or it was removed. It's tried again, its attempts counting, so a Host that has the root processes it. Fix: run every Host with the source's same roots; a delivery whose attempts this spends is replayed once they do.
 ```
 
 ### Key unreachable
@@ -431,6 +473,12 @@ The inbound source …'s ConnectFrom reads the vendor's account as …, which is
 The inbound source …'s ConnectFrom names … as a webhook key, which isn't one of …'s own Sealed<…> properties, each once: Levee opens the keys from the row's own columns, never a value computed from them. Fix: name each property itself, [r => r.<YourKeySlot>, r => r.<YourOtherKeySlot>].
 ```
 
+### Root named twice
+
+```text wrap
+The inbound source … names two of its roots alike, or one blank (…): a poll, a hook and a webhook's route would read one as the other. Fix: give each root a name of its own, o.PollFrom<<YourRoot>>("<your-root>", where: r => r.<YourEnabled>).
+```
+
 ### Root secret not a member
 
 ```text wrap
@@ -441,6 +489,24 @@ The inbound source …'s ConnectFrom reads its key as …, which isn't one of �
 
 ```text wrap
 The inbound source …'s ConnectFrom reads its key from ….…, which isn't [Secret]: what verifies a vendor's deliveries is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the webhook key's own [Credential] record.
+```
+
+### Root unknown
+
+```text wrap
+The webhook … for … names the root …, which isn't one its source takes webhooks for (…). Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("…", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of ….
+```
+
+### Root unnamed
+
+```text wrap
+The inbound source … connects from several roots (…), and … isn't named: a poll, a hook and a webhook's route say which root a connection is by its name. Fix: name each root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("<your-root>", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<<YourRoot>>("<your-root>", where: r => r.<YourEnabled>).
+```
+
+### Root unnamed
+
+```text wrap
+The webhook … for … names no root, and its source takes webhooks for several (…): a connection's Guid may be a row of more than one. Fix: map one route per root, app.MapLeveeWebhook<…>("/webhooks/<vendor>/<your-root>/{connection}", "<your-root>"), keeping an existing route as it was for the root it served.
 ```
 
 ### Root unstored
@@ -464,7 +530,7 @@ The inbound source … (…) is registered twice, by name or by type: a delivery
 ### Unsealed
 
 ```text wrap
-The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+The inbound source … has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
 ### Webhook unverified
@@ -787,6 +853,24 @@ LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own
 A claim is backfilled in a transaction that isn't held across scopes (…'s levee_platform() is off), so it would claim for a partition no scope chose. Fix: await LeveeOwner.AcrossScopesAsync(transaction, ct) first, as the owner, in the Tool's own transaction.
 ```
 
+### Client adopted elsewhere
+
+```text wrap
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…', and … holds it, so it isn't adopted: an id is one client's for good. Fix: adopt each client once, under its own id and the row id it was first adopted with; a rerun with the same values keeps it as it is.
+```
+
+### Client adopted isolated
+
+```text wrap
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transaction above read committed, whose snapshot could miss the Tool's client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.
+```
+
+### Client unadoptable
+
+```text wrap
+LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
+```
+
 ### Cursor of another feed
 
 ```text wrap
@@ -845,6 +929,12 @@ Work in … runs as …, a member (IMemberPrincipal), and …'s Levee schema can
 
 ```text wrap
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
+```
+
+### Parent admin not installed
+
+```text wrap
+… asked … to … the parent …, and …'s Levee schema can't do it for the platform (an installation from before 0.12.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Parent hold not installed
@@ -959,10 +1049,16 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … claimed … …: a claim is a partition's, made in one partition's write. Fix: claim in the write the route sends to the partition (IScopedOperation, Effects.Write), and find a route from the parent-level read.
 ```
 
+### Client led
+
+```text wrap
+The Tool registered the client …, whose id leads '…', which is Levee's own (an adopted client's subject), so a token issued to it could be taken for one of theirs. Fix: give the Tool's client an id of its own, <YourClientId>.
+```
+
 ### Client registered
 
 ```text wrap
-The Tool registered the client …, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
+The Tool registered the client …, and a registered client's row holds it (IRegisteredClients, or LeveeOwner.AdoptClientAsync), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
 ```
 
 ### Found outside parent level
@@ -1028,6 +1124,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### List cached
 
 ```text wrap
+… listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
+### List cached
+
+```text wrap
 … listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
@@ -1058,7 +1160,7 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### No verified addresses
 
 ```text wrap
-… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.
+… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.
 ```
 
 ### Not a person
@@ -1082,6 +1184,12 @@ IMemberships was asked to … outside an operation's handler (an access policy, 
 ### Outside handler
 
 ```text wrap
+IStaff was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
 IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
 ```
 
@@ -1095,6 +1203,12 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 
 ```text wrap
 … asked IMemberships to … …: a membership is a partition's or, at its level, a parent's. Fix: ….
+```
+
+### Outside platform
+
+```text wrap
+… asked IStaff to … …: staff are the platform's to grant. Fix: ….
 ```
 
 ### Outside scope
@@ -1113,6 +1227,24 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 
 ```text wrap
 … is enqueued, and it runs at a parent's level (Level = ScopeLevel.Parent), held to the parent by the unit of work as it's sent, which nothing keeps with a job. Fix: send it as the caller does, or enqueue a partition's operation instead.
+```
+
+### Parent named outside platform
+
+```text wrap
+… asked … to … the parent … by its key, which is the platform's to do, from an operation across every scope (Platform = true)…. Fix: ….
+```
+
+### Parent named sent
+
+```text wrap
+… asked … to … the parent …, and it was sent from inside …, whose transaction may hold the parent's turn until it commits, so the change could wait on it forever. Fix: make the change in …'s own handler, which shares its transaction, or send … from the caller as its own request.
+```
+
+### Parent turn held send
+
+```text wrap
+… changed a parent's membership or invitations by naming it, which holds the parent's turn and the rows it changed until … commits, and it sends …, a write, whose own transaction could wait on them forever. Fix: send … from the caller once … has committed, or before … names the parent.
 ```
 
 ### Parent write sent
@@ -1137,6 +1269,12 @@ A password was set, and AddLeveeIdentity declares no passwords, so none is hashe
 
 ```text wrap
 … ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
+```
+
+### Undeclared
+
+```text wrap
+… asked IStaff to …, and AddLeveeOperations doesn't declare staff, so no grant would match anyone. Fix: declare it where the app composes its operations, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Staff()).
 ```
 
 ### Undeclared role
@@ -1558,7 +1696,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Grant on unisolated root
 
 ```text wrap
-… reached …'s OAuth grant on …, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.
+… reached …'s OAuth grant on …, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row one scope, or one partition, owns and writes: a partition's read-only table (EnableScopePartitionReadOnly) is the platform's to write, so it keeps none. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.
 ```
 
 ### Grant outside its operation

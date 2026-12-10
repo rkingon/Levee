@@ -4,15 +4,28 @@ using Microsoft.EntityFrameworkCore;
 namespace Levee.EntityFrameworkCore;
 
 /// <summary>
-/// Registered clients through Levee's functions, in the operation's own transaction: a scope's write issues and revokes its own
-/// clients, so a write rolled back leaves no client anywhere; a scope's read lists them; the runtime role reaches the table not at all.
+/// Registered clients through Levee's functions, in the operation's own transaction: a scope's write, or a member's at a parent's
+/// level, issues, hands over and revokes its own clients, so a write rolled back leaves no client anywhere; its read lists them;
+/// the runtime role reaches the table not at all.
 /// </summary>
 internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IRegisteredClients
     where TContext : DbContext
 {
     private string Schema => db.LeveeSchemaName();
 
-    public async Task<Result<IssuedClient>> IssueAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct)
+    public Task<Result<IssuedClient>> IssueAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct) => IssueAsync(id, access, handedOver: true, ct);
+
+    public Task<Result<IssuedClient>> IssueForHandOverAsync(Guid id, IReadOnlyCollection<string> access, CancellationToken ct) =>
+        IssueAsync(id, access, handedOver: false, ct);
+
+    public async Task<bool> HandOverAsync(Guid id, CancellationToken ct)
+    {
+        InScope("hand over a client", write: true);
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_registered_client_hand_over({{0}}) as \"Value\"", id))
+            .SingleAsync(ct);
+    }
+
+    private async Task<Result<IssuedClient>> IssueAsync(Guid id, IReadOnlyCollection<string> access, bool handedOver, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(access);
         var context = InScope("register a client", write: true);
@@ -24,7 +37,7 @@ internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOp
         var words = issuable.Value;
         var (clientId, secret, hash) = ClientText.Make();
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from {Schema}.levee_registered_client_issue({{0}}, {{1}}, {{2}}, {{3}})", id, clientId, hash, words)).SingleAsync(ct);
+            $"select 1 as \"Value\" from {Schema}.levee_registered_client_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}})", id, clientId, hash, words, handedOver)).SingleAsync(ct);
         return new IssuedClient(id, clientId, secret);
     }
 
@@ -46,8 +59,8 @@ internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOp
         context.ReadsBeyondEveryPartition();
         var rows = await db.Database.SqlQuery<ClientRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", client_id as \"ClientId\", access as \"Access\", issued_by as \"IssuedBy\", issued_at as \"IssuedAt\", "
-            + $"activated_at as \"ActivatedAt\", revoked_at as \"RevokedAt\" from {Schema}.levee_registered_client_list()")).ToListAsync(ct);
-        return [.. rows.Select(r => new RegisteredClient(r.Id, r.ClientId, r.Access, r.IssuedBy, r.IssuedAt, r.ActivatedAt, r.RevokedAt))];
+            + $"activated_at as \"ActivatedAt\", revoked_at as \"RevokedAt\", handed_over_at as \"HandedOverAt\" from {Schema}.levee_registered_client_listed()")).ToListAsync(ct);
+        return [.. rows.Select(r => new RegisteredClient(r.Id, r.ClientId, r.Access, r.IssuedBy, r.IssuedAt, r.ActivatedAt, r.RevokedAt) { HandedOverAt = r.HandedOverAt })];
     }
 
     private OperationContext InScope(string what, bool write)
@@ -55,14 +68,18 @@ internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOp
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(RegisteredClientChecks.OutsideHandler.Format(what));
-        if (context.Scope.Key is null || (write && context.Scope.ReadOnly))
+        if ((context.Scope.Key is null && !MemberAtParent(context)) || (write && context.Scope.ReadOnly))
         {
             throw new InvalidOperationException(RegisteredClientChecks.OutsideScope.Format(context.Descriptor.Name, what,
-                context.Scope.Key is null ? "in no scope" : "in a read, which commits nothing",
-                write ? "register and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write)" : "list clients from an operation in the scope"));
+                context.Scope.Key is null && !MemberAtParent(context) ? "in no scope" : "in a read, which commits nothing",
+                write ? "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"
+                    : "list clients from an operation in the scope, or at the organization's level by its member"));
         }
         return context;
     }
+
+    // A parent's client is its members' to register: a caller held to the parent by its credentials reads there, and changes nothing.
+    private static bool MemberAtParent(OperationContext context) => context.Scope.Parent is not null && context.Principal is IMemberPrincipal and not IParentScopedPrincipal;
 
     private sealed class ClientRow
     {
@@ -73,6 +90,7 @@ internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOp
         public DateTimeOffset IssuedAt { get; init; }
         public DateTimeOffset? ActivatedAt { get; init; }
         public DateTimeOffset? RevokedAt { get; init; }
+        public DateTimeOffset? HandedOverAt { get; init; }
     }
 }
 
@@ -82,9 +100,9 @@ internal sealed class PostgresRegisteredClientStore<TContext>(TContext db) : IRe
 {
     private string Schema => db.LeveeSchemaName();
 
-    public Task<StoredClient?> ResolveAsync(string clientId, CancellationToken ct) => RowAsync("levee_registered_client_resolve", clientId, ct);
+    public Task<StoredClient?> ResolveAsync(string clientId, CancellationToken ct) => RowAsync("levee_registered_client_find", clientId, ct);
 
-    public Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct) => RowAsync("levee_registered_client_activate", clientId, ct);
+    public Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct) => RowAsync("levee_registered_client_take", clientId, ct);
 
     public Task<bool> LiveAsync(Guid id, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create($"select {Schema}.levee_registered_client_live({{0}}) as \"Value\"", id)).SingleAsync(ct);
@@ -92,16 +110,20 @@ internal sealed class PostgresRegisteredClientStore<TContext>(TContext db) : IRe
     private async Task<StoredClient?> RowAsync(string function, string clientId, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<StoredRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", access as \"Access\" from {Schema}.{function}({{0}})", clientId)).ToListAsync(ct);
-        return rows is [var row] ? new StoredClient(row.Id, row.Hash, row.ScopeKey, row.Access) : null;
+            $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", parent as \"Parent\", access as \"Access\", handed_over as \"HandedOver\", revoked as \"Revoked\" "
+            + $"from {Schema}.{function}({{0}})", clientId)).ToListAsync(ct);
+        return rows is [var row] ? new StoredClient(row.Id, row.Hash, ClientBinding.Of(row.ScopeKey, row.Parent), row.Access, row.HandedOver, row.Revoked) : null;
     }
 
     private sealed class StoredRow
     {
         public Guid Id { get; init; }
         public byte[] Hash { get; init; } = [];
-        public string ScopeKey { get; init; } = "";
+        public string? ScopeKey { get; init; }
+        public string? Parent { get; init; }
         public string[] Access { get; init; } = [];
+        public bool HandedOver { get; init; }
+        public bool Revoked { get; init; }
     }
 }
 

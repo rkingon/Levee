@@ -9,6 +9,7 @@ namespace Examples.Wrong.Levee023;
 internal sealed class AcmePayApi(ProviderClient<AcmePayApi> acme)
 {
     // begin-snippet: levee023-wrong
+    // Wrong: a fresh key on every attempt, so a retry the vendor already took is charged again.
     [ProviderAction("charges.create", Acts.ByKey)]
     public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, CancellationToken ct) =>
         acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);

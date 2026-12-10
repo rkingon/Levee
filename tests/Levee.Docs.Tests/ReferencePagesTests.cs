@@ -76,6 +76,21 @@ public sealed partial class ReferencePagesTests
         Assert.Equal(LeveeErrors.All.Order(StringComparer.Ordinal), codes.Where(c => !c.Web && !c.Client).Select(c => c.Value).Order(StringComparer.Ordinal));
     }
 
+    // A page saying what a refusal answers ("(`scope.parent` otherwise)") names a code an app can branch on.
+    [Fact]
+    public void Every_code_a_page_says_is_answered_otherwise_is_one_of_Levees()
+    {
+        var codes = ReferencePages.Codes().Select(c => c.Value).ToHashSet(StringComparer.Ordinal);
+        var changelog = Repo.Path("docs", "changelog");
+        var named = Directory.EnumerateFiles(Repo.Path("docs"), "*.md", SearchOption.AllDirectories)
+            .Where(f => !f.StartsWith(changelog, StringComparison.Ordinal))
+            .SelectMany(f => AnsweredOtherwise().Matches(File.ReadAllText(f)).Select(m => (Page: Path.GetRelativePath(Repo.Root, f), Code: m.Groups["code"].Value)))
+            .ToList();
+
+        Assert.NotEmpty(named);
+        Assert.All(named, n => Assert.True(codes.Contains(n.Code), $"{n.Page} names `{n.Code}`, which isn't one of LeveeErrors' codes."));
+    }
+
     [Fact]
     public void Every_startup_check_says_its_fix_and_is_raised_somewhere()
     {
@@ -148,4 +163,7 @@ public sealed partial class ReferencePagesTests
 
     [GeneratedRegex(@"^## (?<id>LEVEE\d{3}): (?<title>.+)$", RegexOptions.Multiline)]
     private static partial Regex RuleHeading();
+
+    [GeneratedRegex(@"`(?<code>[a-z_]+\.[a-z_.]+)` otherwise")]
+    private static partial Regex AnsweredOtherwise();
 }

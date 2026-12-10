@@ -12,6 +12,7 @@
     <ProjectReference Include="../../../src/Levee.Http/Levee.Http.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
     <PackageReference Include="OpenIddict.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <!-- S3 reached by AWS's own SDK on a provider's pipeline (S3.cs). -->
     <PackageReference Include="AWSSDK.S3" />
   </ItemGroup>

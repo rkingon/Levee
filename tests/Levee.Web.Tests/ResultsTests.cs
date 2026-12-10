@@ -25,7 +25,7 @@ public sealed class ResultsTests
     }
 
     [Fact]
-    public async Task A_caller_signed_out_reloads_the_page_so_the_sign_in_takes_over()
+    public async Task A_caller_signed_out_of_a_web_with_no_sign_in_reloads_the_page()
     {
         var http = Http.Context(htmx: true);
 

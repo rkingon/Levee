@@ -69,6 +69,48 @@ public sealed class ProcessCatalogTests
         Assert.Empty(CatalogDiff.Of(text, CatalogFile.Name, catalog));
     }
 
+    /// <summary>A step's name is its <c>name</c> argument wherever it's written, so naming the arguments changes nothing <c>diff</c> holds.</summary>
+    [Fact]
+    public void A_steps_name_is_read_by_its_parameter_not_its_position()
+    {
+        const string Port = """
+            [Port(RunsLong = true)] public interface IBuilds { Task<Result<Sent>> BuildAsync(CancellationToken ct); }
+            public sealed record Sent(string To, int Count);
+            """;
+        const string Positional = """
+            await context.StepAsync("read", t => Task.FromResult<Result<IReadOnlyList<string>>>(new List<string>()), ct);
+            await context.StepAsync($"mail:{due.Day}", t => Task.FromResult<Result<Sent>>(new Sent("a", 1)), ct);
+            await context.LongStepAsync<IBuilds, Sent>("build", (builds, t) => builds.BuildAsync(t), ct);
+            await context.EachPageAsync("pages", "first", cursor => new QueueNotes(cursor), ct);
+            """;
+        const string Named = """
+            await context.StepAsync(run: t => Task.FromResult<Result<IReadOnlyList<string>>>(new List<string>()), ct: ct, name: "read");
+            await context.StepAsync(ct: ct, run: t => Task.FromResult<Result<Sent>>(new Sent("a", 1)), name: $"mail:{due.Day}");
+            await context.LongStepAsync<IBuilds, Sent>(run: (builds, t) => builds.BuildAsync(t), name: "build", ct: ct);
+            await context.EachPageAsync(start: "first", page: cursor => new QueueNotes(cursor), name: "pages", ct: ct);
+            """;
+
+        const string Paged = Contracts + """
+            public sealed record NotesQueued(int Queued, string Next, bool Done) : IPageQueued<string>;
+            [Operation("notes.queue", "member", Platform = true, Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record QueueNotes(string After) : IOperation<NotesQueued>;
+            """;
+        const string Queues = """
+            public sealed class QueueNotesHandler : IOperationHandler<QueueNotes, NotesQueued>
+            {
+                public Task<Result<NotesQueued>> HandleAsync(QueueNotes operation, OperationContext context, CancellationToken ct) =>
+                    Task.FromResult<Result<NotesQueued>>(new NotesQueued(0, operation.After, true));
+            }
+            """;
+
+        var positional = Assert.Single(Published(Queues + Digest(steps: Positional, results: Port), Paged).Processes).Steps;
+        var named = Assert.Single(Published(Queues + Digest(steps: Named, results: Port), Paged).Processes).Steps;
+
+        Assert.Equal(["build", "mail:{}", "pages:{}", "read"], positional.Select(s => s.Name));
+        Assert.Equal(positional, named);
+        Assert.Empty(CatalogDiff.Between(Published(Queues + Digest(steps: Positional, results: Port), Paged), Published(Queues + Digest(steps: Named, results: Port), Paged)));
+    }
+
     [Fact]
     public void A_catalog_with_no_process_reads_and_writes_as_it_always_has()
     {

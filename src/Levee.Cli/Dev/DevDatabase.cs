@@ -201,13 +201,34 @@ internal static partial class DevDatabase
     internal static IReadOnlyDictionary<Dev.Runnable, IReadOnlyList<string>> Unset(IReadOnlyList<Dev.Runnable> chosen, bool jobs, Func<string, string?> environment,
         bool drains = false) =>
         chosen.Where(r => !r.Web && Dev.EnvironmentOf(r, environment).Development && Configured(r.Project, "Postgres:Host", environment) is null)
-            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. SignsIn(r) ? [IdentityLogin] : Array.Empty<string>(),
+            .ToDictionary(r => r, r => (IReadOnlyList<string>)[AppLogin, .. jobs ? [JobsLogin] : Array.Empty<string>(), .. r.SignsIn ? [IdentityLogin] : Array.Empty<string>(),
                 .. drains ? [DrainLogin] : Array.Empty<string>()]);
 
-    /// <summary>Whether a Host signs people in with Levee.Identity, whose stores connect as a role of their own.</summary>
-    internal static bool SignsIn(Dev.Runnable host) => SignsIn(host.Project);
+    /// <summary>
+    /// Each Host as signing people in with Levee.Identity or not (<see cref="Dev.Runnable.SignsIn"/>), from the references
+    /// MSBuild evaluates for it, wherever they're declared (its project, the app's Directory.Build.props, an import): never
+    /// its text, where a comment or a property names the package as well.
+    /// </summary>
+    internal static async Task<IReadOnlyList<Dev.Runnable>> SigningAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct) =>
+        await Task.WhenAll(found.Select(async r => r.Web ? r : r with { SignsIn = await ReferencesIdentityAsync(r, ct) }));
 
-    internal static bool SignsIn(string project) => File.Exists(project) && File.ReadAllText(project).Contains("Levee.Identity", StringComparison.Ordinal);
+    private static async Task<bool> ReferencesIdentityAsync(Dev.Runnable host, CancellationToken ct)
+    {
+        var ran = await Child.RunAsync(Child.Dotnet(["msbuild", host.Project, .. Child.NoNodeReuse, "-getItem:PackageReference", "-getItem:ProjectReference", "-nologo"]),
+            Child.Evaluate, ct);
+        if (ran.Code != 0)
+        {
+            throw new CliException($"Reading {host.Name}'s references (dotnet msbuild -getItem) failed:{Environment.NewLine}{ran.Said.TrimEnd()}"
+                + $"{Environment.NewLine}Fix: correct what it says in {Path.GetFileName(host.Project)} or what it imports, then run it again.");
+        }
+        using var json = JsonDocument.Parse(ran.Output[Math.Max(0, ran.Output.IndexOf('{', StringComparison.Ordinal))..]);
+        var items = json.RootElement.TryGetProperty("Items", out var all) ? all : default;
+        IEnumerable<JsonElement> Items(string kind) =>
+            items.ValueKind == JsonValueKind.Object && items.TryGetProperty(kind, out var list) ? list.EnumerateArray() : [];
+        // A package's id compared as NuGet compares it; a project by its file's name, as Levee's own repository references it.
+        return Items("PackageReference").Any(p => string.Equals(p.GetProperty("Identity").GetString(), "Levee.Identity", StringComparison.OrdinalIgnoreCase))
+            || Items("ProjectReference").Any(p => p.TryGetProperty("Filename", out var name) && name.GetString() == "Levee.Identity");
+    }
 
     /// <summary>The roles dev makes, grants and gives each Host: the app's, and the jobs role for an app with jobs.</summary>
     internal sealed record Roles(string App, string? Jobs, string? Identity = null, string? Drain = null)
@@ -234,7 +255,7 @@ internal static partial class DevDatabase
         var all = hosts.ToList();
         var app = Name(all, AppLogin, AppRole, environment);
         var worker = jobs ? Name(all, JobsLogin, JobsRole, environment) : null;
-        var signing = all.Where(SignsIn).ToList();
+        var signing = all.Where(h => h.SignsIn).ToList();
         var identity = signing.Count > 0 ? Name(signing, IdentityLogin, IdentityRole, environment) : null;
         var drain = drains ? Name(all, DrainLogin, DrainRole, environment) : null;
         if (app == worker)
@@ -329,12 +350,12 @@ internal static partial class DevDatabase
     /// Logins the Host's appsettings.json names, unset, that dev doesn't make (a separate context's own role's, a drain's in an
     /// app that registers none): for the developer to set.
     /// </summary>
-    internal static IReadOnlyList<string> Others(string project, Func<string, string?> environment, bool drains = false) =>
-        [.. Json(Path.Combine(Path.GetDirectoryName(project)!, "appsettings.json")) is { } settings
+    internal static IReadOnlyList<string> Others(Dev.Runnable host, Func<string, string?> environment, bool drains = false) =>
+        [.. Json(Path.Combine(Path.GetDirectoryName(host.Project)!, "appsettings.json")) is { } settings
             && Section(settings.RootElement, "Postgres:Logins") is { ValueKind: JsonValueKind.Object } logins
             ? logins.EnumerateObject().Select(s => s.Name)
-                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && SignsIn(project)) && !(n == DrainLogin && drains)
-                    && Configured(project, $"Postgres:Logins:{n}:Username", environment) is null)
+                .Where(n => n is not AppLogin and not JobsLogin and not OwnerLogin && !(n == IdentityLogin && host.SignsIn) && !(n == DrainLogin && drains)
+                    && Configured(host.Project, $"Postgres:Logins:{n}:Username", environment) is null)
             : []];
 
     /// <summary>
@@ -967,7 +988,7 @@ internal static partial class DevDatabase
                 where c.relkind in ('r', 'p') and n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg\_%'
                   and c.relname not like 'levee\_%' and c.relname not like 'oxbow\_%' and c.relname <> '__EFMigrationsHistory'
                   and n.nspname <> 'identity'
-                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read', 'levee_parent_read', 'levee_platform_only'))
+                  and not exists (select from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_shared_read', 'levee_parent_read', 'levee_platform_only', 'levee_partition_read'))
                 order by 1
                 """, connection);
             var unheld = new List<string>();

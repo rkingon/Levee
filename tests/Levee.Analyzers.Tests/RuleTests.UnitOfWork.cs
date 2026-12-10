@@ -92,6 +92,13 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select * from public.levee_membership_" + "found('owner')");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select set_config('levee.joining', 'found', true)");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_invitation_accept() refused the join");""", null)]
+    // A parent's membership and invitations too, its member's at its level and the platform's naming it.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_parent_membership_grant('ada', 'owner', 'owner')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("with g as (select public.levee_parent_membership_admin_" + "grant('acme', 'ada', 'reader', 'owner')) select 1 from g");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("do $$ begin perform levee_parent_invitation_admin_revoke('acme', gen_random_uuid()); end $$");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("values (levee_parent_invitation_admin_list('acme'))");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_parent_membership_admin_grant() refused the grant");""", null)]
+    [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.parent_member', true)");""", null)]
     // A once marker is IExternalEffects' and Levee.Http's alone: the app's SQL would land, take over or settle one no read or operator spoke for.
     [InlineData("""Db.ExecuteSqlRaw("select levee_once_settle(gen_random_uuid(), true)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_once_" + "end(gen_random_uuid(), null, 'landed')");""", "LEVEE004")]

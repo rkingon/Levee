@@ -31,6 +31,10 @@ public sealed class SignInMethods
 
     internal ClientAdmitter? ClientAdmission { get; private set; }
 
+    internal SignOutTeller? SignOut { get; private set; }
+
+    internal ParentClientAdmitter? ParentClientAdmission { get; private set; }
+
     private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
 
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
@@ -88,11 +92,12 @@ public sealed class SignInMethods
     }
 
     /// <summary>
-    /// Trusts the external login <paramref name="scheme"/> to vouch for an email an invitation matches (<c>IVerifiedAddresses</c>),
-    /// and nothing else: the address never finds, signs into or links an account, since only a code confirms one.
-    /// <paramref name="email"/> reads the provider's last answer for a login (its claims, as its handler made them) and answers
-    /// the address it vouches for, or null; it's asked each time an invitation is matched, so trust withdrawn or narrowed
-    /// holds at once, and what the provider says is learned at each sign-in with the login.
+    /// Trusts the external login <paramref name="scheme"/> to vouch for an email (<c>IVerifiedAddresses</c>) that an invitation
+    /// and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds,
+    /// signs into or links an account, since only a code confirms one. <paramref name="email"/> reads the provider's last
+    /// answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked
+    /// each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned
+    /// at each sign-in with the login.
     /// </summary>
     public SignInMethods EmailVouchedBy(string scheme, Func<ClaimsPrincipal, string?> email)
     {
@@ -166,14 +171,49 @@ public sealed class SignInMethods
         return this;
     }
 
+    /// <summary>
+    /// What the app does when a person signs out: <paramref name="signedOut"/> makes the app's internal, unscoped, idempotent
+    /// write from the session that ended, which Levee sends once as the system after a confirmed sign-out
+    /// (<c>connect/endsession</c> at once for the web that named it, or the sign-out page's confirmation), so the app ends
+    /// what it keeps per session (<c>sid</c>). The session is ended for every client either way, every token carrying it
+    /// refused as it's used.
+    /// </summary>
+    public SignInMethods SignsOut<TOperation>(Func<SessionEnded, TOperation> signedOut) where TOperation : IOperation<Unit>
+    {
+        ArgumentNullException.ThrowIfNull(signedOut);
+        SignOut = new(typeof(TOperation), ended => signedOut(ended));
+        return this;
+    }
+
+    /// <summary>
+    /// Whether a parent's client (one registered at an organization's level) is issued a token now (its organization suspended):
+    /// <paramref name="admit"/> makes the app's internal read at that parent's level, declared <c>Level = ScopeLevel.Parent</c>,
+    /// which Levee sends as a <see cref="ParentClientAdmitter"/> held to that parent (the access policy grants it by type), and
+    /// which answers whether to issue it. Asked for every client-credentials token of
+    /// such a client: false refuses that token, and the next request asks again. Undeclared, every parent's client is issued its token.
+    /// </summary>
+    public SignInMethods AdmitsParentClients<TOperation>(Func<ParentClientAttempt, TOperation> admit) where TOperation : IOperation<bool>, IParentScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(admit);
+        ParentClientAdmission = new(typeof(TOperation), attempt => admit(attempt));
+        return this;
+    }
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
+
+    internal sealed record SignOutTeller(Type Operation, Func<SessionEnded, IOperation<Unit>> Make);
 
     internal sealed record SignInDecider(Type Operation, Func<SignInAttempt, IOperation<SignInAs>> Make);
 
     internal sealed record ClientAdmitter(Type Operation, Func<ClientAttempt, IOperation<bool>> Make);
 
+    internal sealed record ParentClientAdmitter(Type Operation, Func<ParentClientAttempt, IOperation<bool>> Make);
+
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
+
+/// <summary>A provider sign-in a person ended by signing out: whose, and the session (<c>sid</c>) every token of it carried.</summary>
+public sealed record SessionEnded(string Subject, string Session);
 
 /// <summary>A code to send: to whom (an email or a phone number, as given), the code, and when it stops being honored.</summary>
 public sealed record SignInCode(string Address, string Code, DateTimeOffset Expires);
@@ -189,12 +229,37 @@ public sealed record GuestPromotion(string Partition, string Member);
 /// A person or a guest signing into one of the app's clients, as the app's decision (<see cref="SignInMethods.Decides{TOperation}"/>)
 /// is asked it: the account, the client (a web's or a device's client id), and how the provider's sign-in was proved, as of
 /// that sign-in: <c>pwd</c>, <c>pwd+otp</c>, <c>otp</c>, <c>passkey</c>, <c>external</c>, <c>guest</c>, or empty for a
-/// session issued before Levee kept it. What can be taken away since (staff standing) is the app's own data to read.
+/// session issued before Levee kept it. Their memberships and invitations are read as they are now, each time it's asked.
 /// </summary>
 public sealed record SignInAttempt(string Subject, string Client, string Method, ExternalSignIn? Login)
 {
     /// <summary>A guest's attempt, admitted only as <see cref="SignInAs.Guest"/>.</summary>
     public bool Guest => Method == Accounts.GuestMethod;
+
+    /// <summary>
+    /// The provider's sign-in the tokens it issues carry as <c>sid</c>; null for a third-party client's, whose delegate's
+    /// tokens carry none.
+    /// </summary>
+    public string? Session { get; init; }
+
+    /// <summary>
+    /// The person's partitions and parents, each with their role, as <c>IMemberships.MineAsync</c> answers them; a guest's
+    /// are empty, held to its own partition.
+    /// </summary>
+    public IReadOnlyList<Membership> Memberships { get; init; } = [];
+
+    /// <summary>
+    /// The invitations pending to the person's verified addresses, partitions' and parents', as <c>IInvitations.MineAsync</c>
+    /// answers them: one before any membership is how an app admitting only members lets an invitee in to accept it.
+    /// </summary>
+    public IReadOnlyList<PendingInvitation> Invitations { get; init; } = [];
+
+    /// <summary>
+    /// Whether the platform's grant (<c>IStaff</c>, declared <c>o.Staff()</c>) holds the person: matched now by a verified
+    /// address or its domain, or before. Admitted as <see cref="SignInAs.Staff"/>, their session is held to that grant, ended
+    /// from the next call once it's revoked.
+    /// </summary>
+    public bool Staff { get; init; }
 
     /// <summary>
     /// A member consenting to a third-party client (an MCP connector), whose token acts for them as a delegate: admitted only as
@@ -214,3 +279,9 @@ public sealed record ExternalSignIn(string Provider, IReadOnlyList<System.Securi
 /// it: its <c>client_id</c>, the full scope key it's bound to (mode and all), and the access words it was issued.
 /// </summary>
 public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<string> Access);
+
+/// <summary>
+/// A parent's client asking for a token, as the app's admission (<see cref="SignInMethods.AdmitsParentClients{TOperation}"/>) is
+/// asked it: its <c>client_id</c>, the parent it's bound to (an organization's id), and the access words its token would carry.
+/// </summary>
+public sealed record ParentClientAttempt(string Client, string Parent, IReadOnlySet<string> Access);

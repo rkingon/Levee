@@ -51,9 +51,20 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         var ada = NewMember();
         var connection = InboundCallers.InScope("acme-statements", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
 
-        var page = await Dispatcher.SendAsync(new ReadAcmeFeed(connection.Connection, "statements", null), connection, Ct);
+        var page = await Dispatcher.SendAsync(new ReadAcmeFeed("statements", null), connection, Ct);
 
         Outcomes.Failed(page, ErrorKind.NotFound, "acme.unknown_connection");
+    }
+
+    [Fact]
+    public async Task A_messages_statuses_on_an_account_that_isnt_connected_are_unknown_to_its_poll()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-statuses", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+
+        var statuses = await Dispatcher.SendAsync(new ReadAcmeStatuses($"msg-{Guid.NewGuid():N}", null), connection, Ct);
+
+        Outcomes.Failed(statuses, ErrorKind.NotFound, "acme.unknown_connection");
     }
 
     [Fact]
@@ -69,6 +80,33 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         Assert.True(kept.IsSuccess, kept.Error?.Message);
         Assert.Equal("Paid", (await Dispatcher.SendAsync(new GetNote(note, ada.Tenant), ada, Ct)).Value.Text);
         Assert.Equal(ErrorKind.Forbidden, refused.Error?.Kind);
+    }
+
+    [Fact]
+    public async Task A_sent_messages_status_is_the_latest_acme_numbered_tracked_only_as_its_own_connection()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-statuses", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+        var another = InboundCallers.InScope("acme-statuses", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+        var acmeId = $"msg-{Guid.NewGuid():N}";
+        await Owner.RunAsync(pipeline, $"""
+            insert into sent_messages ("Id", "Connection", "Tenant", "AcmeId", "SentAt", "Status", "StatusSequence", "Settled")
+            values ('{Guid.CreateVersion7()}', '{connection.Connection}', '{ada.Tenant}', '{acmeId}', now(), 'queued', 0, false)
+            """, Ct);
+
+        var failed = await Dispatcher.SendAsync(new TrackAcmeMessage(acmeId, 2, "failed"), connection, Ct);
+        var delivered = await Dispatcher.SendAsync(new TrackAcmeMessage(acmeId, 3, "delivered"), connection, Ct);
+        var earlier = await Dispatcher.SendAsync(new TrackAcmeMessage(acmeId, 1, "sent"), connection, Ct);
+        var anothers = await Dispatcher.SendAsync(new TrackAcmeMessage(acmeId, 4, "failed"), another, Ct);
+        var unknown = await Dispatcher.SendAsync(new TrackAcmeMessage($"msg-{Guid.NewGuid():N}", 1, "sent"), connection, Ct);
+
+        Assert.True(failed.IsSuccess, failed.Error?.Message);
+        Assert.True(delivered.IsSuccess, delivered.Error?.Message);
+        Assert.True(earlier.IsSuccess, earlier.Error?.Message);
+        Assert.Equal("delivered|3|True", (string?)await Owner.RunAsync(pipeline,
+            $"select \"Status\" || '|' || \"StatusSequence\" || '|' || initcap(\"Settled\"::text) from sent_messages where \"AcmeId\" = '{acmeId}'", Ct));
+        Outcomes.Failed(anothers, ErrorKind.NotFound, "acme.unknown_message");
+        Outcomes.Failed(unknown, ErrorKind.NotFound, "acme.unknown_message");
     }
 
     [Fact]

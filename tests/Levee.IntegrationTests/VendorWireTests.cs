@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Serialization;
 using Levee.Http;
 using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.IntegrationTests;
 
@@ -203,26 +205,30 @@ public sealed class VendorWireTests
     [Fact]
     public async Task A_streamed_answer_that_breaks_off_or_goes_quiet_hands_over_its_whole_events_first()
     {
-        var (services, wire) = Compose(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(200));
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-09T12:00:00Z", CultureInfo.InvariantCulture));
+        var idle = TimeSpan.FromSeconds(30);
+        var (services, wire) = Compose(o => o.StreamIdleTimeout = idle, more: s => s.AddSingleton<TimeProvider>(clock));
         await using var _ = services;
         wire.Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).BreaksOff())
             .Streams(HttpStatusCode.OK, events => events.Event(new PartRecord("p-1", 2m)).GoesIdle());
         var parts = services.GetRequiredService<PartsApi>();
 
-        foreach (var ending in new[] { "breaks off", "goes quiet" })
+        foreach (var quiet in new[] { false, true })
         {
             await using var stream = (await parts.FeedAsync(Ct)).Value;
-            var seen = new List<string>();
-            var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+            await using var events = stream.GetAsyncEnumerator(Ct);
+            Assert.True(await events.MoveNextAsync());
+            var seen = events.Current.PartNumber;
+            var next = events.MoveNextAsync().AsTask();
+            // The read already waiting is woken by the silence; one that broke off fails with the clock still.
+            if (quiet)
             {
-                await foreach (var part in stream.WithCancellation(Ct))
-                {
-                    seen.Add(part.PartNumber);
-                }
-            });
+                clock.Advance(idle);
+            }
+            var failed = await Assert.ThrowsAsync<OperationFailedException>(() => next);
 
-            Assert.Equal(["p-1"], seen);
-            Assert.True(failed.Error.Code == LeveeErrors.ProviderUnavailable, ending);
+            Assert.Equal("p-1", seen);
+            Assert.True(failed.Error.Code == LeveeErrors.ProviderUnavailable, quiet ? "goes quiet" : "breaks off");
         }
         Assert.Equal(2, wire.Sent.Count);
     }
@@ -555,24 +561,31 @@ public sealed class VendorWireTests
     public async Task The_recorder_sends_an_absent_action_again_only_once_its_hand_offs_whole_timeout_has_passed()
     {
         OnceRecorder? once = null;
-        var (services, wire) = Compose(o => (o.AttemptTimeout, o.TotalTimeout) = (TimeSpan.FromMilliseconds(50), TimeSpan.FromSeconds(1)),
-            more: s => once = s.AddLeveeOnceRecorder());
+        var clock = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-09T12:00:00Z", CultureInfo.InvariantCulture));
+        var (attempt, total) = (TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30));
+        var (services, wire) = Compose(o => (o.AttemptTimeout, o.TotalTimeout) = (attempt, total),
+            more: s => once = s.AddSingleton<TimeProvider>(clock).AddLeveeOnceRecorder(),
+            client: c => c.AddHttpMessageHandler(() => new HeldPast(clock, attempt)));
         await using var _ = services;
-        wire.TimesOut().Answers(HttpStatusCode.NotFound).Answers(HttpStatusCode.NotFound).Answers(HttpStatusCode.OK, new PartRecord("p-1", 4m));
+        wire.TimesOut().Answers(HttpStatusCode.NotFound).Answers(HttpStatusCode.NotFound).Answers(HttpStatusCode.NotFound)
+            .Answers(HttpStatusCode.OK, new PartRecord("p-1", 4m));
         var parts = services.GetRequiredService<PartsApi>();
+        var handedOff = clock.GetUtcNow();
 
-        Result<PartRecord> lost, early, again;
+        Result<PartRecord> lost, early, late, again;
         using (AdapterOperation.Enter())
         {
             lost = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
             early = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
-            await Task.Delay(TimeSpan.FromSeconds(1), Ct);
+            clock.Advance(handedOff + total - TimeSpan.FromTicks(1) - clock.GetUtcNow());
+            late = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
+            clock.Advance(TimeSpan.FromTicks(1));
             again = await parts.OrderAsync(new PartReservation("p-1", 1), "order-1", Ct);
         }
 
-        Assert.Equal((LeveeErrors.ProviderUnavailable, LeveeErrors.EffectInFlight), (lost.Error?.Code, early.Error?.Code));
+        Assert.Equal((LeveeErrors.ProviderUnavailable, LeveeErrors.EffectInFlight, LeveeErrors.EffectInFlight), (lost.Error?.Code, early.Error?.Code, late.Error?.Code));
         Assert.Equal(4m, again.Value.UnitPrice);
-        Assert.Equal(["POST", "GET", "GET", "POST"], wire.Sent.Select(s => s.Method.Method));
+        Assert.Equal(["POST", "GET", "GET", "GET", "POST"], wire.Sent.Select(s => s.Method.Method));
         Assert.Equal("landed", once!.Marks.Single().State);
     }
 
@@ -624,6 +637,22 @@ public sealed class VendorWireTests
         Assert.IsType(thrown == Thrown.ByTheCallersCancellation ? typeof(OperationCanceledException) : typeof(InvalidOperationException), failure, exactMatch: false);
         Assert.Single(wire.Sent);
         Assert.Equal(state, once!.Marks.Single().State);
+    }
+
+    /// <summary>The first POST, which the wire holds: the clock moved past its attempt's timeout as it waits, which fires the timeout.</summary>
+    private sealed class HeldPast(FakeTimeProvider clock, TimeSpan attempt) : DelegatingHandler
+    {
+        private int _held;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var sent = base.SendAsync(request, cancellationToken);
+            if (request.Method == HttpMethod.Post && Interlocked.Exchange(ref _held, 1) == 0)
+            {
+                clock.Advance(attempt);
+            }
+            return sent;
+        }
     }
 
     /// <summary>A handler of the app's, after the wire answered a POST: what it makes of the answer.</summary>
@@ -708,6 +737,24 @@ public sealed class VendorWireTests
         await services.GetRequiredService<PartsApi>().FindAsync("p-1", Ct);
 
         Assert.Throws<InvalidOperationException>(() => wire.EveryTime());
+    }
+
+    /// <summary>What an earlier test of a shared Host left queued (it failed before its send) answers none of the next test's sends.</summary>
+    [Fact]
+    public async Task A_reset_drops_every_answer_left_queued_its_every_time_and_what_was_sent()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        var parts = services.GetRequiredService<PartsApi>();
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m)).Answers(HttpStatusCode.InternalServerError).EveryTime();
+        await parts.FindAsync("p-1", Ct);
+
+        wire.Reset();
+
+        Assert.Empty(wire.Sent);
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-2", 1m));
+        Assert.Equal(new PartRecord("p-2", 1m), (await parts.FindAsync("p-2", Ct)).Value);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => parts.FindAsync("p-3", Ct));
     }
 
     [Fact]

@@ -150,7 +150,8 @@ public static class LeveeErrors
 
     /// <summary>
     /// An <see cref="IParentScopedPrincipal"/>'s work for a partition not under its parent as the unit of work opened, or
-    /// where no parent holds it: nothing was read.
+    /// where no parent holds it: nothing was read. Or a call counted by its parent's quota (<see cref="QuotaBy.Parent"/>)
+    /// where it runs under none: nothing was counted, and its handler didn't run.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ParentElsewhere = "scope.parent";
@@ -174,8 +175,9 @@ public static class LeveeErrors
     public const string RoleRefused = "scope.role";
 
     /// <summary>
-    /// It would leave the partition no holder of its top role (the first <c>LeveeOptions.Membership</c> declares): nothing
-    /// was written.
+    /// It would leave members and no holder of the top role (the first <c>LeveeOptions.Membership</c> declares), in a partition
+    /// or at a parent's level: a change that takes it from its last holder, or a lesser role granted where no one holds it
+    /// yet. Nothing was written.
     /// </summary>
     [LeveeCode(ErrorKind.Conflict)]
     public const string LastOwner = "scope.last_owner";
@@ -195,8 +197,8 @@ public static class LeveeErrors
     public const string Uninvited = "scope.uninvited";
 
     /// <summary>
-    /// The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read,
-    /// whatever the policy grants.
+    /// The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked
+    /// once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string AccessNotGranted = "access.not_granted";

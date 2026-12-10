@@ -7,16 +7,23 @@ namespace Levee.Testing;
 /// </summary>
 public static class InboundCallers
 {
-    /// <summary>A delivery to a connection a scope owns, as <paramref name="source"/>'s route resolves it: in that scope.</summary>
+    /// <summary>
+    /// A delivery to a connection a scope owns, as <paramref name="source"/>'s route resolves it: in that scope. Its
+    /// <paramref name="table"/> is the root's table as the database names it, schema first (<c>public.tenant_connections</c>),
+    /// never the entity's name: with the source and the key it's the caller's subject, as Levee makes it.
+    /// </summary>
     /// <param name="source">The inbound source, as it's registered.</param>
-    /// <param name="table">The connection's root table, <c>schema.table</c>.</param>
+    /// <param name="table">The root's table, <c>schema.table</c> as the database names it (<c>public.tenant_connections</c>).</param>
     /// <param name="connection">The root's key, as the route names it.</param>
     /// <param name="scope">The scope the root is in.</param>
     public static ConnectionInScope InScope(string source, string table, Guid connection, string scope) => new(source, table, connection, scope);
 
-    /// <summary>A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent.</summary>
+    /// <summary>
+    /// A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent. Its
+    /// <paramref name="table"/> is the root's table as <see cref="InScope"/>'s is.
+    /// </summary>
     /// <param name="source">The inbound source, as it's registered.</param>
-    /// <param name="table">The connection's root table, <c>schema.table</c>.</param>
+    /// <param name="table">The root's table, <c>schema.table</c> as the database names it (<c>public.text_lines</c>).</param>
     /// <param name="connection">The root's key, as the route names it.</param>
     /// <param name="parent">The parent the root is under.</param>
     public static ConnectionUnderParent UnderParent(string source, string table, Guid connection, string parent) => new(source, table, connection, parent);

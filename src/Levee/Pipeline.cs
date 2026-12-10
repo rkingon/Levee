@@ -138,6 +138,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    /// <summary>
+    /// Whether its transaction took a parent's turn by naming the parent (<c>IMemberships.GrantAsync(parent, ...)</c> and its
+    /// kin), held with the rows it changed until it commits: a write sent from inside it could wait on them forever.
+    /// </summary>
+    internal bool HoldsParentTurn { get; set; }
+
     /// <summary>The key it was claimed under, which what its handler sends that commits on its own is kept by; null where none was.</summary>
     internal KeyedSend? Keyed { get; set; }
 

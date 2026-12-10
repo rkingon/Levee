@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Examples.Composition;
+using Levee;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
 
@@ -21,12 +23,22 @@ internal static class Identity
         // end-snippet
     }
 
+    // An app on an external provider: the addresses an invitation is matched against, read from the caller its delegate made.
+    public static void AddProvidersVerifiedAddresses(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: verified-addresses
+        // Read from the caller as Levee holds it, never the request, so a send through the dispatcher (a test's, a job's) is
+        // matched as a request is; a caller of another record has none.
+        builder.Services.AddLeveeVerifiedAddresses<ProvidedPerson>(person => [person.VerifiedEmail]);
+        // end-snippet
+    }
+
     // An app that trusts Google to vouch for the address an invitation names.
     public static void AddGoogleVouching(this WebApplicationBuilder builder)
     {
         // begin-snippet: vouched-email
         // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
-        // matches an invitation and nothing else: never an account's address, which only a code confirms.
+        // matches an invitation and a staff grant, nothing else: never an account's address, which only a code confirms.
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
                 .ExternalLogins()
                 .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"

@@ -3,6 +3,7 @@ using System.Text.Json;
 using Examples.Composition;
 using Examples.Contracts;
 using Levee;
+using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -82,5 +83,45 @@ public sealed class SignInTests(PipelineFixture pipeline)
 
         Assert.Equal([SignInAs.Staff, SignInAs.Refused, SignInAs.Person, SignInAs.Refused, SignInAs.Guest, SignInAs.Refused, SignInAs.Person], answers);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_sign_out_is_told_by_sign_in_alone()
+    {
+        var subject = $"ada-{Guid.NewGuid():N}";
+
+        var told = await Dispatcher.SendAsync(new SignedOut(subject, "session"), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new SignedOut(subject, "session"), new Person(subject), Ct);
+
+        Assert.True(told.IsSuccess, told.Error?.Message);
+        Outcomes.Failed(byPerson, ErrorKind.Forbidden, "access.denied");
+    }
+
+    [Fact]
+    public async Task Staff_are_granted_by_the_platforms_staff_alone()
+    {
+        var staff = new Staff($"ops-{Guid.NewGuid():N}", "session");
+        await using (var owner = new NpgsqlConnection(pipeline.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var seed = new NpgsqlCommand($"""
+                begin;
+                select set_config('levee.platform', 'on', true);
+                insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
+                commit;
+                """, owner);
+            await seed.ExecuteNonQueryAsync(Ct);
+        }
+
+        var byAddress = await Dispatcher.SendAsync(new GrantStaff($"kim-{Guid.NewGuid():N}@corp.example"), staff, Ct);
+        var byDomain = await Dispatcher.SendAsync(new GrantStaffDomain($"{Guid.NewGuid():N}.corp.example"), staff, Ct);
+        var notADomain = await Dispatcher.SendAsync(new GrantStaffDomain("corp"), staff, Ct);
+        var byPerson = await Dispatcher.SendAsync(new GrantStaff("lee@corp.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+
+        Assert.True(byAddress.IsSuccess, byAddress.Error?.Message);
+        Assert.NotEqual(byAddress.Value.Grant, byDomain.Value.Grant);
+        Outcomes.Failed(notADomain, ErrorKind.Validation, LeveeErrors.InvalidInput);
+        // A member reaches no platform operation, refused before the policy is asked.
+        Outcomes.Failed(byPerson, ErrorKind.Forbidden, LeveeErrors.NotAMember);
     }
 }

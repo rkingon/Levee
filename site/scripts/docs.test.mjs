@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { decisions, manifest, pages, parseDecision, read, repo, root } from '../src/lib/source.mjs';
 import { leaks, quoted } from './leaks.mjs';
-import { expand, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
+import { expand, regions, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
 import { ref, tool, versioned } from '../src/lib/llms.mjs';
 import { relinker } from '../src/lib/sync.mjs';
 import { lands, published, reaches, releasedTags } from './moved.mjs';
@@ -25,6 +25,17 @@ test('a copy is refreshed whole, and stripped for the site', () => {
 	assert.equal(expand(stale, 'docs/x.md', all), '<!-- snippet: shape -->\n```csharp\nvar x = 1;\n```\n<!-- end-snippet -->\nafter');
 	assert.equal(expand(stale, 'docs/x.md', all, { strip: true }), '```csharp\nvar x = 1;\n```\nafter');
 	assert.equal(expand('<!-- snippet: shape -->\n', 'docs/x.md', all), '<!-- snippet: shape -->\n```csharp\nvar x = 1;\n```\n<!-- end-snippet -->\n');
+});
+
+test('a snippet holds another whole, without its markers', () => {
+	const file = 'docs/Examples/Examples.Tool/X.cs';
+	const projects = new Set(['docs/Examples/Examples.Tool/Examples.Tool.csproj']);
+	const source = '// begin-snippet: whole\nvar a = 1;\n    // begin-snippet: step\n    var b = 2;\n    // end-snippet\nvar c = 3;\n// end-snippet\n';
+	const found = regions(file, source, new Map(), projects);
+	assert.equal(found.get('whole').code, 'var a = 1;\n    var b = 2;\nvar c = 3;');
+	assert.equal(found.get('step').code, 'var b = 2;');
+	assert.throws(() => regions(file, '// begin-snippet: a\n// begin-snippet: a\n// end-snippet\n// end-snippet\n', new Map(), projects), /snippet a is also in/);
+	assert.throws(() => regions(file, '// begin-snippet: a\n// begin-snippet: b\n// end-snippet\n', new Map(), projects), /snippet a never ends/);
 });
 
 test("a web's Razor and TypeScript are snippets too, each fenced in its language", () => {
@@ -103,6 +114,14 @@ test("a page's link to main's files on GitHub names the tree its build is of, as
 	assert.ok(relinked.includes(`(${repo}/blob/${ref}/CHANGELOG.md)`), 'the changelog link names the build\'s tree');
 	assert.doesNotMatch(relinked, /github\.com\/rkingon\/Levee\/(blob|tree)\/main\//);
 	assert.equal(relinker(new Map())('[c](https://github.com/rkingon/Levee/tree/main/docs/changelog)', 'docs/roadmap.md'), `[c](${repo}/tree/${ref}/docs/changelog)`);
+});
+
+test("a rule's link to another rule's section is to that rule's page, as every page's is", () => {
+	const relink = relinker(new Map());
+	const own = relink('[LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)', 'docs/rules.md');
+	assert.match(own, /\]\([^)]*rules\/levee120\/\)$/);
+	assert.equal(relink('[below](#the-wrong-shape)', 'docs/rules.md'), '[below](#the-wrong-shape)');
+	assert.equal(relink('[LEVEE120](#levee120-x)', 'docs/web.md'), '[LEVEE120](#levee120-x)');
 });
 
 test("a page's pinned tool is pinned to a release: the docs' own, or the latest before them", () => {

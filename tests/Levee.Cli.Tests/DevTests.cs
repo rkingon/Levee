@@ -171,6 +171,46 @@ public sealed class DevTests : IDisposable
     }
 
     [Fact]
+    public void A_web_signs_in_against_the_Host_dev_serves_where_the_Host_runs_Levee_Identity()
+    {
+        var identity = new Dev.Runnable("Host", Path.Combine(_dir, "Acme.Host", "Acme.Host.csproj"), Web: false, SignsIn: true);
+        var ports = Assign([identity, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });
+
+        var signsIn = Dev.Commands([identity, Site], ports, "/app", _ => null);
+        var standIn = Dev.Commands([Host, Site], Assign([Host, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 }), "/app", _ => null);
+
+        // localhost, as the Host's issuer is: the web's sign-in refuses a token another host name issued.
+        Assert.Equal("http://localhost:5200", signsIn[1].Start.Environment[Dev.AuthorityVariable]);
+        Assert.False(signsIn[0].Start.Environment.ContainsKey(Dev.AuthorityVariable));
+        Assert.False(standIn[1].Start.Environment.ContainsKey(Dev.AuthorityVariable));
+    }
+
+    /// <summary>
+    /// A Host signs people in as MSBuild evaluates its references, a package's or a project's: not where its text names
+    /// Levee.Identity otherwise, in a comment or a property, and so its web is given no authority it doesn't serve.
+    /// </summary>
+    [Fact]
+    public async Task A_Host_signs_people_in_as_its_evaluated_references_say_never_its_text()
+    {
+        Dev.Runnable Written(string name, string items)
+        {
+            var project = Path.Combine(_dir, name, $"{name}.csproj");
+            Directory.CreateDirectory(Path.GetDirectoryName(project)!);
+            File.WriteAllText(project, $"""<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>{items}</Project>""");
+            return new Dev.Runnable(name, project, Web: false);
+        }
+        var package = Written("Package", """<ItemGroup><PackageReference Include="levee.identity" /></ItemGroup>""");
+        var project = Written("Project", """<ItemGroup><ProjectReference Include="../identity/Levee.Identity.csproj" /></ItemGroup>""");
+        var removed = Written("Removed", """<!-- Levee.Identity was removed. --><PropertyGroup><Signs>Levee.Identity</Signs></PropertyGroup><ItemGroup><PackageReference Include="Levee.AspNetCore" /></ItemGroup>""");
+
+        var evaluated = await DevDatabase.SigningAsync([package, project, removed, Site], TestContext.Current.CancellationToken);
+
+        Assert.Equal([true, true, false, false], evaluated.Select(r => r.SignsIn));
+        var commands = Dev.Commands([evaluated[2], Site], Assign([evaluated[2], Site], remembered: new Dictionary<string, int> { ["Removed"] = 5200 }), "/app", _ => null);
+        Assert.False(commands[1].Start.Environment.ContainsKey(Dev.AuthorityVariable));
+    }
+
+    [Fact]
     public void With_no_Host_or_several_no_web_is_given_one()
     {
         var other = new Dev.Runnable("Jobs", "/app/src/Acme.Jobs/Acme.Jobs.csproj", Web: false);

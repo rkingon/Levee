@@ -3,22 +3,40 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Levee.IntegrationTests;
 
-/// <summary>Where a meter account the platform's write connects is kept: shared across scopes, or the platform's alone.</summary>
+/// <summary>Where a meter account the platform's write connects is kept: shared across scopes, the platform's alone, or a partition's to read.</summary>
 public enum PlatformTable
 {
     Shared,
     PlatformOnly,
+    PartitionReadOnly,
 }
 
 [Operation("probe.platform_meter_connect", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true)]
-public sealed record ConnectPlatformMeter(Guid Id, PlatformTable Table, string Account, [property: Secret] string Key) : IOperation<Unit>;
+public sealed record ConnectPlatformMeter(Guid Id, PlatformTable Table, string Account, [property: Secret] string Key, string? Tenant = null) : IOperation<Unit>;
 
 internal sealed class ConnectPlatformMeterHandler(IConnections db) : IOperationHandler<ConnectPlatformMeter, Unit>
 {
     public Task<Result<Unit>> HandleAsync(ConnectPlatformMeter operation, OperationContext context, CancellationToken ct)
     {
         var key = new MeterKey(operation.Account, operation.Key);
-        db.Add(operation.Table == PlatformTable.Shared ? PlatformMeterConnection.Connect(operation.Id, key) : LockedMeterConnection.Connect(operation.Id, key));
+        db.Add(operation.Table switch
+        {
+            PlatformTable.Shared => PlatformMeterConnection.Connect(operation.Id, key),
+            PlatformTable.PlatformOnly => LockedMeterConnection.Connect(operation.Id, key),
+            _ => KeptMeterConnection.Connect(operation.Id, operation.Tenant!, key),
+        });
+        return Task.FromResult(Result<Unit>.Success(Unit.Value));
+    }
+}
+
+[Operation("probe.platform_ledger_connect", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true)]
+public sealed record ConnectPlatformLedger(Guid Id, string ClientId, [property: Secret] string Secret) : IOperation<Unit>;
+
+internal sealed class ConnectPlatformLedgerHandler(IConnections db) : IOperationHandler<ConnectPlatformLedger, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ConnectPlatformLedger operation, OperationContext context, CancellationToken ct)
+    {
+        db.Add(PlatformLedgerConnection.Connect(operation.Id, new LedgerClient(operation.ClientId, operation.Secret)));
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
     }
 }
@@ -38,6 +56,9 @@ public enum SharedRateVia
     /// <summary>One on a table only the platform reaches, loaded and sent by a platform read the fill sends.</summary>
     NestedPlatformOnly,
 
+    /// <summary>One the platform writes for a partition to read, loaded and sent by a platform read the fill sends.</summary>
+    NestedPartitionReadOnly,
+
     /// <summary>A tenant's own OAuth client, loaded by a platform read the fill sends, which would have its token.</summary>
     NestedTenantClient,
 
@@ -46,6 +67,12 @@ public enum SharedRateVia
 
     /// <summary>A tenant's, handed back by an exchange of the app's in a platform read the fill sends.</summary>
     NestedExchangedTenant,
+
+    /// <summary>The platform's own OAuth client, loaded by the fill itself, its token exchanged by Levee.</summary>
+    PlatformClient,
+
+    /// <summary>The platform's own OAuth client, loaded and sent by a platform read the fill sends.</summary>
+    NestedPlatformClient,
 }
 
 /// <summary>A meter rate every tenant asks alike, kept for all of them: what's sent for it is every tenant's answer.</summary>
@@ -56,7 +83,7 @@ public sealed record ReadSharedRate(string Point, Guid Connection, SharedRateVia
 [Operation("probe.meter_read_as_platform", "system", Platform = true)]
 public sealed record ReadMeterAsPlatform(string Point, Guid Connection, SharedRateVia Via) : IOperation<decimal>;
 
-internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, Dispatcher dispatcher) : IOperationHandler<ReadSharedRate, decimal>
+internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, TenantLedgerApi ledger, Dispatcher dispatcher) : IOperationHandler<ReadSharedRate, decimal>
 {
     private static int _exchanged;
 
@@ -79,6 +106,9 @@ internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, D
                     return Task.FromResult(Result<ProviderCredential>.Success(MeteredCredential.Of(held)));
                 }, ct))
                     .Map(r => r.Value);
+            case SharedRateVia.PlatformClient:
+                var client = (await db.PlatformLedgers.SingleAsync(c => c.Id == operation.Connection, ct)).Client;
+                return (await ledger.StatementAsync(ProviderCredential.ClientCredentials(client), ct)).Map(b => b.Balance);
             default:
                 return await dispatcher.SendAsync(new ReadMeterAsPlatform(operation.Point, operation.Connection, operation.Via), context.Principal, ct);
         }
@@ -98,15 +128,18 @@ internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi met
                 return Task.FromResult(Result<ProviderCredential>.Success(MeteredCredential.Of(tenants)));
             }, ct)).Map(r => r.Value);
         }
-        if (operation.Via == SharedRateVia.NestedTenantClient)
+        if (operation.Via is SharedRateVia.NestedTenantClient or SharedRateVia.NestedPlatformClient)
         {
-            var client = (await db.Ledgers.SingleAsync(c => c.Id == operation.Connection, ct)).Client;
+            var client = operation.Via == SharedRateVia.NestedTenantClient
+                ? (await db.Ledgers.SingleAsync(c => c.Id == operation.Connection, ct)).Client
+                : (await db.PlatformLedgers.SingleAsync(c => c.Id == operation.Connection, ct)).Client;
             return (await ledger.StatementAsync(ProviderCredential.ClientCredentials(client), ct)).Map(b => b.Balance);
         }
         var key = operation.Via switch
         {
             SharedRateVia.NestedTenant => (await db.Meters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
             SharedRateVia.NestedPlatformOnly => (await db.LockedMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
+            SharedRateVia.NestedPartitionReadOnly => (await db.KeptMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
             _ => (await db.PlatformMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
         };
         return (await meter.ReadAsync(operation.Point, MeteredCredential.Of(key), ct)).Map(r => r.Value);

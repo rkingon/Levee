@@ -26,7 +26,8 @@ public sealed class LeveeSignInOptions
     /// <summary>
     /// How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes
     /// on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its
-    /// expiry: the last quarter of its lifetime, at most its last minute.
+    /// expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token
+    /// no longer than this either: it ends, to be opened again by a request that refreshes.
     /// </summary>
     public TimeSpan Recheck { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -37,7 +38,8 @@ public sealed class LeveeSignInOptions
 /// <summary>
 /// A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE,
 /// the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs
-/// out. The web keeps the session; the platform still decides who it is, from the token each call carries.
+/// out. The web keeps the session; the platform still decides who it is, from the token each call carries. The web's: the
+/// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync.",
@@ -83,7 +85,16 @@ public static partial class LeveeSignIn
     /// <summary>When the session ends, set as it signs in: a refresh renews the cookie, never this.</summary>
     private const string Ends = "levee.session_ends";
 
+    /// <summary>
+    /// Beside each instant's item in Unix seconds, as every version reads and writes it, the instant to the tick: an earlier
+    /// version reads only the seconds, and on a refresh rewrites them and leaves this as it was.
+    /// </summary>
+    private const string Exact = ".exact";
+
     private static readonly object KeptThisRequest = new();
+
+    /// <summary>Set on a request whose refresh the provider couldn't answer: its session holds while its access token does.</summary>
+    private static readonly object HeldThisRequest = new();
 
     /// <summary>
     /// The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from <c>Identity:Authority</c>,
@@ -247,8 +258,8 @@ public static partial class LeveeSignIn
     /// <summary>A session's own items as it begins: refreshed now, and ending a <see cref="LeveeSignInOptions.SessionLifetime"/> on.</summary>
     internal static void Begin(AuthenticationProperties properties, DateTimeOffset now, LeveeSignInOptions options)
     {
-        properties.Items[Refreshed] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        properties.Items[Ends] = (now + options.SessionLifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        Stamp(properties, Refreshed, now);
+        Stamp(properties, Ends, now + options.SessionLifetime);
     }
 
     private static async Task<IResult> SignOutAsync(HttpContext http, IAntiforgery antiforgery)
@@ -330,7 +341,9 @@ public static partial class LeveeSignIn
             if (expires <= answered)
             {
                 await EndAsync(context);
+                return;
             }
+            context.HttpContext.Items[HeldThisRequest] = true;
             return;
         }
         // Every request sharing the answer keeps it as of when it was asked for, so none stretches the token's life.
@@ -343,10 +356,7 @@ public static partial class LeveeSignIn
         }
         var tokens = properties.GetTokens().ToDictionary(t => t.Name, t => t.Value, StringComparer.Ordinal);
         tokens["access_token"] = access.GetString()!;
-        if (answer.TryGetProperty("refresh_token", out var next) && next.GetString() is { } rolled)
-        {
-            tokens["refresh_token"] = rolled;
-        }
+        tokens["refresh_token"] = SessionRefreshes.Next(refresh, answer);
         if (answer.TryGetProperty("id_token", out var id) && id.GetString() is { } idToken)
         {
             tokens["id_token"] = idToken;
@@ -364,7 +374,7 @@ public static partial class LeveeSignIn
             tokens["expires_at"] = now.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture);
         }
         properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
-        properties.Items[Refreshed] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        Stamp(properties, Refreshed, now);
         // Renewed from now to the session's end, not for its whole lifetime again.
         (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
         context.ShouldRenew = true;
@@ -372,39 +382,64 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>
-    /// How long this request's session goes on for what it opened: until its token is due a refresh, or its session ends if
-    /// that's sooner; past the refresh already (the provider out of reach, holding while the token does), until the token
-    /// expires; a token whose expiry nobody said, until the session ends. Null without this sign-in. A live page's stream,
-    /// which can't refresh what it opened with, ends there to be opened again.
+    /// When this request's token is due a refresh it can't make for what it opened, on the session's clock: the first of
+    /// <see cref="LeveeSignInOptions.Recheck"/> after its last refresh, its token near expiry, and the session's end, even one
+    /// already past. A request the provider couldn't refresh holds while its token does: until that token's expiry,
+    /// or the session's end if sooner. Null without this sign-in. A live page's stream, which can't refresh what it opened
+    /// with, pushes nothing past it.
     /// </summary>
-    internal static async Task<TimeSpan?> SessionLeftAsync(HttpContext http)
+    internal static async Task<DateTimeOffset?> PushDueAsync(HttpContext http)
     {
-        if (http.RequestServices.GetService<LeveeSignInOptions>() is null
+        if (http.RequestServices.GetService<LeveeSignInOptions>() is not { } options
             || await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme) is not { Succeeded: true, Properties: { } properties })
         {
             return null;
         }
         var (expires, refreshed, ends) = Times(properties);
-        var now = Now(http);
-        // Refreshed by each request, so only the session's end holds it.
-        if (expires == DateTimeOffset.MinValue)
+        if (http.Items.ContainsKey(HeldThisRequest))
         {
-            return ends - now;
+            return expires == DateTimeOffset.MinValue || ends < expires ? ends : expires;
         }
-        var due = expires - NearExpiry(expires - refreshed);
-        if (due <= now)
+        // A token whose expiry nobody said is refreshed by each request: only the recheck and the session's end hold it.
+        var due = expires == DateTimeOffset.MinValue ? ends : expires - NearExpiry(expires - refreshed);
+        if (ends < due)
         {
-            due = expires;
+            due = ends;
         }
-        return (ends < due ? ends : due) - now;
+        if (options.Recheck <= TimeSpan.Zero)
+        {
+            return refreshed;
+        }
+        // Compared as what's left, so a Recheck of TimeSpan.MaxValue is never added.
+        return options.Recheck < due - refreshed ? refreshed + options.Recheck : due;
     }
 
     private static (DateTimeOffset Expires, DateTimeOffset Refreshed, DateTimeOffset Ends) Times(AuthenticationProperties properties) =>
     (
         properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue,
-        properties.Items.TryGetValue(Refreshed, out var r) && long.TryParse(r, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue,
-        properties.Items.TryGetValue(Ends, out var d) && long.TryParse(d, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue
+        Instant(properties, Refreshed),
+        Instant(properties, Ends)
     );
+
+    // Whole beside the seconds, as the shared refresh's expiry and the push's deadline count it: cut to the second, a session
+    // would be due again while the cache still hands it the answer it has, which leaves its stream nothing to push.
+    private static void Stamp(AuthenticationProperties properties, string item, DateTimeOffset at)
+    {
+        properties.Items[item] = at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        properties.Items[item + Exact] = at.ToString("o", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// An instant as <see cref="Stamp"/> wrote it, to the tick; in its seconds where an earlier version wrote them, with
+    /// none beside them or over one it left behind.
+    /// </summary>
+    private static DateTimeOffset Instant(AuthenticationProperties properties, string item) =>
+        !properties.Items.TryGetValue(item, out var stamped) || !long.TryParse(stamped, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
+            ? DateTimeOffset.MinValue
+        : properties.Items.TryGetValue(item + Exact, out var exact)
+            && DateTimeOffset.TryParse(exact, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) && at.ToUnixTimeSeconds() == seconds
+            ? at
+        : DateTimeOffset.FromUnixTimeSeconds(seconds);
 
     /// <summary>How near its expiry a token is refreshed: the last quarter of its lifetime, at most its last minute.</summary>
     internal static TimeSpan NearExpiry(TimeSpan lifetime) =>
@@ -510,7 +545,7 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         && accepts.Any(a => a.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
-    private static string Page(HttpRequest request) =>
+    internal static string Page(HttpRequest request) =>
         Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page)
         && string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
         && string.Equals(page.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
@@ -532,7 +567,7 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
 /// replica may have redeemed it at the same instant, and once that redemption commits the provider honors it again within its
 /// reuse leeway.
 /// </summary>
-internal sealed class SessionRefreshes(TimeProvider time)
+internal sealed class SessionRefreshes(TimeProvider time, LeveeSignInOptions options)
 {
     /// <summary>How long an answer is shared, as long as Levee.Identity honors a refresh token again after its first use.</summary>
     internal static readonly TimeSpan Shared = TimeSpan.FromSeconds(30);
@@ -574,7 +609,7 @@ internal sealed class SessionRefreshes(TimeProvider time)
             }
             else
             {
-                flight.Keep(at + KeptFor(answer.Value));
+                flight.Keep(at + KeptFor(refresh, answer.Value, options.Recheck));
             }
             return new(answer, at);
         }
@@ -586,16 +621,29 @@ internal sealed class SessionRefreshes(TimeProvider time)
     }
 
     // As long as the provider's leeway, but never past where its token is near its expiry, so the cache hands out none expired.
-    private static TimeSpan KeptFor(JsonElement answer)
+    // Tokens that leave the session presenting the refresh token it was asked with, omitted or echoed back, are kept no longer
+    // than the recheck: the session they make asks again with that token once it's due, and must be answered anew, not handed
+    // this answer as of a recheck ago, which would end a live page's stream as it opens.
+    private static TimeSpan KeptFor(string asked, JsonElement answer, TimeSpan recheck)
     {
+        var kept = Shared;
+        if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("access_token", out _)
+            && string.Equals(Next(asked, answer), asked, StringComparison.Ordinal) && recheck < kept)
+        {
+            kept = recheck;
+        }
         if (answer.ValueKind != JsonValueKind.Object || !answer.TryGetProperty("expires_in", out var expires) || !expires.TryGetInt32(out var seconds))
         {
-            return Shared;
+            return kept;
         }
         var lifetime = TimeSpan.FromSeconds(seconds);
         var usable = lifetime - LeveeSignIn.NearExpiry(lifetime);
-        return usable < Shared ? usable : Shared;
+        return usable < kept ? usable : kept;
     }
+
+    /// <summary>The refresh token a session refreshed with <paramref name="asked"/> presents next: the answer's, or the one it asked with.</summary>
+    internal static string Next(string asked, JsonElement answer) =>
+        answer.TryGetProperty("refresh_token", out var next) && next.ValueKind == JsonValueKind.String ? next.GetString()! : asked;
 
     private static bool Refused(JsonElement? answer) =>
         answer is { ValueKind: JsonValueKind.Object } refused && refused.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String

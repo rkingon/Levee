@@ -94,7 +94,7 @@ is everyone's, so while it fills:
   a row of a table `ShareAcrossScopes` keeps, which only a platform operation writes, in the column its entity maps
   there ([Connections](connections.md#the-platforms-own-connection)). A signed send's rotation is sent where every key in it
   is. A send under it carrying anything else (a connection's credential on any other table, `EnablePlatformOnly`'s
-  included, its own OAuth client, a rotation with any key that isn't, an exchange whatever it hands back, an `Authorization`, `Proxy-Authorization` or `Cookie`
+  and `EnableScopePartitionReadOnly`'s included, its own OAuth client, a rotation with any key that isn't, an exchange whatever it hands back, an `Authorization`, `Proxy-Authorization` or `Cookie`
   header set by `WithHeader`, a tenant's endpoint), however many sends down, is refused before anything is opened, had
   or sent ([run-time checks](reference/run-time-checks.md#vendor-calls));
 - a stream isn't opened or read under it: a stream runs as a call of its own, which nothing above holds;

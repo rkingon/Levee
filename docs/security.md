@@ -69,14 +69,16 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("member" or "owner", Person) => null, // a person signed in: the database holds them to the tenants they belong to, by role
             ("person", Person) => null, // what any person may do before they belong: found a tenant, answer an invitation
             ("member", TenantClient c) when request.Scope.Key == c.ScopeKey => null, // a tenant's server, in its own scope key, mode and all
+            ("member", OrganizationClient) => null, // an organization's server: the database holds it to the projects under its organization
             ("platform-admin", BackOffice) when request.Scope.Platform => null,
             ("member", WebhookConnection c) when request.Input is CreateNote && request.Scope.Key == c.Tenant => null, // a webhook, its one write
             ("platform-admin", Operator or Staff) when request.Scope.Platform => null, // the platform's staff, however they signed in
             ("webhook", ConnectionUnderParent { Source: "texts" }) => null, // the database holds an organization's line to its own projects
-            ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
+            ("acme-events", ConnectionInScope { Source: "acme-events" or "acme-statements" or "acme-chat" or "acme-mail" or "acme-statuses" } c) when request.Scope.Key == c.Scope => null, // a tenant's connection, in its own scope
             ("acme-payments", ConnectionInScope { Source: "acme-payments" } c) when request.Scope.Partition == c.Scope => null, // a tenant's connection, in any of its modes
             ("system", SystemPrincipal) => null, // the platform's own work, sent only by code where the app composes
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null, // the codes sign-in sends, and a guest's work it keeps
+            ("sign-in", ParentClientAdmitter) => null, // whether an organization's client gets a token, asked at that organization alone
             ("invitations", { Subject: InvitationSender.Subject, Kind: SubjectKind.System }) => null, // an invitation's email, enqueued and run as the platform
             ("member", Guest) => null, // a guest: the dispatcher holds it to its own partition
             ("member", ConnectedApp) => null, // a member's consented app: the dispatcher holds it to its tenant and its words, and the member's role
@@ -93,7 +95,7 @@ internal sealed class AccessPolicy : IAccessPolicy
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) =>
         ValueTask.FromResult((operation.Access, principal) switch
         {
-            ("member", Member or TenantClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
+            ("member", Member or TenantClient or OrganizationClient or ConnectedApp) or ("member" or "owner" or "person", Person) or ("platform-admin", Operator or Staff or BackOffice) or ("webhook", ConnectionUnderParent) or ("acme-events" or "acme-payments", ConnectionInScope) or ("system", SystemPrincipal) or ("member", Guest) or ("anyone", _) => true,
             _ => false,
         });
 }
@@ -191,7 +193,8 @@ Three limits, each the same trust the rest of this page rests on:
 
 - **A forged enqueue needs the settings.** A job naming another caller passes the insert policy only if the
   transaction's `levee.subject`, `levee.system` and `levee.caller_scope` say so, and SQL that sets them fails the build
-  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds.
+  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds, in every project but a Test project's,
+  whose SQL may set them to prove a policy holds as the app's role.
 - **The jobs role's credential is in the process that works the queue.** Hostile code in that process can reach it. The
   stronger boundary is the worker as a process of its own: a Host that works the queues, given `Postgres:Logins:jobs`,
   and the Host that serves requests enqueuing only, `AddLeveeOxbow(jobs: null)`, with no jobs login at all
@@ -385,10 +388,11 @@ and a conversation's (`ClaimKind.Route`), so it stays in the project it began in
 
 <!-- snippet: parent-handed-write -->
 ```csharp
-// Then the project's write: in the project the route chose, which the database holds to the webhook's organization.
+// Then the project's write: in the project the route chose, which the database holds to the webhook's organization. Its
+// connection is its caller's, so no input names one.
 [Operation("texts.receive", "webhook", Summary = "Writes an inbound text into its project, once per delivery across the organization.",
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["routing.elsewhere"])]
-public sealed record ReceiveText(string Project, string Connection, string EventId, string Line, string Phone, [property: Personal] string Body)
+public sealed record ReceiveText(string Project, string EventId, string Line, string Phone, [property: Personal] string Body)
     : IOperation<TextReceived>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Project;
@@ -402,8 +406,11 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 {
     public async Task<Result<TextReceived>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
     {
+        // The line is the caller's, never an input's: the database holds the write to the organization, but a foreign key
+        // finds any organization's line.
+        var line = context.PrincipalAs<ConnectionUnderParent>().Connection;
         // Once per delivery across the organization: a redelivery is answered, and written nowhere.
-        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{operation.Connection}:{operation.EventId}", ct)).Acquired)
+        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{line}:{operation.EventId}", ct)).Acquired)
         {
             return new TextReceived(Duplicate: true);
         }
@@ -415,7 +422,7 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
             return Error.Conflict("routing.elsewhere", "The conversation began in another project.")
                 with { Fields = new Dictionary<string, IReadOnlyList<string>> { ["project"] = [route.Partition] } };
         }
-        await inbox.AddAsync(context.NewId(), operation.Project, operation.Connection, operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
+        await inbox.AddAsync(context.NewId(), operation.Project, $"{line}", operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
         return new TextReceived(Duplicate: false);
     }
 }
@@ -469,7 +476,7 @@ public sealed class TextsInbound : IInboundSource<VendorText>
         }
         return received.IsSuccess ? Unit.Value : received.Error;
 
-        ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
+        ReceiveText Receive(string project) => new(project, delivery.EventId, text.Line, text.Phone, text.Body);
     }
 
     private static string? Member(InboundEnvelope envelope, string name)
@@ -752,7 +759,7 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   since a membership reaches every mode of the partition and the credential only its own key. Levee never looks up who holds the address, so inviting one no one holds answers
   the same.
 - **Accepted by its address's owner.** Accepting is the invitee's own write in the tenant, `Joins = Join.Invited`: as it
-  opens, after the partition's turn, the pending invitation to one of the caller's verified addresses (`IVerifiedAddresses`,
+  opens, after the partition's turn, the pending invitation to one of the caller's verified addresses ([below](#verified-addresses):
   Levee.Identity's confirmed email and phone, and an email a provider the app trusts vouches for, never one given and not
   proved) becomes their membership, the highest role
   first. None pending (never sent, expired, revoked, declined) is `scope.uninvited`; a member already keeps their role, the
@@ -801,6 +808,35 @@ A new person's first sign-in through an invitation is its email's link: they sig
 which makes their account with it confirmed, or a guest verifies with one, and the invitations page lists theirs and
 accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 
+### Verified addresses
+
+What an invitation is matched against is the provider's word, never an address given and not proved. Levee.Identity
+registers its own (`AddLeveeIdentity`): each person's confirmed email and phone, and an email a provider the app trusts
+vouches for ([Sign-in](sign-in.md#an-invitations-first-sign-in)). An app whose people sign in with another provider reads
+them from the caller its Host makes from that provider's token, never the request: the record carries the email only
+where the token says the provider verified it (`email_verified`), and Levee reads it from the caller as it holds it, so a
+send through the dispatcher (a test's, a job's) is matched as a request is.
+
+<!-- snippet: verified-person -->
+```csharp
+// A person as the Host's delegate makes them from another provider's token: their email where the token says the provider
+// verified it (email_verified), null where it doesn't.
+internal sealed record ProvidedPerson(string Subject, [property: Personal] string? VerifiedEmail) : Principal(Subject), IMemberPrincipal;
+```
+<!-- end-snippet -->
+
+<!-- snippet: verified-addresses -->
+```csharp
+// Read from the caller as Levee holds it, never the request, so a send through the dispatcher (a test's, a job's) is
+// matched as a request is; a caller of another record has none.
+builder.Services.AddLeveeVerifiedAddresses<ProvidedPerson>(person => [person.VerifiedEmail]);
+```
+<!-- end-snippet -->
+
+A caller of any other record has no verified address. A job that accepts an invitation runs as the caller its
+`IJobPrincipals` restores, so the address goes on that record too. A pipeline test gives each person theirs with
+Levee.Testing's book, in place of the provider's ([Testing](testing.md#through-the-dispatcher-as-a-principal)).
+
 ### Who the caller is
 
 No operation is needed to learn who's signed in. A web reads its cookie's user: `sub`, the subject, and
@@ -814,7 +850,8 @@ the kinds that may ask. Nobody needs their subject to be added to a tenant: an i
 Where projects are under an organization ([a parent](postgres.md)), the organization has members of its own, with the same
 declared roles: a role there reaches every project under it, and is changed, listed and invited at the organization's
 level, by its own members. An operation names its organization (`IParentScopedOperation`) and runs at its level
-(`Level = ScopeLevel.Parent`, [LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)):
+(`Level = ScopeLevel.Parent`, [LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level));
+`dotnet levee generate operation <name> <Type> --parent-by Organization ...` writes one:
 
 <!-- snippet: organization-membership-contract -->
 ```csharp
@@ -891,6 +928,11 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   or over who belongs to the organization. A read sees the organization's own rows and no project's; a credential bound to
   a scope, a guest and the platform are refused, and a caller held to the organization (`IParentScopedPrincipal`) reads at
   its level by that hold and changes nothing there.
+- **Granted by the policy there too.** The access policy is asked at the organization's level as in a tenant, with the
+  scope's `Key` null and its `Parent` the organization: a grant written for a tenant alone (`request.Scope.Key is not
+  null`) refuses every member's work there. The scaffold's grants an owner's work where either is set,
+  `(request.Scope.Key ?? request.Scope.Parent) is not null`, never across every scope, and the database holds them to
+  their role there.
 - **A write that changes its memberships, and nothing else.** `IMemberships` and `IInvitations`, at the organization's
   level, are the organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per
   organization, none leaving it without a holder of the top role (`scope.last_owner`). Such a write saves, signals, sends,
@@ -916,6 +958,69 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   organization); a column whose values have more than one spelling (a `numeric`, a nondeterministic collation) is refused.
 - **Upgrading.** Every Host and worker runs this release before an organization's first member is granted: an earlier one
   pins a project's own members alone, so it refuses (and a worker cancels) what an organization's role admits.
+
+### The platform administers an organization
+
+The platform's staff, a back-office client or the platform's own work manage an organization they're no member of by naming
+it, from a platform operation (`Platform = true`), whoever the access policy lets send it: `IMemberships.ListAsync(organization)`,
+`GrantAsync(organization, subject, role)`, `RevokeAsync(organization, subject)`, and `IInvitations.InviteAsync(organization,
+address, role, expiresAt)`, `RevokeAsync(organization, id)`, `ListAsync(organization)`:
+
+<!-- snippet: organization-administration-contract -->
+```csharp
+// The platform's staff administer an organization by naming it: across every scope, never at its level, so no membership
+// of theirs is needed.
+[Operation("organizations.admin_members", "platform-admin", Summary = "An organization's members, for the platform's staff.", Platform = true)]
+public sealed record AdminOrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>;
+
+[Operation("organizations.admin_invite", "platform-admin", Summary = "Invites someone to an organization by address, its first owner included.",
+    Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, MemberRole Role) : IOperation<Guid>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-administration-handlers -->
+```csharp
+internal sealed class AdminOrganizationMembersHandler(IMemberships memberships) : IOperationHandler<AdminOrganizationMembers, IReadOnlyList<OrganizationMember>>
+{
+    // The same call a member makes at the organization's level, naming it.
+    public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(AdminOrganizationMembers operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+}
+
+internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations) : IOperationHandler<AdminInviteToOrganization, Guid>
+{
+    // An organization with no member yet is invited its owner by address: accepting it at the organization's level makes them one.
+    public async Task<Result<Guid>> HandleAsync(AdminInviteToOrganization operation, OperationContext context, CancellationToken ct) =>
+        (await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member",
+            context.Now.AddDays(14), ct)).Map(i => i.Id);
+}
+```
+<!-- end-snippet -->
+
+- **One rule, two ways in.** The calls are a member's at the organization's level, with the organization named: the same
+  turn per organization, the same `scope.last_owner` (a grant or revoke never leaves members and no owner; an organization with
+  none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
+  inviter the platform's caller.
+- **A client grants no more than it holds.** A caller limited to access words (the back office's client, an
+  `IAccessLimitedPrincipal`) grants and invites only a role whose every word it holds, or it's refused
+  `access.beyond_issuer` ("The caller doesn't hold 'owner', so it can't invite as owner, which does."), as a member's
+  invitation is. Its words are those it was registered for, not what the policy grants it: a back office that makes an
+  organization's first owner is registered for every word the top role grants beside its own
+  ([Sign-in](sign-in.md#you-write) shows it), and the policy still lets it send only its own operations. Staff and the
+  system carry no such limit, and are held by the policy alone.
+- **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
+  with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
+  founding of one whose owner has a subject already.
+- **The platform's alone.** Naming an organization from any other operation, or changing one from a read, is refused as a bug,
+  with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
+  organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
+  its transaction. For the same reason, a write that changed an organization this way sends no other write until it commits.
+- **A decision that reads them.** An unscoped read sent as the system (Levee.Identity's sign-in decision) sends an internal
+  platform read naming the organization, and answers from it.
+- **Upgrading.** The calls are this release's (0.12.0): on a schema the owner hasn't upgraded, or whose runtime role an earlier
+  release's grants have since reset, each call is refused with the fix, upgrade then grants. Nothing an app declares tells the
+  Host it names an organization, so it's asked on each call, not at start.
 
 ## What holds it
 
@@ -966,7 +1071,7 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Who belongs where:** the roles and the access words each grants (`LeveeOptions.Membership`), the operations that
   change memberships (`IMemberships`), the writes a person founds a tenant and accepts an invitation with (`Joins`), and
   how an invitation is delivered (`Invitations(...)`, the app's own operation) and whose addresses are verified
-  (`IVerifiedAddresses`, the provider's).
+  (Levee.Identity's, or another provider's read from the caller, `AddLeveeVerifiedAddresses`).
 - **Who the caller is:** the Host's authentication and the principals it makes (an `IScopedPrincipal` for credentials
   bound to one tenant, its operations `CallerScoped = true`, and an `IAccessLimitedPrincipal` too for a key or a client
   Levee issues, held to its access words; an `AnonymousPrincipal` for what anyone may do). Before
@@ -978,8 +1083,9 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
   needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. What each caller is shown is the
   same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy, so the policy's
-  own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an anonymous caller each
-  refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
+  own tests hold it: the scaffold's test its default (a member granted by kind, whom the database holds to their
+  memberships; an owner's work only in a tenant or at a parent's level; an anonymous caller refused), and `Levee.Testing`'s `AccessRequests.For`
+  makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **Where a parent's work goes:** the routing (keywords, a conversation's first project) is the app's; a caller held to
   a parent is an `IParentScopedPrincipal`, and its keys are claimed through `IPartitionClaims`.

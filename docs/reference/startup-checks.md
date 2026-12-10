@@ -365,6 +365,30 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ## Inbound
 
+### Child key not uuid
+
+```text wrap
+The inbound source … polls … per child of … by …, which isn't a Uuid as the database holds it: a child is listed by its root's key. Fix: hold …'s key in ….… as its own Guid (or the typed id … is keyed by), public Guid … { get; private set; }.
+```
+
+### Child not its roots
+
+```text wrap
+The inbound source … polls … per child of … by …, but … is a part of …'s aggregate, held to it by its own key: a child named by another key would be polled as a connection it isn't under. Fix: o.PolledPer<…, …>(c => c.…, c => c.<YourVendorName>), its root's own key.
+```
+
+### Child unisolated
+
+```text wrap
+The inbound source … polls per child of …, but its table … isn't isolated as Levee's own policies isolate a table: …. A child is polled only where its owner is its connection's, so it's proven before any is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") (or EnableScopePartitionIsolation, EnableScopeParentIsolation, ShareAcrossScopes) as its root's table is, and no policy of its own beside it.
+```
+
+### Child unmapped
+
+```text wrap
+The inbound source … polls per child of …, which … doesn't map. Fix: map … in …, its own table, keyed by one column, with its root's key a column of it.
+```
+
 ### Held port unbound
 
 ```text wrap
@@ -389,10 +413,16 @@ The inbound sources … keep what they accept in Levee's inbox, and …, so the 
 The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
 ```
 
+### Root key not uuid
+
+```text wrap
+The inbound source … connects from …, whose key isn't one Uuid as the database holds it: a connection is named, sealed and polled by its Guid. Fix: key … by one Guid (or a typed id converted to one), public Guid Id { get; private set; }.
+```
+
 ### Root unisolated
 
 ```text wrap
-The inbound source … connects from …, but its table … isn't isolated as Levee's own policies isolate a table: …. A delivery is bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") for a scope's connection, EnableScopeParentIsolation for a parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.
+The inbound source … connects from …, but its table … isn't isolated as Levee's own policies isolate a table: …. A delivery is bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") for a scope's connection, EnableScopePartitionIsolation or EnableScopePartitionReadOnly for a partition's, EnableScopeParentIsolation for a parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.
 ```
 
 ### Root unmapped
@@ -407,10 +437,16 @@ The inbound source … connects from …, which … doesn't map. Fix: map … in
 The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.
 ```
 
+### Roots one table
+
+```text wrap
+The inbound source … connects from …, which share one table (…): a delivery is resolved to its root by the table its connection is a row of. Fix: connect from each table's root once.
+```
+
 ### Unsealed at start
 
 ```text wrap
-The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
+The inbound sources … keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.
 ```
 
 ## Jobs
@@ -534,7 +570,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Unfit
 
 ```text wrap
-… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Parent only where it runs in a partition's scope or at its parent's level, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres
@@ -567,6 +603,12 @@ The quota … is declared differently by the operations that share it (…), so 
 
 ```text wrap
 A feed's table isn't held as Levee holds it, so an insert could carry an old transaction and sit behind a cursor for good: …. Fix: EnableFeed("<your_table>", "<YourKey>") in the migration that adds the table's levee_txid, after the column: it makes the triggers.
+```
+
+### Handed over clients not installed
+
+```text wrap
+…'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Internal service provider
@@ -603,6 +645,12 @@ Oxbow's tables are installed but the app doesn't register Oxbow, which is what a
 
 ```text wrap
 The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
+### Quota across not installed
+
+```text wrap
+… … counted across a parent or the platform (By = QuotaBy.Parent or QuotaBy.Platform), and …'s Levee schema can't count one (an installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### Quota by member not installed
@@ -651,6 +699,12 @@ Row-level security doesn't bind the role the app connects as: …, so every tena
 
 ```text wrap
 … is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
+```
+
+### Staff not installed
+
+```text wrap
+AddLeveeOperations declares staff (o.Staff()), and …'s Levee schema keeps none (an installation from before 0.12.0), or the runtime role isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Transaction interceptor
@@ -751,10 +805,28 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 
 ## Security
 
+### Certificate outlived
+
+```text wrap
+AddLeveeIdentity's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+```
+
+### Certificate staged
+
+```text wrap
+AddLeveeIdentity's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
+```
+
+### Certificate unreadable
+
+```text wrap
+AddLeveeIdentity couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
+```
+
 ### Certificate unset
 
 ```text wrap
-AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's; in Development, leave both certificates unset and a development pair is made and kept for the app.
+AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's (several, Identity:…:0:Path and on, while one replaces another); in Development, leave both certificates unset and a development pair is made and kept for the app.
 ```
 
 ### Code unsealed
@@ -803,6 +875,12 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 
 ```text wrap
 AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+```
+
+### Lifetime too short
+
+```text wrap
+IdempotencyKeyLifetime is …, and … sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, while the dispatcher still answers it as its first: under …, a send that failed could pass that before a sweep comes, and never be sent. Fix: keep the lifetime at … or more (24 hours by default), builder.Services.AddLeveeOperations(builder.Configuration, o => o.IdempotencyKeyLifetime = TimeSpan.FromHours(24)).
 ```
 
 ### Localhost outside development
@@ -910,6 +988,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 
 ```text wrap
 … sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off …; a send to a tenant's endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).
+```
+
+### Endpoint unwritten
+
+```text wrap
+…'s token endpoint is …, and Levee writes its path and query into the token request exactly as given, since a vendor may match them byte for byte: one with a fragment, or a character a request carries only escaped (a space, a letter outside ASCII, a % that begins no escape), can't be. Fix: write the token endpoint as the vendor documents it, percent-encoded and with no fragment, https://<your-vendor>/<your-token-path>.
 ```
 
 ### Grant twice

@@ -31,7 +31,7 @@ public static class LeveeDevelopmentSignIn
     /// <summary>The token a sign-in saves, as OpenID Connect's <c>SaveTokens</c> names it, so one handler forwards either's.</summary>
     private const string AccessToken = "access_token";
 
-    private const string Example = "AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\"), new(\"tenant\", \"Tenant\"))";
+    private const string Example = "AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\"))";
 
     /// <summary>
     /// The cookie a Development sign-in holds, the default scheme unless the app names one, its sign-in page
@@ -114,7 +114,7 @@ public static class LeveeDevelopmentSignIn
         var signedIn = http.User.SignedIn()
             ? "<p>Signed in as " + string.Join(", ", fields.Where(f => http.User.FindFirstValue(f.Name) is not null)
                 .Select((f, i) => (i == 0 ? "" : Encode(f.Label) + " ") + Encode(http.User.FindFirstValue(f.Name))))
-                + $""". <form method="post" action="{SignOutPath}" style="display:inline"><input type="hidden" name="{Encode(token.FormFieldName)}" value="{Encode(token.RequestToken)}" /><button type="submit">Sign out</button></form></p>"""
+                + $""". <form method="post" action="{Encode(http.Request.PathBase + SignOutPath)}" style="display:inline"><input type="hidden" name="{Encode(token.FormFieldName)}" value="{Encode(token.RequestToken)}" /><button type="submit">Sign out</button></form></p>"""
             : "";
         var inputs = string.Join("\n", fields.Select((f, i) =>
             $"""<label for="field-{Encode(f.Name)}">{Encode(f.Label)}</label><input id="field-{Encode(f.Name)}" name="{Encode(f.Name)}" value="{Encode(f.Value)}"{(i == 0 ? " autofocus" : "")} />"""));
@@ -127,7 +127,7 @@ public static class LeveeDevelopmentSignIn
             <p>Development only: whoever you say you are, with no password. The app's own sign-in takes this place everywhere else.</p>
             {signedIn}
             {(error is null ? "" : $"<p role=\"alert\" style=\"color: #b91c1c\">{Encode(error)}</p>")}
-            <form method="post" action="{Path}" style="display: flex; flex-direction: column; gap: 0.5rem">
+            <form method="post" action="{Encode(http.Request.PathBase + Path)}" style="display: flex; flex-direction: column; gap: 0.5rem">
             <input type="hidden" name="{Encode(token.FormFieldName)}" value="{Encode(token.RequestToken)}" />
             <input type="hidden" name="returnUrl" value="{Encode(Local(returnUrl))}" />
             {inputs}

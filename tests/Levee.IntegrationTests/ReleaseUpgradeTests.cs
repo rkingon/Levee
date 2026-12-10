@@ -128,6 +128,111 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         Assert.Equal("required", await AppAsync(app, tenant, send));
     }
 
+    /// <summary>
+    /// 0.12.0 lets the platform administer a parent's membership by naming it, through the bodies a member's calls at its level
+    /// now share: what 0.11.0's member calls wrote is the platform's to read once upgraded, a first owner the platform invites
+    /// joins through 0.11.0's acceptance, 0.11.0's grant still changes what the platform lists, and 0.11.0's grants rerun take
+    /// the platform's calls back until this release's run again.
+    /// </summary>
+    [Fact]
+    public async Task A_parents_membership_from_0_11_0_is_the_platforms_to_administer_once_upgraded_and_its_member_calls_still_change_it()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.11.0");
+        var grants = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct);
+        var owner = await InstalledAsync("parents", await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct), grants);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        const string Ada = "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'ada', true), levee_parent_membership_pin('acme')";
+        const string Platform = "select set_config('levee.platform', 'on', true), set_config('levee.subject', 'sam', true)";
+        await OwnerAsync(owner, "insert into levee_parent_membership (parent, subject, role) values ('acme', 'ada', 'owner')");
+        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('bo', 'reader', 'owner')");
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+
+        // The upgrade's own grants reach the platform's calls before anyone reruns the runtime role's.
+        Assert.Equal("ada:owner,bo:reader", await AppStepsAsync(app, Platform,
+            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+        await AppStepsAsync(app, Platform,
+            "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', 'owner', now() + interval '1 day')");
+        Assert.Equal("owner", await AppStepsAsync(app,
+            "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'gia', true), set_config('levee.joining', 'invited', true)",
+            "select o_role from levee_parent_invitation_accept('globex', array['gia@example.test'], array['owner', 'reader'], 'owner')"));
+        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('cy', 'reader', 'owner')");
+        Assert.Equal("ada:owner,bo:reader,cy:reader", await AppStepsAsync(app, Platform,
+            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+        Assert.Equal("gia:owner", await AppStepsAsync(app, Platform,
+            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('globex')"));
+
+        await OwnerAsync(owner, grants);
+        Assert.Equal(false, await AppStepsAsync(app, Platform,
+            $"select has_function_privilege('{LeveeSchema.ParentAdminFunctions("public")[0]}', 'execute')"));
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        Assert.Equal(true, await AppStepsAsync(app, Platform,
+            $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", LeveeSchema.ParentAdminFunctions("public"))}']) f"));
+    }
+
+    /// <summary>Runs <paramref name="settings"/>, then <paramref name="sql"/>, in one transaction of the runtime role, answering the last.</summary>
+    private static async Task<object?> AppStepsAsync(string app, string settings, string sql)
+    {
+        await using var connection = new NpgsqlConnection(app);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand(settings, connection, tx))
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, tx);
+        var answer = await command.ExecuteScalarAsync(Ct);
+        await tx.CommitAsync(Ct);
+        return answer;
+    }
+
+    /// <summary>
+    /// 0.12.0 told a client's hand-over from its first token, and bound a client to a parent: a client 0.11.0 registered is let in
+    /// as it was issued, still found by a Host from before and by this release's readers alike, as the runtime role, and an upgrade
+    /// run again lets in no client still awaiting its hand-over.
+    /// </summary>
+    [Fact]
+    public async Task A_client_registered_on_0_11_0_is_let_in_once_upgraded_and_a_rerun_lets_in_no_held_one()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.11.0");
+        var owner = await InstalledAsync("clients",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        var (old, held) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await OwnerAsync(owner, $"""
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by, issued_at, activated_at)
+              values ('{old}', 'lvs_aaaaaaaaaaaaaaaa', sha256('s'::bytea), 'acme:live', array['integration'], 'ada', now() - interval '1 day', now());
+            """);
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, $"""
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by, handed_over_at)
+              values ('{held}', 'lvs_bbbbbbbbbbbbbbbb', sha256('s'::bytea), 'acme:live', array['integration'], 'ada', null);
+            """);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        // The upgrade's own grants reach every client function the runtime role 0.11.0 granted runs, before its grants rerun.
+        Assert.Equal(true, await AppStepsAsync(app, "select",
+            $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", LeveeSchema.ClientFunctions("public"))}']) f"));
+        await OwnerAsync(owner, PostgresFixture.Grants);
+
+        Assert.Equal(true, await OwnerScalarAsync(owner, $"select handed_over_at = issued_at from levee_registered_client where id = '{old}'"));
+        Assert.Equal(true, await OwnerScalarAsync(owner, $"select handed_over_at is null from levee_registered_client where id = '{held}'"));
+        const string Unit = "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), set_config('levee.subject', 'levee.clients', true)";
+        Assert.Equal(1L, await AppStepsAsync(app, Unit, "select count(*) from levee_registered_client_resolve('lvs_aaaaaaaaaaaaaaaa')"));
+        Assert.Equal(true, await AppStepsAsync(app, Unit, "select handed_over from levee_registered_client_find('lvs_aaaaaaaaaaaaaaaa')"));
+        Assert.Equal(0L, await AppStepsAsync(app, Unit, "select count(*) from levee_registered_client_resolve('lvs_bbbbbbbbbbbbbbbb')"));
+    }
+
+    private static async Task<object?> OwnerScalarAsync(string owner, string sql)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync(Ct);
+    }
+
     private static async Task<object?> AppAsync(string app, string scope, string sql)
     {
         await using var connection = new NpgsqlConnection(app);
@@ -145,6 +250,76 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
 
     private static string Written(string scope) =>
         $"select set_config('levee.scope', '{scope}', true); select levee_audit_write('{Guid.CreateVersion7()}', '{scope}', 'ada@{scope}', 'probe.fast', '{{}}'::jsonb);";
+
+    /// <summary>
+    /// 0.12.0 counts a quota across a parent or the platform with a function its upgrade adds, and reads a partition's
+    /// read-only rows when it founds one: a 0.11.0 installation with counts spent and rows kept doesn't start a Host counting
+    /// across until the owner upgrades it, then counts as it counted, and a populated partition's table made read-only keeps its rows.
+    /// </summary>
+    [Fact]
+    public async Task A_0_11_0_installation_counts_across_once_upgraded_and_keeps_what_it_counted_and_held()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.11.0");
+        var owner = await InstalledAsync("across",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        await OwnerAsync(owner, """
+            insert into levee_quota (name, key, window_start, expires_at, count)
+            select 'probe.kept', 'c:acme', w, w + interval '3600 seconds', 2
+            from (select to_timestamp(floor(extract(epoch from clock_timestamp()) / 3600) * 3600) as w) s;
+            create table kept_plans (id uuid primary key, tenant text not null);
+            alter table kept_plans enable row level security;
+            alter table kept_plans force row level security;
+            create policy levee_scope on kept_plans using (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 1), '')::text)
+              with check (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 1), '')::text);
+            grant select, insert, update, delete on kept_plans to app;
+            select set_config('levee.platform', 'on', false);
+            insert into kept_plans values (gen_random_uuid(), 'acme');
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null);
+        using var host = builder.Build();
+        async Task<IReadOnlyList<string>> ProblemsAsync()
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            return await new IsolationAtStart<SampleDbContext>().ProblemsAsync(scope.ServiceProvider, Ct);
+        }
+
+        var before = await ProblemsAsync();
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, LeveeSchema.PartitionReadOnly("kept_plans", "tenant") + PostgresFixture.Grants);
+        var after = await ProblemsAsync();
+
+        Assert.Contains(before, p => p.Contains("are counted across a parent or the platform", StringComparison.Ordinal));
+        Assert.Empty(after);
+        await using var connection = new NpgsqlConnection(app);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using var read = new NpgsqlCommand("""
+            select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true);
+            select levee_quota_take('probe.kept', 'scope', 'ada', 2, 3600) is not null;
+            select count(*) from kept_plans;
+            select levee_quota_take_across('probe.everyone', 'platform', 1, 3600) is null;
+            """, connection, tx);
+        await using var reader = await read.ExecuteReaderAsync(Ct);
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        Assert.True(reader.GetBoolean(0));
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        Assert.Equal(1, reader.GetInt64(0));
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        Assert.True(reader.GetBoolean(0));
+    }
 
     private async Task<string> InstalledAsync(string kind, string schema, string grants)
     {

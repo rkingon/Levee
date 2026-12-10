@@ -5,6 +5,7 @@ using Levee;
 
 namespace Examples.Application;
 
+// begin-snippet: team-port
 public interface ITeams : IRepository<Team>
 {
     void Add(Team team);
@@ -12,6 +13,7 @@ public interface ITeams : IRepository<Team>
     /// <summary>The team with every member it has.</summary>
     Task<Team?> FindAsync(TeamId id, CancellationToken ct);
 }
+// end-snippet
 
 // begin-snippet: versioned-edit-flush
 internal sealed class RenameTeamHandler(ITeams teams, IFlush flush) : IOperationHandler<RenameTeam, TeamView>

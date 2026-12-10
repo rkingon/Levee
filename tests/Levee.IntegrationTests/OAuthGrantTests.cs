@@ -81,6 +81,8 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
                 create policy levee_scope on oauth_partition_lookalike
                   using (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''))
                   with check (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 2), ''));
+                create table oauth_partition_read_only (id uuid primary key, tenant text not null);
+                {LeveeSchema.PartitionReadOnly("oauth_partition_read_only", "tenant")}
                 """);
         }
     }
@@ -221,6 +223,9 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_shared_lookalike"), tenant.Key!)).Refused);
         Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(live, NewKey(), table: "oauth_partition_lookalike"), live)).Refused);
         Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "no_such_table"), tenant.Key!)).Refused);
+        // A partition's read-only rows are the platform's to write, and a grant is never the platform's: none is kept on one.
+        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(tenant.Key!, NewKey(), table: "oauth_partition_read_only"), tenant.Key!)).Refused);
+        Assert.Equal(LeveeSchema.GrantUnisolatedState, (await AsAppAsync(Decide(live, NewKey(), table: "oauth_partition_read_only"), live)).Refused);
     }
 
     [Fact]

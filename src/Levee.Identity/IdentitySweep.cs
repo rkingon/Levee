@@ -77,6 +77,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await scope.ServiceProvider.GetRequiredService<Registrations>().SweepAsync(now, ct);
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
             await ForgetClientsAsync(scope.ServiceProvider, ct);
+            await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(ct);
             ct.ThrowIfCancellationRequested();
             await scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(now.AddDays(-1), ct);
             await scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(now.AddDays(-1), ct);
@@ -89,20 +90,21 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         return true;
     }
 
-    // A promotion decided a while ago and not finished (a stop between its steps): finished now.
-    private static async Task ResumeAsync(IServiceProvider services, DateTimeOffset now, CancellationToken ct)
+    // A promotion decided a while ago and not finished (a stop between its steps): finished now. One past its window stays
+    // pending for an operator, so each sweep pages past it.
+    internal static async Task ResumeAsync(IServiceProvider services, DateTimeOffset now, CancellationToken ct, int page = 100)
     {
         var guests = services.GetRequiredService<GuestStore>();
         var users = services.GetRequiredService<UserManager<IdentityUser>>();
         var accounts = services.GetRequiredService<Accounts>();
-        foreach (var pending in await guests.PendingAsync(now.AddMinutes(-5), ct))
+        var settled = now - SignInCaller.Settle;
+        await SweepPages.VisitAsync<GuestRow>((after, size, token) => guests.PendingAsync(settled, after, size, token), async (pending, token) =>
         {
-            ct.ThrowIfCancellationRequested();
             if (await users.FindByIdAsync(pending.Subject) is { } guest)
             {
-                await accounts.ResumeAsync(pending, guest, ct);
+                await accounts.ResumeAsync(pending, guest, token);
             }
-        }
+        }, page, ct);
     }
 
     // A guest unused past its lifetime (not started or returned to since, and no token of its own unexpired), with no promotion

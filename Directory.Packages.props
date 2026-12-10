@@ -18,6 +18,8 @@
     <PackageVersion Include="AWSSDK.S3" Version="4.1.4" />
     <!-- Its schema converter (Microsoft.OpenApi 2.13) reads a JSON Schema as an OpenAPI one: what a Levee route's are made from. -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
+    <!-- Microsoft.IdentityModel.Tokens floors it at 10.0.2, inside CVE-2026-128145: Levee.Web and Levee.Identity lift an app's past it. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 
     <!-- Roslyn components target the compiler the SDK ships. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
@@ -40,7 +42,7 @@
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.Google" Version="10.0.15" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
     <!-- An app's own identity provider, as docs/sign-in.md shows it: Identity's users and OpenIddict's server in the docs' Host. -->
-    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.15" />
+    <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="OpenIddict.AspNetCore" Version="7.10.0" />
     <PackageVersion Include="OpenIddict.EntityFrameworkCore" Version="7.10.0" />
     <PackageVersion Include="Oxbow.DataProtection" Version="1.0.0" />

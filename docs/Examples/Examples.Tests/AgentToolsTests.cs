@@ -68,6 +68,9 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.Shared("platform_accounts")}
                 create table restore_attempts ("Id" uuid primary key, "Tenant" text not null, "Export" text not null, "Lines" integer not null, "TriedBy" text not null, "At" timestamptz not null);
                 {LeveeSchema.Isolation("restore_attempts", "Tenant")}
+                create table sent_messages ("Id" uuid primary key, "Connection" uuid not null, "Tenant" text not null, "AcmeId" text not null,
+                  "SentAt" timestamptz not null, "Status" text not null, "Settled" boolean not null);
+                {LeveeSchema.Isolation("sent_messages", "Tenant")}
                 create table operators ("Id" uuid primary key, "Subject" text not null unique, "AddedAt" timestamptz not null);
                 {LeveeSchema.Shared("operators")}
                 create table campaigns ("Id" uuid primary key, "Tenant" text not null, "Name" text not null, "Rate" numeric not null,

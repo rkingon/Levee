@@ -40,6 +40,43 @@ public static class InboundComposition
         });
     // end-snippet
 
+    // begin-snippet: inbound-children-registration
+    // Acme's mail for each tenant's account, polled per mailbox: each its own cursor, lease and back-off, so a mailbox Acme
+    // refuses holds back no other. What a mailbox's poll finds is kept in its account's connection.
+    public static IServiceCollection AddAcmeMailInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-mail", o =>
+        {
+            o.PollFrom<TenantConnection>(where: c => c.Enabled);
+            o.PolledPer<TenantConnection, AcmeMailbox>(m => m.Connection, m => m.Address, where: m => m.Enabled);
+            o.PolledBy<AcmeMailboxPoll>(TimeSpan.FromMinutes(5));
+        });
+    // end-snippet
+
+    // begin-snippet: inbound-status-registration
+    // Each message a tenant's account sent, its status polled by its age: every minute for its first ten, every quarter-hour to
+    // six hours, then not at all; and never once it's settled.
+    public static IServiceCollection AddAcmeStatusInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<AcmeStatusesInbound, AcmeStatus>("acme-statuses", o =>
+        {
+            o.PollFrom<TenantConnection>(where: c => c.Enabled);
+            o.PolledPer<TenantConnection, SentMessage>(m => m.Connection, m => m.AcmeId, where: m => !m.Settled, age: m => m.SentAt);
+            o.PolledBy<AcmeStatusesInbound>(InboundCadence.ByAge((TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(1)), (TimeSpan.FromHours(6), TimeSpan.FromMinutes(15))));
+        });
+    // end-snippet
+
+    // begin-snippet: inbound-roots-registration
+    // A partner whose connections are kept in two tables, an organization's lines and a tenant's own accounts: one source over
+    // both, each root named, so its webhook's route, its poll and its hook say which a connection is.
+    public static IServiceCollection AddPartnerTextsInbox(this IServiceCollection services) =>
+        services.AddLeveeInbound<PartnerTextsInbound, VendorText>("partner-texts", o =>
+        {
+            o.ConnectFrom<TextLine, TextsWebhookKey>("lines", [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks,
+                where: l => l.Enabled);
+            o.ConnectFrom<TenantConnection, AcmeWebhookKey>("tenants", [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks,
+                where: c => c.Enabled);
+        });
+    // end-snippet
+
     // begin-snippet: held-socket-registration
     // Acme's chat for each tenant's account it's enabled on, pushed over a socket one node holds at a time: an hour each, then
     // another takes over. Its holders on a queue of their own, since each takes a worker for its term.

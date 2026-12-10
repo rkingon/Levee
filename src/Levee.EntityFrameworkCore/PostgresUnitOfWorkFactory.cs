@@ -72,7 +72,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
-    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null) : IUnitOfWorkFactory
+    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -587,7 +587,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         PostgresErrorCodes.ReadOnlySqlTransaction => Error.Forbidden(LeveeErrors.UndeclaredWrite, "It tried to write, but its contract declares only reads."),
                         PostgresErrorCodes.UniqueViolation => Error.Conflict(LeveeErrors.Conflict, $"That already exists ({pg.ConstraintName})."),
                         LeveeSchema.AggregateStaleState => Error.Conflict(LeveeErrors.Stale, "The aggregate changed since its caller read it."),
-                        LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave no holder of the top role here."),
+                        LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave members here and none holding the top role: it takes "
+                            + "that role from its last holder, or grants a lesser one where no one holds it yet. Fix: grant someone the top role first, in this "
+                            + "write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
                         LeveeSchema.UninvitedState => Error.Forbidden(LeveeErrors.Uninvited, "No pending invitation here names one of the caller's verified addresses."),
                         PostgresErrorCodes.InsufficientPrivilege when pg.MessageText.Contains("row-level security", StringComparison.Ordinal) =>
@@ -753,12 +755,33 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
                 }
+                // Every Host reads and registers clients through these functions (IRegisteredClients, the identity provider's
+                // token endpoint), so one whose role can't run each doesn't start rather than fail its first client.
+                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {string.Join(" and ", LeveeSchema.ClientFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
+                    .SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.HandedOverClientsNotInstalled.Format(Schema));
+                }
                 if (catalog?.All.Where(o => o.Quota?.By == QuotaBy.Member).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } byMember
                     && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
                         select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_quota_take_value(text, text, bytea, integer, integer)'), 'execute'), false) as "Value"
                         """)).SingleAsync(ct))
                 {
                     problems.Add(PostgresChecks.QuotaByMemberNotInstalled.Format(string.Join(", ", byMember), byMember.Count == 1 ? "is" : "are", Schema));
+                }
+                if (options?.StaffDeclared == true && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {string.Join(" and ", LeveeSchema.StaffFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
+                    .SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.StaffNotInstalled.Format(Schema));
+                }
+                if (catalog?.All.Where(o => o.Quota?.By is QuotaBy.Parent or QuotaBy.Platform).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } across
+                    && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
+                        select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_quota_take_across(text, text, integer, integer)'), 'execute'), false) as "Value"
+                        """)).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.QuotaAcrossNotInstalled.Format(string.Join(", ", across), across.Count == 1 ? "is" : "are", Schema));
                 }
                 return problems;
             }
@@ -779,44 +802,101 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
-    /// Each source connecting from a root, held at start to what its deliveries are read by: the root mapped, every column it
-    /// names a column, and its table isolated as one of Levee's own installers isolates one, so a binding is never guessed.
+    /// Each source connecting from a root, held at start to what its deliveries are read by: each root mapped, every column it
+    /// names a column, its table isolated as one of Levee's own installers isolates one, so a binding is never guessed, and no two
+    /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
+    /// its own key to its own root.
     /// </summary>
     private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
     {
         var problems = new List<string>();
-        foreach (var source in (inbound ?? []).Where(s => s.Options.Root is not null).OrderBy(s => s.Name, StringComparer.Ordinal))
+        foreach (var source in (inbound ?? []).Where(s => s.Options.Roots.Count > 0).OrderBy(s => s.Name, StringComparer.Ordinal))
         {
-            var root = source.Options.Root!;
-            if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
+            var relations = new Dictionary<long, string>();
+            foreach (var root in source.Options.Roots)
             {
-                problems.Add(InboundRootChecks.RootUnmapped.Format(source.Name, root.Type.Name, typeof(TContext).Name));
-                continue;
-            }
-            foreach (var column in root.Slots.Append(root.Account).OfType<string>())
-            {
-                if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
+                if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
                 {
-                    problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
+                    problems.Add(InboundRootChecks.RootUnmapped.Format(source.Name, root.Type.Name, typeof(TContext).Name));
+                    continue;
+                }
+                foreach (var column in root.Slots.Append(root.Account).OfType<string>())
+                {
+                    if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
+                    {
+                        problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
+                    }
+                }
+                if (type.FindPrimaryKey() is not { Properties: [var key] } || Stored(key) != typeof(Guid))
+                {
+                    problems.Add(InboundRootChecks.RootKeyNotUuid.Format(source.Name, root.Type.Name));
+                }
+                var relation = AuditedAggregate.RelationOf(type);
+                // As Postgres resolves it, so one table spelled two ways is one.
+                var oid = await db.Database.SqlQuery<long>($"select coalesce(pg_catalog.to_regclass({relation})::oid::int8, 0) as \"Value\"").SingleAsync(ct);
+                if (oid != 0 && relations.TryGetValue(oid, out var other))
+                {
+                    problems.Add(InboundRootChecks.RootsOneTable.Format(source.Name, $"{other} and {root.Type.Name}", relation));
+                }
+                relations[oid] = root.Type.Name;
+                var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+                if (isolation is null)
+                {
+                    problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
+                }
+                else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
+                {
+                    problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
+                }
+                if (root.Children is { } children)
+                {
+                    problems.AddRange(await InboundChildrenUnheldAsync(source.Name, type, children, ct));
                 }
             }
-            var relation = AuditedAggregate.RelationOf(type);
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
-            if (isolation is null)
+        }
+        return problems;
+    }
+
+    private static Type Stored(Microsoft.EntityFrameworkCore.Metadata.IProperty property) =>
+        property.GetTypeMapping().Converter?.ProviderClrType ?? property.ClrType;
+
+    private async Task<List<string>> InboundChildrenUnheldAsync(string source, Microsoft.EntityFrameworkCore.Metadata.IEntityType root, InboundChildren children,
+        CancellationToken ct)
+    {
+        if (db.Model.FindEntityType(children.Type) is not { } type || type.GetTableName() is not { } table || type.FindPrimaryKey() is not { Properties: [_] })
+        {
+            return [InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, typeof(TContext).Name)];
+        }
+        var problems = new List<string>();
+        foreach (var column in new[] { children.RootKey, children.Name, children.Age }.OfType<string>())
+        {
+            if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
             {
-                problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
+                problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, column));
             }
-            else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
-            {
-                problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
-            }
+        }
+        if (type.FindProperty(children.RootKey) is { } rootKey && Stored(rootKey) != typeof(Guid))
+        {
+            problems.Add(InboundRootChecks.ChildKeyNotUuid.Format(source, children.Type.Name, children.RootKey, root.ClrType.Name));
+        }
+        if (AggregateLanguage.Of(db.Model).PartOf(type) is { } part
+            && (part.Root != root || part.Parent.Properties is not [var own] || own.Name != children.RootKey))
+        {
+            problems.Add(InboundRootChecks.ChildNotItsRoots.Format(source, children.Type.Name, root.ClrType.Name, children.RootKey, part.Root.ClrType.Name,
+                part.Parent.Properties[0].Name));
+        }
+        var relation = AuditedAggregate.RelationOf(type);
+        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+        if (isolation is null)
+        {
+            problems.Add(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
         }
         return problems;
     }
 
     /// <summary>
     /// Each operation of a scope's held to a root it read whose table Levee's own policies leave to platform operations to write
-    /// (shared, a parent's, the platform's alone): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
+    /// (shared, a parent's, a partition's read-only rows, the platform's alone): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
     /// such a call commits.
     /// </summary>
     private async Task<List<string>> ReadHeldUnwritableAsync(CancellationToken ct)
@@ -830,12 +910,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             var policy = await db.Database.SqlQuery<string>($"""
                 select p.polname::text as "Value" from pg_catalog.pg_policy p
-                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only')
+                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only', 'levee_partition_read')
                 """).FirstOrDefaultAsync(ct);
             if (policy is not null)
             {
                 problems.Add(AggregateChecks.ReadHoldShared.Format(operation.InputType.Name, root.ClrType.Name, TableOf(root).Name,
-                    policy switch { "levee_shared_read" => "shared across scopes", "levee_parent_read" => "a parent's rows", _ => "the platform's alone" }));
+                    policy switch
+                    {
+                        "levee_shared_read" => "shared across scopes",
+                        "levee_parent_read" => "a parent's rows",
+                        "levee_partition_read" => "read-only to its partition",
+                        _ => "the platform's alone",
+                    }));
             }
         }
         return problems;

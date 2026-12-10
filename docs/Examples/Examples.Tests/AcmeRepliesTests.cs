@@ -37,7 +37,8 @@ public sealed class AcmeRepliesTests : IAsyncDisposable
     [Fact]
     public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_reader()
     {
-        _acme.Streams(HttpStatusCode.OK, events => events.Event(new AcmeDelta("Hel")).Event(new AcmeDelta("lo")))
+        // As Acme writes each event on the wire: its records are the adapter's own, internal to it.
+        _acme.Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").EventData("""{"text":"lo"}"""))
             .Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").BreaksOff());
         var replies = _services.GetRequiredService<IReplies>();
 

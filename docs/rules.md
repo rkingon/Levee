@@ -98,7 +98,8 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 ## LEVEE004: Only the dispatcher saves and commits
 
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
-of your own commits half an operation, or commits what the audit never saw.
+of your own commits half an operation, or commits what the audit never saw. A Test project is exempt: its SQL sets
+what row-level security trusts to prove a policy holds, as the app's role.
 
 Wrong:
 
@@ -138,8 +139,12 @@ tenant's rows. Only the unit of work sets them, and only it calls the idempotenc
 jobs record a job's end (`levee_job_end_*`, in a transaction they mark with `levee.job_end`): a platform operation's SQL
 could otherwise end a job before it runs, or refuse its discard, and the database refuses it too. Only Levee's inbox keeps
 and settles a vendor's delivery (`levee_inbound_*`, in a transaction it marks with `levee.inbound`): the app's SQL could
-otherwise accept one no signature verified, or settle one unprocessed. SQL that does (text that
-begins as a statement does, `select`, `with` or a `DO` block, wherever it's written) is refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
+otherwise accept one no signature verified, or settle one unprocessed. Only `IMemberships` and `IInvitations` change a
+membership or an invitation, a partition's or a parent's (`levee_membership_*`, `levee_invitation_*`,
+`levee_parent_membership_*`, `levee_parent_invitation_*`): the app's SQL could otherwise grant a role no declaration names,
+pass a top role of its own past the last owner's hold, or accept an invitation for an address its caller never verified.
+SQL that does (text that begins as a statement does, `select`, `with`, a `DO` block or a `VALUES`, wherever it's written) is
+refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the
 owner's, run at migrate and never inside an operation, so it may write the audit (a backfill from an old one): the SQL
@@ -441,6 +446,22 @@ var result = await dispatcher.SendAsync(new CreateNote(id, tenant, text), princi
 Wiring that needs Application's types moves into Composition. A Host may name an adapter to register it; calling one
 (a store, a migrator) drives it around the pipeline, so that's refused too: migrations are a Tool's. A delegate to an Application method
 (`Func<int> f = Rules.Decide`) is a call all the same.
+
+An app `dotnet levee new` made without `--composition` registers everything in the Host's `Program.cs`, and some wiring
+can't stay there: a connection's source (`ConnectFrom`) names the Domain root the connection is kept in. Nothing adds a
+Composition project after `new`, so the app adds it as `new --composition` writes it:
+
+1. **The project:** `src/<YourApp>.Composition/<YourApp>.Composition.csproj`, `<LeveeRole>Composition</LeveeRole>`,
+   referencing the Adapters project (and the Projection, where the app has one), `Levee.Oxbow` where the app works jobs,
+   and `<InternalsVisibleTo Include="<YourApp>.Host" />` and the tests' beside it; listed in the solution.
+2. **The registration:** a public static class holding `Add<YourApp>(this IServiceCollection services, IConfiguration
+   configuration, IHostEnvironment environment)`, with what `Program.cs` registers (the data source, `AddLeveeOperations`,
+   `AddLeveePostgres`, `AddLeveeOxbow`, the access policy and its principals, internal there) and the wiring that needs the
+   Domain.
+3. **The Host:** references the Composition project in place of Adapters, and calls
+   `builder.Services.Add<YourApp>(builder.Configuration, builder.Environment)`; its `Authentication` stays, the principals
+   it makes now Composition's.
+4. **The tests:** `AccessPolicyTests` and the rest name the policy's namespace, Composition's.
 
 ## LEVEE014: Composition exposes only registration
 
@@ -879,6 +900,7 @@ part of it judged the same way:
 - **Each leaf is text the culture can't change:** a string, a `Guid`, a `bool`, a `char`, or an unsigned integer. A
   signed number (Swedish writes `-5` with U+2212, Persian with a direction mark), an enum (a value no member names is
   written as a signed number), a `decimal`, a float or a date is written one way on one worker and another on the next.
+  The key is a string, so a leaf that isn't one is a hole (`.WithIdempotencyKey($"{orderId}")`), never passed as it is.
 
 So these are refused, each where it's written:
 
@@ -1696,10 +1718,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, the platform's staff, a
-client registered for a scope key, the platform's own, a guest, a third-party client acting for a member) and nothing else,
-and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks
-`[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]`,
-`[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
+client registered for a scope key or at an organization's level, the platform's own, a guest, a third-party client acting
+for a member) and nothing else, and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`)
+from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`,
+`[SignedIn(Caller.ParentClient)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1712,7 +1734,10 @@ couldn't make the record or couldn't choose one:
   Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
   no credential's, so it carries no access words. A delegate is an `IDelegatePrincipal` made from `(string Subject, string
   ScopeKey, string Client, IReadOnlySet<string> Access)`, the member, the partition and the words they consented to, and
-  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too. Staff are made from
+  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too. An organization's client
+  is an `IParentScopedPrincipal` made from `(string Subject, string ParentKey, IReadOnlySet<string> Access)`, never an
+  `IScopedPrincipal`, `IMemberPrincipal` or `IDelegatePrincipal`; its `ParentKey` is the positional parameter's own, since the
+  database holds each call to the parent the interface answers. Staff are made from
   `(string Subject)` and are none of these: no `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal`,
   `IAccessLimitedPrincipal` or `IDelegatePrincipal`, since they hold no membership and no credential's scope, and the access
   policy grants them what they reach; and their `Kind` is `SubjectKind.Operator`, declared on the record
@@ -1778,6 +1803,10 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+// An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
+[SignedIn(Caller.ParentClient)]
+internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
 ```
 <!-- end-snippet -->
 
@@ -2889,6 +2918,8 @@ read for the catalog all the same, so setting it on the only Test project hides 
 An operation's code is held per operation: `note.missing` asserted on a read's result says nothing of an edit that
 declares it too. So `Outcomes.Failed` counts for the operation whose send answered what it's handed, and the build has
 to see that send: the send itself, awaited, or a local whose declaration is the send and that nothing assigns again. A
+subscription's is its `SubscribeAsync`, the call LEVEE127 names for it: a refusal as it opens is asserted on what that
+answered, as a send's is. A
 result handed to a helper, kept in a field, or a code that isn't a constant counts for no operation, and is refused
 where it's written, so the test that thinks it holds a code doesn't stand in for one that does.
 
@@ -3099,15 +3130,32 @@ step alone, outside any transaction, keeps the run alive and records what it ans
 Its value travels only as a parameter, by value: the one the step hands its lambda, or a helper's that lambda hands it
 to. Nothing holds it or anything made of it (`IAdapters<IBuilds>`, `Func<IBuilds>`, a list): no field, property,
 constructor's parameter, local, `ref` or `out` parameter, nor what a method answers (a factory port); no lambda or local
-function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. Each of its methods takes a `CancellationToken`,
-and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
+function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. It's handed on only as itself: not as an interface it
+extends, `object` or a type parameter (a member it inherits is still called on it, `((IRuns)builds).RunAsync(t)`), since
+nothing follows it there; a method or delegate handed as the step's run takes it as the port, and a pattern that names
+it (`builds is { } alias`) keeps it in a local. Its instance members, those it inherits included, are only methods and
+indexers, each taking a `CancellationToken`: a property's or an event's accessors can't take one, and run the adapter all
+the same, so what a property would answer, or an event tell the step, is a method's (`Task<Result<string>> StartedAsync(CancellationToken ct)`).
+Each method answers `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`, never `void` or anything else, so no adapter's is
+`async void`, which the step couldn't wait for (an indexer's accessor is never async). A static member runs no adapter, so
+it's none of this rule's: it's declared and called as any static member is. Each
+is passed the token it was handed (the lambda's, or a helper's own parameter, never written: no assignment, deconstruction,
+`ref` or `out`, or `ref` taken to it), as is a helper the port is handed to, never
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
+
+The step disposes the port's adapter as its run completes, so the port's task is the step's to wait for: awaited where
+it's called, or what a function that isn't async returns, which is that function's own completion. Kept in a local,
+discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`, a `foreach`
+disposing its enumerator, which one over an array, a string or a span doesn't), it can outlive
+the step: whatever runs between the call and its await may end the step first. A helper the port is handed to is
+waited for the same way, so it's never `async void` or an iterator. A `nameof` names the port without running anything.
 
 A held socket's base, `IInboundSocket`, is held the same: its port is the app's, marked, and only Levee's holder calls it
 ([A held socket](inbound.md#a-held-socket)).
 
-Wrong: the build in the handler, its transaction held open for minutes.
+Wrong: the build in the handler, its transaction held open for minutes. Or, in the step, the port handed on as an
+interface it extends (`Run(IRuns runs, …)`), or its task left running (`_ = builds.BuildAsync(due.Repository, t);`).
 
 <!-- snippet: levee142-wrong -->
 ```csharp
@@ -3181,6 +3229,9 @@ operation's handler runs in, and a repository's aggregates are loaded and saved 
 own: one per step, never a set (`Many`), a singleton, an adapter that serves another port too, nor registered by hand
 (an `[AdapterSetup]`'s `AddSingleton` or `Replace`), each of which would hand two steps running at once, or a handler,
 the same instance and what it holds (a process it started, a credential opened into it).
+
+The port is the one it names, never a type parameter: the step reads `[Port(RunsLong = true)]` off the port as it's
+closed, which the build can't see from a generic process.
 
 A long step is called directly, from a process's own type that no other project derives from (sealed, or not public):
 the catalog publishes each process's steps from its own source, so a step made a delegate, or run from a helper type or

@@ -56,3 +56,20 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
     }
 }
 // end-snippet
+
+// begin-snippet: organization-administration-handlers
+internal sealed class AdminOrganizationMembersHandler(IMemberships memberships) : IOperationHandler<AdminOrganizationMembers, IReadOnlyList<OrganizationMember>>
+{
+    // The same call a member makes at the organization's level, naming it.
+    public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(AdminOrganizationMembers operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+}
+
+internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations) : IOperationHandler<AdminInviteToOrganization, Guid>
+{
+    // An organization with no member yet is invited its owner by address: accepting it at the organization's level makes them one.
+    public async Task<Result<Guid>> HandleAsync(AdminInviteToOrganization operation, OperationContext context, CancellationToken ct) =>
+        (await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member",
+            context.Now.AddDays(14), ct)).Map(i => i.Id);
+}
+// end-snippet

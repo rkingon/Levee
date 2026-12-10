@@ -43,3 +43,40 @@ internal sealed class AdmitClientHandler(ITenantStanding standing) : IOperationH
         !context.Scope.Key!.EndsWith(":test", StringComparison.Ordinal) && !await standing.SuspendedAsync(ct);
 }
 // end-snippet
+
+// begin-snippet: registered-clients-hand-over
+internal sealed class RegisterVaultedClientHandler(IRegisteredClients clients) : IOperationHandler<RegisterVaultedClient, RegisteredClientView>
+{
+    // Its secret answered once, as any client's; its token requests refused until the hand-over below.
+    public async Task<Result<RegisteredClientView>> HandleAsync(RegisterVaultedClient operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await clients.IssueForHandOverAsync(operation.Id, ["member"], ct);
+        return issued.IsSuccess ? new RegisteredClientView(issued.Value.ClientId, issued.Value.Secret) : issued.Error;
+    }
+}
+
+internal sealed class HandOverClientHandler(IRegisteredClients clients) : IOperationHandler<HandOverClient, bool>
+{
+    public async Task<Result<bool>> HandleAsync(HandOverClient operation, OperationContext context, CancellationToken ct) =>
+        await clients.HandOverAsync(operation.Id, ct);
+}
+// end-snippet
+
+// begin-snippet: organization-client-handler
+internal sealed class RegisterOrganizationClientHandler(IRegisteredClients clients) : IOperationHandler<RegisterOrganizationClient, RegisteredClientView>
+{
+    // Bound to the organization the write runs at, limited to what its owner's role there grants.
+    public async Task<Result<RegisteredClientView>> HandleAsync(RegisterOrganizationClient operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await clients.IssueAsync(operation.Id, ["member"], ct);
+        return issued.IsSuccess ? new RegisteredClientView(issued.Value.ClientId, issued.Value.Secret) : issued.Error;
+    }
+}
+
+internal sealed class AdmitOrganizationClientHandler(ITenantStanding standing) : IOperationHandler<AdmitOrganizationClient, bool>
+{
+    // Read at the organization's level, so the standing is that organization's alone.
+    public async Task<Result<bool>> HandleAsync(AdmitOrganizationClient operation, OperationContext context, CancellationToken ct) =>
+        !await standing.SuspendedAsync(ct);
+}
+// end-snippet

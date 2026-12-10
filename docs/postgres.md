@@ -54,6 +54,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapTeams();
         modelBuilder.MapCampaigns();
         modelBuilder.MapConnections();
+        modelBuilder.MapSentMessages();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
@@ -110,6 +111,7 @@ dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made 
 dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, held to who enqueues, its job table named for processes' keys
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
 dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
+dotnet levee db isolate plans Tenant --partition --read-only   # read by the partition, written by the platform alone: EnableScopePartitionReadOnly
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
 dotnet levee db isolate org_members OrganizationId --type uuid --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
@@ -133,7 +135,10 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   every subscope of the partition its column names: an operation in `acme:live` and one in `acme:test` read and write
   the same rows, and `globex:live` reaches none. Its policy is Levee's, so the grants and the Host's start hold it as
   they hold any other; a table isolated by the exact scope beside it keeps each subscope apart. The partition is what's
-  before the key's first `:`, the whole key when it has none.
+  before the key's first `:`, the whole key when it has none. What the platform decides for a partition (its plan, its
+  limits, a project's own row) is `EnableScopePartitionReadOnly`: every subscope of the partition reads it, no other
+  partition does, and only a platform operation writes it; run on a table under another of Levee's isolations it takes
+  their place ([Why](decisions/a-read-only-partition.md)).
 - **A parent above the partition.** Where partitions belong to something above them (projects to an organization), one
   table of the app's names each partition's parent, a row per partition: `EnableScopeParents("projects", "Id",
   "OrganizationId")`, once, after that table's own policy. Levee keeps a mapping in step with it, statement by
@@ -143,8 +148,9 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   written. A query with no filter of its own reads the right organization's rows: the policy is the filter. Each
   transaction's parent is pinned as its unit of work opens, so its admission and its handler read one parent's rows even
   if a move commits between them; a kept read is kept under the parent it read as. The table that names the parents is
-  under one of these policies itself (no partition chooses its own parent), and a schema has one such table; a parent's
-  table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
+  under a policy only the platform writes, so no partition chooses its own parent: `EnableScopePartitionReadOnly` (each
+  project reads its own row), `EnableScopeParentIsolation` or `ShareAcrossScopes`. A schema has one such table, and a
+  parent's table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
   [Why, and what isn't built yet](decisions/a-parent-above-the-partition.md).
 - **Work a parent hands its partitions.** A caller held to a parent (an organization's webhook, an
   `IParentScopedPrincipal`) runs a partition's operation only where the partition's parent is its own as the unit of work
@@ -181,7 +187,8 @@ A Tool runs the same definitions the tool prints, from the packages, never a cop
 SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
 `AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
 Levee's), the app's roles by `LeveeSchema.Roles`, and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
-transaction. After its migrations, Oxbow's side, made the first time and brought up to the release after:
+transaction ([the Tool, whole](#the-tool-whole) has where `connection` and each role's name come from). After its
+migrations, Oxbow's side, made the first time and brought up to the release after:
 
 <!-- snippet: tool-jobs-schema -->
 ```csharp
@@ -228,10 +235,190 @@ the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write))
 A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
 `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
 so a rerun never demotes anyone. A person founds a tenant of their own with a founding write
-([Security](security.md#a-tenant-founded-by-a-person)).
+([Security](security.md#a-tenant-founded-by-a-person)). An app adopting Levee imports each organization's members the same
+way, `LeveeOwner.GrantParentMembershipAsync(transaction, organization, subject, role, ct)`, its owner among them: a member
+already there keeps their role, and every kept read is dropped as it commits.
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
+
+### The Tool, whole
+
+The docs' Tool ([`Program.cs`](Examples/Examples.Tool/Program.cs), [`OwnerWork.cs`](Examples/Examples.Tool/OwnerWork.cs))
+is every step above, in its order, compiled with the rest. Its host and the owner's login:
+
+<!-- snippet: tool-owner -->
+```csharp
+// The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
+// outside Development, as every process's data source is. Its content root is beside its build, where its appsettings files
+// are copied, so they're read wherever it runs from.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
+await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+```
+<!-- end-snippet -->
+
+then what it reads, handed to the owner's work:
+
+<!-- snippet: tool-settings -->
+```csharp
+// The roles it makes and grants, by the names the Hosts connect as (Postgres:Logins:<login>:Username, dev's defaults where
+// none is set), and the clients it registers at the identity provider, each its id and secret from the Tool's settings.
+var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
+var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
+var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+// A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
+// deploy sets the same key.
+var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
+    ? new WebClient(id, builder.Configuration["Identity:Web:Secret"]!, new Uri($"{site.TrimEnd('/')}/signin-oidc"), new Uri($"{site.TrimEnd('/')}/signout-callback-oidc"))
+    : null;
+var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: > 0 } platformId
+    ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
+    : null;
+// A release task runs to its end, or fails the rollout with its exception.
+await OwnerWork.RunAsync(owner, app, jobs, identity, web, platform, args, CancellationToken.None);
+```
+<!-- end-snippet -->
+
+What it reads: the server and the owner's login as every process reads its own (`Postgres:Host`, `Postgres:Database`,
+`Postgres:Logins:owner:Username` and `Password`, [TLS to Postgres](#tls-to-postgres)); the roles' names as the Hosts
+connect as them (`Postgres:Logins:app:Username`, `jobs`, `identity`); a web's URL (`Levee:Webs:<Web>`); and each client's
+id and secret (`Identity:Web:ClientId` and `Secret`, `Identity:Platform:ClientId` and `Secret`). `dotnet levee dev` sets
+the server, the logins and the webs' URLs, and runs the Tool from its directory, so its own
+`appsettings.Development.json` gives it the clients ([Sign-in](sign-in.md#clients)); a deploy sets every one from its
+secret store (`Postgres__Logins__owner__Password`, `Identity__Web__Secret`).
+
+`OwnerWork.RunAsync` runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
+the roles and the grants above, sign-in's store and its clients ([Sign-in](sign-in.md#you-write)), and a verb the run is
+given (`first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
+[Security](security.md#switching-routing-to-claims); `adopt-clients`,
+[Sign-in](sign-in.md#adopting-an-existing-installation)). Whole, with the access words its back office is registered for:
+
+<!-- snippet: tool-owner-work -->
+```csharp
+// The back office's access words: its own operations' (platform-admin), and every word the top role grants (owner's:
+// owner, member). A client grants and invites no role beyond its words (access.beyond_issuer), so without them it
+// couldn't make an organization's first owner. The access policy still lets it send only what it grants the back office.
+public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-admin", "owner", "member"];
+
+/// <param name="owner">The schema owner's data source: the Tool runs as the owner, never the app's role.</param>
+/// <param name="app">The app's runtime role.</param>
+/// <param name="jobs">The role that works the queue.</param>
+/// <param name="identity">Sign-in's store's role.</param>
+/// <param name="web">The web the identity provider signs people in for, registered as its client; null where none is set.</param>
+/// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
+public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
+    string[] args, CancellationToken ct)
+{
+    // The app's migrations first, as the owner, then every step after on one connection of the owner's.
+    using (LeveeOwner.Run())
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+        await db.Database.MigrateAsync(ct);
+    }
+    await using var connection = await owner.OpenConnectionAsync(ct);
+
+    // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
+    // time, and after that Oxbow's migrations past the version installed, with Levee's guard brought up to this release.
+    await using (var jobsSchema = new NpgsqlCommand(LeveeJobsSchema.Create(), connection))
+    {
+        await jobsSchema.ExecuteNonQueryAsync(ct);
+    }
+
+    // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
+    // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
+    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+    {
+        await roles.ExecuteNonQueryAsync(ct);
+    }
+
+    // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
+    // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
+    // once printed.
+    await using (var grant = await connection.BeginTransactionAsync(ct))
+    {
+        await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+        await grants.ExecuteNonQueryAsync(ct);
+        await grant.CommitAsync(ct);
+    }
+
+    // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
+    // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
+    // platform's back office, limited to the access words it's registered for (PlatformAccess).
+    await LeveeIdentitySetup.MigrateAsync(owner, ct);
+    await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
+    {
+        await identityGrants.ExecuteNonQueryAsync(ct);
+    }
+    if (web is not null)
+    {
+        await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+    }
+    if (platform is not null)
+    {
+        await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, PlatformAccess, ct);
+    }
+
+    // The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
+    // Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
+    // reads, so the transaction is held across scopes first. Only into an empty table, two runs at once taking turns:
+    // every later operator is added through an operation, by an operator.
+    if (args is ["first-operator", var subject])
+    {
+        await using var seed = await connection.BeginTransactionAsync(ct);
+        await LeveeOwner.AcrossScopesAsync(seed, ct);
+        await using (var turn = new NpgsqlCommand($"lock table {AppDbContext.OperatorsTable} in share row exclusive mode", connection, seed))
+        {
+            await turn.ExecuteNonQueryAsync(ct);
+        }
+        await using var insert = new NpgsqlCommand($"""
+            insert into {AppDbContext.OperatorsTable} ("Id", "Subject", "AddedAt")
+              select gen_random_uuid(), $1, now() where not exists (select 1 from {AppDbContext.OperatorsTable})
+            """, connection, seed) { Parameters = { new() { Value = subject } } };
+        await insert.ExecuteNonQueryAsync(ct);
+        await seed.CommitAsync(ct);
+    }
+
+    // Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
+    // route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the
+    // backfill stays where it began.
+    if (args is ["backfill-claims"])
+    {
+        await using var backfill = await connection.BeginTransactionAsync(ct);
+        await LeveeOwner.AcrossScopesAsync(backfill, ct);
+        await using var texts = new NpgsqlCommand("select project, connection, event_id, line, phone from inbound_texts order by id", connection, backfill);
+        List<(string Project, string Connection, string EventId, string Line, string Phone)> written = [];
+        await using (var read = await texts.ExecuteReaderAsync(ct))
+        {
+            while (await read.ReadAsync(ct))
+            {
+                written.Add((read.GetString(0), read.GetString(1), read.GetString(2), read.GetString(3), read.GetString(4)));
+            }
+        }
+        foreach (var text in written)
+        {
+            await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Dedup, $"event:{text.Connection}:{text.EventId}", text.Project, ct);
+            await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Route, $"conversation:{text.Line}:{text.Phone}", text.Project, ct);
+        }
+        await backfill.CommitAsync(ct);
+    }
+
+    // Moving from another provider: each tenant's server keeps the client id and secret it already sends. Its secret's SHA-256
+    // is all Levee keeps, so a rerun keeps each as it is, and a client its tenant revoked since stays revoked.
+    if (args is ["adopt-clients", var exported])
+    {
+        await using var adopt = await connection.BeginTransactionAsync(ct);
+        foreach (var line in await File.ReadAllLinesAsync(exported, ct))
+        {
+            // <row id>,<tenant's scope key>,<client id>,<hex SHA-256 of its secret>
+            var (id, scope, clientId, hash) = line.Split(',') is [var i, var s, var c, var h] ? (Guid.Parse(i), s, c, Convert.FromHexString(h))
+                : throw new FormatException($"Not a client: {line}");
+            await LeveeOwner.AdoptClientAsync(adopt, scope, id, clientId, hash, ["member"], ct);
+        }
+        await adopt.CommitAsync(ct);
+    }
+}
+```
+<!-- end-snippet -->
 
 ### A master that isn't the owner
 
@@ -833,7 +1020,7 @@ a join or `SelectMany` can repeat a row, a projection loses its key, and an orde
 ## Your choice
 
 The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`), which every
-subscope of one partition shares (`EnableScopePartitionIsolation`), which every partition of one parent reads
+subscope of one partition shares (`EnableScopePartitionIsolation`) or only reads (`EnableScopePartitionReadOnly`), which every partition of one parent reads
 (`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`), which every scope reads
 (`ShareAcrossScopes`) and which only platform operations reach (`EnablePlatformOnly`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
 (`VerifiedElsewhere`, with why), are the deployment's. Everything else (one transaction per operation, the role, the guard,
@@ -848,3 +1035,5 @@ right shape.
   app's.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): held; [benchmarks](benchmarks.md) measure what
   one costs today.
+- [Quieting EF Core's error for a refusal Levee declares](decisions/ef-cores-command-error-on-a-declared-refusal.md): held;
+  the app's logging settings, which quiet every failed command.

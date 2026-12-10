@@ -58,7 +58,7 @@ A Web project may not reference …, which projects the catalog through an in-pr
 ```
 
 ```text wrap
-This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a person's joining (levee_membership_*, levee_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations
+This SQL sets what row-level security trusts (levee.scope, levee.platform, levee.parent, and the caller a job names: levee.subject, levee.system, levee.caller_scope), pins or holds a parent, claims across a parent's partitions, or writes the audit, an idempotency key, a job's end (levee_job_end_*, levee.job_end), a vendor's delivery (levee_inbound_*, levee.inbound) or a membership or an invitation, a partition's or a parent's (levee_membership_*, levee_invitation_*, levee_parent_membership_*, levee_parent_invitation_*, levee.joining), all the unit of work's alone. Fix: declare the operation's scope (IScopedOperation, CallerScoped, Level = ScopeLevel.Parent or Platform) for the dispatcher to set, read with current_setting; claim through IPartitionClaims; the dispatcher audits every write and keys its retries; Levee records a job's end (IDiscardedAs<TDiscard>) and keeps a vendor's delivery (AddLeveeInbound); a person joins by their own write (Joins = Join.Found or Join.Invited); memberships and invitations change through IMemberships and IInvitations
 ```
 
 ## LEVEE005: No service location outside hosts
@@ -136,7 +136,7 @@ ProcessContext sends a process's operations through the dispatcher, taken in a �
 ## LEVEE013: The Host reaches the application only through the dispatcher
 
 ```text wrap
-… is …'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; move wiring that needs … into Composition, and owner work (migrations) into a Tool
+… is …'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; owner work (migrations) is a Tool's; …
 ```
 
 ## LEVEE014: Composition exposes only registration
@@ -248,7 +248,7 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ## LEVEE023: A vendor is called only through its typed provider client
 
 ```text wrap
-… in a … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
+… in an … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
 ```
 
 ```text wrap
@@ -764,13 +764,13 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```
 
 ```text wrap
-…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…);
+…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…); or, with the body it reads, <yourWire>.AnswersJson(…, <yourJson>);
 ```
 
 ## LEVEE128: A code is asserted on the send that answered it
 
 ```text wrap
-Outcomes.Failed asserts … on …, which no dispatcher's send here answered, so it counts for no operation's code. Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, "…");
+Outcomes.Failed asserts … on …, which no dispatcher's send or subscription here answered, so it counts for no operation's code. Fix: assert the result of the call that sent it, inline or from the local that call initializes: var result = await <yourDispatcher>.…; Outcomes.Failed(result, ErrorKind.<YourKind>, "…");
 ```
 
 ```text wrap
@@ -830,7 +830,31 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
+….… returns …, and … runs for minutes outside the platform: the long step waits only for a task, so an adapter's … that answers anything else, an async void above all, may still run when the step ends and disposes it. Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
+…'s indexer takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] { get; }
+```
+
+```text wrap
+….… is …, whose accessors take no CancellationToken, and … runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> …Async(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
 … passes … as …'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed wherever the port goes: (port, ct) => …
+```
+
+```text wrap
+… hands … on as …, and nothing follows … through what isn't it: whatever holds it as … holds the port, and calls it outside the step, after its adapter is gone. Fix: hand it on only as … itself, by value, with the step's token: <YourHelper>(… port, <YourArguments>, CancellationToken ct)
+```
+
+```text wrap
+… neither awaits …'s task where it calls it nor returns it, so the long step can end, and its adapter be disposed, while … still runs. Fix: await it where it's called: await …;
+```
+
+```text wrap
+… …, and it's handed …, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while … still runs. Fix: return a Task the step awaits: async Task<Result<<YourResult>>> …(… port, <YourArguments>, CancellationToken ct)
 ```
 
 ## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
@@ -845,6 +869,10 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 
 ```text wrap
 … runs long step …, and … …, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. Fix: run it from the process's own RunAsync, the process sealed or internal.
+```
+
+```text wrap
+Long step … calls …, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. Fix: name the marked port: context.LongStepAsync<<YourPort>, <YourResult>>("…", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);
 ```
 
 ```text wrap

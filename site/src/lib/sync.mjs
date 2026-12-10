@@ -37,11 +37,14 @@ function linkTargets(pages, list) {
 }
 
 // Repository links keep readers on the rendered page when one exists: a rule's section on its own page, a decision at its
-// heading, anything else at its source in this version's tree.
+// heading, anything else at its source in this version's tree. The rules are each a page of their own, so a rule's link to
+// another's section in docs/rules.md is to that rule's page, never an anchor of the page it's on.
 export function relinker(targets) {
 	return (markdown, source) =>
 		mapProse(markdown, (line) =>
 			ownRef(ownTree(line, origin), ref).replace(/\]\(([^)\s]+)\)/g, (whole, target) => {
+				const own = source === 'docs/rules.md' && /^#(levee\d{3})/.exec(target);
+				if (own) return `](${base}rules/${own[1]}/)`;
 				if (/^(https?:|mailto:|#)/.test(target)) return whole;
 				const [file, hash = ''] = target.split(/(?=#)/);
 				const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(source), file)).replace(/\/$/, '');

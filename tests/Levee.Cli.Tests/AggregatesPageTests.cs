@@ -104,6 +104,7 @@ public sealed class AggregatesPageTests
         { "team-root", "tests/Fixtures/Sample/Sample.Domain/Team.cs" },
         { "team-member", "tests/Fixtures/Sample/Sample.Domain/Team.cs" },
         { "team-mapping", "tests/Fixtures/Sample/Sample.Adapters/SampleDbContext.cs" },
+        { "team-port", "tests/Fixtures/Sample/Sample.Application/Teams.cs" },
         { "team-repository", "tests/Fixtures/Sample/Sample.Adapters/SampleDbContext.cs" },
         { "team-schema", "tests/Fixtures/Sample/Sample.Adapters/SampleDbContext.cs" },
         { "bills-run", "tests/Levee.IntegrationTests/RuleAcrossRowsTests.cs" },

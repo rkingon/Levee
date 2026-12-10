@@ -4,6 +4,7 @@ using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
+using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -127,6 +128,11 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
                 o.Queue = queue;
                 o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
             });
+            builder.Services.AddLeveeInbound<TelnyxNowHooks, HookBody>("telnyx-now", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
+            });
             builder.Services.AddLeveeInbound<CmsHooks, HookBody>("cms", o =>
             {
                 o.Queue = queue;
@@ -142,6 +148,11 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
                 o.Queue = queue;
                 o.ConnectFrom<ModeLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
             });
+            builder.Services.AddLeveeInbound<KeptHooks, HookBody>("kept", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<KeptLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
+            });
         }
         var app = builder.Build();
         if (sources is null)
@@ -149,9 +160,11 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
             app.MapLeveeWebhook<ProjectHooks>("/webhooks/projects/{connection}");
             app.MapLeveeWebhook<OrgHooks>("/webhooks/orgs/{connection}");
             app.MapLeveeWebhook<TelnyxHooks>("/webhooks/telnyx/{connection}");
+            app.MapLeveeWebhook<TelnyxNowHooks>("/webhooks/telnyx-now/{connection}");
             app.MapLeveeWebhook<CmsHooks>("/webhooks/cms/{connection}");
             app.MapLeveeWebhook<SchedulerHooks>("/webhooks/scheduler/{connection}");
             app.MapLeveeWebhook<ModeHooks>("/webhooks/modes/{connection}");
+            app.MapLeveeWebhook<KeptHooks>("/webhooks/kept/{connection}");
         }
         return app;
     }
@@ -270,6 +283,23 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task An_organizations_delivery_writes_into_a_subscope_of_its_project_and_none_of_another_organizations()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key(standard: false);
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("org", line, "connect", "org-a", text, Account: "profile-a"));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "s1", new HookBody("rocket:live", "profile-a", "live")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "s2", new HookBody("comet:live", "profile-a", "another organization's")));
+
+        Assert.Equal("processed", await SettledAsync(db, "s1"));
+        Assert.Equal($"refused|{LeveeErrors.ParentElsewhere}", await SettledAsync(db, "s2"));
+        Assert.Equal("rocket:live:orgs:s1", await HooksAsync(db));
+    }
+
+    [Fact]
     public async Task One_vendor_accounts_key_on_two_lines_verifies_only_the_profile_its_route_names()
     {
         var db = await DatabaseAsync();
@@ -316,6 +346,27 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task An_ed25519_delivery_a_test_signs_at_the_Hosts_time_posts_through_the_route_and_is_processed()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("org", line, "connect", "org-a", Convert.ToBase64String(LeveeEd25519Webhook.PublicKey(key)), Account: "profile-a"));
+        const string Body = """{"id":"n1","project":"rocket","account":"profile-a","text":"hi"}""";
+
+        using var stale = LeveeEd25519Webhook.Delivery($"/webhooks/telnyx-now/{line:D}", key, Body, "telnyx-signature-ed25519", InboundSignatureText.Base64,
+            "telnyx-timestamp", "|", DateTimeOffset.UtcNow.AddMinutes(-10));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Http.SendAsync(stale, Ct)).StatusCode);
+        using var fresh = LeveeEd25519Webhook.Delivery($"/webhooks/telnyx-now/{line:D}", key, Body, "telnyx-signature-ed25519", InboundSignatureText.Base64,
+            "telnyx-timestamp", "|");
+        Assert.Equal(HttpStatusCode.OK, (await host.Http.SendAsync(fresh, Ct)).StatusCode);
+
+        Assert.Equal("processed", await SettledAsync(db, "n1"));
+        Assert.Equal("rocket:telnyx-now:n1", await HooksAsync(db));
+    }
+
+    [Fact]
     public async Task The_platforms_account_runs_as_the_system_named_for_its_source_and_another_source_on_it_is_its_own_caller()
     {
         var db = await DatabaseAsync();
@@ -344,6 +395,45 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
 
         Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, "cms", account, bytes, "w1", new HookBody(null, null, "not the cms's")));
         Assert.Equal(0, await KeptAsync(db, "w1"));
+    }
+
+    /// <summary>A root its model's query filter hides is no connection, a <c>where</c> given or not: its delivery answers 401, its poll reads nothing.</summary>
+    [Theory]
+    [InlineData("filtered")]
+    [InlineData("filtered-where")]
+    public async Task A_root_its_query_filter_hides_is_no_connection_to_a_delivery_or_a_poll_with_a_where_or_without(string source)
+    {
+        var db = await DatabaseAsync();
+        var app = Build(db, works: false, sources: services =>
+        {
+            services.AddLeveeInbound<FilteredHooks, HookBody>("filtered", o =>
+            {
+                o.ConnectFrom<FilteredLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
+                o.PolledBy<EmptyPoll>(TimeSpan.FromHours(1));
+            });
+            services.AddLeveeInbound<WhereFilteredHooks, HookBody>("filtered-where", o =>
+            {
+                o.ConnectFrom<FilteredLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: l => l.Project != "");
+                o.PolledBy<EmptyPoll>(TimeSpan.FromHours(1));
+            });
+        });
+        app.MapLeveeWebhook<FilteredHooks>("/webhooks/filtered/{connection}");
+        app.MapLeveeWebhook<WhereFilteredHooks>("/webhooks/filtered-where/{connection}");
+        await app.StartAsync(Ct);
+        await using var host = new Host(app, app.Services.GetRequiredService<CountingRing>(), app.GetTestClient(), app.Services.GetRequiredService<Dispatcher>());
+        var poller = app.Services.GetRequiredService<InboundPoller>();
+        var polled = app.Services.GetServices<InboundSource>().Single(s => s.Name == source);
+        var (text, bytes) = Key();
+        var (on, off) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("filtered", on, "connect", "acme", text));
+        await ChangeAsync(host, new ChangeHookLine("filtered", off, "connect", "acme", text));
+        await ChangeAsync(host, new ChangeHookLine("filtered", off, "disable"));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, source, on, bytes, "f1", new HookBody("acme", null, "on")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, source, off, bytes, "f2", new HookBody("acme", null, "off")));
+        Assert.Equal(0, await KeptAsync(db, "f2"));
+        Assert.Equal(PollEnd.Accepted, await poller.PollAsync(polled, on, Ct));
+        Assert.Equal(PollEnd.Gone, await poller.PollAsync(polled, off, Ct));
     }
 
     [Fact]
@@ -525,6 +615,31 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
             await Task.Delay(100, Ct);
         }
         Assert.Equal("t1:modes:d1,t1:test:modes:d2,t1:live:modes:d3,t1:test:modes:d4", await HooksAsync(db));
+    }
+
+    /// <summary>
+    /// A line on a table its partition reads and only the platform writes: bound to the partition, as a line its partition writes
+    /// is, its deliveries written in any scope of it and no other.
+    /// </summary>
+    [Fact]
+    public async Task A_line_the_platform_keeps_for_a_partition_binds_to_the_partition_and_writes_in_any_of_its_scopes_and_no_other()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("kept", line, "connect", "t1", text));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "kept", line, bytes, "r1", new HookBody("t1:test", null, "a subscope")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "kept", line, bytes, "r2", new HookBody(null, null, "the hook's own")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "kept", line, bytes, "r3", new HookBody("t2:live", null, "another partition")));
+
+        Assert.Equal("processed", await SettledAsync(db, "r1"));
+        Assert.Equal("processed", await SettledAsync(db, "r2"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "r3"));
+        Assert.Equal($"public.kept_lines/{line:D}@scope:t1|t1|", (string)(await OwnerAsync(db.Owner,
+            "select namespace || '|' || bound_partition || '|' || coalesce(bound_scope, '') from levee_inbound where event_key = 'r1'"))!);
+        Assert.Equal("t1:test:kept:r1,t1:live:kept:r2", await HooksAsync(db));
     }
 
     /// <summary>

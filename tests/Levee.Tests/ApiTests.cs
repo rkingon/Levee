@@ -56,6 +56,8 @@ public sealed class ApiTests : IAsyncDisposable
             api.MapPost("/tenants/{tenant}/kept", (string tenant) => Task.FromResult(new WriteOnce(tenant)));
             api.MapPost("/remembered", (LeveeBody<Remember> body) => body.Value);
             api.MapGet("/registrants", (string surname) => new FindRegistrant(surname, "any"));
+            api.MapPost("/quotes", (LeveeBody<PriceQuote> body) => body.Value);
+            api.MapPost("/quotes/fees", (LeveeBody<QuoteBody> body) => new Echo(body.Value.Fee.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)));
             api.MapPost("/trees", (LeveeBody<Branch> body) => new Echo(body.Value.Name));
             api.MapGet("/health", () => "ok");
             api.MapPost("/strict", (LeveeBody<Titled> body) => new Echo(body.Value.Name));
@@ -530,7 +532,7 @@ public sealed class ApiTests : IAsyncDisposable
     {
         var document = await Document();
 
-        Assert.Equal(["/v1/echo", "/v1/health", "/v1/limited", "/v1/maybe", "/v1/odd", "/v1/refusals", "/v1/refusals/plain", "/v1/registrants", "/v1/remembered",
+        Assert.Equal(["/v1/echo", "/v1/health", "/v1/limited", "/v1/maybe", "/v1/odd", "/v1/quotes", "/v1/quotes/fees", "/v1/refusals", "/v1/refusals/plain", "/v1/registrants", "/v1/remembered",
             "/v1/strict", "/v1/tenants/{tenant}/counts", "/v1/tenants/{tenant}/kept", "/v1/tenants/{tenant}/places", "/v1/tenants/{tenant}/tokens", "/v1/trees"], document["paths"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
         // An operation record is what a route sends, never what a client does: no shape of one is left in the document.
         Assert.Equal(["Levee.Tests.Branch", "levee.problem"], document["components"]!["schemas"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
@@ -582,6 +584,26 @@ public sealed class ApiTests : IAsyncDisposable
         Assert.Equal(["null", "string"], maybe["type"]!.AsArray().Select(t => t!.GetValue<string>()).Order(StringComparer.Ordinal));
         var echo = Resolved(document, Operation(document, "/v1/echo", "get")["responses"]!["200"]!["content"]!["application/json"]!["schema"])!;
         Assert.Equal("string", echo["properties"]!["said"]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_numbers_unit_is_documented_on_the_body_and_the_answer()
+    {
+        var document = await Document();
+        var quotes = Operation(document, "/v1/quotes", "post");
+
+        var body = Resolved(document, quotes["requestBody"]!["content"]!["application/json"]!["schema"])!["properties"]!;
+        Assert.Equal("USD", body["amount"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        Assert.Equal("percent", body["rate"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        Assert.Equal("month", body["terms"]!["items"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        Assert.Equal("cent", body["prices"]!["items"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        Assert.Null(body["count"]![LeveeJson.UnitKeyword]);
+        var answer = Resolved(document, quotes["responses"]!["200"]!["content"]!["application/json"]!["schema"])!["properties"]!;
+        Assert.Equal("USD", answer["total"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        Assert.Equal("cent", answer["fee"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        var fees = Resolved(document, Operation(document, "/v1/quotes/fees", "post")["requestBody"]!["content"]!["application/json"]!["schema"])!["properties"]!;
+        Assert.Equal("cent", fees["fee"]![LeveeJson.UnitKeyword]!.GetValue<string>());
+        Assert.Null(fees["blank"]![LeveeJson.UnitKeyword]);
     }
 
     [Fact]

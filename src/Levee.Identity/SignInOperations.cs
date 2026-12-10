@@ -11,6 +11,21 @@ internal static class SignInCaller
     public const string Subject = "levee.identity";
 
     public static SystemPrincipal Principal { get; } = new(Subject);
+
+    /// <summary>How long a send under a key is left to the request making it before the sweep sends it again.</summary>
+    public static readonly TimeSpan Settle = TimeSpan.FromMinutes(5);
+
+    // For a send between its check against the window and the dispatcher's own.
+    private static readonly TimeSpan Margin = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// The shortest <see cref="LeveeOptions.IdempotencyKeyLifetime"/> under which a failed send is still answered as its first
+    /// when the sweep comes for it: settled, then a whole sweep's interval, then the margin.
+    /// </summary>
+    public static TimeSpan ShortestLifetime => Settle + IdentitySweep.Every + Margin;
+
+    /// <summary>How long after a send's first attempt another under its key is still answered as that first.</summary>
+    public static TimeSpan ReplayWindow(LeveeOptions levee) => levee.IdempotencyKeyLifetime - Margin;
 }
 
 /// <summary>
@@ -58,7 +73,7 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
         {
             return false;
         }
-        if (time.GetUtcNow() - at > levee.IdempotencyKeyLifetime - TimeSpan.FromMinutes(5))
+        if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
         {
             LogStranded(log, decided.Subject, member);
             return false;
@@ -104,6 +119,11 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.GuestsUnverifiable.Format());
         }
+        if ((methods.SignOut is not null ? "o.SignIn.SignsOut" : methods.Guest is not null ? "o.SignIn.Guests" : null) is { } keyed
+            && services.GetRequiredService<LeveeOptions>().IdempotencyKeyLifetime is var lifetime && lifetime < SignInCaller.ShortestLifetime)
+        {
+            throw new InvalidOperationException(SignInChecks.LifetimeTooShort.Format(lifetime, keyed, SignInCaller.ShortestLifetime));
+        }
         if (methods.ExternalDeclared && !(await schemes.GetAllSchemesAsync()).Any(s => !string.IsNullOrEmpty(s.DisplayName)))
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
@@ -140,11 +160,23 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, decider.Operation, "o.SignIn.Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]",
                 d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(SignInAs));
         }
+        if (methods.SignOut is { } signOut)
+        {
+            // Sent once per session under its key, so a confirmation asked again answers the first.
+            Held(catalog, known, signOut.Operation, "o.SignIn.SignsOut", "an internal, idempotent write of no one's scope, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
+                d => d.Unscoped && !d.Platform && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+        }
         if (methods.ClientAdmission is { } admission)
         {
             // Asked for every token, in the client's own scope, so it reads that scope's standing as it is now.
             Held(catalog, known, admission.Operation, "AdmitsClients", "an internal read in the client's scope, an IScopedOperation, never [Cached]",
                 d => !d.Unscoped && !d.Platform && !d.CallerScoped && d.ReadOnly && d.Cached is null, typeof(bool));
+        }
+        if (methods.ParentClientAdmission is { } parents)
+        {
+            // Asked for every token, at the client's own parent, so it reads that organization's standing as it is now.
+            Held(catalog, known, parents.Operation, "AdmitsParentClients", "an internal read at the parent's level, an IParentScopedOperation with Level = ScopeLevel.Parent, never [Cached]",
+                d => d.Level == ScopeLevel.Parent && d.ReadOnly && d.Cached is null, typeof(bool));
         }
     }
 
@@ -205,6 +237,11 @@ internal static class SignInChecks
         "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
         + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
         + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+
+    public static readonly StartupCheck LifetimeTooShort = new(Area,
+        "IdempotencyKeyLifetime is {0}, and {1} sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, "
+        + "while the dispatcher still answers it as its first: under {2}, a send that failed could pass that before a sweep comes, and never be sent. "
+        + "Fix: keep the lifetime at {2} or more (24 hours by default), builder.Services.AddLeveeOperations(builder.Configuration, o => o.IdempotencyKeyLifetime = TimeSpan.FromHours(24)).");
 
     public static readonly StartupCheck OperationUnknown = new(Area,
         "{0}, named by {1}, isn't an operation of the catalog with a handler, so sign-in has nothing to send. "

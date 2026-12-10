@@ -210,7 +210,8 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
             // Naming an adapter is how a Host without a Composition project registers it; calling it is what's refused.
             if (symbol is INamedTypeSymbol type && roleOf(type.ContainingAssembly) is Role.Application or Role.Domain)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostReach, context.Node.GetLocation(), type.Name, roleOf(type.ContainingAssembly)));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostReach, context.Node.GetLocation(), type.Name, roleOf(type.ContainingAssembly),
+                    Wiring(context.Compilation, roleOf, type.Name)));
             }
             return;
         }
@@ -291,9 +292,24 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         var reached = new[] { type, member?.ContainingType }.OfType<ITypeSymbol>().SelectMany(Expand).FirstOrDefault(t => Drives(t) is not null);
         if (reached is not null)
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostReach, context.Operation.Syntax.GetLocation(), reached.Name, Drives(reached)));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostReach, context.Operation.Syntax.GetLocation(), reached.Name, Drives(reached),
+                Wiring(context.Compilation, roleOf, reached.Name)));
         }
     }
+
+    /// <summary>
+    /// LEVEE013's way out for wiring that needs <paramref name="type"/>: into the Composition project the Host references, or,
+    /// for an app made without one, the Composition project to add, which nothing writes after <c>dotnet levee new</c>.
+    /// </summary>
+    private static string Wiring(Compilation compilation, Func<IAssemblySymbol, Role> roleOf, string type) =>
+        compilation.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(a => roleOf(a) == Role.Composition) is { } composition
+            ? $"wiring that needs {type} moves into {composition.Name}, beside the app's registration"
+            : $"wiring that needs {type} (a connection's source, ConnectFrom) moves into a Composition project, which this app has none of yet: "
+              + "a project with <LeveeRole>Composition</LeveeRole> referencing the Adapters project (and a Projection, where the app has one), "
+              + "<InternalsVisibleTo Include=\"<YourApp>.Host\" /> and the tests' beside it, holding public static IServiceCollection "
+              + "<YourRegistration>(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment) with what the "
+              + "Host's Program.cs registers and its access policy; the Host references it in place of Adapters and calls "
+              + "builder.Services.<YourRegistration>(builder.Configuration, builder.Environment), as dotnet levee new --composition writes it";
 
     private static void OnCompositionCall(OperationAnalysisContext context, Func<IAssemblySymbol, Role> roleOf)
     {

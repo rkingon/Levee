@@ -1,15 +1,19 @@
 ---
-status: open
-release: next
+status: built
+release: 0.12.0
 from: a trial
 ---
 
 # An operation `generate` writes into a new folder, never served by `dotnet levee dev`
 
-Open, slotted into [0.12.0](../roadmap.md#0120): `dotnet levee dev` rebuilds a Host when a file is added in a new
-folder of a project the Host references, as it does for one added in an existing folder.
+Built: every project with a Levee role adds its own project file as a `Watch` item when `dotnet watch` evaluates it
+(`Levee.targets`, `DotNetWatchBuild`), so the watch follows its whole folder. On Linux a new folder is watched only once
+its own event is handled, so a file written into it at once, as `generate` writes one, is missed still: `generate`
+touches each project it wrote into a new folder of (its time of last write, never its contents, which an editor may be
+saving), and the watch, which always sees a project file change, evaluates the project again and finds it. The Host is rebuilt and restarted, and its operation served.
+`ScaffoldDevTests` generates one into new folders while `dev` runs and waits for the Host to serve its handler.
 
-**Why:** the quickstart's loop is `dev` running and `generate operation` beside it, and a new operation's folders are
-new, so the running Host goes on answering `operation.unknown` for it, silently; `dev`'s watches take no key to rebuild
-by hand, so the only way out is a restart. A plain `dotnet watch` on the same SDK sees the same file, so the miss is in
-how `dev` watches a Levee app; its cause isn't found yet.
+**Why:** `dotnet watch` watches, as a tree, only the folders that hold a project's `Compile`, `AdditionalFiles` and `Watch`
+items, never its project file's own. A scaffold's Contracts and Application hold every file in a folder (`Health/`), so a
+folder added beside it was never watched, and the running Host answered `operation.unknown` with nothing said. A plain
+`dotnet watch` misses it the same way on a project with no file at its root; the trial's comparison had one.

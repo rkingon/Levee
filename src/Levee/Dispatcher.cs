@@ -175,7 +175,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     /// <summary>
     /// A call sent from inside another (its handler, or a check) does nothing its sender doesn't declare: a bug, thrown before
-    /// its handler runs (see <see cref="Sender.Exceeds"/>).
+    /// its handler runs (see <see cref="Sender.Exceeds"/>). The sender is the one <see cref="Observe"/> read: from then on the
+    /// call's own observation holds no operation current.
     /// </summary>
     private static void HoldToSender(OperationDescriptor descriptor, Observation observed)
     {
@@ -183,16 +184,34 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(exceeds);
         }
-        if (AmbientOperation.Current is { Scope.Parent: not null, Descriptor.ReadOnly: false } from)
+        if (observed.SentBy is { Scope.Parent: not null, Descriptor.ReadOnly: false } from)
         {
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
                 "send it from the caller once this write has committed, or from a partition's write"));
         }
+        // A parent's turn, and the membership rows it changed, are held until the sender commits: a write's pin could wait on them forever.
+        if (!descriptor.ReadOnly && HoldingParentTurn(observed.SentBy) is { } holder)
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentTurnHeldSend.Format(holder.Descriptor.Name, descriptor.Name));
+        }
         // Sent from inside another operation, it could wait on a membership row its sender holds until it commits.
-        if (descriptor.Level == ScopeLevel.Parent && !descriptor.ReadOnly && AmbientOperation.Current is { } sender)
+        if (descriptor.Level == ScopeLevel.Parent && !descriptor.ReadOnly && observed.SentBy is { } sender)
         {
             throw new InvalidOperationException(MembershipChecks.ParentWriteSent.Format(sender.Descriptor.Name, descriptor.Name));
         }
+    }
+
+    /// <summary>The operation sending, or one above it, whose transaction took a parent's turn by naming the parent: null where none did.</summary>
+    private static OperationContext? HoldingParentTurn(OperationContext? sending)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.HoldsParentTurn)
+            {
+                return above;
+            }
+        }
+        return null;
     }
 
     /// <summary>The input of a call by name, its refusal ending the call: sent when it streams, opened when it answers once, or not its contract.</summary>
@@ -548,6 +567,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         try
         {
             wait = await unit.TakeQuotaAsync(quota, principal.Subject, value, ct);
+        }
+        // As a member that isn't sent: no way past the count, whatever a read declares.
+        catch (NoParentToCountException)
+        {
+            return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} is counted by its parent's quota {quota.Name}, and it runs under no parent.");
         }
         catch (Exception e) when (descriptor.ReadOnly && quota.WhenUncounted == Uncounted.Allow && e is not OperationCanceledException)
         {

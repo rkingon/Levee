@@ -15,10 +15,11 @@ public sealed record RouteText(string Line, string Phone, string Keyword) : IOpe
 public sealed record TextReceived(bool Duplicate);
 
 // begin-snippet: parent-handed-write
-// Then the project's write: in the project the route chose, which the database holds to the webhook's organization.
+// Then the project's write: in the project the route chose, which the database holds to the webhook's organization. Its
+// connection is its caller's, so no input names one.
 [Operation("texts.receive", "webhook", Summary = "Writes an inbound text into its project, once per delivery across the organization.",
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["routing.elsewhere"])]
-public sealed record ReceiveText(string Project, string Connection, string EventId, string Line, string Phone, [property: Personal] string Body)
+public sealed record ReceiveText(string Project, string EventId, string Line, string Phone, [property: Personal] string Body)
     : IOperation<TextReceived>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Project;

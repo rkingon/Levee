@@ -586,21 +586,24 @@ internal sealed class OxbowJobs(IOxbowClient client, Dispatcher dispatcher, Curr
 /// <see cref="Error.RetryAfter"/>, until its attempts run out. A worker holds nothing scoped, so nothing Oxbow disposes after
 /// it returns can change what it told Oxbow: what a run needs is in a scope of the run's own.
 /// </summary>
-internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time, ILogger<OperationJobWorker> log)
+internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time, ILogger<OperationJobWorker> log,
+    JobTable table, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
     : IWorker<OperationJob>
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
+        Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken),
+            jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<OperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
 
 internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Dispatcher dispatcher, JobEndings endings, TimeProvider time,
-    ILogger<SealedOperationJobWorker> log)
+    ILogger<SealedOperationJobWorker> log, JobTable table, [FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs)
     : IWorker<SealedOperationJob>
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
-        Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken);
+        Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken),
+            jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -661,11 +664,12 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
     : IWorker<ProcessJob>
 {
     public Task WorkAsync(Job<ProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
-            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Args.Bound, job.Attempt,
+        Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
+            job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
+            job.Args.Bound, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value, Seal: null),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
-            cancellationToken);
+            cancellationToken), jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<ProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -678,11 +682,13 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
     private const string Kept = "levee_process_sealed.kept";
 
     public Task WorkAsync(Job<SealedProcessJob> job, CancellationToken cancellationToken) =>
-        Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject, job.Args.System,
-            job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true, job.Args.Bound, job.Attempt,
+        Run.UnlessCancelledAsync(() => Run.ProcessAsync(scopes, dispatcher, inputs, log, jobs, job.Id, job.Metadata, job.Args.Process, job.Args.Input, job.Args.Subject,
+            job.Args.System, job.Args.Scope, job.Args.Unscoped, job.Args.Credential, job.Args.Kind, job.Args.Member == true, job.Args.Access, job.Args.Guest == true,
+            job.Args.Bound, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
-            EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken);
+            EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken),
+            jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -755,8 +761,51 @@ internal sealed class ProcessInputs(IServiceCollection services)
     public Func<IServiceProvider, object, ProcessContext, CancellationToken, Task> RunOf(string name) => _runs.Value[name];
 }
 
-internal static class Run
+internal static partial class Run
 {
+    /// <summary>
+    /// A run that stopped on its token because IJobs.CancelAsync asked it to: the end the app asked for, not a failed attempt,
+    /// so it's logged as cancelled and handed to Oxbow as a run not run, which Oxbow logs as no failure and its completer turns
+    /// into the cancel the row's mark asks for, as for a run cancelled before it started. A run whose row had the mark when it
+    /// was fetched never ran (JobTarget.Cancelled), so a mark there now is this attempt's, whenever its write began. A stop of
+    /// any other cause (the node shutting down, a timeout) is Oxbow's as it was.
+    /// </summary>
+    internal static async Task UnlessCancelledAsync(Func<Task> run, NpgsqlDataSource jobs, JobTable table, long id, ILogger log, CancellationToken ct)
+    {
+        try
+        {
+            await run();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            if (!await CancelAskedAsync(jobs, table, id))
+            {
+                throw;
+            }
+            LogCancelled(log, id);
+            throw JobTarget.Unrun;
+        }
+    }
+
+    // Read with a token of its own: the run's has fired, which is why this asks.
+    private static async Task<bool> CancelAskedAsync(NpgsqlDataSource jobs, JobTable table, long id)
+    {
+        using var asking = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        try
+        {
+            await using var read = jobs.CreateCommand($"select metadata ? '{OxbowSql.CancelRequested}' from {table.Name} where id = @id");
+            read.Parameters.Add(new NpgsqlParameter<long>("id", id));
+            return await read.ExecuteScalarAsync(asking.Token) is true;
+        }
+        catch (Exception e) when (e is NpgsqlException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Job {JobId} was cancelled by IJobs.CancelAsync as it ran, and isn't run again.")]
+    private static partial void LogCancelled(ILogger log, long jobId);
+
     /// <summary>
     /// A job's or a process's run, and what Oxbow is told of it: <paramref name="run"/> decides, in a DI scope of the run's own,
     /// disposed before what it decided is thrown, so no cleanup (the run's services, the job principals' lookup) can turn a
@@ -1017,6 +1066,15 @@ internal static class Run
             { RetryAfter: { } after } => new JobRetryException(after, refusal),
             _ => new OperationUnavailableException(refusal),
         };
+    }
+
+    /// <summary>The code the attempt before this one failed with, as <see cref="Ending(Error)"/> told Oxbow; null when it told none (a crash, a rescue).</summary>
+    internal static string? Told(IReadOnlyList<AttemptError> errors)
+    {
+        var told = errors.Count == 0 ? "" : errors[^1].Error;
+        var message = told.IndexOf(": ", StringComparison.Ordinal) is var at and >= 0 ? told[(at + 2)..] : told;
+        var code = message.Split(' ', 2)[0];
+        return System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$") ? code : null;
     }
 }
 

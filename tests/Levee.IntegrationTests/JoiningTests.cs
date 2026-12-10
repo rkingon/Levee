@@ -65,7 +65,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
 
     internal static Logs Logged { get; } = new();
 
-    private static IHost Build(Database db)
+    private static IHost Build(Database db, Action<IServiceCollection>? services = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(Logged);
@@ -80,6 +80,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         builder.Services.AddLeveePostgres<MembershipDb>();
         builder.Services.AddSingleton<IAccessPolicy, JoiningAccess>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        services?.Invoke(builder.Services);
         return builder.Build();
     }
 
@@ -211,6 +212,52 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
 
         Assert.True(founded.IsSuccess, founded.Error?.Message);
         Assert.Equal("zed:owner", await MembersAsync(db, lookalike));
+    }
+
+    [Fact]
+    public async Task A_row_the_platform_keeps_for_a_partition_takes_it_and_an_empty_one_can_still_be_founded()
+    {
+        var db = await DatabaseAsync();
+        var (kept, empty) = ($"w{Guid.CreateVersion7():N}", $"w{Guid.CreateVersion7():N}");
+        // The partition's own row, written by the platform alone: nothing audited in the partition, no member, no parent.
+        await OwnerAsync(db.Owner, $"""
+            create table workspace_plans (id uuid primary key, workspace text not null, seats integer not null);
+            {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}
+            select set_config('levee.platform', 'on', true);
+            insert into workspace_plans values (gen_random_uuid(), '{kept}', 5);
+            """);
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var taken = await dispatcher.SendAsync(new FoundWorkspace(WorkScope.Partitioned(kept, "live"), "mine now"), new Person("zed"), Ct);
+        var founded = await dispatcher.SendAsync(new FoundWorkspace(empty, "first"), new Person("zed"), Ct);
+
+        Assert.Equal(LeveeErrors.Taken, taken.Error?.Code);
+        Assert.Equal("", await MembersAsync(db, kept));
+        Assert.True(founded.IsSuccess, founded.Error?.Message);
+        Assert.Equal("zed:owner", await MembersAsync(db, empty));
+    }
+
+    [Fact]
+    public async Task A_schema_from_before_a_partitions_read_only_rows_refuses_to_make_one()
+    {
+        var db = await DatabaseAsync();
+        // As 0.11.0 left it: its probe reads the policies by levee_scope alone, and its upgrade's own function isn't there.
+        var probe = (string)(await OwnerScalarAsync(db, "select pg_get_functiondef('levee_partition_written(text)'::regprocedure)"))!;
+        await OwnerAsync(db.Owner, probe.Replace("p.polname in ('levee_scope', 'levee_partition_read')", "p.polname = 'levee_scope'", StringComparison.Ordinal)
+            + ";\ndrop function levee_quota_take_across(text, text, integer, integer);");
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, $"""
+            create table workspace_plans (id uuid primary key, workspace text not null);
+            {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}
+            """));
+
+        Assert.Contains("predates a partition's read-only rows", refused.MessageText, StringComparison.Ordinal);
+        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, $"""
+            create table workspace_plans (id uuid primary key, workspace text not null);
+            {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}
+            """);
     }
 
     [Fact]
@@ -351,6 +398,47 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         var invitation = Assert.Single(listed.Value);
         Assert.Equal((InviteState.Accepted, "ada"), (invitation.State, invitation.InvitedBy));
         Assert.Empty((await dispatcher.SendAsync(new MyInvitations(), bo, Ct)).Value);
+    }
+
+    [Fact]
+    public async Task A_pipeline_test_accepts_an_invitation_by_the_address_its_book_verifies()
+    {
+        var db = await DatabaseAsync();
+        Levee.Testing.VerifiedAddressBook? book = null;
+        using var host = Build(db, services => book = Levee.Testing.VerifiedAddressBookServiceCollectionExtensions.AddLeveeVerifiedAddressBook(services));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (cy, other, address) = (new Person(Unique("cy")), new Person(Unique("dee")), $"{Unique("cy")}@example.test");
+        book!.Verify(cy.Subject, address);
+
+        Assert.True((await dispatcher.SendAsync(new InviteByAddress(Acme, address, "reader"), new Person("ada"), Ct)).IsSuccess);
+        var unverified = await dispatcher.SendAsync(new AcceptInvitation(Acme), other, Ct);
+        var accepted = await dispatcher.SendAsync(new AcceptInvitation(Acme), cy, Ct);
+
+        Assert.Equal(LeveeErrors.Uninvited, unverified.Error?.Code);
+        Assert.Equal(new MemberSeen(2, "reader"), accepted.Value);
+    }
+
+    [Fact]
+    public async Task Another_providers_verified_address_is_read_from_the_caller_the_host_made_and_no_other_record()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db, services => services.AddLeveeVerifiedAddresses<ProvidedPerson>(p => [p.VerifiedEmail]));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = $"{Unique("eve")}@example.test";
+        var (verified, unverified, other) = (new ProvidedPerson(Unique("eve"), address.ToUpperInvariant()), new ProvidedPerson(Unique("fay"), null), new Person(Unique("gus")));
+        ProbeAddresses.Confirmed[other.Subject] = [address];
+
+        Assert.True((await dispatcher.SendAsync(new InviteByAddress(Acme, address, "reader"), new Person("ada"), Ct)).IsSuccess);
+        var mine = await dispatcher.SendAsync(new MyInvitations(), verified, Ct);
+        var refused = await dispatcher.SendAsync(new AcceptInvitation(Acme), unverified, Ct);
+        var elsewhere = await dispatcher.SendAsync(new AcceptInvitation(Acme), other, Ct);
+        var accepted = await dispatcher.SendAsync(new AcceptInvitation(Acme), verified, Ct);
+
+        Assert.Equal([(Acme, "reader")], mine.Value.Select(m => (m.Workspace, m.Role)));
+        Assert.Equal(LeveeErrors.Uninvited, refused.Error?.Code);
+        // The registration replaced the probe's: a record of another type has no addresses, whatever the probe holds.
+        Assert.Equal(LeveeErrors.Uninvited, elsewhere.Error?.Code);
+        Assert.Equal(new MemberSeen(2, "reader"), accepted.Value);
     }
 
     [Fact]
@@ -500,9 +588,12 @@ internal sealed class JoiningAccess : IAccessPolicy
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult(request.Principal switch
         {
-            Person or Integration => null,
+            Person or ProvidedPerson or Integration => null,
             SystemPrincipal when !request.Scope.Platform => null,
             SystemPrincipal { Subject: "seeding" } when request.Input is SeedAcross => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 }
+
+/// <summary>A person as a Host on another provider makes them: the email its token verified, null where it didn't.</summary>
+public sealed record ProvidedPerson(string Subject, [property: Personal] string? VerifiedEmail) : Principal(Subject), IMemberPrincipal;

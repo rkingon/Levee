@@ -38,7 +38,7 @@ public interface IInboundSource<in TRecord> : IInboundHook<TRecord>
 
 /// <summary>
 /// What a vendor's delivery does in the platform, whichever way it came in: a webhook's source (<see cref="IInboundSource{TRecord}"/>)
-/// is one. A vendor with no webhook implements this alone, its connections polled (<see cref="InboundOptions.PollFrom"/>).
+/// is one. A vendor with no webhook implements this alone, its connections polled (<c>InboundOptions.PollFrom</c>).
 /// </summary>
 public interface IInboundHook<in TRecord>
     where TRecord : class
@@ -182,6 +182,9 @@ public sealed record InboundDelivery(Guid Id, string Source, string Connection, 
     /// Null for a connection bound otherwise.
     /// </summary>
     public string? Partition { get; init; }
+
+    /// <summary>The name of the root its connection is, where the source connects from several (<c>root:</c>); null for a source's only root.</summary>
+    public string? Root { get; init; }
 }
 
 /// <summary>A source's settings, where the app composes.</summary>
@@ -206,6 +209,7 @@ public sealed class InboundOptions
     /// <param name="text">How that member's text is the key's bytes, as the vendor issued it.</param>
     /// <param name="where">Which roots take deliveries (<c>r =&gt; r.Enabled</c>): one it leaves out is no connection (401).</param>
     /// <param name="account">The root's vendor account, where one key signs several accounts' deliveries: <see cref="InboundMaterial.Account"/>.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by a leading string, the root's name, which the unnamed overload's array of keys can't be but for a null, refused by both.")]
     public void ConnectFrom<TRoot, TKey>(Expression<Func<TRoot, Sealed<TKey>?>>[] keys, Expression<Func<TKey, string?>> secret,
         InboundKeyText text = InboundKeyText.Utf8, Expression<Func<TRoot, bool>>? where = null, Expression<Func<TRoot, string?>>? account = null)
         where TRoot : class, IAggregateRoot
@@ -213,41 +217,97 @@ public sealed class InboundOptions
     {
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(secret);
-        Root = new InboundRoot(typeof(TRoot), typeof(TKey), [.. keys], secret, text, where, account);
-        Roots++;
+        _roots.Add(new InboundRoot(typeof(TRoot), typeof(TKey), [.. keys], secret, text, where, account, null));
+    }
+
+    /// <summary>
+    /// One of several roots the source connects from, named <paramref name="root"/>, as the unnamed <c>ConnectFrom</c> connects
+    /// from one: the name is what a poll (<see cref="InboundPoll.Root"/>), a hook (<see cref="InboundDelivery.Root"/>) and
+    /// its webhook's route (<c>MapLeveeWebhook&lt;TSource&gt;(pattern, root)</c>) say it by, each root's apart.
+    /// </summary>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by a leading string, the root's name, which the unnamed overload's array of keys can't be but for a null, refused by both.")]
+    public void ConnectFrom<TRoot, TKey>(string root, Expression<Func<TRoot, Sealed<TKey>?>>[] keys, Expression<Func<TKey, string?>> secret,
+        InboundKeyText text = InboundKeyText.Utf8, Expression<Func<TRoot, bool>>? where = null, Expression<Func<TRoot, string?>>? account = null)
+        where TRoot : class, IAggregateRoot
+        where TKey : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        ArgumentNullException.ThrowIfNull(keys);
+        ArgumentNullException.ThrowIfNull(secret);
+        _roots.Add(new InboundRoot(typeof(TRoot), typeof(TKey), [.. keys], secret, text, where, account, root));
     }
 
     /// <summary>
     /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, for a vendor with no webhook: its connections
-    /// are polled (<see cref="PolledBy{TPoll}"/>), each bound and its caller made as <see cref="ConnectFrom"/> does, with no key.
+    /// are polled (<c>PolledBy</c>), each bound and its caller made as <c>ConnectFrom</c> does, with no key.
     /// </summary>
     /// <param name="where">Which roots are polled (<c>r =&gt; r.Enabled</c>): one it leaves out isn't, and its cursor is dropped.</param>
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0027", Justification = "Shipped as it is; the named overload's where has no default, so a call with one argument or none binds to this one alone.")]
     public void PollFrom<TRoot>(Expression<Func<TRoot, bool>>? where = null)
+        where TRoot : class, IAggregateRoot =>
+        _roots.Add(new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null, null));
+
+    /// <summary>
+    /// One of several roots the source polls, named <paramref name="root"/>, as the named <c>ConnectFrom</c>'s; <paramref name="where"/>
+    /// given, null for every row, so a call of the unnamed overload with one argument binds to it alone.
+    /// </summary>
+    public void PollFrom<TRoot>(string root, Expression<Func<TRoot, bool>>? where)
         where TRoot : class, IAggregateRoot
     {
-        Root = new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null);
-        Roots++;
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        _roots.Add(new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null, root));
     }
 
     /// <summary>
-    /// Each connection the root names (<see cref="ConnectFrom"/>'s, or <see cref="PollFrom"/>'s) polled every
+    /// Each connection of <typeparamref name="TRoot"/> (one of the source's roots) polled per child, a row of
+    /// <typeparamref name="TChild"/> under it (a number, a mailbox, a channel; or a sent item whose status is tracked, with
+    /// <paramref name="age"/>): each its own cursor, lease and back-off, the poll naming it as <see cref="InboundPoll.Child"/>.
+    /// What a child's poll finds is kept in its root's connection, so a webhook's copy of it is the same delivery.
+    /// </summary>
+    /// <param name="rootKey">The child's property holding its root's key (<c>n =&gt; n.Account</c>).</param>
+    /// <param name="name">The child's property the vendor names it by (<c>n =&gt; n.Number</c>): <see cref="InboundPoll.Child"/>.</param>
+    /// <param name="where">Which children are polled (<c>n =&gt; n.Active</c>): one it leaves out isn't, and its cursor is dropped.</param>
+    /// <param name="age">
+    /// The child's property its age is counted from (<c>t =&gt; t.SentAt</c>), for a cadence <see cref="InboundCadence.ByAge"/>:
+    /// past its last age, the child isn't polled.
+    /// </param>
+    public void PolledPer<TRoot, TChild>(Expression<Func<TChild, object?>> rootKey, Expression<Func<TChild, string?>> name,
+        Expression<Func<TChild, bool>>? where = null, Expression<Func<TChild, DateTimeOffset>>? age = null)
+        where TRoot : class, IAggregateRoot
+        where TChild : class
+    {
+        ArgumentNullException.ThrowIfNull(rootKey);
+        ArgumentNullException.ThrowIfNull(name);
+        _children.Add(new InboundChildren(typeof(TRoot), typeof(TChild), rootKey, name, where, age));
+    }
+
+    /// <summary>
+    /// Each connection the root names (<c>ConnectFrom</c>'s, or <c>PollFrom</c>'s) polled every
     /// <paramref name="every"/> by <typeparamref name="TPoll"/>, an <see cref="IInboundPoll{TRecord}"/> of the source's record:
     /// what it reads is kept under the event keys a webhook's deliveries are, so a delivery both bring is one.
     /// </summary>
     public void PolledBy<TPoll>(TimeSpan every)
-        where TPoll : class => Poll = new InboundPolling(typeof(TPoll), every);
+        where TPoll : class => Poll = new InboundPolling(typeof(TPoll), InboundCadence.Every(every));
+
+    /// <summary>
+    /// Each connection, or each child (<see cref="PolledPer{TRoot, TChild}"/>), polled on <paramref name="cadence"/>: by the
+    /// child's age (<see cref="InboundCadence.ByAge"/>), a sent item's status often while it's young and less as it ages.
+    /// </summary>
+    public void PolledBy<TPoll>(InboundCadence cadence)
+        where TPoll : class
+    {
+        ArgumentNullException.ThrowIfNull(cadence);
+        Poll = new InboundPolling(typeof(TPoll), cadence);
+    }
 
     /// <summary>
     /// The connection is the app's aggregate root <typeparamref name="TRoot"/>, for a vendor that pushes over a socket and sends no
-    /// webhook: its connections are held open (<see cref="HeldBy{TPort}"/>), each bound and its caller made as <see cref="ConnectFrom"/> does, with no key.
+    /// webhook: its connections are held open (<see cref="HeldBy{TPort}"/>), each bound and its caller made as <c>ConnectFrom</c> does, with no key.
     /// </summary>
     /// <param name="where">Which roots are held (<c>r =&gt; r.Enabled</c>): one it leaves out isn't, and a hold on it ends.</param>
     public void HoldFrom<TRoot>(Expression<Func<TRoot, bool>>? where = null)
-        where TRoot : class, IAggregateRoot
-    {
-        Root = new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null);
-        Roots++;
-    }
+        where TRoot : class, IAggregateRoot =>
+        _roots.Add(new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null, null));
 
     /// <summary>
     /// Each connection the root names held open by one node at a time, for <paramref name="term"/> at most, through
@@ -262,13 +322,20 @@ public sealed class InboundOptions
         Socket = new InboundHolding(typeof(TPort), term, queue,
             (context, socket, ct) => context.LongStepAsync<TPort, Unit>("hold", (port, t) => port.HoldAsync(socket, t), ct));
 
-    /// <summary>The root <see cref="ConnectFrom"/>, <see cref="PollFrom"/> or <see cref="HoldFrom"/> names, as given: held to its shape where the source is registered.</summary>
-    internal InboundRoot? Root { get; private set; }
+    private readonly List<InboundRoot> _roots = [];
 
-    /// <summary>How many roots were named: more than one is two connections.</summary>
-    internal int Roots { get; private set; }
+    private readonly List<InboundChildren> _children = [];
 
-    /// <summary>The poll <see cref="PolledBy{TPoll}"/> names; null for a webhook alone.</summary>
+    /// <summary>The roots <c>ConnectFrom</c>, <c>PollFrom</c> and <see cref="HoldFrom"/> name, in order: held to their shape where the source is registered.</summary>
+    internal IReadOnlyList<InboundRoot> Roots => _roots;
+
+    /// <summary>The source's one root: null for one from settings, or one of several roots.</summary>
+    internal InboundRoot? Root => _roots is [var only] ? only : null;
+
+    /// <summary>The children <see cref="PolledPer{TRoot, TChild}"/> names, each attached to its root where the source is registered.</summary>
+    internal IReadOnlyList<InboundChildren> Children => _children;
+
+    /// <summary>The poll <c>PolledBy</c> names; null for a webhook alone.</summary>
     internal InboundPolling? Poll { get; private set; }
 
     /// <summary>How long a poll holds its connection: it's cancelled before this passes, and another may take the connection after.</summary>
@@ -336,7 +403,7 @@ public enum InboundSignatureText
 }
 
 /// <summary>
-/// Who a delivery runs as when the connection it came for (<see cref="InboundOptions.ConnectFrom"/>) is one scope's root: its
+/// Who a delivery runs as when the connection it came for (<c>InboundOptions.ConnectFrom</c>) is one scope's root: its
 /// deliveries run in that scope. Made by Levee alone, as the delivery is verified with the root's own keys, its subject the
 /// source and the root's row; sealed, so nothing poses as one. The app's access policy grants it by its <see cref="Source"/>.
 /// </summary>
@@ -406,11 +473,17 @@ internal static class ConnectionSubject
     public static string Of(string source, string row, Guid connection) => $"connection/{Uri.EscapeDataString(source)}/{row}/{connection:D}";
 }
 
-/// <summary>A root a source connects from, as <see cref="InboundOptions.ConnectFrom"/> named it, or, with no key, <see cref="InboundOptions.PollFrom"/>.</summary>
+/// <summary>A root a source connects from, as <c>InboundOptions.ConnectFrom</c> named it, or, with no key, <c>InboundOptions.PollFrom</c>.</summary>
 internal sealed class InboundRoot(Type type, Type? key, IReadOnlyList<LambdaExpression> keySelections, LambdaExpression? secretSelection, InboundKeyText text,
-    LambdaExpression? where, LambdaExpression? accountSelection)
+    LambdaExpression? where, LambdaExpression? accountSelection, string? name)
 {
     public Type Type { get; } = type;
+
+    /// <summary>The name the app gave it (<c>root:</c>): what a poll job, a route and a hook name it by among several.</summary>
+    public string? Name { get; } = name;
+
+    /// <summary>Its children, each polled on its own (<see cref="InboundOptions.PolledPer{TRoot, TChild}"/>); null when it's polled whole.</summary>
+    public InboundChildren? Children { get; set; }
 
     public Type? Key { get; } = key;
 
@@ -495,15 +568,56 @@ internal sealed class InboundRoot(Type type, Type? key, IReadOnlyList<LambdaExpr
         return Convert.TryFromBase64String(encoded, decoded, out _) ? decoded : null;
     }
 
-    private static PropertyInfo? Property(LambdaExpression selection) =>
-        selection.Body is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on } && on == selection.Parameters[0] ? property : null;
+    internal static PropertyInfo? Property(LambdaExpression selection) =>
+        (selection.Body is UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } ? operand : selection.Body)
+            is MemberExpression { Member: PropertyInfo property, Expression: ParameterExpression on } && on == selection.Parameters[0] ? property : null;
+}
+
+/// <summary>A root's children, as <see cref="InboundOptions.PolledPer{TRoot, TChild}"/> named them: each a property of the child's own.</summary>
+internal sealed class InboundChildren(Type root, Type type, LambdaExpression rootKeySelection, LambdaExpression nameSelection, LambdaExpression? where,
+    LambdaExpression? ageSelection)
+{
+    public Type Root { get; } = root;
+
+    public Type Type { get; } = type;
+
+    public LambdaExpression? Where { get; } = where;
+
+    public bool Aged => ageSelection is not null;
+
+    public string RootKey { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public string? Age { get; private set; }
+
+    /// <summary>Each selection a property of the child's, never computed: held as the source is registered.</summary>
+    public void Hold(string source)
+    {
+        RootKey = Member(source, rootKeySelection);
+        Name = Member(source, nameSelection);
+        Age = ageSelection is null ? null : Member(source, ageSelection);
+    }
+
+    private string Member(string source, LambdaExpression selection) =>
+        InboundRoot.Property(selection)?.Name ?? throw new ArgumentException(InboundChecks.ChildNotAProperty.Format(source, selection, Type.Name));
 }
 
 /// <summary>
 /// A connection as Levee reads it: who its deliveries run as, where, and, as one is accepted, what verifies it. Owned when the
 /// material's keys are Levee's own, opened for this delivery alone, so they're cleared once it's verified.
 /// </summary>
-internal sealed record Connected(Principal Caller, InboundBinding Binding, InboundMaterial? Material, bool Owned);
+internal sealed record Connected(Principal Caller, InboundBinding Binding, InboundMaterial? Material, bool Owned)
+{
+    /// <summary>The root it's a row of; null for one from settings.</summary>
+    public InboundRoot? Root { get; init; }
+
+    /// <summary>The row's key; empty for one from settings.</summary>
+    public Guid Key { get; init; }
+}
+
+/// <summary>A child of a connection as Levee lists it: its root's key, the vendor's name for it, and when its age counts from.</summary>
+internal sealed record PolledChild(Guid Root, string Name, DateTimeOffset? Age);
 
 /// <summary>
 /// The app's store, reading a root a source connects from (Postgres's): inside a read-only unit of Levee's own, as the
@@ -521,10 +635,76 @@ internal interface IInboundRoots
 
     /// <summary>Every connection of the root <c>where</c> takes, key set or not: what a poll's fan-out reaches.</summary>
     Task<IReadOnlyList<(Guid Key, InboundBinding Binding)>> ListAsync(string source, InboundRoot root, CancellationToken ct);
+
+    /// <summary>The root's table as its connections' namespaces begin (<c>&lt;schema&gt;.&lt;table&gt;</c>): what a kept delivery is resolved to its root by.</summary>
+    Task<string> RowAsync(string source, InboundRoot root, CancellationToken ct);
+
+    /// <summary>The children of <paramref name="roots"/> the root's <c>PolledPer</c> takes, each whose owner fits its root's binding, a name once.</summary>
+    Task<IReadOnlyList<PolledChild>> ChildrenAsync(string source, InboundRoot root, IReadOnlyList<(Guid Key, InboundBinding Binding)> roots, CancellationToken ct);
+
+    /// <summary>
+    /// The child <paramref name="child"/> of the connection keyed <paramref name="key"/>, bound as <paramref name="binding"/>, while
+    /// <c>where</c> takes it and its owner fits; null otherwise. When <paramref name="locking"/>, its rows are held for share until
+    /// the transaction ends.
+    /// </summary>
+    Task<PolledChild?> ChildAsync(string source, InboundRoot root, Guid key, InboundBinding binding, string child, bool locking, CancellationToken ct);
 }
 
-/// <summary>How a source's connections are polled, as <see cref="InboundOptions.PolledBy{TPoll}"/> named it.</summary>
-internal sealed record InboundPolling(Type Type, TimeSpan Every);
+/// <summary>How a source's connections are polled, as <c>InboundOptions.PolledBy</c> named it.</summary>
+internal sealed record InboundPolling(Type Type, InboundCadence Cadence)
+{
+    /// <summary>How often its fan-out runs: the cadence's most frequent.</summary>
+    public TimeSpan Every => Cadence.Shortest;
+}
+
+/// <summary>
+/// How often a source's connections are polled: every so often, or by a child's age (a sent item's status, often while it's young
+/// and less as it ages, then not at all).
+/// </summary>
+public sealed class InboundCadence
+{
+    private readonly IReadOnlyList<(TimeSpan Until, TimeSpan Every)> _steps;
+
+    private InboundCadence(IReadOnlyList<(TimeSpan Until, TimeSpan Every)> steps, bool aged)
+    {
+        _steps = steps;
+        Aged = aged;
+    }
+
+    /// <summary>Every <paramref name="every"/>, whatever the age.</summary>
+    public static InboundCadence Every(TimeSpan every) => new([(TimeSpan.MaxValue, every)], aged: false);
+
+    /// <summary>
+    /// By the child's age (<see cref="InboundOptions.PolledPer{TRoot, TChild}"/>'s <c>age</c>): each step polls every
+    /// <c>Every</c> until the child is <c>Until</c> old, the steps in order of age; past the last, it isn't polled.
+    /// </summary>
+    public static InboundCadence ByAge(params IReadOnlyList<(TimeSpan Until, TimeSpan Every)> steps)
+    {
+        ArgumentNullException.ThrowIfNull(steps);
+        if (steps.Count == 0 || steps.Where((s, i) => s.Until <= TimeSpan.Zero || (i > 0 && s.Until <= steps[i - 1].Until)).Any())
+        {
+            throw new ArgumentException("A cadence by age is one step or more, each until an age older than the last.", nameof(steps));
+        }
+        return new([.. steps], aged: true);
+    }
+
+    internal bool Aged { get; }
+
+    internal TimeSpan Shortest => _steps.Min(s => s.Every);
+
+    /// <summary>How long after a poll of a child <paramref name="age"/> old the next is due; null past the last step.</summary>
+    internal TimeSpan? At(TimeSpan age)
+    {
+        foreach (var (until, every) in _steps)
+        {
+            if (age < until)
+            {
+                return every;
+            }
+        }
+        return null;
+    }
+}
 
 /// <summary>How a source's connections are held open, as <see cref="InboundOptions.HeldBy{TPort}"/> named it: its port, run as a long step.</summary>
 internal sealed record InboundHolding(Type Port, TimeSpan Term, string Queue, Func<ProcessContext, InboundSocket, CancellationToken, Task<Result<Unit>>> Hold)
@@ -553,19 +733,27 @@ public static class LeveeInboundServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configure);
         var options = new InboundOptions();
         configure(options);
-        if (options.Connect is null && options.Root is null)
+        if (options.Connect is null && options.Roots.Count == 0)
         {
             throw new ArgumentException(InboundChecks.NoConnect.Format(name), nameof(configure));
         }
-        if ((options.Connect is not null && options.Root is not null) || options.Roots > 1)
+        if ((options.Connect is not null && options.Roots.Count > 0) || options.Roots.DistinctBy(r => r.Type).Count() != options.Roots.Count)
         {
             throw new ArgumentException(InboundChecks.ConnectTwice.Format(name), nameof(configure));
         }
-        if (options.Root is not { Keyless: true } && !typeof(IInboundSource<TRecord>).IsAssignableFrom(typeof(TSource)))
+        Named(name, options);
+        if (!options.Roots.All(r => r.Keyless) || options.Connect is not null)
         {
-            throw new ArgumentException(InboundChecks.WebhookUnverified.Format(name, typeof(TSource).Name, typeof(TRecord).Name), nameof(configure));
+            if (!typeof(IInboundSource<TRecord>).IsAssignableFrom(typeof(TSource)))
+            {
+                throw new ArgumentException(InboundChecks.WebhookUnverified.Format(name, typeof(TSource).Name, typeof(TRecord).Name), nameof(configure));
+            }
         }
-        options.Root?.Hold(name);
+        foreach (var root in options.Roots)
+        {
+            root.Hold(name);
+        }
+        Children(name, options);
         if (options.MaxAttempts < 1 || options.MaxBytes < 1 || options.Retain <= TimeSpan.Zero || options.ReplayFor <= TimeSpan.Zero
             || string.IsNullOrWhiteSpace(options.Queue) || options.Poll is { Every: var every } && every < TimeSpan.FromSeconds(1))
         {
@@ -596,6 +784,48 @@ public static class LeveeInboundServiceCollectionExtensions
         services.TryAddSingleton<InboundSocketHolder>();
         StartChecks.Add(services, InboundAtStart.Instance);
         return services;
+    }
+
+    /// <summary>Several roots each named, apart, so a job, a route and a hook can say which; one root's name is optional.</summary>
+    private static void Named(string name, InboundOptions options)
+    {
+        if (options.Socket is not null && options.Roots.Count > 1)
+        {
+            throw new ArgumentException(InboundChecks.HeldFromSeveral.Format(name, string.Join(", ", options.Roots.Select(r => r.Type.Name))), nameof(options));
+        }
+        if (options.Roots.Count > 1 && options.Roots.FirstOrDefault(r => string.IsNullOrWhiteSpace(r.Name)) is { } unnamed)
+        {
+            throw new ArgumentException(InboundChecks.RootUnnamed.Format(name, string.Join(", ", options.Roots.Select(r => r.Type.Name)), unnamed.Type.Name), nameof(options));
+        }
+        if (options.Roots.Any(r => r.Name is { } given && string.IsNullOrWhiteSpace(given))
+            || options.Roots.Where(r => r.Name is not null).DistinctBy(r => r.Name, StringComparer.Ordinal).Count() != options.Roots.Count(r => r.Name is not null))
+        {
+            throw new ArgumentException(InboundChecks.RootNamedTwice.Format(name, string.Join(", ", options.Roots.Select(r => $"{r.Type.Name} ({r.Name})"))), nameof(options));
+        }
+    }
+
+    /// <summary>Each child under one of the source's roots, once, polled, and aged where the cadence is by age.</summary>
+    private static void Children(string name, InboundOptions options)
+    {
+        foreach (var children in options.Children)
+        {
+            var root = options.Roots.FirstOrDefault(r => r.Type == children.Root)
+                ?? throw new ArgumentException(InboundChecks.ChildOfNoRoot.Format(name, children.Type.Name, children.Root.Name), nameof(options));
+            if (root.Children is not null)
+            {
+                throw new ArgumentException(InboundChecks.ChildTwice.Format(name, root.Type.Name), nameof(options));
+            }
+            if (options.Poll is null)
+            {
+                throw new ArgumentException(InboundChecks.ChildUnpolled.Format(name, children.Type.Name), nameof(options));
+            }
+            children.Hold(name);
+            root.Children = children;
+        }
+        if (options.Poll is { Cadence.Aged: true } && options.Roots.FirstOrDefault(r => r.Children is not { Aged: true }) is { } unaged)
+        {
+            throw new ArgumentException(InboundChecks.AgedUnchilded.Format(name, unaged.Type.Name), nameof(options));
+        }
     }
 
     /// <summary>A held socket's connection is a root's, named by the vendor, through a port of the app's that runs long.</summary>
@@ -630,9 +860,9 @@ public static class LeveeInboundServiceCollectionExtensions
     {
         if (options.Poll is not { } poll)
         {
-            if (options.Root is { Keyless: true } && options.Socket is null)
+            if (options.Roots.FirstOrDefault(r => r.Keyless) is { } keyless && options.Socket is null)
             {
-                throw new ArgumentException(InboundChecks.PolledByNothing.Format(name, options.Root.Type.Name), nameof(options));
+                throw new ArgumentException(InboundChecks.PolledByNothing.Format(name, keyless.Type.Name), nameof(options));
             }
             return;
         }
