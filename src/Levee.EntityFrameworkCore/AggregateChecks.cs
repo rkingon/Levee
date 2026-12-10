@@ -182,8 +182,8 @@ internal static class AggregateChecks
     public static readonly StartupCheck AggregateUnheld = new(Area,
         "An aggregate's tables aren't held by Levee's triggers as the model maps them ({0}), so a write past the unit of work (raw SQL, a "
         + "set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: "
-        + "migrationBuilder.HoldAggregates<{1}>() in the owner's migration that creates or changes those tables, after them, or in a new one; "
-        + "an installation from before 0.9.0 runs migrationBuilder.UpgradeLeveeSchema() in it first.");
+        + "migrationBuilder.UpgradeLeveeSchema() then migrationBuilder.HoldAggregates<{1}>() in the owner's migration that creates or changes "
+        + "those tables, after them, or in a new one; then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
 
     /// <summary>{1} is the types it added keyed by an id its call made.</summary>
     public static readonly RunTimeCheck ConflictsRepeatable = new(Area,

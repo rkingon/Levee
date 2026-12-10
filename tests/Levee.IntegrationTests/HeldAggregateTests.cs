@@ -121,6 +121,7 @@ public sealed class HeldAggregateTests(PostgresFixture postgres) : IClassFixture
             .BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct));
 
         Assert.Contains("quiet_roots (levee_aggregate_root)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: migrationBuilder.UpgradeLeveeSchema() then migrationBuilder.HoldAggregates<QuietRootsDb>()", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
