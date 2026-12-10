@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Net.Mail;
 
 namespace Levee;
@@ -118,7 +119,8 @@ public static class InvitationSender
 /// <summary>
 /// The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed,
 /// or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by
-/// <c>AddLeveeIdentity</c>; an app on another provider registers its own. Levee alone asks, for the calling person.
+/// <c>AddLeveeIdentity</c>; an app on another provider reads them from its caller (<c>AddLeveeVerifiedAddresses</c>). Levee
+/// alone asks, for the calling person.
 /// </summary>
 public interface IVerifiedAddresses
 {
@@ -128,10 +130,51 @@ public interface IVerifiedAddresses
 /// <summary>Whose verified addresses Levee asks for: the calling person's, made by Levee alone.</summary>
 public sealed class VerifiedAddressRequest
 {
-    internal VerifiedAddressRequest(string subject) => Subject = subject;
+    internal VerifiedAddressRequest(Principal principal)
+    {
+        Principal = principal;
+        Subject = principal.Subject;
+    }
 
     /// <summary>The person's subject, the token's <c>sub</c>.</summary>
     public string Subject { get; }
+
+    /// <summary>The person as the Host made them from their credential: what a provider's claims verified, carried on its record.</summary>
+    public Principal Principal { get; }
+}
+
+[Brief("Who may do what",
+    Shape = "Signed in by another provider: services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), the Host's record carrying only what the provider verified.",
+    Index = "`AddLeveeVerifiedAddresses` in the Host, off Levee.Identity",
+    Doc = "docs/security.md#Verified addresses")]
+public static class VerifiedAddressesServiceCollectionExtensions
+{
+    /// <summary>
+    /// The verified addresses an invitation is matched against, read from the caller as the Host made it: for an app whose
+    /// people sign in with another provider, whose delegate puts on <typeparamref name="TPrincipal"/> only the addresses the
+    /// provider verified (its <c>email</c> where <c>email_verified</c> is true). A caller of any other record has none. Read
+    /// from the caller, not the request, so a send through the dispatcher (a test's, a job's) is matched as a request is.
+    /// </summary>
+    public static IServiceCollection AddLeveeVerifiedAddresses<TPrincipal>(this IServiceCollection services, Func<TPrincipal, IEnumerable<string?>> addresses)
+        where TPrincipal : Principal
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(addresses);
+        return services.AddSingleton<IVerifiedAddresses>(new CallerVerifiedAddresses<TPrincipal>(addresses));
+    }
+}
+
+/// <summary>The addresses the app's delegate reads from a caller of its record; none from any other.</summary>
+internal sealed class CallerVerifiedAddresses<TPrincipal>(Func<TPrincipal, IEnumerable<string?>> addresses) : IVerifiedAddresses
+    where TPrincipal : Principal
+{
+    public Task<IReadOnlyList<string>> OfAsync(VerifiedAddressRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return Task.FromResult<IReadOnlyList<string>>(request.Principal is TPrincipal caller
+            ? [.. addresses(caller).OfType<string>().Where(a => !string.IsNullOrWhiteSpace(a))]
+            : []);
+    }
 }
 
 /// <summary>
@@ -164,9 +207,9 @@ internal static class VerifiedAddresses
 {
     public static async Task<string[]> OfAsync(IServiceProvider services, Principal person, string operation, CancellationToken ct)
     {
-        var provider = services.GetService(typeof(IVerifiedAddresses)) as IVerifiedAddresses
+        var provider = services.GetService<IVerifiedAddresses>()
             ?? throw new InvalidOperationException(InvitationChecks.NoVerifiedAddresses.Format(operation));
-        var addresses = await provider.OfAsync(new VerifiedAddressRequest(person.Subject), ct);
+        var addresses = await provider.OfAsync(new VerifiedAddressRequest(person), ct);
         return [.. addresses.Select(Addresses.Canonical).OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 }
@@ -283,5 +326,6 @@ internal static class InvitationChecks
 
     public static readonly RunTimeCheck NoVerifiedAddresses = new(Area,
         "{0} needs the calling person's verified addresses, and no IVerifiedAddresses is registered. "
-        + "Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.");
+        + "Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, "
+        + "services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.");
 }

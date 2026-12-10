@@ -26,17 +26,35 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
 // begin-snippet: sign-in-decision-handler
 internal sealed class DecideSignInHandler(IOperatorAccounts operators) : IOperationHandler<DecideSignIn, SignInAs>
 {
-    // Admin is the platform's operators' alone, the portal its members' and guests', and a connector a member consents to
-    // acts for them as a member. The operators table is read at every token, so taking someone off it ends their Admin session
-    // at its next refresh.
+    // Admin is the platform's staff's alone (its grant, or the operators table), the portal its people's and guests', the
+    // partners' console only someone who belongs to a tenant or is invited to one, and a connector a member consents to acts
+    // for them as a member. What it reads is read at every token, so standing taken away ends a session at its next refresh.
     public async Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct) =>
-        (operation.Client, operation.Guest, await operators.HoldsAsync(operation.Subject, ct)) switch
+        (operation.Client, operation.Guest, operation.Granted || await operators.HoldsAsync(operation.Subject, ct)) switch
         {
             (_, false, _) when operation.ThirdParty => SignInAs.Person,
             ("admin", false, true) => SignInAs.Staff,
             ("portal", false, false) => SignInAs.Person,
             ("portal", true, _) => SignInAs.Guest,
+            ("partners", false, false) when operation.Belongs => SignInAs.Person,
             _ => SignInAs.Refused,
         };
 }
 // end-snippet
+
+// begin-snippet: staff-grant-handler
+internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantStaff, StaffGranted>
+{
+    public async Task<Result<StaffGranted>> HandleAsync(GrantStaff operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = operation.Address is { } address ? await staff.GrantAsync(address, ct) : await staff.GrantDomainAsync(operation.Domain ?? "", ct);
+        return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
+    }
+}
+// end-snippet
+
+internal sealed class SignedOutHandler : IOperationHandler<SignedOut, Unit>
+{
+    // Nothing kept per sign-in here yet: an app that keeps what's open per sid ends it here.
+    public Task<Result<Unit>> HandleAsync(SignedOut operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
