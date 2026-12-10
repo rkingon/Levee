@@ -21,7 +21,8 @@ A value whose unit varies from one to the next (an amount in its own currency) h
 record of the amount and its currency, `record Amount(decimal Value, string Currency)`, as
 [Value objects](../value-objects.md#where-it-lives) says of a value with members of its own.
 
-The unit is the catalog's: no JSON schema (`GET /ops`, OpenAPI, an MCP tool) carries it, and the build holds it, not the
+The unit is the catalog's: no JSON schema (`GET /ops`, OpenAPI, an MCP tool) carries it (since 0.12.0 each does,
+[a unit in JSON Schema, OpenAPI and MCP](a-unit-in-json-schema-openapi-and-mcp.md)), and the build holds it, not the
 host's start, which reads no unit. A `dotnet levee` from before this release refuses a catalog with a value object's
 unit, as one from before 0.9.0 refused a member's: the tool is pinned with the packages in the app's manifest.
 

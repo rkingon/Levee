@@ -1,6 +1,7 @@
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Levee.Analyzers;
 
@@ -55,7 +56,9 @@ public sealed partial class OperationGenerator
             foreach (var invocation in reference.GetSyntax().DescendantNodes().OfType<InvocationExpressionSyntax>())
             {
                 if (model.GetSymbolInfo(invocation).Symbol is not IMethodSymbol { ContainingType: { } context } method
-                    || context.ToDisplayString() != "Levee.ProcessContext" || invocation.ArgumentList.Arguments.Count == 0)
+                    || context.ToDisplayString() != "Levee.ProcessContext"
+                    || model.GetOperation(invocation) is not IInvocationOperation call
+                    || call.Arguments.FirstOrDefault(a => a.Parameter?.Name == "name")?.Syntax is not ArgumentSyntax { Expression: var nameArgument })
                 {
                     continue;
                 }
@@ -70,7 +73,7 @@ public sealed partial class OperationGenerator
                 {
                     continue;
                 }
-                var name = StepName(invocation.ArgumentList.Arguments[0].Expression, model);
+                var name = StepName(nameArgument, model);
                 yield return (paged && name is not null ? name + ":{}" : name, named);
             }
         }

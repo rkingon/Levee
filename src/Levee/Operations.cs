@@ -437,13 +437,13 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
 public sealed class PersonalAttribute : Attribute;
 
 /// <summary>
-/// What a number is counted in (<c>USD</c>, <c>month</c>, <c>percent</c>), published with the catalog so a warehouse reads the
-/// value by it, and held by <c>dotnet levee diff</c> as its type is: the same number in another unit means something else.
+/// What a number is counted in (<c>USD</c>, <c>month</c>, <c>percent</c>), published with the catalog and in every JSON schema
+/// (<c>x-levee-unit</c>) so a warehouse reads the value by it, and held by <c>dotnet levee diff</c> as its type is: the same number in another unit means something else.
 /// On a contract record's numeric member or list of numbers, <c>[property: Unit("USD")]</c>, counting its items; or on a value
 /// object written as a number, <c>[Unit("USD")]</c>, counting it wherever it's carried. The vocabulary is the app's.
 /// </summary>
 [Brief("Field descriptions in one vocabulary, not on each member, and a number's unit",
-    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member or list of numbers, or [Unit(\"USD\")] on a numeric value object's type: its unit in catalog.json, held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
+    Shape = "[property: Unit(\"USD\")] on a contract record's numeric member or list of numbers, or [Unit(\"USD\")] on a numeric value object's type: its unit in catalog.json and every schema (x-levee-unit), held by levee diff as its type is; the vocabulary is the app's (LEVEE104).",
     Index = "`[property: Unit(\"USD\")]` on a number or numbers, `[Unit(\"USD\")]` on a numeric value object",
     Doc = "docs/events.md#In the catalog")]
 [AttributeUsage(AttributeTargets.Property | AttributeTargets.Class | AttributeTargets.Struct, Inherited = false)]
