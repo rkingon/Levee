@@ -55,6 +55,24 @@ internal sealed record OAuthSealedTokens(byte[]? Access, Func<TimeSpan?> AccessL
 /// <summary>A consent's turn, taken as its code was recorded, and the home its tokens are sealed under.</summary>
 internal sealed record OAuthConsentTurn(long Turn, string Home);
 
+/// <summary>What recording a consent's code answered: a turn, or none and why. The code is spent either way.</summary>
+internal abstract record OAuthConsentBegun
+{
+    private OAuthConsentBegun()
+    {
+    }
+
+    public sealed record Taken(OAuthConsentTurn Consent) : OAuthConsentBegun;
+
+    /// <summary>The code was recorded before, in this scope or another.</summary>
+    public sealed record Delivered : OAuthConsentBegun;
+
+    /// <summary>The row the handle was loaded from was removed, or given another grant, since.</summary>
+    public sealed record Retired : OAuthConsentBegun;
+
+    public OAuthConsentTurn? Turn => (this as Taken)?.Consent;
+}
+
 /// <summary>What a send asks the store as it has a grant's token.</summary>
 internal abstract record OAuthAsk
 {
@@ -169,8 +187,8 @@ internal interface IOAuthGrantLedger
     /// <summary>Whether what it keeps outlives a restart and is the same on every node: a rotated refresh token lost is a grant lost.</summary>
     bool Durable { get; }
 
-    /// <summary>The code's digest recorded and a consent's turn taken, in one commit: the turn, or null when the code was recorded before.</summary>
-    Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct);
+    /// <summary>The code's digest recorded and a consent's turn taken, in one commit: the turn, or none and why.</summary>
+    Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct);
 
     /// <summary>
     /// The consent's tokens kept, as generation <paramref name="turn"/>, only while that turn is the one pending: true when
@@ -288,8 +306,8 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     // grant as it was, and a beside write would wait on the unit that's waiting on it.
     private static readonly ConditionalWeakTable<object, HashSet<(string Scope, OAuthGrantKey Key)>> Disconnected = [];
 
-    /// <summary>The code recorded as spent before it's handed over: the consent's turn, or null when it was recorded before.</summary>
-    public Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, string code, OperationContext call, CancellationToken ct)
+    /// <summary>The code recorded as spent before it's handed over: the consent's turn, or none and why.</summary>
+    public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, string code, OperationContext call, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrEmpty(code);
         if (DisconnectedHere(call, Scope(key, call), key))

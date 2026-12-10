@@ -22,6 +22,7 @@ public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixtur
     [InlineData("0.9.0")]
     [InlineData("0.9.1")]
     [InlineData("0.10.0")]
+    [InlineData("0.11.0")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants);
@@ -86,6 +87,60 @@ public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixtur
         await drains.RunAsync(name, Ct);
 
         Assert.Equal(["fast", "slow"], sink.Events.Select(e => e.Scope));
+    }
+
+    /// <summary>
+    /// 0.12.0 retires a grant its row no longer names: a grant 0.11.0 kept is still sent with once the owner upgrades and holds
+    /// the table again, and its row removed after, as 0.11.0's writers are called, it's sent with no more.
+    /// </summary>
+    [Fact]
+    public async Task A_grant_kept_on_0_11_0_is_still_sent_once_upgraded_and_retired_with_its_row_after()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.11.0");
+        var owner = await InstalledAsync("granted",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        await OwnerAsync(owner, $"""
+            create table oauth_retiring (id uuid primary key, tenant text not null, grant_id uuid, note text);
+            {LeveeSchema.Isolation("oauth_retiring", "tenant")}
+            grant select, insert, update, delete on oauth_retiring to app;
+            """);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        var (tenant, id, grant) = ($"t{Guid.CreateVersion7():N}", Guid.CreateVersion7(), Guid.CreateVersion7());
+        var row = $"'{tenant}', 'acme_files', 'public', 'oauth_retiring', '{id}', '{grant}'";
+        var send = $"select d.verdict::text from levee_oauth_grant_decide({row}, 'send', null, null, null, null, null, null, null, interval '1 minute', interval '1 minute') d";
+        await AppAsync(app, tenant, $"insert into oauth_retiring (id, tenant, grant_id) values ('{id}', '{tenant}', '{grant}')");
+        var turn = await AppAsync(app, tenant, $"select c.turn from levee_oauth_consent_begin({row}, sha256('code'::bytea)) c");
+        await AppAsync(app, tenant, $"select levee_oauth_consent_end({row}, {turn}, 'access'::bytea, interval '1 hour', 'refresh'::bytea)");
+        Assert.Equal("send", await AppAsync(app, tenant, send));
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        // As the app's new migration does: HoldAggregates from its model.
+        using (var db = new RetiringDb(new DbContextOptionsBuilder<RetiringDb>().UseNpgsql().Options))
+        {
+            await OwnerAsync(owner, LeveeSchema.HoldAggregates(db.Model));
+        }
+
+        Assert.Equal("send", await AppAsync(app, tenant, send));
+        await AppAsync(app, tenant, $"delete from oauth_retiring where id = '{id}'");
+        Assert.Equal("required", await AppAsync(app, tenant, send));
+    }
+
+    private static async Task<object?> AppAsync(string app, string scope, string sql)
+    {
+        await using var connection = new NpgsqlConnection(app);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand($"select set_config('levee.scope', '{scope}', true)", connection, tx))
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, tx);
+        var answer = await command.ExecuteScalarAsync(Ct);
+        await tx.CommitAsync(Ct);
+        return answer;
     }
 
     private static string Written(string scope) =>

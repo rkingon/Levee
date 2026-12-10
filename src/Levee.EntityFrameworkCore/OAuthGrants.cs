@@ -20,11 +20,15 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
 {
     public bool Durable => true;
 
-    public async Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct)
+    public async Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct)
     {
         await using var beside = await BesideAsync(call, key, ct);
-        return await beside.RunAsync("* from {0}.levee_oauth_consent_begin($1, $2, $3, $4, $5, $6, $7)", () => [.. Key(beside.Scope, key), new() { Value = codeDigest }],
-            async read => await read.ReadAsync(ct) && !read.IsDBNull(0) ? new OAuthConsentTurn(read.GetInt64(0), read.GetString(1)) : null, ct);
+        return await beside.RunAsync<OAuthConsentBegun>("* from {0}.levee_oauth_consent_begin($1, $2, $3, $4, $5, $6, $7)", () => [.. Key(beside.Scope, key), new() { Value = codeDigest }],
+            async read => !await read.ReadAsync(ct) ? throw new InvalidOperationException("levee_oauth_consent_begin answered nothing.")
+                : !read.IsDBNull(0) ? new OAuthConsentBegun.Taken(new OAuthConsentTurn(read.GetInt64(0), read.GetString(1)))
+                // A turn's home is never null: none at all is a retired grant's answer.
+                : read.IsDBNull(1) ? new OAuthConsentBegun.Retired()
+                : new OAuthConsentBegun.Delivered(), ct);
     }
 
     public async Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct)
@@ -165,7 +169,8 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             await connection.OpenAsync(ct);
             try
             {
-                await using var tx = await connection.BeginTransactionAsync(ct);
+                // Read committed whatever the database's default: each writer sees a retirement that committed while it waited.
+                await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
                 await PostgresBilledSendLedger.ScopeAsync(connection, tx, scope, target, ct);
                 await using var command = new NpgsqlCommand($"select {string.Format(System.Globalization.CultureInfo.InvariantCulture, writer, schema)}", connection, tx);
                 command.Parameters.AddRange(parameters());
@@ -313,7 +318,7 @@ internal static class OAuthGrantStoreChecks
             return null;
         }
         var schema = db.LeveeSchemaName();
-        var tables = new[] { $"{schema}.{LeveeSchema.OAuthGrantTable}", $"{schema}.{LeveeSchema.OAuthCodeTable}" };
+        var tables = new[] { $"{schema}.{LeveeSchema.OAuthGrantTable}", $"{schema}.{LeveeSchema.OAuthCodeTable}", $"{schema}.{LeveeSchema.OAuthRetiredTable}" };
         var writers = LeveeSchema.OAuthGrantFunctions(schema);
         // Read from the ACLs, so a privilege a later Postgres adds is one too: ownership, or any entry for the role, a role it
         // belongs to or PUBLIC, on the table or a column of it; or a predefined role that reaches every table with no entry.
@@ -328,18 +333,20 @@ internal static class OAuthGrantStoreChecks
             select case
               when {{string.Join(" or ", tables.Select(t => $"to_regclass('{t}') is null"))}}
                 or {{string.Join(" or ", writers.Select(w => $"to_regprocedure('{w}') is null"))}}
+                or to_regprocedure('{{schema}}.{{LeveeSchema.GrantRetireTrigger}}()') is null
                 then 'missing'
               when exists (select 1 from pg_catalog.pg_roles r where r.rolname in ('pg_read_all_data', 'pg_write_all_data', 'pg_maintain')
                            and pg_has_role(current_user, r.oid, 'member')) then 'every table'
               when {{Held(tables[0])}} then '{{tables[0]}}'
               when {{Held(tables[1])}} then '{{tables[1]}}'
+              when {{Held(tables[2])}} then '{{tables[2]}}'
               when not ({{string.Join(" and ", writers.Select(w => $"has_function_privilege(to_regprocedure('{w}'), 'execute')"))}}) then 'ungranted'
               else 'ok' end as "Value"
             """)).SingleAsync(ct);
         return found switch
         {
             "ok" => null,
-            "missing" => OAuthGrantStoreChecks.NotInstalled.Format(named, $"{schema}'s Levee schema has no {LeveeSchema.OAuthGrantTable}, {LeveeSchema.OAuthCodeTable} or their writers (an installation from before 0.11.0)"),
+            "missing" => OAuthGrantStoreChecks.NotInstalled.Format(named, $"{schema}'s Levee schema lacks {LeveeSchema.OAuthGrantTable}, {LeveeSchema.OAuthCodeTable}, {LeveeSchema.OAuthRetiredTable} or their writers (an installation from before 0.12.0)"),
             "ungranted" => OAuthGrantStoreChecks.NotInstalled.Format(named, "the runtime role isn't granted their writers"),
             "every table" => OAuthGrantStoreChecks.Reachable.Format(named, $"every table, {tables[0]} among them,"),
             _ => OAuthGrantStoreChecks.Reachable.Format(named, found),

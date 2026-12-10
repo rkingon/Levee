@@ -154,6 +154,19 @@ public sealed record DisconnectLink(Guid Id, string Tenant, bool Disconnect = tr
     string IScopedOperation.ScopeKey => Tenant;
 }
 
+/// <summary>The platform's removal of a link, which disconnects nothing: no grant is the platform's to reach.</summary>
+[Operation("probe.link_purge", "platform", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true)]
+public sealed record PurgeLink(Guid Id) : IOperation<Unit>;
+
+internal sealed class PurgeLinkHandler(IDriveLinks links) : IOperationHandler<PurgeLink, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PurgeLink operation, OperationContext context, CancellationToken ct)
+    {
+        links.Remove(await links.Links.SingleAsync(l => l.Id == operation.Id, ct));
+        return Unit.Value;
+    }
+}
+
 internal sealed class MakeLinkHandler(IDriveLinks links) : IOperationHandler<MakeLink, Unit>
 {
     public Task<Result<Unit>> HandleAsync(MakeLink operation, OperationContext context, CancellationToken ct)
@@ -194,6 +207,11 @@ internal sealed class ConsentLinkHandler(IDriveLinks links, AuthorizationCode<Li
     public async Task<Result<Unit>> HandleAsync(ConsentLink operation, OperationContext context, CancellationToken ct)
     {
         var grant = (await links.Links.SingleAsync(l => l.Id == operation.Id, ct)).Grant;
+        if (LinkGates.Held.TryGetValue(operation.Id, out var gate))
+        {
+            gate.Loaded.TrySetResult();
+            await gate.Go.Task;
+        }
         return operation.Photos ? await photos.ConsentAsync(grant, operation.Code, ct) : await consents.ConsentAsync(grant, operation.Code, ct);
     }
 }

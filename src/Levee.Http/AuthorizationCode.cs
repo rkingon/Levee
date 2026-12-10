@@ -439,18 +439,23 @@ internal sealed class ProviderGrants
         {
             return ProviderCall.DeadlinePassed(_provider.Name, action);
         }
-        OAuthConsentTurn? turn;
+        OAuthConsentBegun begun;
         try
         {
             using var store = new CancellationTokenSource(OAuthGrants.StoreTimeout);
-            turn = await Grants.BeginConsentAsync(key, code, call, store.Token);
+            begun = await Grants.BeginConsentAsync(key, code, call, store.Token);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             return Error.Unavailable(LeveeErrors.ProviderUnavailable,
                 $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its store didn't answer in time, and the code may be recorded spent.");
         }
-        if (turn is not { } taken)
+        if (begun is OAuthConsentBegun.Retired)
+        {
+            return Error.Conflict(LeveeErrors.ProviderConsentSuperseded,
+                $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: the connection was removed, or given another grant, after this operation loaded it. Its code is spent.");
+        }
+        if (begun.Turn is not { } taken)
         {
             return Error.Conflict(LeveeErrors.ProviderConsentSuperseded, $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its code was delivered before, and exchanged then.");
         }

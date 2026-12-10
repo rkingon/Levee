@@ -18,18 +18,18 @@ internal sealed class OAuthGrantsInMemory(TimeProvider time) : IOAuthGrantLedger
 
     public bool Durable => false;
 
-    public Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct)
+    public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct)
     {
         lock (_lock)
         {
             if (!_codes.Add((key.Provider, Convert.ToHexString(codeDigest))))
             {
-                return Task.FromResult<OAuthConsentTurn?>(null);
+                return Task.FromResult<OAuthConsentBegun>(new OAuthConsentBegun.Delivered());
             }
             var row = Kept(key, call);
             row.Consent++;
             row.Pending = row.Consent;
-            return Task.FromResult<OAuthConsentTurn?>(new OAuthConsentTurn(row.Consent, Home(call)));
+            return Task.FromResult<OAuthConsentBegun>(new OAuthConsentBegun.Taken(new OAuthConsentTurn(row.Consent, Home(call))));
         }
     }
 
@@ -395,7 +395,7 @@ internal sealed class RecordingLedger(IOAuthGrantLedger ledger) : IOAuthGrantLed
 
     public bool Durable => ledger.Durable;
 
-    public Task<OAuthConsentTurn?> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
+    public Task<OAuthConsentBegun> BeginConsentAsync(OAuthGrantKey key, byte[] codeDigest, OperationContext call, CancellationToken ct) =>
         ledger.BeginConsentAsync(key, codeDigest, call, ct);
 
     public Task<bool> EndConsentAsync(OAuthGrantKey key, long turn, OAuthSealedTokens tokens, OperationContext call, CancellationToken ct)
@@ -512,6 +512,9 @@ internal static class OAuthGrantConformance
     private static readonly TimeSpan Lease = TimeSpan.FromSeconds(30);
 
     private static readonly TimeSpan Skew = TimeSpan.FromMinutes(1);
+
+    /// <summary>The turn a consent's begin took, null when it took none.</summary>
+    internal static async Task<OAuthConsentTurn?> TurnOf(Task<OAuthConsentBegun> begun) => (await begun).Turn;
 
     public static async Task CheckAsync(IOAuthGrantNode node, IOAuthGrantNode other, CancellationToken ct)
     {
@@ -636,7 +639,7 @@ internal static class OAuthGrantConformance
         /// <summary>A connection consented to on node 0: what it sends after.</summary>
         private async Task<OAuthVerdict.Send> ConnectAsync(WorkScope scope, OAuthGrantKey key, string name, CancellationToken ct, TimeSpan? lifetime = null, bool refresh = true)
         {
-            var turn = await On(0, scope, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
+            var turn = await On(0, scope, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             Hold(turn is not null, "a code not seen before takes a consent's turn", key);
             Hold(await On(0, scope, (g, call) => g.EndConsentAsync(key, turn!, Issued(name, lifetime, refresh), call), ct), "a consent's end under its pending turn is kept", key);
             return Sent(await FreshAsync(0, scope, key, ct), $"a consent's token is sent after it ({name})", key);
@@ -695,21 +698,21 @@ internal static class OAuthGrantConformance
             var both = Enumerable.Range(0, 2).Select(n => Task.Run(async () =>
             {
                 await gate.Task;
-                return await On(n, tenant, (g, call) => g.BeginConsentAsync(key, code, call, ct), ct);
+                return await On(n, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, code, call, ct)), ct);
             }, ct)).ToList();
             gate.SetResult();
             var turns = await Task.WhenAll(both);
             Hold(turns.Count(t => t is not null) == 1, $"a code delivered to two nodes at once takes one turn, not {turns.Count(t => t is not null)}", key);
-            Hold(await On(1, tenant, (g, call) => g.BeginConsentAsync(key, code, call, ct), ct) is null, "a code delivered again takes no turn", key);
-            Hold(await On(0, Tenant("d"), (g, call) => g.BeginConsentAsync(Key(), code, call, ct), ct) is null, "a code recorded in one scope takes no turn in another", key);
+            Hold(await On(1, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, code, call, ct)), ct) is null, "a code delivered again takes no turn", key);
+            Hold(await On(0, Tenant("d"), (g, call) => TurnOf(g.BeginConsentAsync(Key(), code, call, ct)), ct) is null, "a code recorded in one scope takes no turn in another", key);
         }
 
         public async Task ConsentFencedAsync(CancellationToken ct)
         {
             var tenant = Tenant("f");
             var key = Key();
-            var first = await On(0, tenant, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
-            var second = await On(1, tenant, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
+            var first = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
+            var second = await On(1, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             Hold(!await On(0, tenant, (g, call) => g.EndConsentAsync(key, first!, Issued("first"), call), ct), "a consent's end after a newer consent's turn writes nothing", key);
             Hold(await FreshAsync(0, tenant, key, ct) is OAuthVerdict.Required, "a first consent under way sends nothing", key);
             Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second!, Issued("second"), call), ct), "the newest consent's end is kept", key);
@@ -722,7 +725,7 @@ internal static class OAuthGrantConformance
             Hold(await On(1, tenant, (g, call) => g.EndConsentAsync(key, second, Issued("replayed"), call), ct), "a consent's end sent again is acknowledged", key);
             Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("rotated"), "a consent's end sent again writes nothing over a later refresh", key);
 
-            var reconnect = await On(0, tenant, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
+            var reconnect = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             Hold(Access(await FreshAsync(1, tenant, key, ct)) == Plain("rotated"), "a reconnect under way sends the grant it would replace", key);
             await On(1, tenant, async (g, call) => { await g.DisconnectAsync(key, call, ct); return 0; }, ct);
             Hold(!await On(0, tenant, (g, call) => g.EndConsentAsync(key, reconnect!, Issued("late"), call), ct), "a consent's end after a disconnect writes nothing", key);
@@ -903,14 +906,14 @@ internal static class OAuthGrantConformance
         {
             var tenant = Tenant("t");
             var key = Key();
-            var turn = await On(0, tenant, (g, call) => g.BeginConsentAsync(key, Code(), call, ct), ct);
+            var turn = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(key, Code(), call, ct)), ct);
             // Answered a second ago with a second's life: none of it is left by the write.
             var issued = Issued("ended", TimeSpan.FromSeconds(1)) with { AnsweredAt = TimeProvider.System.GetTimestamp() - TimeProvider.System.TimestampFrequency };
             await On(0, tenant, (g, call) => g.EndConsentAsync(key, turn!, issued, call), ct);
             Hold(await FreshAsync(1, tenant, key, ct) is OAuthVerdict.Claimed, "an access token whose life ran out before its write is kept as none, and refreshed", key);
             // Its write held up reaching the store (a pool's wait) past the token's end: kept as ended, not given its life again.
             var delayed = Key();
-            var delayedTurn = await On(0, tenant, (g, call) => g.BeginConsentAsync(delayed, Code(), call, ct), ct);
+            var delayedTurn = await On(0, tenant, (g, call) => TurnOf(g.BeginConsentAsync(delayed, Code(), call, ct)), ct);
             _nodes[0].Ledger.DelayEnd = TimeSpan.FromMilliseconds(1500);
             try
             {

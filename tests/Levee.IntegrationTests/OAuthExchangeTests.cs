@@ -261,6 +261,66 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
         Assert.Empty(_api.Sent);
     }
 
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("regranted")]
+    [InlineData("purged")]
+    public async Task A_handle_loaded_before_its_row_changed_consents_to_nothing_and_spends_its_code(string change)
+    {
+        var (a, b, ada) = await NodesAsync();
+        using var _ = a;
+        using var __ = b;
+        var link = await ConsentedAsync(a, ada);
+        var other = await ConsentedAsync(a, ada);
+        var exchanged = _tokens.Sent.Count;
+        var gate = (Loaded: new TaskCompletionSource(), Go: new TaskCompletionSource());
+        LinkGates.Held[link] = gate;
+        var code = Code();
+
+        // Node A loads the link to consent with it; node B changes the row and commits before A's consent begins.
+        var stale = On(a, new ConsentLink(link, ada.Tenant, code), ada);
+        await gate.Loaded.Task;
+        var changed = change switch
+        {
+            "removed" => await On(b, new DisconnectLink(link, ada.Tenant, Remove: true, Photos: true), ada),
+            "regranted" => await On(b, new DisconnectLink(link, ada.Tenant, Regrant: true, Photos: true), ada),
+            _ => await b.Services.GetRequiredService<Dispatcher>().SendAsync(new PurgeLink(link), new SystemPrincipal("purge"), Ct),
+        };
+        gate.Go.SetResult();
+        var consented = await stale;
+        LinkGates.Held.TryRemove(link, out var _);
+        var replayed = await On(a, new ConsentLink(other, ada.Tenant, code), ada);
+
+        Assert.True(changed.IsSuccess, changed.Error?.Message);
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, consented.Error?.Code);
+        Assert.Contains("after this operation loaded it", consented.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.ProviderConsentSuperseded, replayed.Error?.Code);
+        Assert.Contains("delivered before", replayed.Error!.Message, StringComparison.Ordinal);
+        Assert.Equal(exchanged, _tokens.Sent.Count);
+    }
+
+    [Fact]
+    public async Task A_handle_loaded_before_the_platform_removed_its_row_sends_nothing()
+    {
+        var (a, b, ada) = await NodesAsync();
+        using var _ = a;
+        using var __ = b;
+        var link = await ConsentedAsync(a, ada);
+        var gate = (Loaded: new TaskCompletionSource(), Go: new TaskCompletionSource());
+        LinkGates.Held[link] = gate;
+
+        var stale = On(a, new CountLinkFiles(link, ada.Tenant), ada);
+        await gate.Loaded.Task;
+        var purged = await b.Services.GetRequiredService<Dispatcher>().SendAsync(new PurgeLink(link), new SystemPrincipal("purge"), Ct);
+        gate.Go.SetResult();
+        var sent = await stale;
+        LinkGates.Held.TryRemove(link, out var _);
+
+        Assert.True(purged.IsSuccess, purged.Error?.Message);
+        Assert.Equal(LeveeErrors.ProviderConsentRequired, sent.Error?.Code);
+        Assert.Empty(_api.Sent);
+    }
+
     [Fact]
     public async Task A_grant_replaced_is_disconnected_at_every_provider_that_consented_to_it()
     {

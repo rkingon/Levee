@@ -16,7 +16,7 @@ namespace Levee.IntegrationTests;
 /// two hosts and on the in-memory ledger, the tables reachable through Levee's writers alone, a disconnect in its operation's
 /// transaction and everything else beside it, and a Host that doesn't start without what keeps them.
 /// </summary>
-public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed partial class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -56,6 +56,8 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
 
     private static WorkScope NewTenant() => new($"t{Guid.CreateVersion7():N}", ReadOnly: false);
 
+    private static Task<OAuthConsentTurn?> TurnOf(Task<OAuthConsentBegun> begun) => OAuthGrantConformance.TurnOf(begun);
+
     private static OAuthIssued Issued(string name, TimeSpan? lifetime = null) =>
         new(new OAuthToken($"access-{name}"), lifetime ?? TimeSpan.FromHours(1), new OAuthToken($"refresh-{name}"), TimeProvider.System.GetTimestamp());
 
@@ -85,7 +87,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
 
     private static async Task<OAuthVerdict.Send> ConnectAsync(ComposedNode node, OAuthGrants grants, WorkScope tenant, OAuthGrantKey key, string name)
     {
-        var turn = await node.InAsync(tenant, call => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct), Ct);
+        var turn = await node.InAsync(tenant, call => TurnOf(grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct)), Ct);
         Assert.True(await node.InAsync(tenant, call => grants.EndConsentAsync(key, turn!, Issued(name), call), Ct));
         return Assert.IsType<OAuthVerdict.Send>(await DecideAsync(node, grants, tenant, key, new OAuthAsk.Fresh()));
     }
@@ -201,6 +203,9 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select * from levee_oauth_code", "")).Refused);
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("update levee_oauth_grant set state = 'connected'", "")).Refused);
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("delete from levee_oauth_code", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select * from levee_oauth_grant_retired", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("delete from levee_oauth_grant_retired", "")).Refused);
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select levee_oauth_grant_gone('x')", "")).Refused);
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select levee_oauth_grant_scope('')", "")).Refused);
         Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await AsAppAsync("select levee_oauth_grant_kind('public', 'x')", "")).Refused);
         // Named for the tenant from another tenant's transaction, or from the platform's.
@@ -254,7 +259,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
             Assert.IsType<OAuthVerdict.Superseded>(await grants.DecideAsync(key, new OAuthAsk.Held(read.Generation, null), TimeSpan.FromSeconds(30), Skew, call, Ct));
             Assert.Equal(OAuthHanded.Superseded, await grants.HandsAsync(key, read.Generation, call, Ct));
             Assert.StartsWith("oauth.conformance took a consent for acme_files's OAuth grant for a connection after disconnecting it in the same operation",
-                Assert.Throws<InvalidOperationException>(() => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct).GetAwaiter().GetResult()).Message,
+                Assert.Throws<InvalidOperationException>(() => TurnOf(grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct)).GetAwaiter().GetResult()).Message,
                 StringComparison.Ordinal);
             return claimed;
         }, Ct, rollBack: true);
@@ -266,8 +271,8 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
 
         // A code recorded in a unit that rolls back stays recorded.
         var code = $"code-{Guid.CreateVersion7():N}";
-        Assert.NotNull(await node.InAsync(tenant, call => grants.BeginConsentAsync(key, code, call, Ct), Ct, rollBack: true));
-        Assert.Null(await node.InAsync(tenant, call => grants.BeginConsentAsync(key, code, call, Ct), Ct));
+        Assert.NotNull(await node.InAsync(tenant, call => TurnOf(grants.BeginConsentAsync(key, code, call, Ct)), Ct, rollBack: true));
+        Assert.Null(await node.InAsync(tenant, call => TurnOf(grants.BeginConsentAsync(key, code, call, Ct)), Ct));
 
         // Committed, a disconnect holds on another host's next send.
         var other = NewKey();
@@ -286,7 +291,7 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
         var node = new ComposedNode(host.Services);
         var grants = host.Services.GetRequiredService<OAuthGrants>();
         var (tenant, key) = (NewTenant(), NewKey());
-        var turn = await node.InAsync(tenant, call => grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct), Ct);
+        var turn = await node.InAsync(tenant, call => TurnOf(grants.BeginConsentAsync(key, $"code-{Guid.CreateVersion7():N}", call, Ct)), Ct);
 
         await using var owner = new NpgsqlConnection(postgres.Owner);
         await owner.OpenAsync(Ct);
@@ -350,18 +355,22 @@ public sealed class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<Po
     [Fact]
     public async Task Before_its_upgrade_a_Host_keeping_grants_doesnt_start_and_after_it_does()
     {
-        using var host = Build();
-        await postgres.ExecuteAsync($"drop function {LeveeSchema.OAuthGrantFunctions("public")[0]}");
-        try
+        // Before 0.11.0 (no writers), and 0.11.0's own (no retirement): each refused until the upgrade.
+        foreach (var removed in new[] { $"drop function {LeveeSchema.OAuthGrantFunctions("public")[0]}", $"drop table {LeveeSchema.OAuthRetiredTable} cascade" })
         {
-            Assert.Contains(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()),
-                p => p.Contains("acme_files authenticates by each connection's OAuth grant, and public's Levee schema has no levee_oauth_grant", StringComparison.Ordinal));
+            using var host = Build();
+            await postgres.ExecuteAsync(removed);
+            try
+            {
+                Assert.Contains(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()),
+                    p => p.Contains("acme_files authenticates by each connection's OAuth grant, and public's Levee schema lacks levee_oauth_grant", StringComparison.Ordinal));
+            }
+            finally
+            {
+                await postgres.ExecuteAsync(LeveeSchema.Upgrade() + PostgresFixture.Grants);
+            }
+            Assert.DoesNotContain(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()), p => p.Contains("OAuth grant", StringComparison.Ordinal));
         }
-        finally
-        {
-            await postgres.ExecuteAsync(LeveeSchema.Upgrade() + PostgresFixture.Grants);
-        }
-        Assert.DoesNotContain(await ProblemsAsync(host, new IsolationAtStart<SampleDbContext>()), p => p.Contains("OAuth grant", StringComparison.Ordinal));
 
         // A Host with no provider keeping grants isn't refused for them. Each asked fresh: a Host that passed once isn't asked again.
         using var none = Build(uses: false);

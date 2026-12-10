@@ -11,8 +11,20 @@ public static partial class LeveeSchema
     /// <summary>A grant asked of on a row whose table Levee doesn't isolate by scope or by partition.</summary>
     internal const string GrantUnisolatedState = "LV004";
 
+    /// <summary>
+    /// Each grant whose row was removed or given another grant, by connection key whatever the provider: written by
+    /// <see cref="GrantRetireTrigger"/> in the transaction that made the change, so a handle loaded before it commits nothing.
+    /// </summary>
+    internal const string OAuthRetiredTable = "levee_oauth_grant_retired";
+
+    /// <summary>The trigger on every table that maps an <see cref="OAuthGrant"/>, which retires the grant its row no longer names.</summary>
+    internal const string GrantRetireTrigger = "levee_oauth_grant_retire";
+
     /// <summary>A grant asked of under another home than the one it's kept under: a scope spelled another way.</summary>
     internal const string GrantElsewhereState = "LV005";
+
+    /// <summary>A grant asked of in a transaction that reads one snapshot throughout, which a retirement committed since isn't in.</summary>
+    internal const string GrantSnapshotState = "LV006";
 
     /// <summary>
     /// Connections' OAuth grants (0.11.0). No role but the owner reaches either table: the runtime role reads and changes a
@@ -49,6 +61,10 @@ public static partial class LeveeSchema
             alter table {{schema}}.{{OAuthGrantTable}} add column if not exists partitioned boolean not null default false;
             -- One grant per row and provider, whatever home a caller names: a second is refused, never kept beside it.
             create unique index if not exists levee_oauth_grant_connection on {{schema}}.{{OAuthGrantTable}} (provider, connection);
+            create table if not exists {{schema}}.{{OAuthRetiredTable}} (
+              connection text primary key,
+              at timestamptz not null default now()
+            );
             create table if not exists {{schema}}.{{OAuthCodeTable}} (
               provider text not null,
               digest bytea not null check (octet_length(digest) = 32),
@@ -59,6 +75,7 @@ public static partial class LeveeSchema
             );
             revoke all on table {{schema}}.{{OAuthGrantTable}} from public;
             revoke all on table {{schema}}.{{OAuthCodeTable}} from public;
+            revoke all on table {{schema}}.{{OAuthRetiredTable}} from public;
             do $levee$
             begin
               if to_regtype('{{schema}}.levee_oauth_verdict') is null then
@@ -169,6 +186,48 @@ public static partial class LeveeSchema
                 end if;
                 return g;
               end $$;
+            -- Whether the grant was retired: asked once its ledger row is held, in a statement of its own, so a removal that committed
+            -- while the row was waited on is seen; never from a snapshot taken before it, which wouldn't see it.
+            create or replace function {{schema}}.levee_oauth_grant_gone(p_connection text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                if current_setting('transaction_isolation') <> 'read committed' then
+                  raise exception 'A connection''s OAuth grant is asked of in a read committed transaction, not %', current_setting('transaction_isolation')
+                    using errcode = '{{GrantSnapshotState}}';
+                end if;
+                return exists (select 1 from {{schema}}.{{OAuthRetiredTable}} r where r.connection = p_connection);
+              end $$;
+            -- A row removed, or given another grant (by any write, a trigger's included), retires the grant it named, in that write's
+            -- transaction: recorded whatever the provider, and every grant kept of it forgotten. Its arguments are the row's key
+            -- column and grant column, as the owner's HoldAggregates read them from the model.
+            create or replace function {{schema}}.levee_oauth_grant_retire() returns trigger language plpgsql security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_old jsonb := to_jsonb(old);
+              declare v_new jsonb;
+              declare v_connection text;
+              begin
+                if v_old ->> tg_argv[1] is null then
+                  return null;
+                end if;
+                if tg_op = 'UPDATE' then
+                  v_new := to_jsonb(new);
+                  if v_new ->> tg_argv[1] is not distinct from v_old ->> tg_argv[1] and v_new ->> tg_argv[0] is not distinct from v_old ->> tg_argv[0] then
+                    return null;
+                  end if;
+                end if;
+                -- The table the model maps, not the partition a partitioned one's row is in: the ledger keys a grant by the former.
+                select format('%s.%s/%s/%s', n.nspname, c.relname, v_old ->> tg_argv[0], v_old ->> tg_argv[1]) into v_connection
+                  from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                  where c.oid = coalesce(pg_catalog.pg_partition_root(tg_relid), tg_relid);
+                insert into {{schema}}.{{OAuthRetiredTable}} (connection, at) values (v_connection, clock_timestamp()) on conflict do nothing;
+                update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, generation = r.consent + 1, pending = null, state = 'none',
+                    access_token = null, access_until = null, refresh_token = null, claim = null, claimed_until = null, ended_claim = null,
+                    updated_at = clock_timestamp()
+                  where r.connection = v_connection;
+                return null;
+              end $$;
             -- The code recorded and a consent's turn taken, in one commit, with the home its tokens are sealed under: no turn when
             -- the code was recorded before, in any scope.
             create or replace function {{schema}}.levee_oauth_consent_begin(p_scope text, p_provider text, p_schema text, p_table text, p_key uuid, p_grant uuid,
@@ -190,6 +249,11 @@ public static partial class LeveeSchema
                   return;
                 end if;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
+                -- Retired: the code stays spent, and no turn is taken; no home tells it from a code delivered before.
+                if {{schema}}.levee_oauth_grant_gone(v_connection) then
+                  return query select null::bigint, null::text;
+                  return;
+                end if;
                 update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, pending = r.consent + 1, updated_at = clock_timestamp()
                   where r.provider = p_provider and r.connection = v_connection
                   returning r.pending into v_turn;
@@ -209,7 +273,7 @@ public static partial class LeveeSchema
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, false);
-                if g.connection is null then
+                if g.connection is null or {{schema}}.levee_oauth_grant_gone(v_connection) then
                   return false;
                 end if;
                 if g.pending is distinct from p_turn then
@@ -258,6 +322,11 @@ public static partial class LeveeSchema
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, false);
                 -- The store's clock once the row is held: a wait on its lock is no token's life.
                 v_now := clock_timestamp();
+                if {{schema}}.levee_oauth_grant_gone(v_connection) then
+                  return query select (case when p_generation is null then 'required' else 'superseded' end)::{{schema}}.levee_oauth_verdict,
+                    v_home, g.generation, g.issuance, null::uuid, null::bytea, null::interval, null::bytea;
+                  return;
+                end if;
                 if p_generation is not null and (g.connection is null or g.generation <> p_generation) then
                   return query select 'superseded'::{{schema}}.levee_oauth_verdict, v_home, g.generation, g.issuance, null::uuid, null::bytea, null::interval, null::bytea;
                   return;
@@ -339,6 +408,10 @@ public static partial class LeveeSchema
               begin
                 select h.home, h.partitioned into v_home, v_partitioned from {{schema}}.levee_oauth_grant_home(p_scope, p_schema, p_table) h;
                 g := {{schema}}.levee_oauth_grant_held(v_home, v_partitioned, p_provider, v_connection, true);
+                -- Retired stays retired: a disconnect never makes a grant its row no longer names consentable again.
+                if {{schema}}.levee_oauth_grant_gone(v_connection) then
+                  return;
+                end if;
                 update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, generation = r.consent + 1, pending = null, state = 'none',
                     access_token = null, access_until = null, refresh_token = null, claim = null, claimed_until = null, ended_claim = null,
                     updated_at = clock_timestamp()
@@ -348,6 +421,8 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_oauth_grant_kind(text, text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_home(text, text, text) from public;
             revoke all on function {{schema}}.levee_oauth_grant_held(text, boolean, text, text, boolean) from public;
+            revoke all on function {{schema}}.levee_oauth_grant_gone(text) from public;
+            revoke all on function {{schema}}.levee_oauth_grant_retire() from public;
             {{string.Join("\n", OAuthGrantFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
