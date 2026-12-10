@@ -89,10 +89,23 @@ internal static class TestShapes
 
     private static string? Invoked(InvocationExpressionSyntax invocation) => Rightmost(invocation.Expression);
 
-    /// <summary>Whether the member the listener is registered in compares a trace, which is how a test keeps only its own.</summary>
+    /// <summary>
+    /// Whether the member the listener is registered in compares a trace, which is how a test keeps only its own: a trace read
+    /// and never compared keeps nothing out. A filter in another member isn't seen, so it's written where the listener is.
+    /// </summary>
     private static bool ComparesATrace(SyntaxNode registered) =>
         (registered.Ancestors().FirstOrDefault(a => a is MemberDeclarationSyntax and not BaseTypeDeclarationSyntax) ?? registered)
-            .DescendantTokens().Any(t => t.IsKind(SyntaxKind.IdentifierToken) && t.ValueText is "TraceId" or "ActivityTraceId");
+            .DescendantNodes().Any(n => n switch
+            {
+                BinaryExpressionSyntax binary when binary.IsKind(SyntaxKind.EqualsExpression) || binary.IsKind(SyntaxKind.NotEqualsExpression) =>
+                    NamesATrace(binary.Left) || NamesATrace(binary.Right),
+                InvocationExpressionSyntax call when Invoked(call) is "Equals" or "Contains" => NamesATrace(call),
+                IsPatternExpressionSyntax pattern => NamesATrace(pattern),
+                _ => false,
+            });
+
+    private static bool NamesATrace(SyntaxNode node) =>
+        node.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().Any(n => n.Identifier.ValueText is "TraceId" or "ActivityTraceId");
 
     private static Finding At(string shape, string path, SyntaxNode node, string message) =>
         new(shape, path, node.GetLocation().GetLineSpan().StartLinePosition.Line + 1, message);

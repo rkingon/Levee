@@ -65,7 +65,9 @@ public class PostgresFixture : IAsyncLifetime
         sql.AppendLine(LeveeSchema.ProcessJobTable());
         sql.AppendLine(Grants);
         sql.AppendLine(LeveeSchema.DrainGrants("drain"));
-        // The roles' grants reset what a role holds on every database of the server: one database's at a time.
+        // The roles' grants reset what a role holds on every database of the server: a fixture's setup, and DatabaseAsync's, one
+        // at a time. A test running the grants again on its own database resets nothing the shared roles hold elsewhere: they're
+        // never granted what the reset takes back on a database they don't own.
         await _server.SetUpAsync(() => ExecuteAsync(sql.ToString()));
         App = new NpgsqlConnectionStringBuilder(Owner) { Username = "app", Password = "app" }.ConnectionString;
         Jobs = new NpgsqlConnectionStringBuilder(Owner) { Username = "jobs", Password = "jobs" }.ConnectionString;
@@ -229,9 +231,9 @@ internal sealed class PostgresServer : IAsyncDisposable
 
     private readonly SemaphoreSlim _setUp = new(1, 1);
 
-    private readonly ServerSlot _slot;
+    private readonly ServerSlot? _slot;
 
-    private PostgresServer(Testcontainers.PostgreSql.PostgreSqlContainer container, PostgresTls tls, ServerSlot slot)
+    private PostgresServer(Testcontainers.PostgreSql.PostgreSqlContainer container, PostgresTls tls, ServerSlot? slot)
     {
         _container = container;
         Tls = tls;
@@ -243,26 +245,52 @@ internal sealed class PostgresServer : IAsyncDisposable
     /// <summary>The owner's connection string to the server's own database.</summary>
     public string Owner => Tls.Verified(_container.GetConnectionString());
 
+    /// <summary>
+    /// The run's one server of <paramref name="image"/>'s. It takes no slot: held for the whole run, it would keep one from a
+    /// class's own server another run waits for, and runs that each hold one could leave none.
+    /// </summary>
     public static Task<PostgresServer> SharedAsync(string image) =>
-        Shared.GetOrAdd(image, i => new Lazy<Task<PostgresServer>>(() => StartAsync(i))).Value;
+        Shared.GetOrAdd(image, i => new Lazy<Task<PostgresServer>>(async () =>
+        {
+            var server = await StartAsync(i, slot: null);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => server.Tls.Dispose();
+            return server;
+        })).Value;
 
-    public static async Task<PostgresServer> StartAsync(string image)
+    /// <summary>A class's own server, started once a slot is free, released with it.</summary>
+    public static async Task<PostgresServer> StartAsync(string image) => await StartAsync(image, await ServerSlot.TakeAsync());
+
+    private static async Task<PostgresServer> StartAsync(string image, ServerSlot? slot)
     {
-        var slot = await ServerSlot.TakeAsync();
-        // Verified TLS, as production connects: a Host here starts outside Development, where Levee refuses anything less.
-        var tls = PostgresTls.Make();
-        var container = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(image))
-            // A prepared transaction holds back a drain as a running one does: the events tests prepare one. Each class's
-            // database keeps its own pools on the shared server.
-            .WithCommand("-c", "max_prepared_transactions=10", "-c", "max_connections=1000").Build();
-        await container.StartAsync();
-        var server = new PostgresServer(container, tls, slot);
-        await PostgresFixture.ExecuteOnAsync(server.Owner, """
-            create role app login password 'app' nosuperuser nobypassrls nocreaterole nocreatedb;
-            create role jobs login password 'jobs' nosuperuser nobypassrls nocreaterole nocreatedb;
-            create role drain login password 'drain' nosuperuser nobypassrls nocreaterole nocreatedb;
-            """);
-        return server;
+        PostgresTls? tls = null;
+        Testcontainers.PostgreSql.PostgreSqlContainer? container = null;
+        try
+        {
+            // Verified TLS, as production connects: a Host here starts outside Development, where Levee refuses anything less.
+            tls = PostgresTls.Make();
+            container = tls.Serve(new Testcontainers.PostgreSql.PostgreSqlBuilder(image))
+                // A prepared transaction holds back a drain as a running one does: the events tests prepare one. Each class's
+                // database keeps its own pools on the shared server.
+                .WithCommand("-c", "max_prepared_transactions=10", "-c", "max_connections=1000").Build();
+            await container.StartAsync();
+            var server = new PostgresServer(container, tls, slot);
+            await PostgresFixture.ExecuteOnAsync(server.Owner, """
+                create role app login password 'app' nosuperuser nobypassrls nocreaterole nocreatedb;
+                create role jobs login password 'jobs' nosuperuser nobypassrls nocreaterole nocreatedb;
+                create role drain login password 'drain' nosuperuser nobypassrls nocreaterole nocreatedb;
+                """);
+            return server;
+        }
+        catch
+        {
+            if (container is not null)
+            {
+                await container.DisposeAsync();
+            }
+            tls?.Dispose();
+            slot?.Dispose();
+            throw;
+        }
     }
 
     public async Task SetUpAsync(Func<Task> setUp)
@@ -280,27 +308,36 @@ internal sealed class PostgresServer : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _container.DisposeAsync();
-        Tls.Dispose();
-        _setUp.Dispose();
-        _slot.Dispose();
+        try
+        {
+            await _container.DisposeAsync();
+        }
+        finally
+        {
+            Tls.Dispose();
+            _setUp.Dispose();
+            _slot?.Dispose();
+        }
     }
 }
 
 /// <summary>
-/// One of the machine's few Postgres servers a test run may hold at once, whichever run (worktree) it is: a file locked
-/// while the server is up, so several runs side by side queue for Docker instead of starving it. Released by the process
-/// dying too, so a killed run strands none.
+/// One of the machine's few class-own Postgres servers that test runs may hold at once, whichever run (worktree) it is: a file
+/// locked while the server is up, so several runs side by side queue for Docker instead of starving it, and released by the
+/// process dying too. A wait past its limit goes ahead without one: a slow start beats a run that never ends.
 /// </summary>
 internal sealed class ServerSlot(FileStream held) : IDisposable
 {
     private static readonly int Slots = Math.Max(8, Environment.ProcessorCount * 2);
 
+    private static readonly TimeSpan Longest = TimeSpan.FromMinutes(10);
+
     private static readonly string Directory = System.IO.Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "levee-test-servers")).FullName;
 
-    public static async Task<ServerSlot> TakeAsync()
+    public static async Task<ServerSlot?> TakeAsync()
     {
-        while (true)
+        var until = DateTime.UtcNow + Longest;
+        while (DateTime.UtcNow < until)
         {
             for (var i = 0; i < Slots; i++)
             {
@@ -314,6 +351,7 @@ internal sealed class ServerSlot(FileStream held) : IDisposable
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250));
         }
+        return null;
     }
 
     public void Dispose() => held.Dispose();

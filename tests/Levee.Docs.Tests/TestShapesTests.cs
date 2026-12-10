@@ -106,6 +106,26 @@ public sealed class TestShapesTests
     }
 
     [Fact]
+    public void A_listener_whose_member_reads_a_trace_but_never_compares_it_is_refused()
+    {
+        const string Source = """
+            public sealed class Unused
+            {
+                private readonly Activity _root = new Activity("test").Start();
+
+                public void Spans(ConcurrentQueue<Activity> heard)
+                {
+                    var trace = _root.TraceId;
+                    using var listener = new ActivityListener { ShouldListenTo = _ => true, ActivityStopped = heard.Enqueue };
+                    ActivitySource.AddActivityListener(listener);
+                }
+            }
+            """;
+
+        Assert.Equal([(TestShapes.Overheard, 9)], TestShapes.Find("tests/Sample.Tests/Unused.cs", Source).Select(f => (f.Shape, f.Line)));
+    }
+
+    [Fact]
     public void A_listener_held_to_the_tests_own_trace_is_not()
     {
         const string Source = """
