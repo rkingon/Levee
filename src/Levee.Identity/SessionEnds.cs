@@ -36,11 +36,13 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
     public async Task SignedOutAsync(string subject, string session, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        await db.Database.ExecuteSqlAsync($"""
+        var first = (await db.Database.SqlQuery<bool>($"""
+            with prior as (select from identity.levee_ended_sessions where session = {session} and signed_out_at is not null)
             insert into identity.levee_ended_sessions as e (session, subject, ended_at, signed_out_at) values ({session}, {subject}, {now}, {now})
             on conflict (session) do update set signed_out_at = coalesce(e.signed_out_at, excluded.signed_out_at)
-            """, ct);
-        await TellAsync(subject, session, ct);
+            returning not exists (select from prior) as "Value"
+            """).ToListAsync(ct)).Single();
+        await TellAsync(subject, session, first, ct);
     }
 
     /// <summary>
@@ -61,30 +63,32 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
         foreach (var row in untold)
         {
             ct.ThrowIfCancellationRequested();
-            await TellAsync(row.Subject, row.Session, ct);
+            await TellAsync(row.Subject, row.Session, first: false, ct);
         }
     }
 
-    // A send past the dispatcher's replay window could be a second; five minutes' margin for a sweep in flight.
-    private TimeSpan Window => levee.IdempotencyKeyLifetime - TimeSpan.FromMinutes(5);
-
-    private async Task TellAsync(string subject, string session, CancellationToken ct)
+    /// <param name="first">Whether it's sent by the request that signed the session out, so nothing before it could have committed.</param>
+    private async Task TellAsync(string subject, string session, bool first, CancellationToken ct)
     {
         if (methods.SignOut is not { } signOut)
         {
             return;
         }
-        // Held to the window as each send is about to go, whichever path asks: past it, the dispatcher's key no longer
-        // answers a send that committed before as its first.
-        var stranded = await db.Database.SqlQuery<bool>($"""
-            update identity.levee_ended_sessions set stranded_at = {time.GetUtcNow()}
-            where session = {session} and signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {time.GetUtcNow() - Window}
-            returning true as "Value"
-            """).ToListAsync(ct);
-        if (stranded.Count > 0)
+        // Every later send is held to the window as it's about to go, whichever path asks: past it, the dispatcher's key no
+        // longer answers a send that committed before as its first.
+        if (!first)
         {
-            LogStranded(log, session, subject);
-            return;
+            var stranded = await db.Database.SqlQuery<bool>($"""
+                update identity.levee_ended_sessions set stranded_at = {time.GetUtcNow()}
+                where session = {session} and signed_out_at is not null and told_at is null and stranded_at is null
+                  and signed_out_at < {time.GetUtcNow() - SignInCaller.ReplayWindow(levee)}
+                returning true as "Value"
+                """).ToListAsync(ct);
+            if (stranded.Count > 0)
+            {
+                LogStranded(log, session, subject);
+                return;
+            }
         }
         if (!await db.Database.SqlQuery<bool>($"""
                 select exists (select from identity.levee_ended_sessions

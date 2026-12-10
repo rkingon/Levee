@@ -11,6 +11,17 @@ internal static class SignInCaller
     public const string Subject = "levee.identity";
 
     public static SystemPrincipal Principal { get; } = new(Subject);
+
+    /// <summary>
+    /// How long after a send's first attempt another under its key is still answered as that first: the key's lifetime, less
+    /// a margin for a send between its check and the dispatcher, never more than half a short lifetime.
+    /// </summary>
+    public static TimeSpan ReplayWindow(LeveeOptions levee)
+    {
+        var lifetime = levee.IdempotencyKeyLifetime;
+        var margin = TimeSpan.FromMinutes(5);
+        return lifetime - (margin < lifetime / 2 ? margin : lifetime / 2);
+    }
 }
 
 /// <summary>
@@ -58,7 +69,7 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
         {
             return false;
         }
-        if (time.GetUtcNow() - at > levee.IdempotencyKeyLifetime - TimeSpan.FromMinutes(5))
+        if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
         {
             LogStranded(log, decided.Subject, member);
             return false;

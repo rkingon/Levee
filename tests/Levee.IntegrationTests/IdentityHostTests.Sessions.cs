@@ -150,6 +150,23 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_confirmed_sign_out_tells_the_app_under_an_idempotency_key_lifetime_shorter_than_the_sweeps_margin()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
+        app.Services.GetRequiredService<LeveeOptions>().IdempotencyKeyLifetime = TimeSpan.FromMinutes(1);
+        var pia = await UserAsync(app, "pia.sessions@example.test", "Correct-horse-66");
+        using var a = Client(app);
+        var atA = await SignInAsync(a, "pia.sessions@example.test", "Correct-horse-66");
+
+        using (await EndSessionAsync(a, atA.GetProperty("id_token").GetString(), WebSignedOut))
+        {
+        }
+
+        Assert.Single(SignedOut.Told, t => t == (pia, Sid(atA)));
+    }
+
+    [Fact]
     public async Task A_sign_out_the_app_failed_to_hear_is_told_by_the_sweep_and_one_past_the_replay_window_never()
     {
         var db = await DatabaseAsync();
