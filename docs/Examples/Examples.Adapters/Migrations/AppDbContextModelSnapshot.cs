@@ -313,6 +313,9 @@ namespace Examples.Adapters.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<long>("StatusSequence")
+                        .HasColumnType("bigint");
+
                     b.Property<string>("Tenant")
                         .IsRequired()
                         .HasColumnType("text");

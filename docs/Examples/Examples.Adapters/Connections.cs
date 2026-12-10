@@ -61,7 +61,8 @@ internal sealed class EfTenantConnections(AppDbContext db) : ITenantConnections
 
 internal sealed class EfSentMessages(AppDbContext db) : ISentMessages
 {
-    public Task<SentMessage?> FindAsync(string acmeId, CancellationToken ct) => db.Set<SentMessage>().SingleOrDefaultAsync(m => m.AcmeId == acmeId, ct);
+    public Task<SentMessage?> FindAsync(Guid connection, string acmeId, CancellationToken ct) =>
+        db.Set<SentMessage>().SingleOrDefaultAsync(m => m.Connection == connection && m.AcmeId == acmeId, ct);
 }
 
 // begin-snippet: connection-send

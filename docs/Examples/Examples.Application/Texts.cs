@@ -32,8 +32,11 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 {
     public async Task<Result<TextReceived>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
     {
+        // The line is the caller's, never an input's: the database holds the write to the organization, but a foreign key
+        // finds any organization's line.
+        var line = context.PrincipalAs<ConnectionUnderParent>().Connection;
         // Once per delivery across the organization: a redelivery is answered, and written nowhere.
-        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{operation.Connection}:{operation.EventId}", ct)).Acquired)
+        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{line}:{operation.EventId}", ct)).Acquired)
         {
             return new TextReceived(Duplicate: true);
         }
@@ -45,7 +48,7 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
             return Error.Conflict("routing.elsewhere", "The conversation began in another project.")
                 with { Fields = new Dictionary<string, IReadOnlyList<string>> { ["project"] = [route.Partition] } };
         }
-        await inbox.AddAsync(context.NewId(), operation.Project, operation.Connection, operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
+        await inbox.AddAsync(context.NewId(), operation.Project, $"{line}", operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
         return new TextReceived(Duplicate: false);
     }
 }

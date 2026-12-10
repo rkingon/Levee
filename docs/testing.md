@@ -227,7 +227,8 @@ test deleted is an outcome named, and a helper it left behind counts for nothing
 
 An operation a webhook's delivery sends runs as the connection it came for, which Levee alone makes; a test sends it as
 that caller with Levee.Testing's `InboundCallers.InScope(...)` or `InboundCallers.UnderParent(...)`, so what the access
-policy grants the connection is what admits it.
+policy grants the connection is what admits it: `InboundCallers.InScope("<your-source>", "public.<your_table>", connection,
+scope)`, its table as the database names it, schema first, and its connection the key a handler reads back from its caller.
 
 A Test project deleted whole fires nothing, so what the tests assert is in the catalog too: `dotnet levee catalog` of a
 Host builds the app's Test projects and writes what they assert under `tested`, and `dotnet levee diff` (and `check`)

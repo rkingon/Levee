@@ -51,7 +51,7 @@ public sealed class TextsInbound : IInboundSource<VendorText>
         }
         return received.IsSuccess ? Unit.Value : received.Error;
 
-        ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
+        ReceiveText Receive(string project) => new(project, delivery.EventId, text.Line, text.Phone, text.Body);
     }
 
     private static string? Member(InboundEnvelope envelope, string name)

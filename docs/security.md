@@ -387,10 +387,11 @@ and a conversation's (`ClaimKind.Route`), so it stays in the project it began in
 
 <!-- snippet: parent-handed-write -->
 ```csharp
-// Then the project's write: in the project the route chose, which the database holds to the webhook's organization.
+// Then the project's write: in the project the route chose, which the database holds to the webhook's organization. Its
+// connection is its caller's, so no input names one.
 [Operation("texts.receive", "webhook", Summary = "Writes an inbound text into its project, once per delivery across the organization.",
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["routing.elsewhere"])]
-public sealed record ReceiveText(string Project, string Connection, string EventId, string Line, string Phone, [property: Personal] string Body)
+public sealed record ReceiveText(string Project, string EventId, string Line, string Phone, [property: Personal] string Body)
     : IOperation<TextReceived>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Project;
@@ -404,8 +405,11 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 {
     public async Task<Result<TextReceived>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
     {
+        // The line is the caller's, never an input's: the database holds the write to the organization, but a foreign key
+        // finds any organization's line.
+        var line = context.PrincipalAs<ConnectionUnderParent>().Connection;
         // Once per delivery across the organization: a redelivery is answered, and written nowhere.
-        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{operation.Connection}:{operation.EventId}", ct)).Acquired)
+        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{line}:{operation.EventId}", ct)).Acquired)
         {
             return new TextReceived(Duplicate: true);
         }
@@ -417,7 +421,7 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
             return Error.Conflict("routing.elsewhere", "The conversation began in another project.")
                 with { Fields = new Dictionary<string, IReadOnlyList<string>> { ["project"] = [route.Partition] } };
         }
-        await inbox.AddAsync(context.NewId(), operation.Project, operation.Connection, operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
+        await inbox.AddAsync(context.NewId(), operation.Project, $"{line}", operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
         return new TextReceived(Duplicate: false);
     }
 }
@@ -471,7 +475,7 @@ public sealed class TextsInbound : IInboundSource<VendorText>
         }
         return received.IsSuccess ? Unit.Value : received.Error;
 
-        ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
+        ReceiveText Receive(string project) => new(project, delivery.EventId, text.Line, text.Phone, text.Body);
     }
 
     private static string? Member(InboundEnvelope envelope, string name)

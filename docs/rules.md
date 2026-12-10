@@ -899,6 +899,7 @@ part of it judged the same way:
 - **Each leaf is text the culture can't change:** a string, a `Guid`, a `bool`, a `char`, or an unsigned integer. A
   signed number (Swedish writes `-5` with U+2212, Persian with a direction mark), an enum (a value no member names is
   written as a signed number), a `decimal`, a float or a date is written one way on one worker and another on the next.
+  The key is a string, so a leaf that isn't one is a hole (`.WithIdempotencyKey($"{orderId}")`), never passed as it is.
 
 So these are refused, each where it's written:
 

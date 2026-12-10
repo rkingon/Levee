@@ -165,7 +165,8 @@ request built in the send, `.WithIdempotencyKey(...)` on it, the key a tree of `
 values of the action's own parameters that nothing can change once made, one of them its send id, marked `[SendId]`.
 Each part is text the culture can't change (a string, a `Guid`, a `bool`, a `char`, an unsigned integer); anything else
 (a signed id, an amount, a date) is taken as a string the caller made, since a key written one way on one worker and
-another on the next is a new act at the vendor.
+another on the next is a new act at the vendor. The key itself is a string: a part that isn't one is interpolated, with no
+format (`.WithIdempotencyKey($"{orderId}")`, `$"capture-{orderId}"`), never passed as it is.
 [LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client) has the whole language.
 
 <!-- snippet: levee023-wrong -->

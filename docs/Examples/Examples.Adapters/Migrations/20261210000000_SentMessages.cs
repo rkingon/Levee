@@ -20,6 +20,7 @@ public sealed class SentMessages : Migration
                 AcmeId = table.Column<string>(type: "text", nullable: false),
                 SentAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
                 Status = table.Column<string>(type: "text", nullable: false),
+                StatusSequence = table.Column<long>(type: "bigint", nullable: false),
                 Settled = table.Column<bool>(type: "boolean", nullable: false),
                 xmin = table.Column<uint>(type: "xid", rowVersion: true, nullable: false),
             },
