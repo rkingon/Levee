@@ -83,7 +83,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     /// <summary>A Host as an app composes it outside Development: its role, the identity role, certificates of its own.</summary>
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
-        string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null)
+        string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -115,8 +115,14 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             builder.Configuration.AddInMemoryCollection(settings);
         }
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
-        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(roles
-            ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin"))));
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin")));
+            if (staff)
+            {
+                o.Staff();
+            }
+        });
         // The Sample's context, whose roots the catalog's versioned operations name, so the Host starts.
         builder.Services.AddDbContext<Sample.Adapters.SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<Sample.Adapters.SampleDbContext>();

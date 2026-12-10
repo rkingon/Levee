@@ -39,6 +39,7 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("signed-in", Person or Integration or Backoffice or Visitor or StaffMember) when request.Scope.Unscoped => null,
             ("sign-in", SystemPrincipal { Subject: "levee.identity" }) => null,
             ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
+            ("staff-admin", SystemPrincipal { Subject: "platform-admin" }) when request.Scope.Platform => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
             ("integration" or "keys", Integration client) when request.Scope.Key == client.ScopeKey => null,
@@ -317,7 +318,7 @@ internal static class Staffing
 /// </summary>
 [Operation("identity.decide_sign_in", "sign-in", Internal = true, Unscoped = true, Errors = ["probe.unavailable"])]
 public sealed record DecideSignIn(string Subject, string Client, string Method, string? Provider, [property: Personal] string? Domain, bool ThirdParty = false,
-    string? Session = null, IReadOnlyList<string>? Standing = null)
+    string? Session = null, IReadOnlyList<string>? Standing = null, bool Granted = false)
     : IOperation<SignInAs>;
 
 internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, SignInAs>
@@ -334,7 +335,7 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
         {
             _ when Staffing.RefusedClients.ContainsKey(operation.Client) => SignInAs.Refused,
             (_, "guest") => operation.Client is "web" or "app" ? SignInAs.Guest : SignInAs.Refused,
-            ("admin", _) => staff ? SignInAs.Staff : SignInAs.Refused,
+            ("admin", _) => staff || operation.Granted ? SignInAs.Staff : SignInAs.Refused,
             // Only a member, or someone invited to be one, so the invitation can be accepted.
             ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,
             ("web", _) => staff ? SignInAs.Refused : SignInAs.Person,
