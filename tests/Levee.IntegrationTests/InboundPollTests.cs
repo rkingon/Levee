@@ -75,9 +75,12 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         await postgres.ExecuteAsync($"create database {name}");
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
+        // A release before 0.12.0 makes no partition's read-only table: its kept lines are a partition's own.
+        var roots = InboundRootsDb.Sql.Replace(LeveeSchema.PartitionReadOnly("kept_lines", "tenant"), LeveeSchema.PartitionIsolation("kept_lines", "tenant"),
+            StringComparison.Ordinal);
         await OwnerAsync(owner, $"""
             {await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct)}
-            {InboundRootsDb.Sql}
+            {roots}
             {PostgresFixture.Held<InboundRootsDb>()}
             {await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct)}
             """);

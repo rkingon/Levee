@@ -6,11 +6,15 @@ public static partial class LeveeSchema
 
     internal const string QuotaSecretTable = "levee_quota_secret";
 
+    /// <summary>A quota counted by its parent, taken in a transaction under none.</summary>
+    internal const string QuotaNoParentState = "LV009";
+
     /// <summary>
     /// Each quota's count in each window (0.9.0): a row per name, what it counts by and window, until the window ends. No role
     /// but the owner reaches the table; the runtime role takes a call through <c>levee_quota_take</c> alone, which counts by
     /// the subject it's handed or by its own transaction's scope, and <c>levee_quota_take_value</c> by a member's value under a
-    /// keyed digest (0.10.0), in one statement two calls can't both pass at the last slot.
+    /// keyed digest (0.10.0), and <c>levee_quota_take_across</c> by the transaction's parent or across the platform (0.12.0), in one
+    /// statement two calls can't both pass at the last slot.
     /// </summary>
     private static string Quotas(string schema) => $"""
             create table if not exists {schema}.{QuotaTable} (
@@ -102,11 +106,32 @@ public static partial class LeveeSchema
               end $$;
             revoke all on function {schema}.levee_quota_take_value(text, text, bytea, integer, integer) from public;
             revoke all on function {schema}.levee_quota_take(text, text, text, integer, integer) from public;
+            -- Counted across the transaction's parent, as the database pins it (0.12.0), or across the platform: never a
+            -- parent the Host or the caller names. A transaction under no parent has nothing to count by.
+            create or replace function {schema}.levee_quota_take_across(p_name text, p_across text, p_limit integer, p_window integer)
+              returns double precision language plpgsql security definer set search_path = {schema}, pg_temp set lock_timeout = '5s'
+              as $$
+              declare v_key text;
+              begin
+                if p_across = 'parent' then
+                  v_key := 'p:' || nullif({schema}.levee_parent(), '');
+                  if v_key is null then
+                    raise exception 'A quota counted by its parent has none in this transaction' using errcode = '{QuotaNoParentState}';
+                  end if;
+                elsif p_across = 'platform' then
+                  v_key := 'g:';
+                else
+                  raise exception 'A quota is counted across a parent or the platform, not %', coalesce(p_across, 'nothing') using errcode = '22023';
+                end if;
+                return {schema}.levee_quota_count(p_name, v_key, p_limit, p_window);
+              end $$;
+            revoke all on function {schema}.levee_quota_take_across(text, text, integer, integer) from public;
             do $levee$
             begin
               if to_regprocedure('{schema}.levee_runtime()') is not null then
                 execute format('grant execute on function {schema}.levee_quota_take(text, text, text, integer, integer), '
-                  || '{schema}.levee_quota_take_value(text, text, bytea, integer, integer) to %I', {schema}.levee_runtime());
+                  || '{schema}.levee_quota_take_value(text, text, bytea, integer, integer), '
+                  || '{schema}.levee_quota_take_across(text, text, integer, integer) to %I', {schema}.levee_runtime());
               end if;
             end $levee$;
             """;

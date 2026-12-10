@@ -10,6 +10,8 @@ Levee.InboundPoll.Child.get -> string?
 Levee.InboundPoll.Root.get -> string?
 static Levee.InboundCadence.ByAge(params System.Collections.Generic.IReadOnlyList<(System.TimeSpan Until, System.TimeSpan Every)>! steps) -> Levee.InboundCadence!
 static Levee.InboundCadence.Every(System.TimeSpan every) -> Levee.InboundCadence!
+Levee.QuotaBy.Parent = 3 -> Levee.QuotaBy
+Levee.QuotaBy.Platform = 4 -> Levee.QuotaBy
 Levee.Caller.ParentClient = 6 -> Levee.Caller
 Levee.IRegisteredClients.HandOverAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.IRegisteredClients.IssueForHandOverAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!

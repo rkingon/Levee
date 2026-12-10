@@ -67,6 +67,15 @@ public sealed partial class CliTests
         var partition = (await Run(_dir, "db", "isolate", "tenant_connections", "tenant_id", "--partition")).Output;
         Assert.Contains("\"tenant_id\" = nullif(split_part(public.levee_scope(), ':', 1), '')::text", partition, StringComparison.Ordinal);
         Assert.DoesNotContain("split_part", isolate, StringComparison.Ordinal);
+        // The partition's rows it reads, written by the platform alone; --read-only is a partition's only.
+        var kept = (await Run(_dir, "db", "isolate", "tenant_plans", "tenant_id", "--partition", "--read-only")).Output.ReplaceLineEndings("\n");
+        Assert.Contains("create policy levee_partition_read on \"public\".\"tenant_plans\" for select\n  using (public.levee_platform() or \"tenant_id\" = "
+            + "nullif(split_part(public.levee_scope(), ':', 1), '')::text);", kept, StringComparison.Ordinal);
+        Assert.Contains("create policy levee_partition_write on \"public\".\"tenant_plans\" for all\n  using (public.levee_platform()) with check (public.levee_platform());",
+            kept, StringComparison.Ordinal);
+        var unpartitioned = await Run(_dir, "db", "isolate", "tenant_plans", "tenant_id", "--read-only");
+        Assert.NotEqual(0, unpartitioned.Code);
+        Assert.Contains("--read-only is a partition's", unpartitioned.Error, StringComparison.Ordinal);
         // A parent's rows, read by its partitions, written by the platform alone; and where each partition's parent is.
         var parent = (await Run(_dir, "db", "isolate", "org_members", "organization_id", "--type", "uuid", "--parent")).Output;
         Assert.Contains("\"organization_id\" = nullif((select public.levee_parent()), '')::uuid", parent, StringComparison.Ordinal);

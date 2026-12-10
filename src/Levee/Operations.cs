@@ -294,7 +294,7 @@ public sealed class QuotaAttribute(string name) : Attribute
     /// <summary>Lowercase and dotted (<c>lookups</c>, <c>invitations.sent</c>): operations naming one quota share its count, and declare it alike.</summary>
     public string Name { get; } = name;
 
-    /// <summary>What a count is kept for: each subject, each scope, or each value of <see cref="Member"/>.</summary>
+    /// <summary>What a count is kept for: each subject, each scope, each value of <see cref="Member"/>, each parent, or the platform.</summary>
     public QuotaBy By { get; set; }
 
     /// <summary>
@@ -328,6 +328,15 @@ public enum QuotaBy
     /// in, or across the platform for one that runs in none. Kept under a keyed digest of the value, never the value.
     /// </summary>
     Member,
+
+    /// <summary>
+    /// Each parent's count (an organization's), whoever calls in any partition under it, in any subscope, or at its level: the
+    /// parent the database pins the call's transaction to, never one the caller names.
+    /// </summary>
+    Parent,
+
+    /// <summary>One count across the platform, whoever calls, in any scope or none.</summary>
+    Platform,
 }
 
 /// <summary>What a read whose <see cref="QuotaAttribute"/> count can't be taken does.</summary>

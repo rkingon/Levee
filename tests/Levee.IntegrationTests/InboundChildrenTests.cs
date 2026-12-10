@@ -111,6 +111,12 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             o.PolledPer<ProjectLine, LineNumber>(n => n.Line, n => n.Number, where: n => n.Active);
             o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
         });
+        builder.Services.AddLeveeInbound<KeptNumberHooks, HookBody>("kept", o =>
+        {
+            o.PollFrom<KeptLine>(where: l => l.Enabled);
+            o.PolledPer<KeptLine, LineNumber>(n => n.Line, n => n.Number, where: n => n.Active);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
         builder.Services.AddLeveeInbound<MultiHooks, HookBody>("multi", o =>
         {
             o.ConnectFrom<ProjectLine, HookKey>("projects", [l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: l => l.Enabled);
@@ -271,6 +277,27 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal(["+15550001"], due.Select(t => t.Child));
         Assert.Equal(PollEnd.Gone, await host.PollAsync("lines", line, child: "+15559999"));
         Assert.Equal(0, NumberFeed.Of(line, "+15559999").Reads);
+    }
+
+    /// <summary>
+    /// A line the platform keeps for a tenant (its table read-only to the tenant) binds the tenant's partition: a number in one of
+    /// its scopes is its child, one in another tenant's isn't.
+    /// </summary>
+    [Fact]
+    public async Task A_kept_lines_numbers_are_its_partitions_and_no_other_tenants()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("kept", line, "connect", "t1"), Setup, Ct)).IsSuccess);
+        await NumberAsync(db, line, "+15550001", project: "t1:live");
+        await NumberAsync(db, line, "+15550002", project: "t2:live");
+
+        var listed = await host.Poller.ListAsync(host.Source("kept"), Ct);
+
+        Assert.Equal([("+15550001", $"public.kept_lines/{line:D}@scope:t1")], listed.Targets.Select(t => (t.Child, t.Namespace)));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("kept", line, child: "+15550001"));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("kept", line, child: "+15550002"));
     }
 
     /// <summary>
@@ -489,6 +516,16 @@ internal sealed class NumberHooks : IInboundHook<HookBody>
     public async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
         var written = await send.WriteAsync("record", new RecordHook(record.Project!, "lines", delivery.EventId, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}
+
+/// <summary>The numbers of a line the platform keeps for a tenant.</summary>
+internal sealed class KeptNumberHooks : IInboundHook<HookBody>
+{
+    public async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var written = await send.WriteAsync("record", new RecordHook(record.Project!, "kept", delivery.EventId, record.Text), ct);
         return written.IsSuccess ? Unit.Value : written.Error;
     }
 }

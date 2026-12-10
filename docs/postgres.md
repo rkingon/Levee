@@ -111,6 +111,7 @@ dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made 
 dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, held to who enqueues, its job table named for processes' keys
 dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
 dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
+dotnet levee db isolate plans Tenant --partition --read-only   # read by the partition, written by the platform alone: EnableScopePartitionReadOnly
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
 dotnet levee db isolate org_members OrganizationId --type uuid --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
@@ -134,7 +135,10 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   every subscope of the partition its column names: an operation in `acme:live` and one in `acme:test` read and write
   the same rows, and `globex:live` reaches none. Its policy is Levee's, so the grants and the Host's start hold it as
   they hold any other; a table isolated by the exact scope beside it keeps each subscope apart. The partition is what's
-  before the key's first `:`, the whole key when it has none.
+  before the key's first `:`, the whole key when it has none. What the platform decides for a partition (its plan, its
+  limits, a project's own row) is `EnableScopePartitionReadOnly`: every subscope of the partition reads it, no other
+  partition does, and only a platform operation writes it; run on a table under another of Levee's isolations it takes
+  their place ([Why](decisions/a-read-only-partition.md)).
 - **A parent above the partition.** Where partitions belong to something above them (projects to an organization), one
   table of the app's names each partition's parent, a row per partition: `EnableScopeParents("projects", "Id",
   "OrganizationId")`, once, after that table's own policy. Levee keeps a mapping in step with it, statement by
@@ -834,7 +838,7 @@ a join or `SelectMany` can repeat a row, a projection loses its key, and an orde
 ## Your choice
 
 The schema is the app's: its tables, its migrations, which tables are one scope's (`EnableScopeIsolation`), which every
-subscope of one partition shares (`EnableScopePartitionIsolation`), which every partition of one parent reads
+subscope of one partition shares (`EnableScopePartitionIsolation`) or only reads (`EnableScopePartitionReadOnly`), which every partition of one parent reads
 (`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`), which every scope reads
 (`ShareAcrossScopes`) and which only platform operations reach (`EnablePlatformOnly`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), and what verifies the server where TLS doesn't
 (`VerifiedElsewhere`, with why), are the deployment's. Everything else (one transaction per operation, the role, the guard,
