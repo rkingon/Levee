@@ -13,6 +13,7 @@
     <ProjectReference Include="../Levee.Client/Levee.Client.csproj" />
     <!-- The session's sign-in, over the app's identity provider: ASP.NET Core's own. -->
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <InternalsVisibleTo Include="Levee.Web.Tests" />
     <InternalsVisibleTo Include="Levee.Testing" />
