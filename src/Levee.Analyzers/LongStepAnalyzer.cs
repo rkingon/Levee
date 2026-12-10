@@ -1,5 +1,7 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -423,7 +425,8 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// Whether leaving its own function from <paramref name="returned"/> runs cleanup first: a <c>finally</c> (from its <c>try</c>
-    /// or a <c>catch</c>), a <c>using</c>'s disposal, or a <c>using</c> declaration's earlier in a block it leaves.
+    /// or a <c>catch</c>), a <c>using</c>'s disposal, a <c>using</c> declaration's earlier in a block it leaves, or a <c>foreach</c>'s
+    /// of its enumerator.
     /// </summary>
     private static bool Cleaned(IOperation returned)
     {
@@ -434,6 +437,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
                 ITryOperation { Finally: not null } guarded => guarded.Body == at || guarded.Catches.Contains(at),
                 IUsingOperation disposing => disposing.Body == at,
                 IBlockOperation block => block.Operations.TakeWhile(o => o != at).Any(o => o is IUsingDeclarationOperation),
+                IForEachLoopOperation loop => loop.Body == at && DisposesEnumerator(loop),
                 _ => false,
             };
             if (cleaned)
@@ -442,6 +446,28 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Whether a <c>foreach</c> disposes its enumerator in a <c>finally</c>: one that has a <c>Dispose</c>, or may, unless C# walks
+    /// the collection by index instead (an array, a string, a span, an inline array), with no enumerator at all.
+    /// </summary>
+    private static bool DisposesEnumerator(IForEachLoopOperation loop)
+    {
+        if (loop.SemanticModel is not { } model || loop.Syntax is not CommonForEachStatementSyntax syntax || model.GetForEachStatementInfo(syntax).DisposeMethod is null)
+        {
+            return false;
+        }
+        // The collection as written: the loop's own conversion (an array's to IEnumerable) is no cast of the app's.
+        var walked = (loop.Collection is IConversionOperation { IsImplicit: true } converted ? converted.Operand : loop.Collection).Type;
+        return walked switch
+        {
+            IArrayTypeSymbol => false,
+            { SpecialType: SpecialType.System_String } => false,
+            INamedTypeSymbol { Name: "Span" or "ReadOnlySpan", Arity: 1, ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } => false,
+            { } type when type.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.CompilerServices.InlineArrayAttribute") => false,
+            _ => true,
+        };
     }
 
     /// <summary>Whether C# can await a <paramref name="type"/> where <paramref name="at"/> is: a <c>GetAwaiter()</c> it reaches, its own or an extension, that answers an awaiter.</summary>
@@ -559,7 +585,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         var handed = Enclosing(invocation) is { } step
             ? SymbolEqualityComparer.Default.Equals(token.ContainingSymbol, step.Symbol)
             : SymbolEqualityComparer.Default.Equals(token.ContainingSymbol, invocation.SemanticModel?.GetEnclosingSymbol(invocation.Syntax.SpanStart));
-        return handed && token.RefKind == RefKind.None && !Written(Root(invocation), token);
+        return handed && token.RefKind == RefKind.None && !Written(token, invocation.SemanticModel);
     }
 
     /// <summary>The long step's lambda <paramref name="operation"/> is in, or null.</summary>
@@ -575,25 +601,29 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         return null;
     }
 
-    private static IOperation Root(IOperation operation)
+    /// <summary>
+    /// Whether <paramref name="parameter"/> is written in the function that declares it, as C#'s own data flow reads a write (an
+    /// assignment, a deconstruction, <c>ref</c> or <c>out</c>, a <c>ref</c> taken to it), in a lambda or local function within
+    /// too. A function whose body can't be read is taken to write it.
+    /// </summary>
+    private static bool Written(IParameterSymbol parameter, SemanticModel? model)
     {
-        var at = operation;
-        while (at.Parent is not null)
+        var body = parameter.ContainingSymbol.DeclaringSyntaxReferences.Select(r => r.GetSyntax() switch
         {
-            at = at.Parent;
+            AnonymousFunctionExpressionSyntax lambda => lambda.Body,
+            BaseMethodDeclarationSyntax method => (SyntaxNode?)method.Body ?? method.ExpressionBody?.Expression,
+            LocalFunctionStatementSyntax local => (SyntaxNode?)local.Body ?? local.ExpressionBody?.Expression,
+            AccessorDeclarationSyntax accessor => (SyntaxNode?)accessor.Body ?? accessor.ExpressionBody?.Expression,
+            IndexerDeclarationSyntax indexer => indexer.ExpressionBody?.Expression,
+            _ => null,
+        }).FirstOrDefault(b => b is not null);
+        if (body is null || model is null || model.SyntaxTree != body.SyntaxTree)
+        {
+            return true;
         }
-        return at;
+        var flow = body is StatementSyntax statement ? model.AnalyzeDataFlow(statement) : model.AnalyzeDataFlow((ExpressionSyntax)body);
+        return flow is not { Succeeded: true } || flow.WrittenInside.Contains(parameter, SymbolEqualityComparer.Default);
     }
-
-    /// <summary>Whether <paramref name="parameter"/> is assigned anywhere in <paramref name="body"/>, or passed by <c>ref</c> or <c>out</c>.</summary>
-    private static bool Written(IOperation body, IParameterSymbol parameter) =>
-        body.Descendants().Any(o => o switch
-        {
-            IAssignmentOperation { Target: IParameterReferenceOperation target } => SymbolEqualityComparer.Default.Equals(target.Parameter, parameter),
-            IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Value: IParameterReferenceOperation passed } =>
-                SymbolEqualityComparer.Default.Equals(passed.Parameter, parameter),
-            _ => false,
-        });
 
     private static void OnCreation(OperationAnalysisContext context)
     {
