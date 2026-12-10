@@ -530,14 +530,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         _ => e.InnerException is { } inner && Passing(inner),
     };
 
-    /// <summary>The code the last attempt failed with, as Levee told Oxbow (<see cref="Run.Ending(Error)"/>); a crash leaves none.</summary>
-    private static string LastCode(IReadOnlyList<AttemptError> errors)
-    {
-        var told = errors.Count == 0 ? "" : errors[^1].Error;
-        var message = told.IndexOf(": ", StringComparison.Ordinal) is var at and >= 0 ? told[(at + 2)..] : told;
-        var code = message.Split(' ', 2)[0];
-        return System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$") ? code : LeveeErrors.Cancelled;
-    }
+    /// <summary>The code the last attempt failed with; a crash leaves none.</summary>
+    private static string LastCode(IReadOnlyList<AttemptError> errors) => Run.Told(errors) ?? LeveeErrors.Cancelled;
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Job {Job}'s discard {Discard} was refused for good ({Code}): its end is recorded refused, and nothing more is sent")]
     private static partial void LogRefused(ILogger logger, long job, string discard, string code);
