@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.Net.Http.Headers;
@@ -210,12 +211,15 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         var now = _time.GetUtcNow();
         var properties = new AuthenticationProperties();
         var options = scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>();
-        LeveeSignIn.Begin(properties, now, options);
         if (inSeconds)
         {
-            // As a cookie written before the session kept its instants whole holds them.
+            // As 0.11.0 began a session.
             properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
             properties.Items["levee.session_ends"] = (now + options.SessionLifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            LeveeSignIn.Begin(properties, now, options);
         }
         properties.StoreTokens([
             .. access is null ? Array.Empty<AuthenticationToken>() : [new AuthenticationToken { Name = "access_token", Value = access }],
@@ -537,7 +541,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Single(_asked);
     }
 
-    /// <summary>A cookie that holds its instants in Unix seconds, as one written before did, is read as it says: not yet due, then due.</summary>
+    /// <summary>A cookie 0.11.0 wrote, its instants in Unix seconds alone, is read as it says: not yet due, then due.</summary>
     [Fact]
     public async Task A_session_whose_cookie_holds_its_instants_in_seconds_is_refreshed_as_it_says()
     {
@@ -552,6 +556,83 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (held.StatusCode, due.StatusCode));
         Assert.Equal((0, 1), (unasked, _asked.Count));
         Assert.Equal(["first-access", "next-access"], Bearers("/ops/notes.list"));
+    }
+
+    /// <summary>
+    /// A rolling deploy, a 0.11.0 replica beside this one: the browser's cookie keeps its session on both, as it begins, once
+    /// this replica refreshes it, and once that one does, which rewrites its seconds and leaves their tick behind.
+    /// </summary>
+    [Fact]
+    public async Task A_session_holds_on_a_replica_of_0_11_0_beside_this_one_whichever_refreshes_it()
+    {
+        var recheck = TimeSpan.FromSeconds(5);
+        await WebAsync(recheck: recheck);
+        _time.Advance(TimeSpan.FromMilliseconds(750));
+        var begun = await RefreshableAsync();
+        var asBegun = Eleven(begun, recheck);
+        _time.Advance(TimeSpan.FromMilliseconds(5500));
+        using var refreshed = await SendAsync("/acme/notes/held", begun);
+        var ours = Cookies(refreshed.Headers.GetValues("Set-Cookie"));
+        var asOurs = Eleven(ours, recheck);
+        _time.Advance(TimeSpan.FromMilliseconds(5500));
+        var asDue = Eleven(ours, recheck);
+        var theirs = ElevenRefreshes(ours, "eleven-access");
+        var asTheirs = Eleven(theirs, recheck);
+        // Short of a recheck after 0.11.0's refresh, though well past this replica's, whose tick it left behind.
+        _time.Advance(TimeSpan.FromMilliseconds(3750));
+
+        using var after = await SendAsync("/acme/notes/held", theirs);
+
+        Assert.Equal(("kept", "kept", "due", "kept"), (asBegun, asOurs, asDue, asTheirs));
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        Assert.Single(_asked);
+        Assert.Equal(["next-access", "eleven-access"], Bearers("/ops/notes.list"));
+    }
+
+    private CookieAuthenticationOptions CookieOptions =>
+        _web!.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+
+    private AuthenticationTicket Ticket(string cookie)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Headers.Cookie = cookie;
+        return CookieOptions.TicketDataFormat.Unprotect(CookieOptions.CookieManager.GetRequestCookie(http, CookieOptions.Cookie.Name!))
+            ?? throw new InvalidOperationException("The cookie isn't a session.");
+    }
+
+    /// <summary>
+    /// What a 0.11.0 replica's validation makes of the cookie now, as its <c>Times</c> reads it: ended, due a refresh, or kept
+    /// as it is.
+    /// </summary>
+    private string Eleven(string cookie, TimeSpan recheck)
+    {
+        var properties = Ticket(cookie).Properties;
+        var now = _time.GetUtcNow();
+        var expires = properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue;
+        var refreshed = properties.Items.TryGetValue("levee.refreshed", out var r) && long.TryParse(r, CultureInfo.InvariantCulture, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue;
+        var ends = properties.Items.TryGetValue("levee.session_ends", out var d) && long.TryParse(d, CultureInfo.InvariantCulture, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue;
+        return now >= ends || properties.GetTokenValue("access_token") is not { Length: > 0 } ? "ended"
+            : expires - now > LeveeSignIn.NearExpiry(expires - refreshed) && now - refreshed < recheck ? "kept"
+            : "due";
+    }
+
+    /// <summary>The cookie as a 0.11.0 replica renews it on a refresh answered now: its tokens and its refresh in Unix seconds, every other item as it was.</summary>
+    private string ElevenRefreshes(string cookie, string access)
+    {
+        var ticket = Ticket(cookie);
+        var properties = ticket.Properties;
+        var now = _time.GetUtcNow();
+        var ends = DateTimeOffset.FromUnixTimeSeconds(long.Parse(properties.Items["levee.session_ends"]!, CultureInfo.InvariantCulture));
+        properties.StoreTokens([
+            new AuthenticationToken { Name = "access_token", Value = access },
+            new AuthenticationToken { Name = "refresh_token", Value = properties.GetTokenValue("refresh_token")! },
+            new AuthenticationToken { Name = "expires_at", Value = now.AddSeconds(900).ToString("o", CultureInfo.InvariantCulture) },
+        ]);
+        properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
+        var http = new DefaultHttpContext();
+        CookieOptions.CookieManager.AppendResponseCookie(http, CookieOptions.Cookie.Name!, CookieOptions.TicketDataFormat.Protect(ticket), CookieOptions.Cookie.Build(http));
+        return Cookies(http.Response.Headers.SetCookie);
     }
 
     /// <summary>
