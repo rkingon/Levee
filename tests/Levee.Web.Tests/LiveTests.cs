@@ -334,8 +334,8 @@ public sealed class LiveTests
     public async Task No_one_signed_in_sees_what_anyone_may_so_their_stream_asks_nothing()
     {
         var (streaming, body, ended, held, time) = await Held(new(), "event: notes");
-        // A keep-alive says its wait ran on past the rechecks a signed-in caller would have been asked.
-        await Advancing(time, () => Said(body).Contains("levee:keepalive", StringComparison.Ordinal));
+        // Keep-alives past the one it may send as it opens: its own waits ran on past a recheck a signed-in caller would have been asked.
+        await Advancing(time, () => Regex.Count(Said(body), "levee:keepalive") >= 3);
         await ended.CancelAsync();
         await held.Writer.CompleteAsync();
         await streaming;
