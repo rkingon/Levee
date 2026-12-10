@@ -116,7 +116,8 @@ What fresh agents building one app from the brief, before and after its restruct
   ([held](decisions/a-held-root-named-by-its-entity-type.md)).
 - **A kept read across scopes with a platform credential exchanged over OAuth** (0.10's "not yet")
   ([its decision](decisions/a-platforms-oauth-client-under-a-read-kept-for-everyone.md)).
-- **`[Unit]` published in JSON Schema, OpenAPI and MCP,** not only the catalog.
+- **`[Unit]` published in JSON Schema, OpenAPI and MCP,** not only the catalog
+  ([its decision](decisions/a-unit-in-json-schema-openapi-and-mcp.md)).
 
 ### What 0.11.0's audit left
 

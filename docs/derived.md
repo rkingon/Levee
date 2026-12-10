@@ -446,5 +446,7 @@ take (`JobOptions.Timeout`), and the queues' workers and rate (`QueueOptions.Max
   table and code, written to this page's pattern, with the pieces above.
 - [A version-held operation naming a root keyed by a shared `Guid`](decisions/a-roots-id-of-its-own-type.md), or
   [kinds of root sharing one id](decisions/a-held-root-named-by-its-entity-type.md): key each root by a typed id of its own.
+- [A shared id refused at the build](decisions/a-typed-id-asked-at-the-build.md): which roots an id keys is the model's,
+  so the Host refuses it at start, its fix the typed id.
 - [A second version on the root](decisions/a-write-held-to-a-root-it-only-reads.md): the root keeps one; what a value reads
   is named in the model and fingerprinted ([its decision](decisions/a-recompute-held-to-the-inputs-it-read.md)).

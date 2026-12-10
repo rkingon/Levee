@@ -209,7 +209,8 @@ addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation se
 
 A failure is asserted by its kind and code, the contract a client branches on, never by its message:
 `Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long")`, from Levee.Testing, on the send's own result (inline,
-or the local the send initializes), returning the error for whatever else the test asserts of it.
+or the local the send initializes), returning the error for whatever else the test asserts of it. A subscription's
+refusal as it opens is asserted the same way, on what its `SubscribeAsync` answered.
 
 ## What the catalog declares, a test asserts
 
