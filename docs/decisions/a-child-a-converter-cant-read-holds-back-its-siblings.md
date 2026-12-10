@@ -1,17 +1,19 @@
 ---
-status: held
-release: 0.12.0
+status: built
+release: next
 from: an audit
 ---
 
 # A child its converter can't read, holding back its siblings' poll
 
-Held for 0.12.1: a root polled per child reads each candidate child's key, name and age through the model's mapping
-before the model's query (its filters, then the app's `where`) has said which children there are, so a row the query
-would leave out (a retired number) holding a value its converter refuses (a name from before the converter) throws as
-it's read, and the poll of every child of that root stops with it, until the row is changed.
+Built: a root polled per child reads nothing of a candidate row as the model maps it until the model's own query (its
+query filters, then the app's `where`) has taken it, matched by the key as it's stored, in the database, and its owner,
+as the database holds it, fits its root's connection. A row the query leaves out, or another owner's, is never decoded,
+so one holding a value its converter refuses (a retired number's name from before the converter) holds back no sibling.
+A poll's accept and back-off hold every candidate row for share before the query judges it, then take only those rows the
+query still takes and whose owner still fits: a child retired or moved as its page is kept is waited for, and nothing is
+kept nor its cursor moved. A row the query takes, and whose owner fits, that the converter can't read still fails the
+read, as the model's own read of it would.
 
-**Why:** the fix reorders the read under its lock: the model's query decides which rows are children first, and
-only those are converted and locked, with the transaction's ownership checks kept as they are. That's a rewrite of the
-read three rounds of this release have already reshaped, not a gate's change. Until then a child row the converter
-can't read is the app's to correct (or to remove), whatever the query makes of it.
+**Why:** which rows are children is the model's answer, so the model's mapping is owed only to the rows it names; a row
+it leaves out is the app's history, not its configuration, and shouldn't stop every other child of the connection.

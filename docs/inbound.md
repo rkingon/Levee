@@ -111,13 +111,13 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
 sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
 kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
-package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes, and `.AddArgsEncryption(...)` on
+package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes (1.0.0), and `.AddArgsEncryption(...)` on
 `AddLeveeOxbow(...).AddLeveeJobs()` ([Operations](operations.md#you-write) shows it whole), over the key ring every node
 shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
 
 ```xml
-<!-- Directory.Packages.props: Oxbow's version as `dotnet list package --include-transitive` prints it for the Host -->
-<PackageVersion Include="Oxbow.DataProtection" Version="<Oxbow's version>" />
+<!-- Directory.Packages.props: the version of Oxbow that Levee.Oxbow takes -->
+<PackageVersion Include="Oxbow.DataProtection" Version="1.0.0" />
 <!-- the Composition project (the Host, where there's none) -->
 <PackageReference Include="Oxbow.DataProtection" />
 ```
@@ -710,7 +710,9 @@ it, sealed, with the job that processes it. Then it answers:
 
 Never 4xx for the payload's shape: a payload that doesn't read as the source's record is kept and rejected, not refused
 back to a vendor that would retry it or give up on the endpoint. The record is read tolerantly, so a member the vendor adds
-reaches the hook. Its members are read as camelCase, unless the source says how its vendor names them, `o.Naming` on its
+reaches the hook. A member the vendor may leave out has a default, `string? Phone = null`: nullable says its value may be
+null, the default says it may be absent. One with no default that a payload leaves out doesn't read (`it lacks phone`),
+and the delivery is rejected, answered 2xx as every kept delivery is. Its members are read as camelCase, unless the source says how its vendor names them, `o.Naming` on its
 `AddLeveeInbound` (`JsonKnownNamingPolicy.SnakeCaseLower` for `message_id`), or a member says it, `[JsonPropertyName]`; a
 poll's record is written the same way before it's read back.
 
@@ -952,7 +954,9 @@ or `Expired` (its payload gone, past `ReplayFor`). Replayed from a read, it's re
 A test posts what the vendor would, through the Host's own route, so the signature is verified and the delivery kept and
 processed as in production: `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` (`Levee.Testing`) for a Standard
 Webhooks source, `secret` the `whsec_` text its connection is given, sent with the Host's test client; then it waits for what processing committed, as a job's test does
-([Testing](testing.md#jobs-and-processes)). A source signed another way is posted as its vendor documents, its `Verify`
+([Testing](testing.md#jobs-and-processes)). The 2xx says the delivery was kept, not that it read: a test asserts what its
+hook wrote, through the app's own reads, or how it ended, through an operation of the app's over
+[`IInboundDeliveries.ListAsync`](#looked-at-and-replayed). A source signed another way is posted as its vendor documents, its `Verify`
 held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
 Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
 
@@ -1103,7 +1107,8 @@ scope, partition, parent or platform its root's deliveries are bound to (a scope
 so no tenant's row names another's connection to be polled for it. One that isn't is logged and left out. A child that's an
 aggregate's part is named by its own key to its own root. A child is a row the model's own query for it takes, its query
 filters and `where` alike, `where` given or not. A child gone, or left out by them, is no longer polled, and its cursor is
-swept.
+swept. Nothing of a row is read as the model maps it until the query has taken it and its owner fits, so a row left out
+holding a value its converter can't read (a retired number's name from before the converter) holds back no sibling.
 
 <!-- snippet: inbound-child-root -->
 ```csharp

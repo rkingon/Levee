@@ -146,8 +146,10 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
 
     /// <summary>
     /// The children of <paramref name="roots"/> (each by its key, with the binding it reads to now) the child's mapped query takes,
-    /// whose owner fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, each row of
-    /// <paramref name="child"/> is held for share until the transaction ends, before anything of it is read or taken.
+    /// whose owner fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, every row of
+    /// <paramref name="child"/> under them is held for share until the transaction ends before the query judges any, and only
+    /// those rows are taken. Nothing of a row is read as the model maps it until the query has taken it and its owner fits, so a
+    /// row left out holding a value its mapping can't read holds back no sibling.
     /// </summary>
     private async Task<IReadOnlyList<PolledChild>> ChildRowsAsync(string source, InboundRoot root, IReadOnlyDictionary<Guid, InboundBinding> roots, string? child,
         bool locking, CancellationToken ct)
@@ -165,56 +167,68 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         }
         IProperty PropertyOf(string property) => type.FindProperty(property)
             ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property));
-        string ColumnOf(string property) => Column(type, PropertyOf(property));
+        string ColumnOf(string property) => Identifiers.Quote(Column(type, PropertyOf(property)));
         var key = type.FindPrimaryKey()!.Properties[0];
         var name = PropertyOf(children.Name);
         var age = children.Age is { } aged ? PropertyOf(aged) : null;
-        var rootKey = Identifiers.Quote(ColumnOf(children.RootKey));
-        await using var command = db.Database.GetDbConnection().CreateCommand();
-        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        // The owner alone is read as the database holds it: it's what the table's policies compare.
-        command.CommandText = $"select {Identifiers.Quote(Column(type, key))}, {rootKey}, {Identifiers.Quote(Column(type, name))}, "
-            + $"{(age is null ? "null" : Identifiers.Quote(Column(type, age)))}, "
-            + $"{(isolation.Column is { } owner ? $"{Identifiers.Quote(owner)}::text" : "null::text")} "
-            + $"from {relation} where {rootKey} = any(@levee_roots)"
-            + (child is null ? "" : $" and {Identifiers.Quote(Column(type, name))} = @levee_child")
-            + $" order by 1{(locking ? " for share" : "")}";
-        command.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_roots", [.. roots.Keys]));
-        if (child is not null)
+        var (keyColumn, nameColumn, rootKey) = (Identifiers.Quote(Column(type, key)), ColumnOf(children.Name), ColumnOf(children.RootKey));
+        string[]? held = null;
+        if (locking)
         {
-            command.Parameters.Add(name.GetRelationalTypeMapping().CreateParameter(command, "levee_child", child));
+            // Held before the query judges them, and named by their place alone (a partition's table and the row's place in it): a
+            // change racing this is waited for, then read.
+            await using var hold = db.Database.GetDbConnection().CreateCommand();
+            hold.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+            hold.CommandText = $"select tableoid::text || ':' || ctid::text from {relation} where {rootKey} = any(@levee_roots)"
+                + (child is null ? "" : $" and {nameColumn} = @levee_child") + " order by tableoid, ctid for share";
+            hold.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_roots", [.. roots.Keys]));
+            if (child is not null)
+            {
+                hold.Parameters.Add(name.GetRelationalTypeMapping().CreateParameter(hold, "levee_child", child));
+            }
+            var places = new List<string>();
+            await using (var reader = await hold.ExecuteReaderAsync(ct))
+            {
+                while (await reader.ReadAsync(ct))
+                {
+                    places.Add(reader.GetString(0));
+                }
+            }
+            if (places.Count == 0)
+            {
+                return [];
+            }
+            held = [.. places];
         }
-        var (readKey, readName, readAge) = (Mapped.Reader(key), Mapped.Reader(name), age is null ? null : Mapped.Reader(age));
-        var rows = new List<(object Key, Guid Root, string? Name, DateTimeOffset? Age, string? Owner)>();
+        // Which rows are children is the mapped query's answer alone (its query filters, and where when given), so leaving where
+        // out never lists a row the model hides; it's matched to the table by the key as it's stored, in the database.
+        await using var command = ChildQuery.Of(children.Type).Taken(db, relation, rootKey, [.. roots.Keys], key, child is null ? null : (name, child), children.Where);
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        // The owner as the database holds it, what the table's policies compare; the key as text, only for a log.
+        command.CommandText = $"select c.{rootKey}, {(isolation.Column is { } owner ? $"c.{Identifiers.Quote(owner)}::text" : "null::text")}, c.{keyColumn}::text, "
+            + $"c.{nameColumn}, {(age is null ? "null" : $"c.{Identifiers.Quote(Column(type, age))}")} from {relation} c "
+            + $"where c.{keyColumn} in ({command.CommandText})" + (held is null ? "" : " and c.tableoid::text || ':' || c.ctid::text = any(@levee_held)") + $" order by c.{keyColumn}";
+        if (held is not null)
+        {
+            command.Parameters.Add(new NpgsqlParameter<string[]>("levee_held", held));
+        }
+        var (readName, readAge) = (Mapped.Reader(name), age is null ? null : Mapped.Reader(age));
+        var fitting = new List<PolledChild>();
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             while (await reader.ReadAsync(ct))
             {
-                rows.Add((readKey(reader, 0)!, reader.GetGuid(1), (string?)readName(reader, 2), (DateTimeOffset?)readAge?.Invoke(reader, 3),
-                    await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
+                var at = reader.GetGuid(0);
+                if (!Fits(roots[at], isolation, await reader.IsDBNullAsync(1, ct) ? null : reader.GetString(1)))
+                {
+                    LogChildUnfit(log, source, reader.GetString(2), relation);
+                    continue;
+                }
+                if ((string?)readName(reader, 3) is { Length: > 0 } named)
+                {
+                    fitting.Add(new PolledChild(at, named, (DateTimeOffset?)readAge?.Invoke(reader, 4)));
+                }
             }
-        }
-        // Which rows exist is the mapped query's answer alone (its query filters, and where when given), so leaving where out
-        // never lists a row the model hides.
-        if (rows.Count > 0)
-        {
-            var taken = await ChildQuery.Of(children.Type).TakenAsync(db, relation, ColumnOf(children.RootKey), [.. roots.Keys], key, child is null ? null : (name, child),
-                children.Where, ct);
-            rows = [.. rows.Where(r => taken.Contains(r.Key))];
-        }
-        var fitting = new List<PolledChild>();
-        foreach (var row in rows)
-        {
-            if (string.IsNullOrEmpty(row.Name))
-            {
-                continue;
-            }
-            if (!Fits(roots[row.Root], isolation, row.Owner))
-            {
-                LogChildUnfit(log, source, $"{row.Key}", relation);
-                continue;
-            }
-            fitting.Add(new PolledChild(row.Root, row.Name, row.Age));
         }
         // A name twice under one root is one child, polled at its youngest row's age.
         return [.. fitting.GroupBy(c => (c.Root, c.Name)).Select(g => g.OrderByDescending(c => c.Age).First())];
@@ -423,7 +437,7 @@ internal sealed class RootQuery<TRoot> : RootQuery
         [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
 }
 
-/// <summary>Which of a child's rows its model takes: its own query, query filters and all, over the rows the listing reads.</summary>
+/// <summary>Which of a child's rows its model takes: its own query, query filters and all, as the database runs it.</summary>
 internal abstract class ChildQuery
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ChildQuery> Made = new();
@@ -431,18 +445,19 @@ internal abstract class ChildQuery
     public static ChildQuery Of(Type child) => Made.GetOrAdd(child, c => (ChildQuery)Activator.CreateInstance(typeof(ChildQuery<>).MakeGenericType(c))!);
 
     /// <summary>
-    /// The keys, as the model holds and compares them, of the children of <paramref name="roots"/> (of those, the one
-    /// <paramref name="named"/> names, when given) that the child's mapped query takes, and <paramref name="where"/> when given.
+    /// The command, unrun, that selects the stored key of each child of <paramref name="roots"/> (of those, the one
+    /// <paramref name="named"/> names, when given) the child's mapped query takes, and <paramref name="where"/> when given: what
+    /// the model would select, never read through it.
     /// </summary>
-    public abstract Task<HashSet<object>> TakenAsync(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key,
-        (IProperty Property, string Value)? named, LambdaExpression? where, CancellationToken ct);
+    public abstract DbCommand Taken(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key, (IProperty Property, string Value)? named,
+        LambdaExpression? where);
 }
 
 internal sealed class ChildQuery<TChild> : ChildQuery
     where TChild : class
 {
-    public override async Task<HashSet<object>> TakenAsync(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key,
-        (IProperty Property, string Value)? named, LambdaExpression? where, CancellationToken ct)
+    public override DbCommand Taken(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key, (IProperty Property, string Value)? named,
+        LambdaExpression? where)
     {
         var rows = db.Set<TChild>().FromSqlRaw(Sql(relation, rootKeyColumn), new NpgsqlParameter<Guid[]>("levee_roots", roots)).AsNoTracking();
         if (where is not null)
@@ -454,17 +469,14 @@ internal sealed class ChildQuery<TChild> : ChildQuery
             var name = property.Name;
             rows = rows.Where(r => EF.Property<string?>(r, name) == value);
         }
-        var read = typeof(ChildQuery<TChild>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-            .MakeGenericMethod(key.ClrType);
-        var taken = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
-        return new HashSet<object>(taken.Select(k => k!), key.GetKeyValueComparer());
+        return (DbCommand)typeof(ChildQuery<TChild>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(key.ClrType).Invoke(null, [rows, key.Name])!;
     }
 
     // Names the model holds, quoted; the roots are a parameter.
-    private static string Sql(string relation, string rootKeyColumn) => "select * from " + relation + " where " + Identifiers.Quote(rootKeyColumn) + " = any(@levee_roots)";
+    private static string Sql(string relation, string rootKeyColumn) => "select * from " + relation + " where " + rootKeyColumn + " = any(@levee_roots)";
 
-    private static async Task<List<object?>> Keys<TKey>(IQueryable<TChild> rows, string name, CancellationToken ct) =>
-        [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
+    private static DbCommand Keys<TKey>(IQueryable<TChild> rows, string name) => rows.Select(r => EF.Property<TKey>(r, name)).CreateDbCommand();
 }
 
 /// <summary>
