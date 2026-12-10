@@ -12,8 +12,8 @@ Built: each shape a flaky test took is fixed where it's written, and a check ref
   recorder's slow paths hold their thread until the test lets go, where a sleep raced a stopwatch. `TestShapesTests`
   (Levee.Docs.Tests) refuses a `Thread.Sleep` or `Stopwatch` in any test project. Left, with why: time Postgres keeps
   (a lease, a term, a once-window's `clock_timestamp()`), which no fake clock moves; a delay that can only make a test
-  weaker, never fail it; and three that need the code to take a `TimeProvider` first (`LeveeLive`'s push deadline, the
-  once recorder, a stream's idle timeout), `LeveeLive`'s named in the check as its one exception.
+  weaker, never fail it; and three that needed the code to take a `TimeProvider` first (`LeveeLive`'s push deadline, the
+  once recorder, a stream's idle timeout), which [it now does](time-held-to-its-timeprovider.md).
 - **Observation across the process:** three listeners that heard every test's spans keep their own test's trace, as
   `Traced` does; the check refuses a span listener or measurement callback in a member that compares no `TraceId`.
 - **A substring matched in random data:** two values looked for beside a call id's hex are matched whole.
