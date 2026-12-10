@@ -159,6 +159,22 @@ public sealed class VendorWire
         return this;
     }
 
+    /// <summary>
+    /// Drops every answer still queued, an <see cref="EveryTime"/> included, and what the wire was sent: called first by a test
+    /// of a Host its collection shares, so an answer an earlier test queued and never had taken (it failed before its send)
+    /// answers none of this test's sends, and <see cref="Sent"/> is this test's.
+    /// </summary>
+    public void Reset()
+    {
+        lock (_lock)
+        {
+            _answers.Clear();
+            _sent.Clear();
+            _last = null;
+            _every = null;
+        }
+    }
+
     private VendorWire Queue(HttpStatusCode status, string? json, TimeSpan? retryAfter, IReadOnlyDictionary<string, string>? headers)
     {
         if (retryAfter is { } wait && (wait < TimeSpan.Zero || wait.Ticks % TimeSpan.TicksPerSecond != 0))
@@ -561,7 +577,10 @@ public enum InboundPollEnd
     /// <summary>No root, or one the source's <c>where</c> leaves out: nothing to poll.</summary>
     Gone,
 
-    /// <summary>Another poll holds the connection, or it's backing off after a refusal.</summary>
+    /// <summary>
+    /// Another poll holds the connection, it's backing off after a refusal, or, for a child polled by its age, its age's step since
+    /// its last kept poll hasn't passed, on the database's clock.
+    /// </summary>
     Held,
 
     /// <summary>Its lease ran out while it read: nothing kept.</summary>

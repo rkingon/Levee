@@ -739,6 +739,24 @@ public sealed class VendorWireTests
         Assert.Throws<InvalidOperationException>(() => wire.EveryTime());
     }
 
+    /// <summary>What an earlier test of a shared Host left queued (it failed before its send) answers none of the next test's sends.</summary>
+    [Fact]
+    public async Task A_reset_drops_every_answer_left_queued_its_every_time_and_what_was_sent()
+    {
+        var (services, wire) = Compose();
+        await using var _ = services;
+        var parts = services.GetRequiredService<PartsApi>();
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-1", 4.5m)).Answers(HttpStatusCode.InternalServerError).EveryTime();
+        await parts.FindAsync("p-1", Ct);
+
+        wire.Reset();
+
+        Assert.Empty(wire.Sent);
+        wire.Answers(HttpStatusCode.OK, new PartRecord("p-2", 1m));
+        Assert.Equal(new PartRecord("p-2", 1m), (await parts.FindAsync("p-2", Ct)).Value);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => parts.FindAsync("p-3", Ct));
+    }
+
     [Fact]
     public async Task An_answer_without_a_body_carries_no_content_type()
     {

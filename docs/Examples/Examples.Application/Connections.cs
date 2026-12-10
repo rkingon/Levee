@@ -94,6 +94,16 @@ internal sealed class KeepAcmePaymentHandler(INotes notes) : IOperationHandler<K
 public interface IAcmeFeeds
 {
     Task<Result<AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct);
+
+    Task<Result<AcmeStatuses>> StatusesAsync(string acmeId, string? since, Sealed<AcmeAccount> account, CancellationToken ct);
+}
+
+internal sealed class ReadAcmeStatusesHandler(ITenantConnections connections, IAcmeFeeds feeds) : IOperationHandler<ReadAcmeStatuses, AcmeStatuses>
+{
+    public async Task<Result<AcmeStatuses>> HandleAsync(ReadAcmeStatuses operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(operation.Connection, ct) is { } connection
+            ? await feeds.StatusesAsync(operation.AcmeId, operation.Since, connection.Account, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
 }
 
 internal sealed class ReadAcmeFeedHandler(ITenantConnections connections, IAcmeFeeds feeds) : IOperationHandler<ReadAcmeFeed, AcmeFeedPage>

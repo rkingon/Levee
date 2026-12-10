@@ -144,6 +144,68 @@ public sealed class SentText : IAggregateRoot
     public bool Settled { get; private set; }
 
     public uint Version { get; private set; }
+
+    private static readonly string[] Order = ["queued", "sent", "delivered", "failed"];
+
+    /// <summary>A status never moves back: a later one's write stays whatever an earlier one's retry writes after.</summary>
+    public void Track(string status)
+    {
+        if (Array.IndexOf(Order, status) > Array.IndexOf(Order, Status))
+        {
+            Status = status;
+            Settled = status is "delivered" or "failed";
+        }
+    }
+}
+
+/// <summary>A channel under a project's line, polled on its own, keyed by the vendor's bytes.</summary>
+public sealed class LineChannel : IAggregateRoot
+{
+    public byte[] Id { get; private set; } = [];
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A text whose age the model keeps as Unix seconds, through a converter.</summary>
+public sealed class AgedText : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string VendorId { get; private set; } = "";
+
+    public DateTimeOffset SentAt { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A project's conversation with one sender, started by the first text the sender sends: one per sender.</summary>
+public sealed class Conversation : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Sender { get; private set; } = "";
+
+    public int Received { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static Conversation Start(Guid id, string project, string sender) => new() { Id = id, Project = project, Sender = sender };
+
+    public void Receive() => Received++;
 }
 
 /// <summary>A tenant's line the platform keeps: read by its modes, written by the platform alone (EnableScopePartitionReadOnly).</summary>
@@ -196,6 +258,12 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         create table sent_texts (id uuid primary key, line uuid not null, project text not null, vendor_id text not null, sent_at timestamptz not null,
           status text not null, settled boolean not null);
         {LeveeSchema.Isolation("sent_texts", "project")}
+        create table line_channels (id bytea primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_channels", "project")}
+        create table aged_texts (id uuid primary key, line uuid not null, project text not null, vendor_id text not null, sent_at bigint not null);
+        {LeveeSchema.Isolation("aged_texts", "project")}
+        create table conversations (id uuid primary key, project text not null, sender text not null, received integer not null, unique (project, sender));
+        {LeveeSchema.Isolation("conversations", "project")}
         create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
         {LeveeSchema.Isolation("hooks", "scope")}
         create table platform_hooks (id uuid primary key, source text not null, event_id text not null, body text not null);
@@ -265,6 +333,35 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
             e.Property(t => t.Status).HasColumnName("status");
             e.Property(t => t.Settled).HasColumnName("settled");
         });
+        modelBuilder.Entity<LineChannel>(e =>
+        {
+            e.ToTable("line_channels");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Line).HasColumnName("line");
+            e.Property(c => c.Project).HasColumnName("project");
+            e.Property(c => c.Name).HasColumnName("name");
+            e.Property(c => c.Active).HasColumnName("active");
+        });
+        modelBuilder.Entity<AgedText>(e =>
+        {
+            e.ToTable("aged_texts");
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(t => t.Line).HasColumnName("line");
+            e.Property(t => t.Project).HasColumnName("project");
+            e.Property(t => t.VendorId).HasColumnName("vendor_id");
+            e.Property(t => t.SentAt).HasColumnName("sent_at").HasConversion(at => at.ToUnixTimeSeconds(), seconds => DateTimeOffset.FromUnixTimeSeconds(seconds));
+        });
+        modelBuilder.Entity<Conversation>(e =>
+        {
+            e.ToTable("conversations");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Project).HasColumnName("project");
+            e.Property(c => c.Sender).HasColumnName("sender");
+            e.Property(c => c.Received).HasColumnName("received");
+        });
         modelBuilder.Entity<KeptLine>(e =>
         {
             Line(e, "kept_lines");
@@ -304,8 +401,11 @@ public interface IHookLines
 
     Task WritePlatformAsync(Guid id, string source, string eventId, string body, CancellationToken ct);
 
-    /// <summary>A sent text's status, never moved back: a later one's write stays whatever an earlier one's retry writes after.</summary>
+    /// <summary>A sent text's status, tracked on its aggregate as read.</summary>
     Task TrackAsync(string vendorId, string status, CancellationToken ct);
+
+    /// <summary>A text from <paramref name="sender"/>, counted on its conversation, which the first text starts.</summary>
+    Task ReceiveAsync(Guid id, string project, string sender, CancellationToken ct);
 }
 
 [Adapter]
@@ -324,11 +424,24 @@ internal sealed class EfHookLines(InboundRootsDb db) : IHookLines
         _ => null,
     };
 
-    public Task TrackAsync(string vendorId, string status, CancellationToken ct) =>
-        db.Database.ExecuteSqlAsync($"""
-            update sent_texts set status = {status}, settled = {status} in ('delivered', 'failed')
-            where vendor_id = {vendorId} and array_position(array['queued', 'sent', 'delivered', 'failed'], status) < array_position(array['queued', 'sent', 'delivered', 'failed'], {status}::text)
-            """, ct);
+    public async Task TrackAsync(string vendorId, string status, CancellationToken ct)
+    {
+        var text = await db.Set<SentText>().SingleAsync(t => t.VendorId == vendorId, ct);
+        await Racing.ArriveAsync(vendorId, ct);
+        text.Track(status);
+    }
+
+    public async Task ReceiveAsync(Guid id, string project, string sender, CancellationToken ct)
+    {
+        var conversation = await db.Set<Conversation>().SingleOrDefaultAsync(c => c.Sender == sender, ct);
+        await Racing.ArriveAsync(sender, ct);
+        if (conversation is null)
+        {
+            conversation = Conversation.Start(id, project, sender);
+            db.Add(conversation);
+        }
+        conversation.Receive();
+    }
 
     public Task WriteAsync(Guid id, string scope, string source, string eventId, string body, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"insert into hooks (id, scope, source, event_id, body) values ({id}, {scope}, {source}, {eventId}, {body})", ct);
@@ -416,6 +529,22 @@ internal sealed class TrackSentTextHandler(IHookLines lines) : IOperationHandler
     }
 }
 
+/// <summary>A text from a sender, counted on the conversation it starts or continues, in the line's project.</summary>
+[Operation("probe.text_received", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ReceiveText(string Scope, string Sender) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class ReceiveTextHandler(IHookLines lines) : IOperationHandler<ReceiveText, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
+    {
+        await lines.ReceiveAsync(context.NewId(), operation.Scope, operation.Sender, ct);
+        return Unit.Value;
+    }
+}
+
 /// <summary>A delivery's write that leaves the hook's record to a job: what the job writes is still the connection's.</summary>
 [Operation("probe.hook_later", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RecordHookLater(string Scope, string Source, string EventId, string Body) : IOperation<Unit>, IScopedOperation
@@ -456,7 +585,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" or "telnyx-now" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
