@@ -6,6 +6,10 @@ namespace Levee.EntityFrameworkCore;
 /// Work as the database's owner, outside any operation: a Tool's migrations and role bootstrap. Everything else reaches the
 /// database only inside an operation's unit of work (LEVEE018 holds this to Tools and tests).
 /// </summary>
+[Brief("A tenant the platform seeds, and its first member",
+    Shape = "A verb of the Tool's: LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, \"<top role>\", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member <tenant> <subject> in development. Every later member through an operation.",
+    Index = "`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's",
+    Doc = "docs/postgres.md#Setup, as the owner")]
 public static class LeveeOwner
 {
     // A count, not a flag: runs may nest and end in any order, and owner work lasts until the last has ended.

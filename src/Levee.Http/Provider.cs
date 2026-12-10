@@ -18,6 +18,10 @@ namespace Levee.Http;
     Shape = "Hand the SDK <client>.Transport() (its HttpClient argument, or from its HttpClientFactory), its retries off; each SDK call in an action, <client>.SendAsync<T>(async t => await <sdkCall>(t), ct), keyed SendAsync<T>(async (key, t) => await <sdkCall>(key, t), sendId, ct).",
     Index = "`ProviderClient<T>.Transport()` handed to the SDK, each SDK call in an action",
     Doc = "docs/providers.md#A vendor reached by its SDK")]
+[Brief("A vendor's stand-in on a developer's machine",
+    Shape = "https, under a development CA the provider's own SocketsHttpHandler trusts (SslOptions.CertificateChainPolicy, CustomRootTrust) where the app's [AdapterSetup] registers it, the CA and the stand-in's address in appsettings.Development.json alone. Never http, nor trust widened beyond the provider's own client.",
+    Index = "a provider's stand-in: https under a development CA its handler trusts",
+    Doc = "docs/connections.md#Where it's opened")]
 public sealed class ProviderAttribute(string name) : Attribute
 {
     public string Name { get; } = name;

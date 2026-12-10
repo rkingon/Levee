@@ -380,7 +380,7 @@ public sealed class ProviderCredential
                 SealedOutcome.Opened => read(slot, payload!),
                 // Not a bug: its call may succeed once the key's store or its protection answers again.
                 SealedOutcome.Unreachable => Unavailable(opener, slot, failure),
-                _ => Unreadable(opener, slot, "it doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row)", failure),
+                _ => Unreadable(opener, slot, "it doesn't open (its key gone from the ring, its ciphertext changed or copied from another row, or its database restored or renamed)", failure),
             };
         }
         catch

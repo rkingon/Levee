@@ -1,0 +1,35 @@
+---
+bump: patch
+---
+
+## Levee
+- **A refused poll whose back-off can't be written is answered as an accept is:** `Failed`, its claim given up for the next
+  tick, rather than an exception out of the poll; and one whose child changed while it read is `Lost`, with nothing backed off.
+- **A webhook's payload that doesn't read names both fixes:** a default on a member the vendor may leave out
+  (`string? Phone = null`), or the vendor's naming.
+- **Revoking or demoting a partition's last top-role holder says what it would leave:** no one holding the top role.
+
+## Levee.EntityFrameworkCore
+- **A child's `where` may read its version:** a root polled per child whose child's `where` reads the aggregate's `Version`
+  (`xmin`) lists and polls it, where it failed the whole fan-out.
+- **The start's refusal of an aggregate's unheld tables names the schema Levee is in:** `UpgradeLeveeSchema("<schema>")`,
+  `HoldAggregates<T>("<schema>")` and `dotnet levee db grants --schema <schema>`, where an installation isn't in `public`.
+- **The brief's index names a seeded tenant's first member** (`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's).
+
+## Levee.Http
+- **A sealed credential that doesn't open names a restored or renamed database** among its causes.
+- **The brief's index names a provider's stand-in on a developer's machine:** https under a development CA its handler trusts.
+
+## Levee.Cli
+- **The brief's `[SignedIn]` records give a credential's kinds their access words** (`IReadOnlySet<string> Access`,
+  `IAccessLimitedPrincipal`), as LEVEE044 takes them: a platform's, a client's and an organization's client's.
+
+## Docs
+- **The docs' Tool's `first-member` seeds only a tenant with no member,** and a verb short of an argument is refused before any
+  deploy step runs.
+- **Inbound:** a source over several roots polls each whole unless `PolledPer` names it, read by `InboundPoll.Root`; which rows
+  are a root's children is its query's answer against the key as stored, a name's converter reads back what it writes, and a
+  query filter reading another table isn't held until the page commits; a member a payload may leave out is a constructor
+  parameter's or a `required` property's.
+- **Deploying:** Hosts on Levee.Identity share one public origin, or each refuses the other's tokens.
+- **Connections:** each consent in a test takes a code of its own; Providers links a vendor's stand-in.

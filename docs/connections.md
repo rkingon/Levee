@@ -462,7 +462,9 @@ the refresh token back. A vendor that issues no refresh token is sent its token 
 The token endpoint is `<provider>_authorization_code`, its pipeline Levee's alone: no handler or configuration of the
 app's reaches it, its transport reuses no connection and answers no challenge, so a form is written once and what's read
 is the wire's own answer. Its client is read from the settings once for each exchange, and held to the origin the Host
-started with: settings that move it are refused before anything is spent. A test fakes it with `AddLeveeVendorWire("<provider>_authorization_code")`.
+started with: settings that move it are refused before anything is spent. A test fakes it with
+`AddLeveeVendorWire("<provider>_authorization_code")`, each consent with a code of its own (`$"code-{Guid.NewGuid():N}"`):
+a code is spent across every scope, so one another test of the database spent is refused.
 
 A connection's grant is its row's, from a row the operation loaded, never one it made, on a root isolated by scope or by
 partition (`EnableScopeIsolation`, `EnableScopePartitionIsolation`; any other is refused): kept under the operation's
@@ -709,16 +711,16 @@ the app registers on the provider, run with the request as it will be sent: they
 credential. The guarantee is that the adapter's action and the app's other code never hold the plaintext; a vendor's webhook key is
 held only by the source's `Verify`, which is trusted with it the same way.
 
-A credential that doesn't open (its key gone from the ring, its ciphertext changed or copied from another row) answers
-`provider.credential_unreadable`, `Forbidden` and never retried, nothing recorded, exchanged or sent, logged as its
-connection; so does one that opens without a member the send puts on the wire, or with one the wire can't carry (a
-control character in a header, a username with a colon in HTTP Basic, a path segment of dots). The tenant takes it in
-again; it's never copied. A key the ring can't reach now (its store, or the KMS protecting it, not answering) answers
-`provider.credential_unavailable`, `Unavailable` and transient, nothing recorded or sent, so a job tries it again after
-its backoff. Both are Levee's own codes, so the operation declares neither, and the app maps them as it maps any:
-the first to "reconnect your account", the second to "try again". A connection's own client is judged the same way,
-before any token is looked up, so a token held fresh isn't sent for a credential that no longer opens.
-`provider.credential_refused` stays the vendor's answer to a credential it doesn't know.
+A credential that doesn't open (its key gone from the ring, its ciphertext changed or copied from another row, its
+database restored or renamed) answers `provider.credential_unreadable`, `Forbidden` and never retried, nothing recorded,
+exchanged or sent, logged as its connection; so does one that opens without a member the send puts on the wire, or with
+one the wire can't carry (a control character in a header, a username with a colon in HTTP Basic, a path segment of
+dots). The tenant takes it in again; it's never copied. A key the ring can't reach now (its store, or the KMS
+protecting it, not answering) answers `provider.credential_unavailable`, `Unavailable` and transient, nothing recorded
+or sent, so a job tries it again after its backoff. Both are Levee's own codes, so the operation declares neither, and
+the app maps them as it maps any: the first to "reconnect your account", the second to "try again". A connection's own
+client is judged the same way, before any token is looked up, so a token held fresh isn't sent for a credential that no
+longer opens. `provider.credential_refused` stays the vendor's answer to a credential it doesn't know.
 
 The send's answer is the judgement: there's no way to open a credential to see whether it would, which would be a read
 of the plaintext by the app's code ([held](decisions/a-sealed-credential-judged-before-its-send.md)).

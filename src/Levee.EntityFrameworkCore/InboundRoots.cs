@@ -371,7 +371,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     private static string Column(IEntityType type, IProperty property) =>
         property.GetColumnName(StoreObjectIdentifier.Table(type.GetTableName()!, type.GetSchema())) ?? property.Name;
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that doesn't open (its ciphertext changed or copied from another row, or its key gone from the ring); it's left out")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that doesn't open (its ciphertext changed or copied from another row, its key gone from the ring, or its database restored or renamed); it's left out")]
     private static partial void LogUnreadable(ILogger logger, string source, string connection, string slot);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that holds no key as its text is registered to read; it's left out")]

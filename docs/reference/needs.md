@@ -49,6 +49,7 @@ what's still missing as Levee's gap.
 - [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
 - [A sent item's status polled by its age until it settles (a text's delivery, a payment's)](#a-sent-items-status-polled-by-its-age-until-it-settles-a-texts-delivery-a-payments) → `InboundCadence.ByAge(...)` with `PolledPer(..., age:)`
 - [A sign-in ended for every client it reached (a person signing out)](#a-sign-in-ended-for-every-client-it-reached-a-person-signing-out) → Levee's, at `connect/revoke` and `connect/endsession`; what the app keeps per sign-in: `o.SignIn.SignsOut(...)`
+- [A tenant the platform seeds, and its first member](#a-tenant-the-platform-seeds-and-its-first-member) → `LeveeOwner.GrantMembershipAsync` in a verb of the Tool's
 - [A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)](#a-tenants-credential-handed-to-what-isnt-an-http-send-a-clis-environment-a-sockets-handshake) → `ICredentialHandover` in an `[Adapter(TakesCredentials = true)]`
 - [A test of the pipeline as production runs it, or of a vendor's webhook](#a-test-of-the-pipeline-as-production-runs-it-or-of-a-vendors-webhook) → `LeveePostgres.StartAsync` (Levee.Testing); `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` with the Host's test client
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
@@ -66,6 +67,7 @@ what's still missing as Levee's gap.
 - [A vendor's answer read as it arrives (a model's tokens)](#a-vendors-answer-read-as-it-arrives-a-models-tokens) → `StreamAsync<TEvent>(request, ct)`
 - [A vendor's callback answered with an operation's result (a synchronous webhook)](#a-vendors-callback-answered-with-an-operations-result-a-synchronous-webhook) → the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`; `LeveeBody<T>`
 - [A vendor's deliveries kept, processed as the connection with each write once, polled, replayed](#a-vendors-deliveries-kept-processed-as-the-connection-with-each-write-once-polled-replayed) → `IInboundDeliveries.ListAsync` and `ReplayAsync` in a handler; `o.PolledBy<TPoll>(every)`; `AddLeveeInbound<TSource, TRecord>(name, o => o.Connect = ...)` where the app composes
+- [A vendor's stand-in on a developer's machine](#a-vendors-stand-in-on-a-developers-machine) → a provider's stand-in: https under a development CA its handler trusts
 - [A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)](#a-vendors-token-for-the-apps-client-id-and-secret-oauth-20-client-credentials) → `AddLeveeClientCredentials<TSettings>(settings => new ClientCredentials(...))` on the provider
 - [A vendor's webhook (a signed callback: an inbound text, a payment's event)](#a-vendors-webhook-a-signed-callback-an-inbound-text-a-payments-event) → `o.ConnectFrom<TRoot, TKey>(...)`, its key sealed on the connection; an `IInboundSource<TRecord>`, registered with `AddLeveeInbound`; `MapLeveeWebhook<TSource>("/webhooks/<vendor>/{connection}")` in the Host
 - [A webhook written once across an organization's projects, its conversation kept where it began](#a-webhook-written-once-across-an-organizations-projects-its-conversation-kept-where-it-began) → `IPartitionClaims` in the partition's write, `FindAsync` in the parent's read
@@ -234,6 +236,10 @@ what's still missing as Levee's gap.
 
 - `SignInMethods`: Levee's: a web's revocation (connect/revoke) or connect/endsession ends that sign-in for every client; the person's other sign-ins go on. Only an app keeping something per sign-in adds o.SignIn.SignsOut(...), its write sent after a confirmed sign-out. ([Sign-in: Signing out](../sign-in.md#signing-out))
 
+### A tenant the platform seeds, and its first member
+
+- `LeveeOwner`: A verb of the Tool's: LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "&lt;top role>", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member &lt;tenant> &lt;subject> in development. Every later member through an operation. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+
 ### A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)
 
 - `ICredentialHandover`: An [Adapter(TakesCredentials = true)] taking ICredentialHandover: in a long step, handover.OpenAsync(this, &lt;yourConnectionId>, (&lt;YourRoot> r) => r.&lt;YourColumn>, [c => c.&lt;YourMember>], (credential, ct) => ..., ct), credential.Of(c => c.&lt;YourMember>) used inside. Never kept, returned or answered. ([A tenant's vendor connection: Handed to what isn't HTTP](../connections.md#handed-to-what-isnt-http))
@@ -311,6 +317,10 @@ what's still missing as Levee's gap.
 - `IInboundDeliveries`: IInboundDeliveries in a handler: ListAsync(source, since, take, ct) in a read, what arrived and how each ended; ReplayAsync(delivery, ct) in a write, reprocessing one failed, refused or rejected. ([A vendor's deliveries: Looked at, and replayed](../inbound.md#looked-at-and-replayed))
 - `IInboundPoll<TRecord>`: An IInboundPoll&lt;TRecord> in a Projection, o.PolledBy&lt;TPoll>(every), or o.PollFrom&lt;TRoot>(where) with no webhook (an IInboundHook&lt;TRecord> source): PollAsync reads past poll.Cursor via poll.ReadAsync, answering an InboundPage of InboundPolled(eventId, record). No cursor or poll job of the app's. ([A vendor's deliveries: Polled](../inbound.md#polled))
 - `LeveeInboundServiceCollectionExtensions`: AddLeveeInbound&lt;TSource, TRecord>(name, o => o.ConnectFrom&lt;TRoot, TKey>([r => r.&lt;YourKeySlotA>, r => r.&lt;YourKeySlotB>], k => k.&lt;YourSecret>, where: r => r.&lt;YourEnabled>)); a key in settings: o.Connect = (services, connection, ct) => an InboundConnection. Never a key opened by hand in Connect. ([A vendor's deliveries](../inbound.md))
+
+### A vendor's stand-in on a developer's machine
+
+- `[Provider]`: https, under a development CA the provider's own SocketsHttpHandler trusts (SslOptions.CertificateChainPolicy, CustomRootTrust) where the app's [AdapterSetup] registers it, the CA and the stand-in's address in appsettings.Development.json alone. Never http, nor trust widened beyond the provider's own client. ([A tenant's vendor connection: Where it's opened](../connections.md#where-its-opened))
 
 ### A vendor's token for the app's client id and secret (OAuth 2.0 client credentials)
 
@@ -418,7 +428,7 @@ what's still missing as Levee's gap.
 - `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. ([Sign-in](../sign-in.md))
 - `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync, ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation). ([Sign-in: You write](../sign-in.md#you-write))
 - `LeveeSignIn`: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync. ([Webs: Signing in](../web.md#signing-in))
-- `[SignedIn]`: Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; Caller.ParentClient IParentScopedPrincipal adding string ParentKey and IReadOnlySet&lt;string> Access; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
+- `[SignedIn]`: Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Guest IGuestPrincipal adding string ScopeKey; a credential's kind adds IReadOnlySet&lt;string> Access, its words, and IAccessLimitedPrincipal: Caller.Platform, Caller.Client IScopedPrincipal adding string ScopeKey, Caller.ParentClient IParentScopedPrincipal adding string ParentKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
 
 ### Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name
 

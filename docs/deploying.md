@@ -155,6 +155,9 @@ then roll the Hosts; a 0.12.0 Host runs beside them.
   ```
 
   A load balancer or ingress in front sets its own header limit the same way.
+- **One public origin, with Levee.Identity.** A token names the origin it was issued at as its issuer, and a Host takes
+  only its own issuer's: replicas behind one address share it, and two reached at different addresses (two development
+  ports) each refuse the other's tokens.
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
 
