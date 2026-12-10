@@ -215,7 +215,7 @@ public static class LeveeOwner
         var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
         // The provider's application at the id is only ever this row's own copy, made at its first token.
         if (applications
-            && await ScalarAsync(connection, transaction, """select a."Properties" from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, clientId)
+            && await ScalarAsync(connection, transaction, """select coalesce(a."Properties", '') from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, clientId)
                 is { } properties
             && !CopyOf(properties, id))
         {
@@ -227,6 +227,16 @@ public static class LeveeOwner
             || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
+        }
+        // Another schema's registered client, as the Tool's save looks in every one.
+        if (await ScalarAsync(connection, transaction, $"""
+                select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.relname = '{LeveeSchema.RegisteredClientTable}' and c.relkind = 'r' and n.nspname <> $1
+                  and (xpath('/row/held/text()', query_to_xml(format('select exists (select from %I.%I where client_id = %L) as held', n.nspname, c.relname, $2), false, false, '')))[1]::text = 'true'
+                limit 1
+                """, ct, schema, clientId) is { } other)
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"a registered client's row in {other}"));
         }
         if (await ScalarAsync(connection, transaction, $"""
                 insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by)
@@ -245,8 +255,13 @@ public static class LeveeOwner
             : throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "a registered client's row other than this one, or this row's id with other values"));
     }
 
+    // An application with no properties (OpenIddict keeps none as null) is no copy, as one of another row's isn't.
     private static bool CopyOf(string properties, Guid id)
     {
+        if (properties.Length == 0)
+        {
+            return false;
+        }
         try
         {
             using var json = System.Text.Json.JsonDocument.Parse(properties);

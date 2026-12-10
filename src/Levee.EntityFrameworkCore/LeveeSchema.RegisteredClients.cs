@@ -111,7 +111,7 @@ public static partial class LeveeSchema
                     and c.revoked_at is null;
                 return found;
               end $$;
-            -- 0.10.0's, kept for a Host from before: the transaction's scope's clients, never their hash.
+            -- 0.10.0's, kept for a Host from before: the transaction's scope's clients it can issue a token to, never their hash.
             create or replace function {{schema}}.levee_registered_client_list()
               returns table (id uuid, client_id text, access text[], issued_by text, issued_at timestamptz, activated_at timestamptz, revoked_at timestamptz)
               language sql stable security definer
@@ -119,6 +119,7 @@ public static partial class LeveeSchema
               as $$ select c.id, c.client_id, c.access, c.issued_by, c.issued_at, c.activated_at, c.revoked_at
                     from {{schema}}.{{RegisteredClientTable}} c
                     where not {{schema}}.levee_platform() and {{schema}}.levee_scope() <> '' and c.scope_key = {{schema}}.levee_scope()
+                      and starts_with(c.client_id, '{{ClientText.Lead}}') and c.handed_over_at is not null
                     order by c.issued_at, c.id $$;
             -- The write's or read's scope's, or parent's, clients, never their hash.
             create or replace function {{schema}}.levee_registered_client_listed()

@@ -88,7 +88,16 @@ public sealed partial class IdentityHostTests
         Assert.Contains("billing-sync", elsewhere.Message, StringComparison.Ordinal);
         await Assert.ThrowsAsync<InvalidOperationException>(() => AdoptAsync(db, "acme:live", id, "billing-other", secret, ["integration"]));
         // An id the Tool's client has, and the Tool's client at an adopted id, are each refused where they're made.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "acme-live", secret, ["integration"]));
+        foreach (var tools in new[] { "acme-live", "web" })
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => AdoptAsync(db, "acme:live", Guid.CreateVersion7(), tools, secret, ["integration"]));
+        }
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_registered_client where client_id in ('acme-live', 'web')"));
+        // The Tool's save holds one connection, its reservation's, through its commit.
+        await using (var single = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(db.Owner) { MaxPoolSize = 1, Timeout = 5 }.ConnectionString))
+        {
+            await LeveeIdentitySetup.ScopedClientAsync(single, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
+        }
         await using (var source = NpgsqlDataSource.Create(db.Owner))
         {
             var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeIdentitySetup.ScopedClientAsync(source, "billing-sync", "x", "acme:live", ["integration"], Ct));

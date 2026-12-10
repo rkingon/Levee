@@ -160,7 +160,7 @@ public static class LeveeIdentitySetup
         return new() { ClientId = clientId, ClientSecret = secret, ClientType = ClientTypes.Confidential, ConsentType = ConsentTypes.Implicit };
     }
 
-    // Its access words are its token's, never OAuth scopes it asks for: a client is issued what it was registered for.
+    // Its access words are its token's, each also a scope its token request may narrow it to.
     private static OpenIddictApplicationDescriptor Server(string clientId, string secret, IReadOnlyCollection<string> access)
     {
         ArgumentNullException.ThrowIfNull(access);
@@ -196,12 +196,14 @@ public static class LeveeIdentitySetup
         {
             throw new InvalidOperationException(IdentitySetupChecks.ClientRegistered.Format(client.ClientId!));
         }
+        // On the reservation's own connection and transaction, so the save holds one connection, and commits with the reservation.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<LeveeIdentityServerDb>(o => Stores.Server(o, owner));
+        services.AddDbContext<LeveeIdentityServerDb>(o => o.UseNpgsql(held).UseOpenIddict());
         services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>());
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<LeveeIdentityServerDb>().Database.UseTransactionAsync(reservation, ct);
         var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
         if (await applications.FindByClientIdAsync(client.ClientId!, ct) is { } found)
         {
