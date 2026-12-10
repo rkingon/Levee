@@ -110,7 +110,7 @@ What of a web's sign-in is the app's to choose; the rest is composed by `AddLeve
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. |
+| `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes. |
 | `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner. |
 
 ### LeveeWebOptions
@@ -126,7 +126,7 @@ A web's settings. Each has the conventional default: a web sets none of them unl
 | `LiveKeepAlive` | `TimeSpan` | `TimeSpan.FromSeconds(15)` | How often an idle live page's stream sends something, so a proxy doesn't close it. |
 | `LiveRetry` | `TimeSpan` | `TimeSpan.FromSeconds(2)` | How long a browser waits to open a live page's stream again after it ended for a reason that may pass. |
 | `LiveCoalesce` | `TimeSpan` | `TimeSpan.FromMilliseconds(20)` | How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all. |
-| `LiveRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. |
+| `LiveRecheck` | `TimeSpan` | `TimeSpan.FromSeconds(30)` | How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. It asks who, never refreshes: the token a push is rendered with is held to `LeveeSignInOptions.Recheck`, whatever an answer here says. |
 | `ViewTransitions` | `bool` | `true` | Whether a swap (a morph, a boosted navigation) and a navigation between pages animate as a view transition, where the browser has them and the reader hasn't asked for less motion. Off, every page and swap changes at once. |
 | `Prefetch` | `Prefetch` | `Prefetch.Moderate` | How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts. |
 

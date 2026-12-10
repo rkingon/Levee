@@ -2095,7 +2095,7 @@ there to write it with.
 - `Origin { get; init; } -> string?`
 - `State { get; init; } -> string!`
 
-**`Levee.Testing.OnceRecorder`**: The once markers a test made, kept in memory where the app keeps them in its database: what a test of an adapter alone, inside `AdapterOperation.Enter`, sends an `Acts.Once` action against, and asserts. Claimed, handed over, reconciled and ended as the database's are, by the clock of its own.
+**`Levee.Testing.OnceRecorder`**: The once markers a test made, kept in memory where the app keeps them in its database: what a test of an adapter alone, inside `AdapterOperation.Enter`, sends an `Acts.Once` action against, and asserts. Claimed, handed over, reconciled and ended as the database's are, by the composition's `TimeProvider`.
 
 - `Marks { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.OnceMark!>!`: Every marker, oldest first, as it stands.
 
@@ -2357,7 +2357,7 @@ there to write it with.
 **`Levee.Web.LeveeSignInOptions`**: What of a web's sign-in is the app's to choose; the rest is composed by `AddLeveeSignIn`.
 
 - `LeveeSignInOptions() -> void`
-- `Recheck { get; set; } -> System.TimeSpan`: How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute.
+- `Recheck { get; set; } -> System.TimeSpan`: How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes.
 - `SessionLifetime { get; set; } -> System.TimeSpan`: How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner.
 
 **`Levee.Web.LeveeTheme`**: A brand, as the roles every page's markup is styled by: set here, emitted by the server as CSS variables (`<ThemeVariables>`, `--theme-color-primary`), which Levee's theme.css maps onto Tailwind's (`bg-primary`). One stylesheet serves every brand; a brand is this object. Every role is required, so a brand that leaves one out doesn't compile. A role of the app's own goes in `LeveeTheme.Colors`, mapped in its main.css's `@theme` as theme.css maps these. A record, so a web's brand that differs in a role derives it: `Brand.Theme with { Primary = "#0f766e" }`.
@@ -2397,7 +2397,7 @@ there to write it with.
 - `LeveeWebOptions() -> void`
 - `LiveCoalesce { get; set; } -> System.TimeSpan`: How long a live page's stream waits after a change for others that come with it (a burst of writes), so the page is sent one push or one signal for them all.
 - `LiveKeepAlive { get; set; } -> System.TimeSpan`: How often an idle live page's stream sends something, so a proxy doesn't close it.
-- `LiveRecheck { get; set; } -> System.TimeSpan`: How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is.
+- `LiveRecheck { get; set; } -> System.TimeSpan`: How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own caller (`LeveeOptions.SubscriptionRecheck`): signed out, or signed in as someone else, the stream ends and the page loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is. It asks who, never refreshes: the token a push is rendered with is held to `LeveeSignInOptions.Recheck`, whatever an answer here says.
 - `LiveRetry { get; set; } -> System.TimeSpan`: How long a browser waits to open a live page's stream again after it ended for a reason that may pass.
 - `Prefetch { get; set; } -> Levee.Web.Prefetch`: How early the browser fetches the page a same-origin link goes to, before it's followed (Speculation Rules). Never a link marked `data-no-prefetch` (or inside one), nor one htmx sends or boosts.
 - `RunVite { get; set; } -> bool`: Whether the host runs the web's Vite in Development. Off, it proxies a Vite you run yourself on `LeveeWebOptions.VitePort`.

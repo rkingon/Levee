@@ -3,6 +3,7 @@ using System.Text;
 using Levee.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
 
@@ -71,6 +72,18 @@ public sealed partial class ProviderTests
     private static HttpResponseMessage EventStream(string events, HttpStatusCode status = HttpStatusCode.OK) =>
         EventStream(new ByteArrayContent(Encoding.UTF8.GetBytes(events)), status);
 
+    private static readonly TimeSpan Idle = TimeSpan.FromSeconds(30);
+
+    /// <summary>Waits for what the code signals, never for a span of time.</summary>
+    private static async Task Until(Func<bool> holds)
+    {
+        for (var waited = 0; !holds(); waited += 20)
+        {
+            Assert.True(waited < 10_000, "It never held.");
+            await Task.Delay(20, Ct);
+        }
+    }
+
     private static async Task<List<T>> All<T>(IAsyncEnumerable<T> stream, CancellationToken ct = default)
     {
         var seen = new List<T>();
@@ -138,7 +151,8 @@ public sealed partial class ProviderTests
         var quiet = new Gated();
         quiet.Write(Three);
         _transport.Then((_, _) => Task.FromResult(EventStream(Three))).Then((_, _) => Task.FromResult(EventStream(quiet)));
-        var vendor = Vendor(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(200));
+        var clock = new FakeTimeProvider();
+        var vendor = Vendor(o => o.StreamIdleTimeout = Idle, more: s => s.AddSingleton<TimeProvider>(clock));
 
         using (var stop = new CancellationTokenSource())
         {
@@ -153,10 +167,8 @@ public sealed partial class ProviderTests
         {
             var events = stream.GetAsyncEnumerator(Ct);
             Assert.True(await events.MoveNextAsync());
-            for (var waited = 0; !quiet.Disposed && waited < 50; waited++)
-            {
-                await Task.Delay(50, Ct);
-            }
+            clock.Advance(Idle);
+            await Until(() => quiet.Disposed);
             var idle = await Assert.ThrowsAsync<OperationFailedException>(() => events.MoveNextAsync().AsTask());
             Assert.Equal(LeveeErrors.ProviderUnavailable, idle.Error.Code);
             await events.DisposeAsync();
@@ -400,25 +412,37 @@ public sealed partial class ProviderTests
         var alive = new Gated();
         alive.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(quiet))).Then((_, _) => Task.FromResult(EventStream(alive)));
-        var vendor = Vendor(o => o.StreamIdleTimeout = TimeSpan.FromSeconds(1));
+        var clock = new FakeTimeProvider();
+        var vendor = Vendor(o => o.StreamIdleTimeout = Idle, more: s => s.AddSingleton<TimeProvider>(clock));
 
         await using (var stream = (await vendor.ChatAsync(Ct)).Value)
         {
-            var idle = await Assert.ThrowsAsync<OperationFailedException>(() => All(stream, Ct));
+            var events = stream.GetAsyncEnumerator(Ct);
+            Assert.True(await events.MoveNextAsync());
+            var next = events.MoveNextAsync().AsTask();
+            clock.Advance(Idle);
+            var idle = await Assert.ThrowsAsync<OperationFailedException>(() => next);
             Assert.Equal(LeveeErrors.ProviderUnavailable, idle.Error.Code);
+            await events.DisposeAsync();
         }
         await using (var stream = (await vendor.ChatAsync(Ct)).Value)
         {
-            var reading = All(stream, Ct);
-            // Twice the idle timeout in all, a keep-alive well within each.
-            for (var i = 0; i < 10; i++)
+            var events = stream.GetAsyncEnumerator(Ct);
+            Assert.True(await events.MoveNextAsync());
+            var next = events.MoveNextAsync().AsTask();
+            // Twice the idle timeout in all, a keep-alive well within each, each read before the clock moves on.
+            for (var i = 0; i < 5; i++)
             {
-                await Task.Delay(200, Ct);
+                clock.Advance(Idle * 0.4);
                 alive.Write(": keep-alive\n\n");
+                await Until(() => stream.Heard == clock.GetTimestamp());
             }
             alive.Write("data: {\"text\":\"b\"}\n\n");
             alive.End();
-            Assert.Equal(["a", "b"], (await reading).Select(d => d.Text));
+            Assert.True(await next);
+            Assert.Equal("b", events.Current.Text);
+            Assert.False(await events.MoveNextAsync());
+            await events.DisposeAsync();
         }
 
         Assert.Equal([LeveeErrors.ProviderUnavailable, null], traced.Spans.Where(s => s.DisplayName == "vendor chat").Select(s => (string?)s.GetTagItem("levee.error.code")));
@@ -433,11 +457,10 @@ public sealed partial class ProviderTests
         body.Write("data: {\"text\":\"a\"}\n\n");
         _transport.Then((_, _) => Task.FromResult(EventStream(body)));
 
-        var stream = (await Vendor(o => o.StreamIdleTimeout = TimeSpan.FromMilliseconds(100)).ChatAsync(Ct)).Value;
-        for (var waited = 0; !body.Disposed && waited < 50; waited++)
-        {
-            await Task.Delay(50, Ct);
-        }
+        var clock = new FakeTimeProvider();
+        var stream = (await Vendor(o => o.StreamIdleTimeout = Idle, more: s => s.AddSingleton<TimeProvider>(clock)).ChatAsync(Ct)).Value;
+        clock.Advance(Idle);
+        await Until(() => body.Disposed);
 
         Assert.True(body.Disposed);
         Assert.Equal(LeveeErrors.ProviderUnavailable, Assert.Single(traced.Spans, s => s.DisplayName == "vendor chat").GetTagItem("levee.error.code"));
