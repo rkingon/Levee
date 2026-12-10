@@ -1,1 +1,4 @@
 #nullable enable
+Levee.VerifiedAddressRequest.Principal.get -> Levee.Principal!
+Levee.VerifiedAddressesServiceCollectionExtensions
+static Levee.VerifiedAddressesServiceCollectionExtensions.AddLeveeVerifiedAddresses<TPrincipal>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TPrincipal!, System.Collections.Generic.IEnumerable<string?>!>! addresses) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

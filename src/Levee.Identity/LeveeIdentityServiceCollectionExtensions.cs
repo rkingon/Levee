@@ -154,7 +154,15 @@ public static class LeveeIdentityServiceCollectionExtensions
                 {
                     o.SetIssuer(issuer);
                 }
-                o.AddSigningCertificate(signing).AddEncryptionCertificate(encryption);
+                // Every one validates (and decrypts); OpenIddict signs (and encrypts) with the valid one that expires last.
+                foreach (var certificate in signing)
+                {
+                    o.AddSigningCertificate(certificate);
+                }
+                foreach (var certificate in encryption)
+                {
+                    o.AddEncryptionCertificate(certificate);
+                }
                 var host = o.UseAspNetCore().EnableAuthorizationEndpointPassthrough().EnableTokenEndpointPassthrough().EnableEndSessionEndpointPassthrough()
                     .EnableEndUserVerificationEndpointPassthrough();
                 if (environment.IsDevelopment())
@@ -221,20 +229,52 @@ public static class LeveeIdentityServiceCollectionExtensions
         return authentication;
     }
 
-    private static (X509Certificate2 Signing, X509Certificate2 Encryption) Certificates(IConfiguration configuration, IHostEnvironment environment)
+    private static (IReadOnlyList<X509Certificate2> Signing, IReadOnlyList<X509Certificate2> Encryption) Certificates(IConfiguration configuration,
+        IHostEnvironment environment)
     {
-        if (environment.IsDevelopment() && configuration["Identity:Signing:Path"] is null)
+        if (environment.IsDevelopment() && Paths(configuration, "Signing").Count == 0)
         {
-            return (DevelopmentCertificates.Load(environment.ApplicationName, "signing", X509KeyUsageFlags.DigitalSignature),
-                DevelopmentCertificates.Load(environment.ApplicationName, "encryption", X509KeyUsageFlags.KeyEncipherment));
+            return ([DevelopmentCertificates.Load(environment.ApplicationName, "signing", X509KeyUsageFlags.DigitalSignature)],
+                [DevelopmentCertificates.Load(environment.ApplicationName, "encryption", X509KeyUsageFlags.KeyEncipherment)]);
         }
         return (Load(configuration, "Signing", environment), Load(configuration, "Encryption", environment));
     }
 
-    private static X509Certificate2 Load(IConfiguration configuration, string purpose, IHostEnvironment environment) =>
-        configuration[$"Identity:{purpose}:Path"] is { Length: > 0 } path
-            ? X509CertificateLoader.LoadPkcs12FromFile(path, configuration[$"Identity:{purpose}:Password"])
-            : throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
+    /// <summary>
+    /// A purpose's certificates: <c>Identity:{purpose}:Path</c>, and each of <c>Identity:{purpose}:0:Path</c>, <c>:1:Path</c>
+    /// and on, so a new one is added beside the one it replaces and the old taken out once nothing it issued is still honored.
+    /// </summary>
+    private static IReadOnlyList<X509Certificate2> Load(IConfiguration configuration, string purpose, IHostEnvironment environment)
+    {
+        var paths = Paths(configuration, purpose);
+        if (paths.Count == 0)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
+        }
+        var loaded = paths.Select(p => (p.Path, Certificate: X509CertificateLoader.LoadPkcs12FromFile(p.Path, p.Password))).ToList();
+        // OpenIddict uses the valid one that expires last; held here to be the one issued last too, so a new certificate
+        // added beside a longer-lived old one never leaves the old one in use.
+        var now = DateTime.Now;
+        var valid = loaded.Where(c => c.Certificate.NotBefore <= now && now <= c.Certificate.NotAfter).ToList();
+        if (valid.Count > 1)
+        {
+            var newest = valid.MaxBy(c => c.Certificate.NotBefore);
+            var used = valid.MaxBy(c => c.Certificate.NotAfter);
+            if (newest.Certificate.NotAfter < used.Certificate.NotAfter)
+            {
+                throw new InvalidOperationException(IdentityChecks.CertificateOutlived.Format(purpose, used.Path, newest.Path));
+            }
+        }
+        return [.. loaded.Select(c => c.Certificate)];
+    }
+
+    private static List<(string Path, string? Password)> Paths(IConfiguration configuration, string purpose)
+    {
+        var section = configuration.GetSection($"Identity:{purpose}");
+        return [.. new[] { section }.Concat(section.GetChildren().Where(c => int.TryParse(c.Key, out _)).OrderBy(c => int.Parse(c.Key, System.Globalization.CultureInfo.InvariantCulture)))
+            .Where(c => !string.IsNullOrEmpty(c["Path"]))
+            .Select(c => (c["Path"]!, c["Password"]))];
+    }
 }
 
 /// <summary>How each store connects: the identity role's data source, its migrations recorded in a table of its own.</summary>
@@ -297,8 +337,13 @@ internal static class IdentityChecks
         + "Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in "
         + "the ways it declares (a passkey, a code).");
 
+    public static readonly StartupCheck CertificateOutlived = new("Security",
+        "AddLeveeIdentity's {0} certificate {1} expires after {2}, which was issued later, so {1} would still be the one in use. "
+        + "Fix: replace it with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
+
     public static readonly StartupCheck CertificateUnset = new("Security",
         "AddLeveeIdentity has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "
-        + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's; "
+        + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's "
+        + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
 }

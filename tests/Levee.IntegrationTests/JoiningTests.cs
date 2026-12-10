@@ -65,7 +65,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
 
     internal static Logs Logged { get; } = new();
 
-    private static IHost Build(Database db)
+    private static IHost Build(Database db, Action<IServiceCollection>? services = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(Logged);
@@ -80,6 +80,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
         builder.Services.AddLeveePostgres<MembershipDb>();
         builder.Services.AddSingleton<IAccessPolicy, JoiningAccess>();
         builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        services?.Invoke(builder.Services);
         return builder.Build();
     }
 
@@ -354,6 +355,47 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     }
 
     [Fact]
+    public async Task A_pipeline_test_accepts_an_invitation_by_the_address_its_book_verifies()
+    {
+        var db = await DatabaseAsync();
+        Levee.Testing.VerifiedAddressBook? book = null;
+        using var host = Build(db, services => book = Levee.Testing.VerifiedAddressBookServiceCollectionExtensions.AddLeveeVerifiedAddressBook(services));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (cy, other, address) = (new Person(Unique("cy")), new Person(Unique("dee")), $"{Unique("cy")}@example.test");
+        book!.Verify(cy.Subject, address);
+
+        Assert.True((await dispatcher.SendAsync(new InviteByAddress(Acme, address, "reader"), new Person("ada"), Ct)).IsSuccess);
+        var unverified = await dispatcher.SendAsync(new AcceptInvitation(Acme), other, Ct);
+        var accepted = await dispatcher.SendAsync(new AcceptInvitation(Acme), cy, Ct);
+
+        Assert.Equal(LeveeErrors.Uninvited, unverified.Error?.Code);
+        Assert.Equal(new MemberSeen(2, "reader"), accepted.Value);
+    }
+
+    [Fact]
+    public async Task Another_providers_verified_address_is_read_from_the_caller_the_host_made_and_no_other_record()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db, services => services.AddLeveeVerifiedAddresses<ProvidedPerson>(p => [p.VerifiedEmail]));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = $"{Unique("eve")}@example.test";
+        var (verified, unverified, other) = (new ProvidedPerson(Unique("eve"), address.ToUpperInvariant()), new ProvidedPerson(Unique("fay"), null), new Person(Unique("gus")));
+        ProbeAddresses.Confirmed[other.Subject] = [address];
+
+        Assert.True((await dispatcher.SendAsync(new InviteByAddress(Acme, address, "reader"), new Person("ada"), Ct)).IsSuccess);
+        var mine = await dispatcher.SendAsync(new MyInvitations(), verified, Ct);
+        var refused = await dispatcher.SendAsync(new AcceptInvitation(Acme), unverified, Ct);
+        var elsewhere = await dispatcher.SendAsync(new AcceptInvitation(Acme), other, Ct);
+        var accepted = await dispatcher.SendAsync(new AcceptInvitation(Acme), verified, Ct);
+
+        Assert.Equal([(Acme, "reader")], mine.Value.Select(m => (m.Workspace, m.Role)));
+        Assert.Equal(LeveeErrors.Uninvited, refused.Error?.Code);
+        // The registration replaced the probe's: a record of another type has no addresses, whatever the probe holds.
+        Assert.Equal(LeveeErrors.Uninvited, elsewhere.Error?.Code);
+        Assert.Equal(new MemberSeen(2, "reader"), accepted.Value);
+    }
+
+    [Fact]
     public async Task No_pending_invitation_naming_a_verified_address_is_uninvited()
     {
         var db = await DatabaseAsync();
@@ -500,9 +542,12 @@ internal sealed class JoiningAccess : IAccessPolicy
     public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
         ValueTask.FromResult(request.Principal switch
         {
-            Person or Integration => null,
+            Person or ProvidedPerson or Integration => null,
             SystemPrincipal when !request.Scope.Platform => null,
             SystemPrincipal { Subject: "seeding" } when request.Input is SeedAcross => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 }
+
+/// <summary>A person as a Host on another provider makes them: the email its token verified, null where it didn't.</summary>
+public sealed record ProvidedPerson(string Subject, [property: Personal] string? VerifiedEmail) : Principal(Subject), IMemberPrincipal;

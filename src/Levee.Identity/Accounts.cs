@@ -376,7 +376,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
-    public Task<string> GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime) => CookieAsync(http, guest, GuestMethod, lifetime);
+    public Task<string> GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime, string? session = null) =>
+        CookieAsync(http, guest, GuestMethod, lifetime, session: session);
 
     /// <summary>When the cookie stops, whatever renews it: a native app's guest is this browser's only for its sign-in.</summary>
     public const string Until = "levee.until";
@@ -401,7 +402,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// Identity's renewal of the ticket keeps with the rest of its properties.
     /// </summary>
     private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null,
-        bool until = false)
+        bool until = false, string? session = null)
     {
         var properties = new AuthenticationProperties { IsPersistent = true, ExpiresUtc = time.GetUtcNow() + lifetime };
         if (until && properties.ExpiresUtc is { } deadline)
@@ -410,7 +411,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         }
         properties.Items[AuthTime] = time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         properties.Items[Method] = method;
-        var id = Guid.NewGuid().ToString("N");
+        var id = session ?? Guid.NewGuid().ToString("N");
         properties.Items[SignInId] = id;
         if (login is not null)
         {

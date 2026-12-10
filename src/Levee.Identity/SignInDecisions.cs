@@ -49,7 +49,7 @@ internal static class SignInEvidence
 /// Asks the app who signs into which client, as what: its decision operation sent as the system, never cached; undeclared,
 /// a person signs in as a person and a guest as a guest.
 /// </summary>
-internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, ILogger<SignInDecisions> log)
+internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, IServiceProvider services, ILogger<SignInDecisions> log)
 {
     public bool Declared => methods.Decider is not null;
 
@@ -59,6 +59,20 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
         if (methods.Decider is not { } decider)
         {
             return new(attempt.Guest ? Caller.Guest : Caller.Person);
+        }
+        if (!attempt.Guest)
+        {
+            try
+            {
+                var addresses = await VerifiedAddresses.OfAsync(services, new Dispatcher.Member(attempt.Subject), decider.Operation.Name, ct);
+                var standing = await dispatcher.MemberStandingAsync(attempt.Subject, addresses, ct);
+                attempt = attempt with { Memberships = standing.Memberships, Invitations = standing.Invitations };
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                LogUnread(log, e, decider.Operation.Name);
+                return new(null, Unanswered: true);
+            }
         }
         var operation = decider.Make(attempt);
         if (operation.GetType() != decider.Operation)
@@ -86,6 +100,9 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
 
     [LoggerMessage(LogLevel.Error, "o.SignIn.Decides made {Made}, not the declared {Declared}, so the sign-in is refused.")]
     private static partial void LogMisplaced(ILogger logger, string made, string declared);
+
+    [LoggerMessage(LogLevel.Warning, "The memberships and invitations {Operation} is asked with couldn't be read, so it isn't asked.")]
+    private static partial void LogUnread(ILogger logger, Exception exception, string operation);
 
     [LoggerMessage(LogLevel.Warning, "The sign-in decision {Operation} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string code, string message);

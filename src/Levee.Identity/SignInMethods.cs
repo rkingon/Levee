@@ -189,12 +189,30 @@ public sealed record GuestPromotion(string Partition, string Member);
 /// A person or a guest signing into one of the app's clients, as the app's decision (<see cref="SignInMethods.Decides{TOperation}"/>)
 /// is asked it: the account, the client (a web's or a device's client id), and how the provider's sign-in was proved, as of
 /// that sign-in: <c>pwd</c>, <c>pwd+otp</c>, <c>otp</c>, <c>passkey</c>, <c>external</c>, <c>guest</c>, or empty for a
-/// session issued before Levee kept it. What can be taken away since (staff standing) is the app's own data to read.
+/// session issued before Levee kept it. Their memberships and invitations are read as they are now, each time it's asked.
 /// </summary>
 public sealed record SignInAttempt(string Subject, string Client, string Method, ExternalSignIn? Login)
 {
     /// <summary>A guest's attempt, admitted only as <see cref="SignInAs.Guest"/>.</summary>
     public bool Guest => Method == Accounts.GuestMethod;
+
+    /// <summary>
+    /// The provider's sign-in the tokens it issues carry as <c>sid</c>; null for a third-party client's, whose delegate's
+    /// tokens carry none.
+    /// </summary>
+    public string? Session { get; init; }
+
+    /// <summary>
+    /// The person's partitions and parents, each with their role, as <c>IMemberships.MineAsync</c> answers them; a guest's
+    /// are empty, held to its own partition.
+    /// </summary>
+    public IReadOnlyList<Membership> Memberships { get; init; } = [];
+
+    /// <summary>
+    /// The invitations pending to the person's verified addresses, partitions' and parents', as <c>IInvitations.MineAsync</c>
+    /// answers them: one before any membership is how an app admitting only members lets an invitee in to accept it.
+    /// </summary>
+    public IReadOnlyList<PendingInvitation> Invitations { get; init; } = [];
 
     /// <summary>
     /// A member consenting to a third-party client (an MCP connector), whose token acts for them as a delegate: admitted only as

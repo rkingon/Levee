@@ -178,7 +178,7 @@ public static class IdentityEndpoints
             && await guests.FindAsync(user.Id, http.RequestAborted) is not { Live: true } && await signIn.CanSignInAsync(user))
         {
             var proof = Proof.Of(cookie, guest: false);
-            var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true }, http.RequestAborted);
+            var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
             return Refusal(decided with { Kind = decided.Kind == Caller.Person ? Caller.Person : null })
                 ?? await delegates.AuthorizeAsync(http, request, application, user, proof);
         }
@@ -202,7 +202,8 @@ public static class IdentityEndpoints
         var ct = http.RequestAborted;
         var user = new IdentityUser();
         user.UserName = user.Id;
-        if (Refusal(await decisions.DecideAsync(new SignInAttempt(user.Id, request.ClientId ?? "", Accounts.GuestMethod, null), ct)) is { } refused)
+        var session = Guid.NewGuid().ToString("N");
+        if (Refusal(await decisions.DecideAsync(new SignInAttempt(user.Id, request.ClientId ?? "", Accounts.GuestMethod, null) { Session = session }, ct)) is { } refused)
         {
             return refused;
         }
@@ -214,7 +215,7 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.ServerError, "The guest couldn't be started.");
         }
-        var session = await accounts.GuestCookieAsync(http, user, methods.GuestLifetime);
+        await accounts.GuestCookieAsync(http, user, methods.GuestLifetime, session);
         return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes());
     }
 
@@ -263,7 +264,7 @@ public static class IdentityEndpoints
                     return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
                 }
                 // The member's say on this client, asked again for every token: any answer but a person's ends the consent for good.
-                var asked = await decisions.DecideAsync(Proof.Of(issued, guest: false).Attempt(subject, request.ClientId!) with { ThirdParty = true },
+                var asked = await decisions.DecideAsync(Proof.Of(issued, guest: false).Attempt(subject, request.ClientId!) with { ThirdParty = true, Session = null },
                     http.RequestAborted);
                 if (asked.Unanswered)
                 {
@@ -331,7 +332,9 @@ public static class IdentityEndpoints
         }
         var user = new IdentityUser();
         user.UserName = user.Id;
-        if (Refusal(await decisions.DecideAsync(new SignInAttempt(user.Id, request.ClientId!, Accounts.GuestMethod, null), ct)) is { } refused)
+        // A session of its own, kept across the grant's refreshes, as a web's guest's cookie is.
+        var session = Guid.NewGuid().ToString("N");
+        if (Refusal(await decisions.DecideAsync(new SignInAttempt(user.Id, request.ClientId!, Accounts.GuestMethod, null) { Session = session }, ct)) is { } refused)
         {
             return refused;
         }
@@ -357,8 +360,7 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.ServerError, "The guest couldn't be started.");
         }
-        // A session of its own, kept across the grant's refreshes, as a web's guest's cookie is.
-        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(Guid.NewGuid().ToString("N"), Accounts.GuestMethod, null), request.GetScopes());
+        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes());
     }
 
     /// <summary>Whether <paramref name="clientId"/> is a native app registered, as it is now, to start guests.</summary>
@@ -563,7 +565,7 @@ public static class IdentityEndpoints
 /// </summary>
 internal sealed record Proof(string Session, string Method, string? Login)
 {
-    public SignInAttempt Attempt(string subject, string client) => new(subject, client, Method, SignInEvidence.Read(Login));
+    public SignInAttempt Attempt(string subject, string client) => new(subject, client, Method, SignInEvidence.Read(Login)) { Session = Session };
 
     /// <summary>The cookie's sign-in, as authorizing or approving a device reads it.</summary>
     public static Proof Of(AuthenticateResult cookie, bool guest)

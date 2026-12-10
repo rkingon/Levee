@@ -316,7 +316,8 @@ internal static class Staffing
 /// members and guests, a staff tool (<c>staff-cli-*</c>) only staff, any other client whoever signs in, as what they are.
 /// </summary>
 [Operation("identity.decide_sign_in", "sign-in", Internal = true, Unscoped = true, Errors = ["probe.unavailable"])]
-public sealed record DecideSignIn(string Subject, string Client, string Method, string? Provider, [property: Personal] string? Domain, bool ThirdParty = false)
+public sealed record DecideSignIn(string Subject, string Client, string Method, string? Provider, [property: Personal] string? Domain, bool ThirdParty = false,
+    string? Session = null, IReadOnlyList<string>? Standing = null)
     : IOperation<SignInAs>;
 
 internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, SignInAs>
@@ -334,6 +335,8 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
             _ when Staffing.RefusedClients.ContainsKey(operation.Client) => SignInAs.Refused,
             (_, "guest") => operation.Client is "web" or "app" ? SignInAs.Guest : SignInAs.Refused,
             ("admin", _) => staff ? SignInAs.Staff : SignInAs.Refused,
+            // Only a member, or someone invited to be one, so the invitation can be accepted.
+            ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,
             ("web", _) => staff ? SignInAs.Refused : SignInAs.Person,
             ({ } client, _) when client.StartsWith("staff-cli", StringComparison.Ordinal) => staff ? SignInAs.Staff : SignInAs.Refused,
             _ => staff ? SignInAs.Staff : SignInAs.Person,

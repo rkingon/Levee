@@ -1,1 +1,7 @@
 #nullable enable
+Levee.Identity.SignInAttempt.Invitations.get -> System.Collections.Generic.IReadOnlyList<Levee.PendingInvitation!>!
+Levee.Identity.SignInAttempt.Invitations.init -> void
+Levee.Identity.SignInAttempt.Memberships.get -> System.Collections.Generic.IReadOnlyList<Levee.Membership!>!
+Levee.Identity.SignInAttempt.Memberships.init -> void
+Levee.Identity.SignInAttempt.Session.get -> string?
+Levee.Identity.SignInAttempt.Session.init -> void
