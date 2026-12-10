@@ -417,7 +417,7 @@ what's still missing as Levee's gap.
 
 ### Signing in while developing (a web, curl, an MCP client, a test over HTTP)
 
-- `LeveeDevelopmentAuthentication`: Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. ([Webs: Signing in](../web.md#signing-in))
+- `LeveeDevelopmentAuthentication`: Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, which takes its own tokens alone: there a command line signs a person in as a device does (LeveeDeviceSignIn). ([Webs: Signing in](../web.md#signing-in))
 - `LeveeDevelopmentToken`: A Development token as the bearer: dotnet levee token sub=ada prints one; a test, LeveeDevelopmentToken.For(("sub", "ada")); each a claim the Host's AddLeveeDevelopment() reads. Development only; no token format of the app's. ([Webs: Signing in](../web.md#signing-in))
 
 ### Signing people in, in production (a password, a passkey, an external login)

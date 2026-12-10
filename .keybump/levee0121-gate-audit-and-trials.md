@@ -16,7 +16,12 @@ bump: patch
   `HoldAggregates<T>("<schema>")` and `dotnet levee db grants --schema <schema>`, where an installation isn't in `public`.
 - **The brief's index names a seeded tenant's first member** (`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's).
 
+## Levee.AspNetCore
+- **The brief's development sign-in says it's never beside Levee.Identity,** where a command line signs a person in as a
+  device does (`LeveeDeviceSignIn`).
+
 ## Levee.Http
+- **A send whose token couldn't be had names which:** its client-credentials token, or its OAuth grant's.
 - **A sealed credential that doesn't open names a restored or renamed database** among its causes.
 - **The brief's index names a provider's stand-in on a developer's machine:** https under a development CA its handler trusts.
 
