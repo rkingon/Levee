@@ -123,7 +123,11 @@ public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
 ```
 <!-- end-snippet -->
 
-A test joins its collection, makes a principal in a tenant of its own, and sends operations as it:
+A test joins its collection, makes a principal in a tenant of its own, and sends operations as it. The docs' app holds
+its `Member` to one tenant by its token (`new Member("ada", tenant)`), and its policy refuses another tenant's
+`access.denied`; the scaffold's member is a person alone (`new Member("ada")`), made a member of a tenant by the fixture
+(`await pipeline.MemberAsync(tenant, "ada")`), and refused a tenant it isn't one of `scope.member` before any policy is
+asked ([the access policy's own tests](#the-access-policys-own-tests)):
 
 <!-- snippet: pipeline-test -->
 ```csharp
@@ -276,8 +280,10 @@ the server as a deployment's do ([TLS to Postgres](postgres.md#tls-to-postgres))
 the app's own (its own container, roles, migrations and grants) adds nothing but a copy that drifts. `LeveePostgresOptions`
 says how it's made, in the order it's made:
 
-- `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. Off when the app's
-  migrations add it (`migrationBuilder.AddLeveeSchema()`).
+- `LeveeSchema` (on) runs Levee's schema first, as `dotnet levee db schema` prints it, in `Schema`. The app's first
+  migration adds it all the same, as production needs ([Migrations](postgres.md#migrations)), and either makes only
+  what's missing, so the scaffold's fixture leaves it on until that migration exists; off, the test proves the migration
+  adds it.
 - `Jobs` installs Oxbow's tables (unless `JobsSchema` is off, for migrations that install them, and Levee's guard after
   them), makes the jobs role (`JobsRole`), and grants both roles as `dotnet levee db grants <role> --jobs-role <jobs_role>`
   does: the app's enqueues, the jobs role works the queue. `LeveePostgres.Jobs` is its connection string, and

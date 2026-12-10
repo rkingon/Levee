@@ -695,7 +695,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0}'s {1} reads its answer by {2}, and no test here answers it on {0}'s wire, so what the adapter makes of it is held to nothing. "
-        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(

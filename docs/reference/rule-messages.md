@@ -764,7 +764,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```
 
 ```text wrap
-…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…);
+…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…); or, with the body it reads, <yourWire>.AnswersJson(…, <yourJson>);
 ```
 
 ## LEVEE128: A code is asserted on the send that answered it

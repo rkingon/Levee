@@ -82,8 +82,8 @@ package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes
 shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
 
 ```xml
-<!-- Directory.Packages.props -->
-<PackageVersion Include="Oxbow.DataProtection" Version="<the Oxbow version Levee.Oxbow takes>" />
+<!-- Directory.Packages.props: Oxbow's version as `dotnet list package --include-transitive` prints it for the Host -->
+<PackageVersion Include="Oxbow.DataProtection" Version="<Oxbow's version>" />
 <!-- the Composition project (the Host, where there's none) -->
 <PackageReference Include="Oxbow.DataProtection" />
 ```
