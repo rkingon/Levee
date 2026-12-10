@@ -569,7 +569,7 @@ there to write it with.
 - `MaxBytes { get; set; } -> int`: The largest body taken: over it, 413 as it's read.
 - `Naming { get; set; } -> System.Text.Json.Serialization.JsonKnownNamingPolicy`: How the vendor names members on the wire, where its record's `[JsonPropertyName]` doesn't say; camelCase when unset.
 - `PollFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
-- `PollFrom<TRoot>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
+- `PollFrom<TRoot>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where) -> void`
 - `PolledBy<TPoll>(Levee.InboundCadence! cadence) -> void`
 - `PolledBy<TPoll>(System.TimeSpan every) -> void`
 - `PolledPer<TRoot, TChild>(System.Linq.Expressions.Expression<System.Func<TChild!, object?>!>! rootKey, System.Linq.Expressions.Expression<System.Func<TChild!, string?>!>! name, System.Linq.Expressions.Expression<System.Func<TChild!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TChild!, System.DateTimeOffset>!>? age = null) -> void`
@@ -592,7 +592,7 @@ there to write it with.
 - `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
 - `Root { get; } -> string?`: The name of the root the connection is, where the source connects from several (`root:`); null for a source's only root.
 
-**`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record.
+**`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record. The id is the connection's across its children (`PolledPer`): a vendor that numbers each child's events apart is named by the child and its id, each escaped, on the poll and the webhook alike.
 
 - `EventId { get; } -> string!`
 - `InboundPolled(string! EventId, TRecord! Record) -> void`

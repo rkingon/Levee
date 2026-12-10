@@ -38,6 +38,21 @@ public sealed class InboundRootsTests
     }
 
     [Fact]
+    public async Task A_source_over_several_roots_with_no_store_to_read_them_doesnt_start()
+    {
+        var services = new ServiceCollection().AddLeveeInbound<HookSource, Hook>("hooks", o =>
+        {
+            o.ConnectFrom<HookLine, HookKey>("lines", [l => l.KeyA], k => k.Secret);
+            o.PollFrom<OtherLine>("others", where: null);
+            o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5));
+        }).BuildServiceProvider();
+
+        var problems = await InboundAtStart.Instance.ProblemsAsync(services, TestContext.Current.CancellationToken);
+
+        Assert.Contains(problems, p => p.StartsWith("The inbound sources hooks (HookLine, OtherLine) connect from an aggregate root, but no store", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_source_from_settings_still_takes_webhooks()
     {
         var settings = Registered<HookSource>(o => o.Connect = (_, _, _) => ValueTask.FromResult<InboundConnection?>(null));
@@ -48,10 +63,10 @@ public sealed class InboundRootsTests
 
     public static TheoryData<Action<InboundOptions>, string> Misnamed() => new()
     {
-        { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PollFrom<OtherLine>("others"); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); },
+        { o => { o.ConnectFrom<HookLine, HookKey>([l => l.KeyA], k => k.Secret); o.PollFrom<OtherLine>("others", where: null); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); },
             "connects from several roots (HookLine, OtherLine), and HookLine isn't named" },
-        { o => { o.PollFrom<HookLine>("same"); o.PollFrom<OtherLine>("same"); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "names two of its roots alike" },
-        { o => { o.PollFrom<HookLine>("lines"); o.PollFrom<HookLine>("again"); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "or one root type twice" },
+        { o => { o.PollFrom<HookLine>("same", where: null); o.PollFrom<OtherLine>("same", where: null); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "names two of its roots alike" },
+        { o => { o.PollFrom<HookLine>("lines", where: null); o.PollFrom<HookLine>("again", where: null); o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5)); }, "or one root type twice" },
     };
 
     [Theory]
@@ -70,7 +85,7 @@ public sealed class InboundRootsTests
         var message = Assert.Throws<ArgumentException>(() => new ServiceCollection().AddLeveeInbound<HookOnly, Hook>("hooks", o =>
         {
             o.HoldFrom<HookLine>();
-            o.PollFrom<OtherLine>("others");
+            o.PollFrom<OtherLine>("others", where: null);
             o.HeldBy<IHookSocket>(TimeSpan.FromHours(1), "sockets");
             o.PolledBy<HookPoll>(TimeSpan.FromMinutes(5));
         })).Message;

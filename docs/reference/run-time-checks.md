@@ -278,13 +278,13 @@ The inbound source …'s PolledPer names …, which isn't one of …'s own prope
 ### Child of no root
 
 ```text wrap
-The inbound source … polls … per child of …, which isn't one of its roots: a child is polled as its root's connection. Fix: connect from …, o.PollFrom<…>(where: r => r.<YourEnabled>) or o.ConnectFrom<…, <YourWebhookKey>>(...), beside PolledPer.
+The inbound source … polls … per child of …, which isn't one of its roots: a child is polled as its root's connection. Fix: connect from … beside PolledPer, o.PollFrom<…>("<your-root>", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<<YourRoot>, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
 ```
 
 ### Child twice
 
 ```text wrap
-The inbound source … names …'s children twice: each root is polled per one kind of child. Fix: one o.PolledPer<…, <YourChild>>(...) per root.
+The inbound source … names …'s children twice: each root is polled per one kind of child. Fix: one o.PolledPer<…, <YourChild>>(c => c.<YourRootKey>, c => c.<YourVendorName>, where: c => c.<YourEnabled>) per root.
 ```
 
 ### Child unpolled
@@ -494,7 +494,7 @@ The inbound source …'s ConnectFrom reads its key from ….…, which isn't [Se
 ### Root unknown
 
 ```text wrap
-The webhook … for … names the root …, which isn't one its source takes webhooks for (…). Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("…", ...), or map the route to one of ….
+The webhook … for … names the root …, which isn't one its source takes webhooks for (…). Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("…", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of ….
 ```
 
 ### Root unnamed

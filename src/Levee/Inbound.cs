@@ -209,7 +209,7 @@ public sealed class InboundOptions
     /// <param name="text">How that member's text is the key's bytes, as the vendor issued it.</param>
     /// <param name="where">Which roots take deliveries (<c>r =&gt; r.Enabled</c>): one it leaves out is no connection (401).</param>
     /// <param name="account">The root's vendor account, where one key signs several accounts' deliveries: <see cref="InboundMaterial.Account"/>.</param>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the root's name, required and first, so no call binds to both.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by a leading string, the root's name, which the unnamed overload's array of keys can't be but for a null, refused by both.")]
     public void ConnectFrom<TRoot, TKey>(Expression<Func<TRoot, Sealed<TKey>?>>[] keys, Expression<Func<TKey, string?>> secret,
         InboundKeyText text = InboundKeyText.Utf8, Expression<Func<TRoot, bool>>? where = null, Expression<Func<TRoot, string?>>? account = null)
         where TRoot : class, IAggregateRoot
@@ -225,7 +225,7 @@ public sealed class InboundOptions
     /// from one: the name is what a poll (<see cref="InboundPoll.Root"/>), a hook (<see cref="InboundDelivery.Root"/>) and
     /// its webhook's route (<c>MapLeveeWebhook&lt;TSource&gt;(pattern, root)</c>) say it by, each root's apart.
     /// </summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the root's name, required and first, so no call binds to both.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by a leading string, the root's name, which the unnamed overload's array of keys can't be but for a null, refused by both.")]
     public void ConnectFrom<TRoot, TKey>(string root, Expression<Func<TRoot, Sealed<TKey>?>>[] keys, Expression<Func<TKey, string?>> secret,
         InboundKeyText text = InboundKeyText.Utf8, Expression<Func<TRoot, bool>>? where = null, Expression<Func<TRoot, string?>>? account = null)
         where TRoot : class, IAggregateRoot
@@ -242,14 +242,16 @@ public sealed class InboundOptions
     /// are polled (<c>PolledBy</c>), each bound and its caller made as <c>ConnectFrom</c> does, with no key.
     /// </summary>
     /// <param name="where">Which roots are polled (<c>r =&gt; r.Enabled</c>): one it leaves out isn't, and its cursor is dropped.</param>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the root's name, required and first, so no call binds to both.")]
+    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0027", Justification = "Shipped as it is; the named overload's where has no default, so a call with one argument or none binds to this one alone.")]
     public void PollFrom<TRoot>(Expression<Func<TRoot, bool>>? where = null)
         where TRoot : class, IAggregateRoot =>
         _roots.Add(new InboundRoot(typeof(TRoot), null, [], null, InboundKeyText.Utf8, where, null, null));
 
-    /// <summary>One of several roots the source polls, named <paramref name="root"/>, as the named <c>ConnectFrom</c>'s.</summary>
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("ApiDesign", "RS0026", Justification = "The overloads differ by the root's name, required and first, so no call binds to both.")]
-    public void PollFrom<TRoot>(string root, Expression<Func<TRoot, bool>>? where = null)
+    /// <summary>
+    /// One of several roots the source polls, named <paramref name="root"/>, as the named <c>ConnectFrom</c>'s; <paramref name="where"/>
+    /// given, null for every row, so a call of the unnamed overload with one argument binds to it alone.
+    /// </summary>
+    public void PollFrom<TRoot>(string root, Expression<Func<TRoot, bool>>? where)
         where TRoot : class, IAggregateRoot
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(root);

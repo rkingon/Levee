@@ -789,7 +789,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var problems = new List<string>();
         foreach (var source in (inbound ?? []).Where(s => s.Options.Roots.Count > 0).OrderBy(s => s.Name, StringComparer.Ordinal))
         {
-            var relations = new Dictionary<string, string>(StringComparer.Ordinal);
+            var relations = new Dictionary<long, string>();
             foreach (var root in source.Options.Roots)
             {
                 if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
@@ -804,12 +804,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
                     }
                 }
+                if (type.FindPrimaryKey() is not { Properties: [var key] } || Stored(key) != typeof(Guid))
+                {
+                    problems.Add(InboundRootChecks.RootKeyNotUuid.Format(source.Name, root.Type.Name));
+                }
                 var relation = AuditedAggregate.RelationOf(type);
-                if (relations.TryGetValue(relation, out var other))
+                // As Postgres resolves it, so one table spelled two ways is one.
+                var oid = await db.Database.SqlQuery<long>($"select coalesce(pg_catalog.to_regclass({relation})::oid::int8, 0) as \"Value\"").SingleAsync(ct);
+                if (oid != 0 && relations.TryGetValue(oid, out var other))
                 {
                     problems.Add(InboundRootChecks.RootsOneTable.Format(source.Name, $"{other} and {root.Type.Name}", relation));
                 }
-                relations[relation] = root.Type.Name;
+                relations[oid] = root.Type.Name;
                 var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
                 if (isolation is null)
                 {
@@ -828,6 +834,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return problems;
     }
 
+    private static Type Stored(Microsoft.EntityFrameworkCore.Metadata.IProperty property) =>
+        property.GetTypeMapping().Converter?.ProviderClrType ?? property.ClrType;
+
     private async Task<List<string>> InboundChildrenUnheldAsync(string source, Microsoft.EntityFrameworkCore.Metadata.IEntityType root, InboundChildren children,
         CancellationToken ct)
     {
@@ -842,6 +851,10 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, column));
             }
+        }
+        if (type.FindProperty(children.RootKey) is { } rootKey && Stored(rootKey) != typeof(Guid))
+        {
+            problems.Add(InboundRootChecks.ChildKeyNotUuid.Format(source, children.Type.Name, children.RootKey, root.ClrType.Name));
         }
         if (AggregateLanguage.Of(db.Model).PartOf(type) is { } part
             && (part.Root != root || part.Parent.Properties is not [var own] || own.Name != children.RootKey))

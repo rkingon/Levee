@@ -365,6 +365,12 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ## Inbound
 
+### Child key not uuid
+
+```text wrap
+The inbound source … polls … per child of … by …, which isn't a Uuid as the database holds it: a child is listed by its root's key. Fix: hold …'s key in ….… as its own Guid (or the typed id … is keyed by), public Guid … { get; private set; }.
+```
+
 ### Child not its roots
 
 ```text wrap
@@ -405,6 +411,12 @@ The inbound sources … keep what they accept in Levee's inbox, and …, so the 
 
 ```text wrap
 The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
+```
+
+### Root key not uuid
+
+```text wrap
+The inbound source … connects from …, whose key isn't one Uuid as the database holds it: a connection is named, sealed and polled by its Guid. Fix: key … by one Guid (or a typed id converted to one), public Guid Id { get; private set; }.
 ```
 
 ### Root unisolated

@@ -602,6 +602,14 @@ internal static class InboundRootChecks
         "The inbound source {0} polls {1} per child of {2} by {3}, but {1} is a part of {4}'s aggregate, held to it by its own key: a child named by another key "
         + "would be polled as a connection it isn't under. Fix: o.PolledPer<{4}, {1}>(c => c.{5}, c => c.<YourVendorName>), its root's own key.");
 
+    public static readonly StartupCheck RootKeyNotUuid = new(Area,
+        "The inbound source {0} connects from {1}, whose key isn't one Uuid as the database holds it: a connection is named, sealed and polled by its Guid. "
+        + "Fix: key {1} by one Guid (or a typed id converted to one), public Guid Id {{ get; private set; }}.");
+
+    public static readonly StartupCheck ChildKeyNotUuid = new(Area,
+        "The inbound source {0} polls {1} per child of {3} by {2}, which isn't a Uuid as the database holds it: a child is listed by its root's key. "
+        + "Fix: hold {3}'s key in {1}.{2} as its own Guid (or the typed id {3} is keyed by), public Guid {2} {{ get; private set; }}.");
+
     public static readonly StartupCheck RootsOneTable = new(Area,
         "The inbound source {0} connects from {1}, which share one table ({2}): a delivery is resolved to its root by the table its connection is a row of. "
         + "Fix: connect from each table's root once.");

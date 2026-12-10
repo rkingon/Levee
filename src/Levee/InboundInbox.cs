@@ -485,7 +485,8 @@ internal sealed class InboundAtStart : IStartCheck
         {
             problems.Add(InboundChecks.UnsealedAtStart.Format(string.Join(", ", names)));
         }
-        if (services.GetServices<InboundSource>().Where(s => s.Options.Root is not null).Select(s => $"{s.Name} ({s.Options.Root!.Type.Name})").ToList() is { Count: > 0 } rooted)
+        if (services.GetServices<InboundSource>().Where(s => s.Options.Roots.Count > 0)
+                .Select(s => $"{s.Name} ({string.Join(", ", s.Options.Roots.Select(r => r.Type.Name))})").ToList() is { Count: > 0 } rooted)
         {
             using var scope = services.CreateScope();
             if (scope.ServiceProvider.GetService<IInboundRoots>() is null)
@@ -532,11 +533,11 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck ChildOfNoRoot = new(Area,
         "The inbound source {0} polls {1} per child of {2}, which isn't one of its roots: a child is polled as its root's connection. "
-        + "Fix: connect from {2}, o.PollFrom<{2}>(where: r => r.<YourEnabled>) or o.ConnectFrom<{2}, <YourWebhookKey>>(...), beside PolledPer.");
+        + "Fix: connect from {2} beside PolledPer, o.PollFrom<{2}>(\"<your-root>\", where: r => r.<YourEnabled>), or name the root it's under, o.PolledPer<<YourRoot>, {1}>(c => c.<YourRootKey>, c => c.<YourVendorName>).");
 
     public static readonly RunTimeCheck ChildTwice = new(Area,
         "The inbound source {0} names {1}'s children twice: each root is polled per one kind of child. "
-        + "Fix: one o.PolledPer<{1}, <YourChild>>(...) per root.");
+        + "Fix: one o.PolledPer<{1}, <YourChild>>(c => c.<YourRootKey>, c => c.<YourVendorName>, where: c => c.<YourEnabled>) per root.");
 
     public static readonly RunTimeCheck ChildUnpolled = new(Area,
         "The inbound source {0} names {1} as children to poll, but no poll: nothing would read them. "

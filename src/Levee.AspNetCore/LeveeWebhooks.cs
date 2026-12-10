@@ -93,5 +93,5 @@ internal static class WebhookChecks
 
     public static readonly RunTimeCheck RootUnknown = new("Inbound",
         "The webhook {0} for {1} names the root {2}, which isn't one its source takes webhooks for ({3}). "
-        + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", ...), or map the route to one of {3}.");
+        + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
 }

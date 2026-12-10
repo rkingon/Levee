@@ -85,7 +85,11 @@ public sealed record InboundPage<TRecord>(IReadOnlyList<InboundPolled<TRecord>> 
     public IReadOnlyList<InboundPolled<TRecord>> Events { get; } = Events ?? throw new ArgumentNullException(nameof(Events));
 }
 
-/// <summary>An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record.</summary>
+/// <summary>
+/// An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record. The id is
+/// the connection's across its children (<c>PolledPer</c>): a vendor that numbers each child's events apart is named by the
+/// child and its id, each escaped, on the poll and the webhook alike.
+/// </summary>
 public sealed record InboundPolled<TRecord>(string EventId, TRecord Record)
     where TRecord : class
 {
@@ -233,17 +237,14 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             return PollEnd.Gone;
         }
         InboundAcceptor.Fits(source, polled.Caller, polled.Binding);
-        TimeSpan? wait = null;
         if (child is not null)
         {
             var found = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's connection", (unit, token) =>
                 Roots(unit, source, polledRoot).ChildAsync(source.Name, polledRoot, connection, polled.Binding, child, locking: false, token), ct);
-            if (found is null || Wait(source, found, time.GetUtcNow()) is not { } due)
+            if (found is null || Wait(source, found, time.GetUtcNow()) is null)
             {
                 return PollEnd.Gone;
             }
-            // By age, the next poll is due at the age's step; every so often, at the next fan-out, as a connection polled whole.
-            wait = source.Options.Poll!.Cadence.Aged ? due : null;
         }
         var target = child ?? "";
         var lease = source.Options.PollLease;
@@ -273,7 +274,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         {
             // The app's bug: backed off as a refusal is, so it isn't read again every time.
             LogThrew(log, e, source.Name);
-            await BackOffAsync(source, polled, child, wait, claim, ct);
+            await BackOffAsync(source, polled, child, claim, ct);
             return PollEnd.Refused;
         }
         // However it answered once its lease was cancelled, what it read is read again by the next poll.
@@ -291,7 +292,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
                 return PollEnd.Failed;
             }
             LogRefused(log, source.Name, read.Error.Code);
-            await BackOffAsync(source, polled, child, wait, claim, ct);
+            await BackOffAsync(source, polled, child, claim, ct);
             return PollEnd.Refused;
         }
         bool kept;
@@ -306,7 +307,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
             }).ToList();
             (kept, accepted, duplicates, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's poll", async (unit, token) =>
             {
-                if (!await HeldAsync(unit, source, polled, child, token))
+                if (await HeldAsync(unit, source, polled, child, token) is not (true, var wait))
                 {
                     return (false, 0, 0, (IReadOnlyList<string>)[]);
                 }
@@ -360,10 +361,10 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// A refused poll's connection or child backed off, from the wait its age gives (or <c>every</c>), fenced as an accept is: one
     /// that changed since is the fan-out's to sweep.
     /// </summary>
-    private Task<bool> BackOffAsync(InboundSource source, Connected polled, string? child, TimeSpan? wait, PollClaim claim, CancellationToken ct) =>
+    private Task<bool> BackOffAsync(InboundSource source, Connected polled, string? child, PollClaim claim, CancellationToken ct) =>
         dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's poll", async (unit, token) =>
         {
-            if (!await HeldAsync(unit, source, polled, child, token))
+            if (await HeldAsync(unit, source, polled, child, token) is not (true, var wait))
             {
                 return false;
             }
@@ -375,13 +376,25 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     /// <summary>
     /// The root, held for share until the transaction ends, is still the connection the poll read as: the same row and owner
     /// (its namespace), the same caller, and <c>where</c> still takes it; and its <paramref name="child"/>, held too, still its
-    /// own, taken by its <c>where</c>, its owner fitting and within its cadence's ages. A change racing this waits for it, or is
-    /// what it reads.
+    /// own, taken by its <c>where</c>, its owner fitting and within its cadence's ages, when the next poll of it is due by its age
+    /// then (null: at the next fan-out). A change racing this waits for it, or is what it reads.
     /// </summary>
-    internal async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Connected polled, string? child, CancellationToken ct) =>
-        await HeldAsync(unit, source, polled, ct)
-        && (child is null || (await Roots(unit, source, polled.Root!).ChildAsync(source.Name, polled.Root!, polled.Key, polled.Binding, child, locking: true, ct) is { } now
-            && Wait(source, now, time.GetUtcNow()) is not null));
+    internal async Task<(bool Held, TimeSpan? Wait)> HeldAsync(IServiceProvider unit, InboundSource source, Connected polled, string? child, CancellationToken ct)
+    {
+        if (!await HeldAsync(unit, source, polled, ct))
+        {
+            return (false, null);
+        }
+        if (child is null)
+        {
+            return (true, null);
+        }
+        // The step its age is at as its page is kept, not as its read began: a read across a step's end keeps the later step's.
+        return await Roots(unit, source, polled.Root!).ChildAsync(source.Name, polled.Root!, polled.Key, polled.Binding, child, locking: true, ct) is { } now
+            && Wait(source, now, time.GetUtcNow()) is { } due
+            ? (true, source.Options.Poll!.Cadence.Aged ? due : null)
+            : (false, null);
+    }
 
     /// <summary>The root alone held, as <see cref="HeldAsync(IServiceProvider, InboundSource, Connected, string, CancellationToken)"/> holds it: a held socket's.</summary>
     internal static async Task<bool> HeldAsync(IServiceProvider unit, InboundSource source, Connected polled, CancellationToken ct) =>
