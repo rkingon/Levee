@@ -779,37 +779,81 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
-    /// Each source connecting from a root, held at start to what its deliveries are read by: the root mapped, every column it
-    /// names a column, and its table isolated as one of Levee's own installers isolates one, so a binding is never guessed.
+    /// Each source connecting from a root, held at start to what its deliveries are read by: each root mapped, every column it
+    /// names a column, its table isolated as one of Levee's own installers isolates one, so a binding is never guessed, and no two
+    /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
+    /// its own key to its own root.
     /// </summary>
     private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
     {
         var problems = new List<string>();
-        foreach (var source in (inbound ?? []).Where(s => s.Options.Root is not null).OrderBy(s => s.Name, StringComparer.Ordinal))
+        foreach (var source in (inbound ?? []).Where(s => s.Options.Roots.Count > 0).OrderBy(s => s.Name, StringComparer.Ordinal))
         {
-            var root = source.Options.Root!;
-            if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
+            var relations = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var root in source.Options.Roots)
             {
-                problems.Add(InboundRootChecks.RootUnmapped.Format(source.Name, root.Type.Name, typeof(TContext).Name));
-                continue;
-            }
-            foreach (var column in root.Slots.Append(root.Account).OfType<string>())
-            {
-                if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
+                if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
                 {
-                    problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
+                    problems.Add(InboundRootChecks.RootUnmapped.Format(source.Name, root.Type.Name, typeof(TContext).Name));
+                    continue;
+                }
+                foreach (var column in root.Slots.Append(root.Account).OfType<string>())
+                {
+                    if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
+                    {
+                        problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
+                    }
+                }
+                var relation = AuditedAggregate.RelationOf(type);
+                if (relations.TryGetValue(relation, out var other))
+                {
+                    problems.Add(InboundRootChecks.RootsOneTable.Format(source.Name, $"{other} and {root.Type.Name}", relation));
+                }
+                relations[relation] = root.Type.Name;
+                var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+                if (isolation is null)
+                {
+                    problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
+                }
+                else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
+                {
+                    problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
+                }
+                if (root.Children is { } children)
+                {
+                    problems.AddRange(await InboundChildrenUnheldAsync(source.Name, type, children, ct));
                 }
             }
-            var relation = AuditedAggregate.RelationOf(type);
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
-            if (isolation is null)
+        }
+        return problems;
+    }
+
+    private async Task<List<string>> InboundChildrenUnheldAsync(string source, Microsoft.EntityFrameworkCore.Metadata.IEntityType root, InboundChildren children,
+        CancellationToken ct)
+    {
+        if (db.Model.FindEntityType(children.Type) is not { } type || type.GetTableName() is not { } table || type.FindPrimaryKey() is not { Properties: [_] })
+        {
+            return [InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, typeof(TContext).Name)];
+        }
+        var problems = new List<string>();
+        foreach (var column in new[] { children.RootKey, children.Name, children.Age }.OfType<string>())
+        {
+            if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
             {
-                problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
+                problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, column));
             }
-            else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
-            {
-                problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
-            }
+        }
+        if (AggregateLanguage.Of(db.Model).PartOf(type) is { } part
+            && (part.Root != root || part.Parent.Properties is not [var own] || own.Name != children.RootKey))
+        {
+            problems.Add(InboundRootChecks.ChildNotItsRoots.Format(source, children.Type.Name, root.ClrType.Name, children.RootKey, part.Root.ClrType.Name,
+                part.Parent.Properties[0].Name));
+        }
+        var relation = AuditedAggregate.RelationOf(type);
+        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+        if (isolation is null)
+        {
+            problems.Add(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
         }
         return problems;
     }

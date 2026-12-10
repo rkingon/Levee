@@ -1,1 +1,2 @@
 #nullable enable
+Levee.Testing.VendorWire.PollAsync(string! source, System.Guid connection, string? root, string? child, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!

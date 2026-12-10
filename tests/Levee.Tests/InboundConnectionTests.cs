@@ -54,7 +54,7 @@ public sealed class InboundConnectionTests
 
         var webhook = Assert.Single(mixed.GetServices<InboundSource>());
         var polled = Assert.Single(alone.GetServices<InboundSource>());
-        Assert.Equal((true, new InboundPolling(typeof(HookPoll), TimeSpan.FromMinutes(5))), (webhook.Webhook, webhook.Options.Poll));
+        Assert.Equal((true, typeof(HookPoll), TimeSpan.FromMinutes(5)), (webhook.Webhook, webhook.Options.Poll!.Type, webhook.Options.Poll.Every));
         Assert.Equal((false, true, (Type?)null), (polled.Webhook, polled.Options.Root!.Keyless, polled.Options.Root.Key));
         Assert.Contains(registered, d => d.ServiceType == typeof(InboundPoller));
         Assert.Contains(registered, d => d.ServiceType == typeof(HookPoll));

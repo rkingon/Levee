@@ -270,7 +270,8 @@ public sealed class AcmePaymentsInbound : IInboundSource<AcmePayment>
 <!-- end-snippet -->
 
 **An organization's** (its texting line, a profile of the platform's vendor account): bound under the organization, its
-texts written into its projects. Where one vendor key signs every profile, the root's own account is selected
+texts written into its projects, each project's own key or any of its subscopes (`WorkScope.Partitioned(project, "live")`),
+and refused `scope.parent` in a project of another organization. Where one vendor key signs every profile, the root's own account is selected
 (`account: l => l.Profile`), and `Verify` compares it with the profile the signed body names
 (`InboundMaterial.Account`), so one line's delivery replayed to another's route doesn't verify.
 

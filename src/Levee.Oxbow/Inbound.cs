@@ -17,9 +17,22 @@ internal sealed record SettleInbound : IJobArgs;
 [JobKind("levee_inbound_poll")]
 internal sealed record PollInbound([property: JsonPropertyName("source")] string Source) : IJobArgs;
 
-/// <summary>One connection's poll, made by <c>levee_inbound_poll_due</c> alone, never while another is still to run.</summary>
+/// <summary>
+/// One connection's poll, or one of its children's, made by <c>levee_inbound_poll_due</c> alone, never while another is still to
+/// run: the root it's a row of by name, and its namespace as the fan-out listed it (none in a job 0.11.0 queued).
+/// </summary>
 [JobKind("levee_inbound_poll_connection")]
-internal sealed record PollInboundConnection([property: JsonPropertyName("source")] string Source, [property: JsonPropertyName("connection")] Guid Connection) : IJobArgs;
+internal sealed record PollInboundConnection([property: JsonPropertyName("source")] string Source, [property: JsonPropertyName("connection")] Guid Connection) : IJobArgs
+{
+    [JsonPropertyName("root")]
+    public string? Root { get; init; }
+
+    [JsonPropertyName("namespace")]
+    public string? Namespace { get; init; }
+
+    [JsonPropertyName("child")]
+    public string? Child { get; init; }
+}
 
 /// <summary>Every source's supervision, its connections given a holder where one is due and its dead claims swept, as the platform.</summary>
 [JobKind("levee_inbound_socket")]
@@ -102,7 +115,11 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         // Read again, as it's processed: one gone, reassigned or moved since it was accepted isn't processed as whoever holds it now.
         // Its keys aren't opened: it was verified as it was accepted.
-        var connection = await source.ConnectAsync(services.ServiceProvider, dispatcher, receipt.Connection, accepting: false, keyed: receipt.Keyed, ct);
+        var (connection, unrooted) = await source.ConnectKeptAsync(services.ServiceProvider, dispatcher, receipt.Connection, receipt.Namespace, keyed: receipt.Keyed, ct);
+        if (unrooted)
+        {
+            throw new OperationUnavailableException(InboundChecks.KeptUnrooted.Format(source.Name, string.Join(", ", source.Options.Roots.Select(r => r.Name))));
+        }
         if (connection is null || !receipt.Binds(connection.Caller, connection.Binding))
         {
             await Settle("refused", LeveeErrors.InboundBindingChanged);
@@ -125,6 +142,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         var delivery = new InboundDelivery(receipt.Id, receipt.Source, receipt.Connection, receipt.EventKey, receipt.Attempts, receipt.ReceivedAt)
         {
             Partition = binding.Partition,
+            Root = connection.Root?.Name,
         };
         Result<Unit> delivered;
         // Held across the hook's awaits: a Composition service it calls that sends as its own is refused, as a handler's send is.
@@ -263,7 +281,7 @@ internal sealed class PollInboundConnectionWorker(IEnumerable<InboundSource> sou
     {
         if (!InboundPollsHeld.Holds(held) && sources.FirstOrDefault(s => s.Name == job.Args.Source && s.Options.Poll is not null) is { } source)
         {
-            await services.GetRequiredService<InboundPoller>().PollAsync(source, job.Args.Connection, cancellationToken);
+            await services.GetRequiredService<InboundPoller>().PollAsync(source, job.Args.Connection, job.Args.Root, job.Args.Namespace, job.Args.Child, cancellationToken);
         }
     }
 }

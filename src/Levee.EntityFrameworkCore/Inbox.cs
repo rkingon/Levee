@@ -68,12 +68,21 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
     public Task SweepAsync(string source, TimeSpan retain, TimeSpan replay, CancellationToken ct) =>
         PerformAsync("levee_inbound_sweep({0}, {1}, {2})", [source, retain, replay], ct);
 
-    public async Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
-        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct) =>
-        await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select d as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}::text[], {{6}}::text[], {{7}}) d",
-            jobs, source, queue, connections.Select(c => c.Namespace).ToArray(), connections.Select(c => c.Connection).ToArray(), dead.Select(d => d.Namespace).ToArray(),
-            dead.Select(d => d.Version).ToArray(), stale)).ToListAsync(ct);
+    public async Task<IReadOnlyList<(string Namespace, string Child)>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<PollTarget> targets,
+        IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct)
+    {
+        var rows = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
+            $"select d::text as \"Value\" from {Schema}.levee_inbound_poll_due({{0}}::regclass, {{1}}, {{2}}, {{3}}::text[], {{4}}::text[], {{5}}::text[], {{6}}::text[], "
+            + "{7}::text[], {8}::text[], {9}::text[], {10}) d",
+            jobs, source, queue, targets.Select(t => t.Namespace).ToArray(), targets.Select(t => t.Child).ToArray(), targets.Select(t => t.Connection).ToArray(),
+            targets.Select(t => t.Root ?? "").ToArray(), dead.Select(d => d.Namespace).ToArray(), dead.Select(d => d.Child).ToArray(), dead.Select(d => d.Version).ToArray(),
+            stale)).ToListAsync(ct);
+        return [.. rows.Select(json =>
+        {
+            using var document = JsonDocument.Parse(json);
+            return (document.RootElement.GetProperty("namespace").GetString()!, document.RootElement.GetProperty("child").GetString()!);
+        })];
+    }
 
     public async Task<IReadOnlyList<PollCursor>> PollCursorsAsync(string source, CancellationToken ct)
     {
@@ -82,14 +91,15 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         return [.. rows.Select(json =>
         {
             using var document = JsonDocument.Parse(json);
-            return new PollCursor(document.RootElement.GetProperty("namespace").GetString()!, document.RootElement.GetProperty("version").GetString()!);
+            var row = document.RootElement;
+            return new PollCursor(row.GetProperty("namespace").GetString()!, row.GetProperty(LeveeSchema.InboundCursorChildColumn).GetString()!, row.GetProperty("version").GetString()!);
         })];
     }
 
-    public async Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct)
+    public async Task<PollClaim?> PollClaimAsync(string source, string @namespace, string child, string connection, TimeSpan lease, CancellationToken ct)
     {
         var claimed = await db.Database.SqlQuery<string?>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_poll_claim({{0}}, {{1}}, {{2}}, {{3}})::text as \"Value\"", source, @namespace, connection, lease)).SingleAsync(ct);
+            $"select {Schema}.levee_inbound_poll_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"", source, @namespace, child, connection, lease)).SingleAsync(ct);
         if (claimed is null)
         {
             return null;
@@ -99,28 +109,30 @@ internal sealed class PostgresInbox<TContext>(TContext db) : IInbox
         return new PollClaim(row.GetProperty("claim").GetGuid(), row.GetProperty("cursor").ValueKind == JsonValueKind.String ? row.GetProperty("cursor").GetString() : null);
     }
 
-    public async Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
-        IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject, string queue, int maxAttempts,
-        CancellationToken ct)
+    public async Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding,
+        string child, PollClaim claim, string? next, TimeSpan? wait, IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection,
+        string subject, string queue, int maxAttempts, CancellationToken ct)
     {
         var page = JsonSerializer.Serialize(events.Select(e => new { id = e.Id, kind = e.KeyKind, key = e.Key, payload = e.Payload }));
         var accepted = await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_poll_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}::jsonb, {{7}}, {{8}}, {{9}}, {{10}}, {{11}}, {{12}}, {{13}})::text as \"Value\"",
-            jobs, source, binding.Namespace, claim.Token, Text(claim.Cursor), Text(next), page, connection, subject, Text(binding.Scope), Text(binding.Parent),
-            Text(binding.Partition), queue, maxAttempts)).SingleAsync(ct);
+            $"select {Schema}.levee_inbound_poll_accept({{0}}::regclass, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}, {{6}}, {{7}}::interval, {{8}}::jsonb, {{9}}, {{10}}, {{11}}, {{12}}, {{13}}, "
+            + "{14}, {15})::text as \"Value\"",
+            jobs, source, binding.Namespace, child, claim.Token, Text(claim.Cursor), Text(next),
+            wait is { } after ? after : new NpgsqlParameter { Value = DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Interval }, page, connection, subject,
+            Text(binding.Scope), Text(binding.Parent), Text(binding.Partition), queue, maxAttempts)).SingleAsync(ct);
         using var document = JsonDocument.Parse(accepted);
         var row = document.RootElement;
         return (row.GetProperty("held").GetBoolean(), row.GetProperty("accepted").GetInt32(), row.GetProperty("duplicates").GetInt32(),
             [.. row.GetProperty("reopened").EnumerateArray().Select(k => k.GetString()!)]);
     }
 
-    public Task<bool> PollRefusedAsync(string source, string @namespace, PollClaim claim, TimeSpan every, CancellationToken ct) =>
+    public Task<bool> PollRefusedAsync(string source, string @namespace, string child, PollClaim claim, TimeSpan every, CancellationToken ct) =>
         db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-            $"select {Schema}.levee_inbound_poll_refused({{0}}, {{1}}, {{2}}, {{3}}, {{4}}) as \"Value\"", source, @namespace, claim.Token, Text(claim.Cursor), every))
+            $"select {Schema}.levee_inbound_poll_refused({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}}) as \"Value\"", source, @namespace, child, claim.Token, Text(claim.Cursor), every))
             .SingleAsync(ct);
 
-    public Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct) =>
-        PerformAsync("levee_inbound_poll_release({0}, {1}, {2})", [source, @namespace, claim.Token], ct);
+    public Task PollReleaseAsync(string source, string @namespace, string child, PollClaim claim, CancellationToken ct) =>
+        PerformAsync("levee_inbound_poll_release({0}, {1}, {2}, {3})", [source, @namespace, child, claim.Token], ct);
 
     public async Task<SocketClaim?> SocketTakeAsync(string source, string @namespace, string connection, Guid? over, TimeSpan lease, TimeSpan term, CancellationToken ct)
     {
@@ -230,7 +242,8 @@ internal static class InboxChecksAtStart
 
     /// <summary>
     /// What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted. A
-    /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's and 0.11.0's fan-out, a held socket 0.11.0's.
+    /// webhook's inbox from before 0.9.0 still keeps its deliveries; a poll needs 0.9.0's, 0.11.0's fan-out and 0.12.0's cursor
+    /// per child, a held socket 0.11.0's.
     /// </summary>
     public static async Task<string?> MissingAsync(DbContext db, IReadOnlyList<string> sources, bool polled, bool held, CancellationToken ct)
     {
@@ -241,7 +254,7 @@ internal static class InboxChecksAtStart
         var schema = db.LeveeSchemaName();
         var functions = LeveeSchema.InboundFunctions(schema);
         string[] polls = polled ? LeveeSchema.InboundPollFunctions(schema) : [];
-        string[] fanOut = polled ? LeveeSchema.InboundPollFanOut(schema) : [];
+        string[] fanOut = polled ? LeveeSchema.InboundPollLegacy(schema)[..1] : [];
         string[] sockets = held ? LeveeSchema.InboundSocketFunctions(schema) : [];
         var found = await db.Database.SqlQuery<string>(FormattableStringFactory.Create($$"""
             select case
@@ -263,11 +276,15 @@ internal static class InboxChecksAtStart
                 or to_regclass('{{schema}}.{{LeveeSchema.InboundPlatformWriteTable}}') is null
                 then 'unpartitioned'
               when exists (select 1 from unnest({0}::text[]) f where to_regprocedure(f) is null) then 'missing'
-              when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null) or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null and not f = any({3}::text[]))
+              when ({{(polled ? "true" : "false")}} and to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}') is null)
                 or not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundTable}}')
                   and a.attname = '{{LeveeSchema.InboundReopenedColumn}}' and not a.attisdropped)
                 then 'unpolled'
               when exists (select 1 from unnest({3}::text[]) f where to_regprocedure(f) is null) then 'stranding'
+              when ({{(polled ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundCursorTable}}')
+                  and a.attname = '{{LeveeSchema.InboundCursorChildColumn}}' and not a.attisdropped))
+                or exists (select 1 from unnest({1}::text[]) f where to_regprocedure(f) is null)
+                then 'unchilded'
               when ({{(held ? "true" : "false")}} and not exists (select 1 from pg_attribute a where a.attrelid = to_regclass('{{schema}}.{{LeveeSchema.InboundSocketTable}}')
                   and a.attname = 'held_until' and not a.attisdropped))
                 or exists (select 1 from unnest({2}::text[]) f where to_regprocedure(f) is null)
@@ -287,6 +304,7 @@ internal static class InboxChecksAtStart
             "unpolled" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.9.0, which polls a vendor into it and processes a later copy of a delivery whose record didn't read"),
             "stranding" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which polls a connection again once a poll a node left running holds its lease no longer"),
             "unheld" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.11.0, which holds a vendor's socket open, a term at a time"),
+            "unchilded" => InboxChecksAtStart.NotInstalled.Format(named, $"{schema}'s inbox is from before 0.12.0, which keeps a cursor per child of a connection and polls a source over several roots"),
             "ungranted" => InboxChecksAtStart.NotInstalled.Format(named, $"the runtime role isn't granted {schema}.{LeveeSchema.InboundTable}'s functions"),
             _ => null,
         };

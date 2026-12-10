@@ -20,8 +20,19 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
 
     public InboundOptions Options { get; } = options;
 
-    /// <summary>Whether a webhook reaches it: a source that verifies, whose connection isn't a root polled alone.</summary>
-    public bool Webhook => verify is not null && Options.Root is not { Keyless: true };
+    /// <summary>Whether a webhook reaches it: a source that verifies, whose connection is the app's or a root with a key.</summary>
+    public bool Webhook => verify is not null && (Options.Connect is not null || Options.Roots.Any(r => !r.Keyless));
+
+    /// <summary>
+    /// The root a webhook's route resolves its connection in: the one <paramref name="name"/> names, or, unnamed, the source's one
+    /// root with a key; null for a source from settings, or a name it doesn't give a root with a key.
+    /// </summary>
+    public InboundRoot? WebhookRoot(string? name) => name is null
+        ? Options.Roots.Where(r => !r.Keyless).ToList() is [var only] ? only : null
+        : Options.Roots.FirstOrDefault(r => r.Name == name && !r.Keyless);
+
+    /// <summary>The root a poll job names: by its name, or, unnamed, the source's only root; null when there's no such root.</summary>
+    public InboundRoot? PolledRoot(string? name) => name is null ? Options.Root : Options.Roots.FirstOrDefault(r => r.Name == name);
 
     public bool Verify(IServiceProvider services, InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => verify!(services, envelope, material, now);
 
@@ -33,25 +44,59 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
     private static readonly SystemPrincipal Reader = new("levee.inbound");
 
     /// <summary>
-    /// The connection the route named: the app's own <see cref="InboundOptions.Connect"/>, or the root Levee reads, in a
-    /// read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when <paramref name="accepting"/>,
-    /// and required only when <paramref name="keyed"/> (a webhook's). Null when there's none; a throw when it can't be read now.
+    /// The connection the route named: the app's own <see cref="InboundOptions.Connect"/>, or the row of <paramref name="root"/>
+    /// Levee reads, in a read-only transaction of its own as the platform, one snapshot throughout; its keys opened only when
+    /// <paramref name="accepting"/>, and required only when <paramref name="keyed"/> (a webhook's). Null when there's none; a
+    /// throw when it can't be read now.
     /// </summary>
-    public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, bool accepting, bool keyed, CancellationToken ct)
+    public async Task<Connected?> ConnectAsync(IServiceProvider services, Dispatcher dispatcher, string connection, InboundRoot? root, bool accepting, bool keyed,
+        CancellationToken ct)
     {
-        if (Options.Root is not { } root)
+        if (Options.Connect is { } connect)
         {
-            return await Options.Connect!(services, connection, ct) is { } found ? new Connected(found.Caller, found.Binding, found.Material, Owned: false) : null;
+            return await connect(services, connection, ct) is { } found ? new Connected(found.Caller, found.Binding, found.Material, Owned: false) : null;
         }
         // Its key, as the seal and the namespace are bound to it: any other spelling of the route is no connection.
-        if (!Guid.TryParseExact(connection, "D", out var key))
+        if (root is null || !Guid.TryParseExact(connection, "D", out var key))
         {
             return null;
         }
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", (unit, token) =>
-            (unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(Name, root.Type.Name)))
-                .ReadAsync(Name, root, key, accepting, keyed, locking: false, token), ct);
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", async (unit, token) =>
+            await Roots(unit, root).ReadAsync(Name, root, key, accepting, keyed, locking: false, token) is { } read ? read with { Root = root, Key = key } : null, ct);
     }
+
+    /// <summary>
+    /// The connection a kept delivery was accepted for, read as it's processed: from settings, or the row of the root its kept
+    /// namespace begins with, so a Guid two roots' tables hold is never read from the other. A namespace no root here begins
+    /// with (a Host whose configuration hasn't the root yet) is unrooted, so its attempt is left for one that has.
+    /// </summary>
+    public async Task<(Connected? Connected, bool Unrooted)> ConnectKeptAsync(IServiceProvider services, Dispatcher dispatcher, string connection, string kept, bool keyed,
+        CancellationToken ct)
+    {
+        if (Options.Connect is not null)
+        {
+            return (await ConnectAsync(services, dispatcher, connection, null, accepting: false, keyed, ct), false);
+        }
+        if (!Guid.TryParseExact(connection, "D", out var key))
+        {
+            return (null, false);
+        }
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", async (unit, token) =>
+        {
+            foreach (var root in Options.Roots)
+            {
+                if (kept.StartsWith($"{await Roots(unit, root).RowAsync(Name, root, token)}/{key:D}@", StringComparison.Ordinal))
+                {
+                    return (await Roots(unit, root).ReadAsync(Name, root, key, accepting: false, keyed, locking: false, token) is { } read ? read with { Root = root, Key = key } : null,
+                        false);
+                }
+            }
+            return ((Connected?)null, true);
+        }, ct);
+    }
+
+    private IInboundRoots Roots(IServiceProvider unit, InboundRoot root) =>
+        unit.GetService<IInboundRoots>() ?? throw new InvalidOperationException(InboundChecks.RootUnstored.Format(Name, root.Type.Name));
 
     /// <summary>
     /// The hook, its record read from <paramref name="body"/>; or, when the body doesn't read as the record, why, in words that
@@ -214,32 +259,34 @@ internal interface IInbox
     Task SweepAsync(string source, TimeSpan retain, TimeSpan replay, CancellationToken ct);
 
     /// <summary>
-    /// The namespaces of the source's connections due a poll, of those its roots name now, each given a poll job unless one is
-    /// still to run, or running and started within <paramref name="stale"/>: a cursor no root named as they were listed (gone,
-    /// left out by <c>where</c>, or reassigned), <paramref name="dead"/>, is swept unless it changed since.
+    /// The targets (a connection's namespace and child, empty for the connection whole) due a poll, of those its roots and their
+    /// children name now, each given a poll job unless one is still to run, or running and started within <paramref name="stale"/>:
+    /// a cursor nothing named as they were listed (gone, left out by <c>where</c>, reassigned, aged out), <paramref name="dead"/>,
+    /// is swept unless it changed since.
     /// </summary>
-    Task<IReadOnlyList<string>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<(string Namespace, string Connection)> connections,
+    Task<IReadOnlyList<(string Namespace, string Child)>> PollDueAsync(string jobs, string source, string queue, IReadOnlyList<PollTarget> targets,
         IReadOnlyList<PollCursor> dead, TimeSpan stale, CancellationToken ct);
 
     /// <summary>The source's cursors, each its row's version, as this transaction's snapshot has them.</summary>
     Task<IReadOnlyList<PollCursor>> PollCursorsAsync(string source, CancellationToken ct);
 
-    /// <summary>The connection's lease, unless another poll holds it or it's backing off: null then.</summary>
-    Task<PollClaim?> PollClaimAsync(string source, string @namespace, string connection, TimeSpan lease, CancellationToken ct);
+    /// <summary>The connection's or child's lease, unless another poll holds it or it's backing off: null then.</summary>
+    Task<PollClaim?> PollClaimAsync(string source, string @namespace, string child, string connection, TimeSpan lease, CancellationToken ct);
 
     /// <summary>
-    /// The page a claim read, each event kept as a webhook's is, and the cursor advanced to <paramref name="next"/>: only while
-    /// the claim is still this one's and live and the cursor what its poll started from; false, keeping nothing, otherwise.
+    /// The page a claim read, each event kept as a webhook's is, and the cursor advanced to <paramref name="next"/>, the next poll
+    /// due after <paramref name="wait"/> (null: at the next fan-out): only while the claim is still this one's and live and the
+    /// cursor what its poll started from; false, keeping nothing, otherwise.
     /// </summary>
-    Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding, PollClaim claim, string? next,
-        IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject, string queue, int maxAttempts,
-        CancellationToken ct);
+    Task<(bool Held, int Accepted, int Duplicates, IReadOnlyList<string> Reopened)> PollAcceptAsync(string jobs, string source, InboundBinding binding, string child,
+        PollClaim claim, string? next, TimeSpan? wait, IReadOnlyList<(Guid Id, string KeyKind, string Key, string Payload)> events, string connection, string subject,
+        string queue, int maxAttempts, CancellationToken ct);
 
-    /// <summary>A refused poll backing its connection off, fenced as an accept is; false when the claim isn't this one's.</summary>
-    Task<bool> PollRefusedAsync(string source, string @namespace, PollClaim claim, TimeSpan every, CancellationToken ct);
+    /// <summary>A refused poll backing its connection or child off, fenced as an accept is; false when the claim isn't this one's.</summary>
+    Task<bool> PollRefusedAsync(string source, string @namespace, string child, PollClaim claim, TimeSpan every, CancellationToken ct);
 
-    /// <summary>A poll that ended with no page, its claim released so the next tick takes the connection.</summary>
-    Task PollReleaseAsync(string source, string @namespace, PollClaim claim, CancellationToken ct);
+    /// <summary>A poll that ended with no page, its claim released so the next tick takes the connection or child.</summary>
+    Task PollReleaseAsync(string source, string @namespace, string child, PollClaim claim, CancellationToken ct);
 
     /// <summary>
     /// A connection's socket claimed for its next holder when no one holds it, or when the claim held is <paramref name="over"/>;
@@ -277,8 +324,8 @@ internal interface IInbox
         IReadOnlyList<SocketHolder> dead, TimeSpan lead, TimeSpan stale, CancellationToken ct);
 }
 
-/// <summary>A polled connection's cursor as a fan-out read it: its namespace and its row's version, what its sweep requires unchanged.</summary>
-internal sealed record PollCursor(string Namespace, string Version);
+/// <summary>A polled connection's or child's cursor as a fan-out read it: its namespace, its child, and its row's version, what its sweep requires unchanged.</summary>
+internal sealed record PollCursor(string Namespace, string Child, string Version);
 
 /// <summary>A connection's lease, as its claim took it: the token every write of the poll's is fenced by, and the cursor it read from.</summary>
 internal sealed record PollClaim(Guid Token, string? Cursor);
@@ -322,21 +369,21 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
     public InboundSource Find(Type source) =>
         _sources.TryGetValue(source, out var found) ? found : throw new InvalidOperationException(InboundChecks.NotRegistered.Format(source.Name));
 
-    public async Task<InboundAnswer> AcceptAsync(InboundSource source, string connection, InboundEnvelope envelope, CancellationToken ct)
+    public async Task<InboundAnswer> AcceptAsync(InboundSource source, string connection, InboundEnvelope envelope, CancellationToken ct, string? rootName = null)
     {
-        var answer = await AnswerAsync(source, connection, envelope, ct);
+        var answer = await AnswerAsync(source, connection, rootName, envelope, ct);
         Telemetry.Delivery(source.Name, answer.ToString().ToLowerInvariant(), log);
         return answer;
     }
 
-    private async Task<InboundAnswer> AnswerAsync(InboundSource source, string connection, InboundEnvelope envelope, CancellationToken ct)
+    private async Task<InboundAnswer> AnswerAsync(InboundSource source, string connection, string? rootName, InboundEnvelope envelope, CancellationToken ct)
     {
         var queue = root.GetService<IInboundQueue>() is { Seal: { } seal } held ? (held.Table, seal) : throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
         await using var services = OwnedScope.Of(scopes, log, source.Name);
         Connected? found;
         try
         {
-            found = await source.ConnectAsync(services.ServiceProvider, dispatcher, connection, accepting: true, keyed: true, ct);
+            found = await source.ConnectAsync(services.ServiceProvider, dispatcher, connection, source.WebhookRoot(rootName), accepting: true, keyed: true, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -467,9 +514,42 @@ internal static class InboundChecks
         + "or o.PollFrom<<YourRoot>>(where: r => r.<YourEnabled>) with o.PolledBy<<YourPoll>>(<YourInterval>), for a vendor with no webhook.");
 
     public static readonly RunTimeCheck ConnectTwice = new(Area,
-        "The inbound source {0} names its connection twice (two of Connect, ConnectFrom and PollFrom): a delivery would be read as two connections. "
+        "The inbound source {0} names its connection twice (Connect beside a root, or one root type twice): a delivery would be read as two connections. "
         + "Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; "
-        + "PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold.");
+        + "PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold; each root type once.");
+
+    public static readonly RunTimeCheck RootUnnamed = new(Area,
+        "The inbound source {0} connects from several roots ({1}), and {2} isn't named: a poll, a hook and a webhook's route say which root a connection is by its name. "
+        + "Fix: name each root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"<your-root>\", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<<YourRoot>>(\"<your-root>\", where: r => r.<YourEnabled>).");
+
+    public static readonly RunTimeCheck RootNamedTwice = new(Area,
+        "The inbound source {0} names two of its roots alike, or one blank ({1}): a poll, a hook and a webhook's route would read one as the other. "
+        + "Fix: give each root a name of its own, o.PollFrom<<YourRoot>>(\"<your-root>\", where: r => r.<YourEnabled>).");
+
+    public static readonly RunTimeCheck ChildNotAProperty = new(Area,
+        "The inbound source {0}'s PolledPer names {1}, which isn't one of {2}'s own properties: Levee reads a child's root key, name and age from its row's columns. "
+        + "Fix: name each property itself, o.PolledPer<<YourRoot>, {2}>(c => c.<YourRootKey>, c => c.<YourVendorName>).");
+
+    public static readonly RunTimeCheck ChildOfNoRoot = new(Area,
+        "The inbound source {0} polls {1} per child of {2}, which isn't one of its roots: a child is polled as its root's connection. "
+        + "Fix: connect from {2}, o.PollFrom<{2}>(where: r => r.<YourEnabled>) or o.ConnectFrom<{2}, <YourWebhookKey>>(...), beside PolledPer.");
+
+    public static readonly RunTimeCheck ChildTwice = new(Area,
+        "The inbound source {0} names {1}'s children twice: each root is polled per one kind of child. "
+        + "Fix: one o.PolledPer<{1}, <YourChild>>(...) per root.");
+
+    public static readonly RunTimeCheck ChildUnpolled = new(Area,
+        "The inbound source {0} names {1} as children to poll, but no poll: nothing would read them. "
+        + "Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.");
+
+    public static readonly RunTimeCheck AgedUnchilded = new(Area,
+        "The inbound source {0} is polled by age (InboundCadence.ByAge), but {1} isn't polled per child with an age: nothing says how old its connection is. "
+        + "Fix: o.PolledPer<{1}, <YourItem>>(i => i.<YourRootKey>, i => i.<YourVendorId>, where: i => !i.<YourSettled>, age: i => i.<YourSentAt>); "
+        + "or poll it every so often, o.PolledBy<<YourPoll>>(<YourInterval>).");
+
+    public static readonly RunTimeCheck HeldFromSeveral = new(Area,
+        "The inbound source {0} is held open (HeldBy), but connects from several roots ({1}): its socket's adapter opens one root's credential. "
+        + "Fix: hold it from one root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), and register a source of its own for another.");
 
     public static readonly RunTimeCheck WebhookUnverified = new(Area,
         "The inbound source {0} takes webhooks, but {1} is an IInboundHook<{2}>, not an IInboundSource<{2}>: nothing would verify or name a delivery. "
@@ -548,6 +628,11 @@ internal static class InboundChecks
     public static readonly RunTimeCheck RootUnstored = new(Area,
         "The inbound source {0} connects from {1}, but no store of Levee's reads it here. Fix: AddLeveePostgres<<YourDbContext>>() in every Host "
         + "that accepts or processes its deliveries, its context mapping {1}.");
+
+    public static readonly RunTimeCheck KeptUnrooted = new(Area,
+        "The inbound source {0} kept a delivery for a root none of its roots here ({1}) is: this Host's configuration hasn't it yet, or it was removed. "
+        + "It's tried again, its attempts counting, so a Host that has the root processes it. Fix: run every Host with the source's same roots; "
+        + "a delivery whose attempts this spends is replayed once they do.");
 
     public static readonly RunTimeCheck KeyUnreachable = new(Area,
         "The inbound source {0}'s connection {1} couldn't open its webhook key: the key ring couldn't reach its key (its store, or what protects it, "
