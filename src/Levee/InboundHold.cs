@@ -274,7 +274,7 @@ internal sealed partial class InboundSocketHolder
                 await Task.Delay(lease / 3, ct);
                 var kept = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's socket", async (unit, token) =>
                 {
-                    if (hold.Spent || !await InboundPoller.HeldAsync(unit, source, hold.Connection, hold.Connected, token))
+                    if (hold.Spent || !await InboundPoller.HeldAsync(unit, source, hold.Connected, token))
                     {
                         return false;
                     }
@@ -339,7 +339,7 @@ internal sealed partial class InboundSocketHolder
         // The roots and the claims in one snapshot: a claim this sees no root name is swept only as it was then.
         var (listed, rows) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's held sockets", async (unit, token) =>
         {
-            var roots = await InboundPoller.Roots(unit, source).ListAsync(source.Name, source.Options.Root!, token);
+            var roots = await InboundPoller.Roots(unit, source, source.Options.Root!).ListAsync(source.Name, source.Options.Root!, token);
             var inbox = unit.GetRequiredService<IInbox>();
             await inbox.OwnAsync(token);
             return (roots, await inbox.SocketHoldersAsync(source.Name, token));

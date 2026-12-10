@@ -72,6 +72,28 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_sent_messages_status_is_tracked_as_its_tenants_connection_never_back_and_an_unknown_message_is_unknown()
+    {
+        var ada = NewMember();
+        var connection = InboundCallers.InScope("acme-statuses", "public.tenant_connections", Guid.CreateVersion7(), ada.Tenant);
+        var acmeId = $"msg-{Guid.NewGuid():N}";
+        await Owner.RunAsync(pipeline, $"""
+            insert into sent_messages ("Id", "Connection", "Tenant", "AcmeId", "SentAt", "Status", "Settled")
+            values ('{Guid.CreateVersion7()}', '{connection.Connection}', '{ada.Tenant}', '{acmeId}', now(), 'queued', false)
+            """, Ct);
+
+        var delivered = await Dispatcher.SendAsync(new TrackAcmeMessage(acmeId, "delivered"), connection, Ct);
+        var earlier = await Dispatcher.SendAsync(new TrackAcmeMessage(acmeId, "sent"), connection, Ct);
+        var unknown = await Dispatcher.SendAsync(new TrackAcmeMessage($"msg-{Guid.NewGuid():N}", "sent"), connection, Ct);
+
+        Assert.True(delivered.IsSuccess, delivered.Error?.Message);
+        Assert.True(earlier.IsSuccess, earlier.Error?.Message);
+        Assert.Equal("delivered|True", (string?)await Owner.RunAsync(pipeline,
+            $"select \"Status\" || '|' || initcap(\"Settled\"::text) from sent_messages where \"AcmeId\" = '{acmeId}'", Ct));
+        Outcomes.Failed(unknown, ErrorKind.NotFound, "acme.unknown_message");
+    }
+
+    [Fact]
     public async Task An_acme_payment_is_kept_in_any_mode_of_its_tenant_and_refused_in_another_tenant()
     {
         var ada = NewMember();

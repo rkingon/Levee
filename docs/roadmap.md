@@ -108,11 +108,14 @@ What fresh agents building one app from the brief, before and after its restruct
 
 ### Inbound
 
-- **A cursor per child of a root:** an account polled per number, mailbox or channel under it.
-- **One source over several root types,** for connections kept in more than one table.
-- **A parent-bound delivery writing into a partition's subscopes,** the mirror of 0.10's rule for partition-bound ones.
+- **A cursor per child of a root:** an account polled per number, mailbox or channel under it
+  ([its decision](decisions/a-cursor-per-child-of-a-connection.md)).
+- **One source over several root types,** for connections kept in more than one table
+  ([its decision](decisions/one-source-over-several-root-types.md)).
+- **A parent-bound delivery writing into a partition's subscopes,** the mirror of 0.10's rule for partition-bound ones
+  ([its decision](decisions/a-parent-bound-delivery-writing-into-a-partitions-subscopes.md)).
 - **A status poll per sent item:** each outbound item's status tracked with its vendor by its age, the poll's
-  bookkeeping allowed to write.
+  bookkeeping allowed to write ([its decision](decisions/a-sent-items-status-polled-by-its-age.md)).
 
 ### Data
 

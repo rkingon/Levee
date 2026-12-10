@@ -42,6 +42,13 @@ public sealed record FindTenantBalance(Guid Connection, string Tenant, string Ac
 public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>;
 // end-snippet
 
+// begin-snippet: inbound-status-contract
+// A sent message's status, as Acme reports it: written in its caller's scope, the tenant's connection, by the status hook.
+[Operation("acme.message_status", "acme-events", Summary = "Tracks a sent message's status as Acme reports it.", Internal = true, CallerScoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["acme.unknown_message"])]
+public sealed record TrackAcmeMessage(string AcmeId, string Status) : IOperation<Unit>;
+// end-snippet
+
 // begin-snippet: connection-partition-contract
 // A payment Acme made for a tenant's account, kept in the mode it was made in: the scope the hook names, one of the tenant's
 // own, which Levee holds the tenant's connection to.

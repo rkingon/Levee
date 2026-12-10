@@ -270,7 +270,8 @@ public sealed class AcmePaymentsInbound : IInboundSource<AcmePayment>
 <!-- end-snippet -->
 
 **An organization's** (its texting line, a profile of the platform's vendor account): bound under the organization, its
-texts written into its projects. Where one vendor key signs every profile, the root's own account is selected
+texts written into its projects, each project's own key or any of its subscopes (`WorkScope.Partitioned(project, "live")`),
+and refused `scope.parent` in a project of another organization. Where one vendor key signs every profile, the root's own account is selected
 (`account: l => l.Profile`), and `Verify` compares it with the profile the signed body names
 (`InboundMaterial.Account`), so one line's delivery replayed to another's route doesn't verify.
 
@@ -483,6 +484,77 @@ public sealed record RecordContentPublished(string Document, string Type) : IOpe
 public sealed record ContentPublished(string Document, string Type);
 ```
 <!-- end-snippet -->
+
+### Several roots
+
+A vendor whose connections the app keeps in more than one table (an organization's lines and a tenant's own accounts) is one
+source over each, every root named where the app composes (`o.ConnectFrom<TRoot, TKey>("<your-root>", ...)`,
+`o.PollFrom<TRoot>("<your-root>", where)`), so a webhook's route, a poll and a hook can say which root a connection is a row
+of: two tables may hold one Guid, and each is its own connection, its own namespace and cursor.
+
+<!-- snippet: inbound-roots-registration -->
+```csharp
+// A partner whose connections are kept in two tables, an organization's lines and a tenant's own accounts: one source over
+// both, each root named, so its webhook's route, its poll and its hook say which a connection is.
+public static IServiceCollection AddPartnerTextsInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<PartnerTextsInbound, VendorText>("partner-texts", o =>
+    {
+        o.ConnectFrom<TextLine, TextsWebhookKey>("lines", [l => l.WebhookKeyA, l => l.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks,
+            where: l => l.Enabled);
+        o.ConnectFrom<TenantConnection, AcmeWebhookKey>("tenants", [c => c.WebhookKeyA, c => c.WebhookKeyB], k => k.Secret, InboundKeyText.StandardWebhooks,
+            where: c => c.Enabled);
+    });
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-roots-source -->
+```csharp
+// A partner's texts, to an organization's line or to a tenant's own account: signed alike (Standard Webhooks), so verified as
+// one, then processed by the root the connection is a row of.
+public sealed class PartnerTextsInbound : IInboundSource<VendorText>
+{
+    private readonly TextsInbound _texts = new();
+
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(VendorText text, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        if (delivery.Root == "lines")
+        {
+            return await _texts.DeliverAsync(text, delivery, send, ct);
+        }
+        var kept = await send.WriteAsync("keep", new KeepAcmeEvent(delivery.Id, text.Body), ct);
+        return kept.IsSuccess ? Unit.Value : kept.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+Each root takes webhooks on a route of its own, which names it; a route kept from before the second root was added is mapped
+again as it was, with its first root's name, so the URLs the vendor holds don't change. A route naming no root, on a source
+with several roots that take webhooks, stops the app as it's mapped; one root with a key beside roots only polled still takes
+its plain route.
+
+<!-- snippet: inbound-roots-map -->
+```csharp
+// A route per root of a source over two tables: the lines' route kept as it was, the tenants' a route of its own.
+public static void MapPartnerTexts(this WebApplication app)
+{
+    app.MapLeveeWebhook<PartnerTextsInbound>("/webhooks/partner/{connection}", "lines");
+    app.MapLeveeWebhook<PartnerTextsInbound>("/webhooks/partner/tenants/{connection}", "tenants");
+}
+```
+<!-- end-snippet -->
+
+`InboundDelivery.Root` and `InboundPoll.Root` name the root (null for a source's only one), as the hook above routes by it. A delivery is processed against
+the root its kept namespace names, never whichever table holds its Guid now; a Host whose configuration hasn't that root
+leaves the delivery, its attempts counting, for one that has. A source's roots are changed as a deploy of their own: every
+Host running the source switches together, or its queue isn't worked across the switch, since a Host on the older
+configuration sweeps the cursors of a root it doesn't know (each read again from the start, what was kept answered as its
+duplicate while the inbox keeps it) and spends its deliveries' attempts. A held socket's source keeps one root: its adapter
+opens one root's credential.
 
 ### Moved, and from settings
 
@@ -918,21 +990,197 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 ```
 <!-- end-snippet -->
 
+### Per child
+
+A connection read per number, mailbox or channel under it is polled per child, each a row of the app's own under the root
+(`o.PolledPer<TRoot, TChild>(c => c.<YourRootKey>, c => c.<YourVendorName>, where)`): each its own cursor, lease and back-off,
+so a child the vendor refuses holds back no other, and `InboundPoll.Child` names the one being read. A root polled per child
+isn't polled whole.
+
+<!-- snippet: inbound-children-registration -->
+```csharp
+// Acme's mail for each tenant's account, polled per mailbox: each its own cursor, lease and back-off, so a mailbox Acme
+// refuses holds back no other. What a mailbox's poll finds is kept in its account's connection.
+public static IServiceCollection AddAcmeMailInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<AcmeEventsInbound, AcmeEvent>("acme-mail", o =>
+    {
+        o.PollFrom<TenantConnection>(where: c => c.Enabled);
+        o.PolledPer<TenantConnection, AcmeMailbox>(m => m.Connection, m => m.Address, where: m => m.Enabled);
+        o.PolledBy<AcmeMailboxPoll>(TimeSpan.FromMinutes(5));
+    });
+```
+<!-- end-snippet -->
+
+What a child's poll finds is kept in its root's connection, under the event keys a webhook's deliveries are, so a webhook's
+copy is the same delivery. An event id is the connection's, across its children: a vendor that numbers each child's events
+from 1 is named by the child and its number, each escaped, on the poll and the webhook alike.
+
+<!-- snippet: inbound-children-poll -->
+```csharp
+// One mailbox of a tenant's Acme account, read since its own cursor as the connection. Acme numbers each mailbox's events from
+// 1, so each is named by its mailbox and its number, each escaped: two mailboxes' 42 are two events, as their webhook names them.
+public sealed class AcmeMailboxPoll : IInboundPoll<AcmeEvent>
+{
+    public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"mailboxes/{poll.Child}", poll.Cursor), ct))
+            .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(
+                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Id)}", new AcmeEvent(i.Note, i.Message)))], page.Next));
+}
+```
+<!-- end-snippet -->
+
+A child is listed only where its owner is its connection's: its table isolated as Levee isolates one, and its row's owner the
+scope, partition, parent or platform its root's deliveries are bound to (a scope of the partition, for a partition's root),
+so no tenant's row names another's connection to be polled for it. One that isn't is logged and left out. A child that's an
+aggregate's part is named by its own key to its own root. A child gone, or left out by `where`, is no longer polled, and its
+cursor is swept.
+
+<!-- snippet: inbound-child-root -->
+```csharp
+// A mailbox under a tenant's Acme account, polled on its own: its own aggregate, keyed to the connection by its id and kept in
+// the tenant's scope as the connection is, so no tenant's row names another's account.
+public sealed class AcmeMailbox : IAggregateRoot
+{
+    private AcmeMailbox(Guid id, Guid connection, string tenant, string address)
+    {
+        Id = id;
+        Connection = connection;
+        Tenant = tenant;
+        Address = address;
+        Enabled = true;
+    }
+
+    public Guid Id { get; private set; }
+
+    public Guid Connection { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string Address { get; private set; }
+
+    public bool Enabled { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static AcmeMailbox Open(Guid id, Guid connection, string tenant, string address) => new(id, connection, tenant, address);
+
+    public void Close() => Enabled = false;
+}
+```
+<!-- end-snippet -->
+
+### A status by its age
+
+Each item the app sent (a text, a payment) tracked with its vendor until it settles is a child of its connection with an age,
+polled by it (`InboundCadence.ByAge`): often while it's young, less as it ages, and not at all past its last age or once
+`where` leaves it out (settled).
+
+<!-- snippet: inbound-status-registration -->
+```csharp
+// Each message a tenant's account sent, its status polled by its age: every minute for its first ten, every quarter-hour to
+// six hours, then not at all; and never once it's settled.
+public static IServiceCollection AddAcmeStatusInbox(this IServiceCollection services) =>
+    services.AddLeveeInbound<AcmeStatusesInbound, AcmeStatus>("acme-statuses", o =>
+    {
+        o.PollFrom<TenantConnection>(where: c => c.Enabled);
+        o.PolledPer<TenantConnection, SentMessage>(m => m.Connection, m => m.AcmeId, where: m => !m.Settled, age: m => m.SentAt);
+        o.PolledBy<AcmeStatusesInbound>(InboundCadence.ByAge((TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(1)), (TimeSpan.FromHours(6), TimeSpan.FromMinutes(15))));
+    });
+```
+<!-- end-snippet -->
+
+The poll stays a read: it answers the item's status as an event, named by the item and the status, with the status as its
+cursor, so a status read again is its duplicate. The status is written by the hook, `send.WriteAsync("status", ...)`,
+held to the connection's binding, kept once per step and retried with the delivery's attempts; the item's aggregate keeps a
+later status over an earlier one's retry, since each status is a delivery of its own.
+
+<!-- snippet: inbound-status-source -->
+```csharp
+// Each sent message's status, read from Acme's statuses for it since the last one seen, as the connection: an event per change,
+// named by the message and the status, so a status read twice is one delivery. The hook's write is the status's, held to the
+// tenant's scope and kept once per step; the aggregate keeps a later status over an earlier one's retry.
+public sealed class AcmeStatusesInbound : IInboundHook<AcmeStatus>, IInboundPoll<AcmeStatus>
+{
+    public async Task<Result<InboundPage<AcmeStatus>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"messages/{poll.Child}/statuses", poll.Cursor), ct))
+            .Map(page => new InboundPage<AcmeStatus>([.. page.Items.Select(i => new InboundPolled<AcmeStatus>(
+                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Message)}", new AcmeStatus(poll.Child!, i.Message)))], page.Next));
+
+    public async Task<Result<Unit>> DeliverAsync(AcmeStatus status, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var tracked = await send.WriteAsync("status", new TrackAcmeMessage(status.Message, status.Status), ct);
+        return tracked.IsSuccess ? Unit.Value : tracked.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: inbound-status-root -->
+```csharp
+// A message a tenant's Acme account sent, its status tracked with Acme until it settles. A status never moves back, so an
+// earlier status's delivery retried after a later one's keeps the later.
+public sealed class SentMessage : IAggregateRoot
+{
+    private static readonly string[] Order = ["queued", "sent", "delivered", "failed"];
+
+    private SentMessage(Guid id, Guid connection, string tenant, string acmeId, DateTimeOffset sentAt)
+    {
+        Id = id;
+        Connection = connection;
+        Tenant = tenant;
+        AcmeId = acmeId;
+        SentAt = sentAt;
+        Status = "queued";
+    }
+
+    public Guid Id { get; private set; }
+
+    public Guid Connection { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string AcmeId { get; private set; }
+
+    public DateTimeOffset SentAt { get; private set; }
+
+    public string Status { get; private set; }
+
+    public bool Settled { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static SentMessage Sent(Guid id, Guid connection, string tenant, string acmeId, DateTimeOffset sentAt) => new(id, connection, tenant, acmeId, sentAt);
+
+    public void Track(string status)
+    {
+        if (Array.IndexOf(Order, status) > Array.IndexOf(Order, Status))
+        {
+            Status = status;
+            Settled = status is "delivered" or "failed";
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
 ### How a poll runs
 
-- **A fan-out per source**, every `every`, as the platform, on the source's `Queue`: it finds each root `where` takes and
-  enqueues a poll of each that's due, never while another is still to run. A cursor no root names any longer (the row
+- **A fan-out per source**, every `every` (its cadence's most frequent, by age), as the platform, on the source's `Queue`: it
+  finds each root `where` takes, and each child of those its `PolledPer` takes, and enqueues a poll of each that's due,
+  naming its root, its namespace and its child, never while another of the same is still to run. A cursor no root names any longer (the row
   gone, left out by `where`, or moved to another owner, another namespace) is dropped, so a root moved starts again with
   none, as its webhook's deliveries start a new namespace. A fan-out or a poll left running by a node that died holds back
   the next only for its `every` or its lease, not until Oxbow rescues it.
-- **A lease, then the vendor, then the page.** A poll takes its connection's lease in a short transaction of its own, reads
-  the vendor in none, and is cancelled before the lease ends. Then one transaction holds the root for share, checks it's
-  still the connection the poll read for (its row, its owner, `where`), that the lease is still this poll's and the cursor
+- **A lease, then the vendor, then the page.** A poll reads nothing when its root, connection or child isn't one now, or its
+  connection's namespace isn't the one its fan-out listed. It takes its connection's (or its child's) lease in a short
+  transaction of its own, reads the vendor in none, and is cancelled before the lease ends. Then one transaction holds the
+  root, and its child, for share, checks it's still the connection the poll read for (its row, its owner, `where`; the child
+  still its own, taken by its `where`, its owner fitting, within its ages), that the lease is still this poll's and the cursor
   the one it read from, keeps the page's events and advances the cursor. If any of it fails, none of the page is kept and
   the cursor stays: the next poll reads it again, and what was kept already is a duplicate.
 - **A refusal backs off.** A poll that's refused (`Error.Transient` false: the vendor's Forbidden, a credential it refused
-  or that doesn't open, a destination refused) or throws isn't polled again for twice `every`, doubling with each
-  refusal in a row, up to an hour (or `every`, if longer). A failure that may pass is polled again next time.
+  or that doesn't open, a destination refused) or throws isn't polled again for twice `every` (its age's step, for a child
+  polled by age), doubling with each refusal in a row, up to an hour (or `every`, if longer). A failure that may pass is polled again next time.
 - **Processed as a webhook's**, as the connection, but needing no key: a root whose key slots are empty is still polled
   and its events processed, while its webhook answers 401. One whose root is gone or left out by `where` as it's processed
   is refused `inbound.binding_changed`.
@@ -1091,14 +1339,19 @@ in a transaction that can't hold the claim.
   ([LEVEE126](rules.md#levee126-a-webhook-key-the-connection-keeps-is-opened-by-levee)); a held socket's port held or called
   outside the long step Levee runs ([LEVEE142](rules.md#levee142-a-port-that-runs-long-is-called-only-from-a-long-step)); its
   credential handed anywhere but its adapter's own call (LEVEE152, LEVEE153).
-- **Startup:** a source with no `Connect`, `ConnectFrom` or `PollFrom`, or two, a `ConnectFrom` whose keys, key member or account
+- **Startup:** a source with no `Connect`, `ConnectFrom` or `PollFrom`, `Connect` beside a root or one root type twice,
+  several roots any of them unnamed or two named alike, a `ConnectFrom` whose keys, key member or account
   aren't selections of the root's own members (or whose key member isn't `[Secret]`), a hook alone that takes webhooks, a
-  poll from settings, by body or of another record, a `PollFrom` with no poll, a held socket from settings or by body, through
+  poll from settings, by body or of another record, a `PollFrom` with no poll, a `PolledPer` of no root of the source, twice
+  for one, with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
+  aged child, a held socket from settings, by body or over several roots, through
   a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
   bounds, or a source registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
-  0.0.1-alpha.6.9 (0.9.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
-  parent, or with a root its context doesn't map, a column it names unmapped, or a table not isolated as one of
-  Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)).
+  0.0.1-alpha.6.9 (0.12.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
+  parent, or with a root or a child its context doesn't map, a column it names unmapped, two roots of one source in one table,
+  an aggregate's part polled by a key other than its own root's, or a root's or a child's table not isolated as one of
+  Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)). A route naming no root, for
+  a source with several that take webhooks, or a root it doesn't have, stops the app as it's mapped.
 - **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
   bound under a parent its principal isn't held to, a connection bound to the platform whose caller isn't the system, deliveries read or replayed outside a handler, a replay from a read,
@@ -1109,7 +1362,8 @@ in a transaction that can't hold the claim.
 How a delivery is verified and named (the source's `Verify` and `EventId`, with `InboundSignatures` for Standard
 Webhooks, Ed25519 and the primitives), the connection's aggregate (who owns it, its slots, when an overlap ends, which roots take
 deliveries), or a key from settings (`Connect`), what a delivery does
-(`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`), how a held socket
+(`DeliverAsync`), how a connection's events are read and how often (`IInboundPoll<TRecord>`, `every`, a cadence by age),
+which roots a source connects from and their names, which children a root is polled per (`PolledPer`), how a held socket
 connects, frames and acknowledges (`IInboundSocket`'s adapter), its term and its holders' queue (`HeldBy`), and each
 source's `Naming`, `MaxAttempts`, `Retain`, `ReplayFor`, `MaxBytes` and `Queue`. A vendor that needs an
 operation's result in its answer is a hand-written route ([A webhook](clients.md#a-webhook)), answered synchronously.

@@ -100,6 +100,52 @@ public sealed class ModeLine : HookLine
     public static ModeLine Of(Guid id, string tenant) => new() { Id = id, Tenant = tenant };
 }
 
+/// <summary>A project's site: a second kind of connection a source keeps, in a table of its own, its Guids free to match a line's.</summary>
+public sealed class SiteLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public static SiteLine Of(Guid id, string project) => new() { Id = id, Project = project };
+}
+
+/// <summary>A number under a project's line, polled on its own: an aggregate of its own, its owner the project's.</summary>
+public sealed class LineNumber : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Number { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A text a project's line sent, its status tracked with the vendor by its age until it settles.</summary>
+public sealed class SentText : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string VendorId { get; private set; } = "";
+
+    public DateTimeOffset SentAt { get; private set; }
+
+    public string Status { get; private set; } = "";
+
+    public bool Settled { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
 /// <summary>A tenant's line the platform keeps: read by its modes, written by the platform alone (EnableScopePartitionReadOnly).</summary>
 public sealed class KeptLine : HookLine
 {
@@ -143,6 +189,13 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         create table rogue_lines (id uuid primary key, tenant text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
         {LeveeSchema.Isolation("rogue_lines", "tenant")}
         create policy rogue_reads on rogue_lines for select using (true);
+        create table site_lines (id uuid primary key, project text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.Isolation("site_lines", "project")}
+        create table line_numbers (id uuid primary key, line uuid not null, project text not null, number text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_numbers", "project")}
+        create table sent_texts (id uuid primary key, line uuid not null, project text not null, vendor_id text not null, sent_at timestamptz not null,
+          status text not null, settled boolean not null);
+        {LeveeSchema.Isolation("sent_texts", "project")}
         create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
         {LeveeSchema.Isolation("hooks", "scope")}
         create table platform_hooks (id uuid primary key, source text not null, event_id text not null, body text not null);
@@ -183,6 +236,35 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
             e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
             e.Property(l => l.Tenant).HasColumnName("tenant");
         });
+        modelBuilder.Entity<SiteLine>(e =>
+        {
+            Line(e, "site_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Project).HasColumnName("project");
+        });
+        modelBuilder.Entity<LineNumber>(e =>
+        {
+            e.ToTable("line_numbers");
+            e.HasKey(n => n.Id);
+            e.Property(n => n.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(n => n.Line).HasColumnName("line");
+            e.Property(n => n.Project).HasColumnName("project");
+            e.Property(n => n.Number).HasColumnName("number");
+            e.Property(n => n.Active).HasColumnName("active");
+        });
+        modelBuilder.Entity<SentText>(e =>
+        {
+            e.ToTable("sent_texts");
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(t => t.Line).HasColumnName("line");
+            e.Property(t => t.Project).HasColumnName("project");
+            e.Property(t => t.VendorId).HasColumnName("vendor_id");
+            e.Property(t => t.SentAt).HasColumnName("sent_at");
+            e.Property(t => t.Status).HasColumnName("status");
+            e.Property(t => t.Settled).HasColumnName("settled");
+        });
         modelBuilder.Entity<KeptLine>(e =>
         {
             Line(e, "kept_lines");
@@ -221,6 +303,9 @@ public interface IHookLines
     Task WriteAsync(Guid id, string scope, string source, string eventId, string body, CancellationToken ct);
 
     Task WritePlatformAsync(Guid id, string source, string eventId, string body, CancellationToken ct);
+
+    /// <summary>A sent text's status, never moved back: a later one's write stays whatever an earlier one's retry writes after.</summary>
+    Task TrackAsync(string vendorId, string status, CancellationToken ct);
 }
 
 [Adapter]
@@ -234,9 +319,16 @@ internal sealed class EfHookLines(InboundRootsDb db) : IHookLines
         "org" => await db.Set<OrgLine>().SingleOrDefaultAsync(l => l.Id == new OrgLineId(id), ct),
         "platform" => await db.Set<PlatformAccount>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "mode" => await db.Set<ModeLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        "site" => await db.Set<SiteLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "kept" => await db.Set<KeptLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         _ => null,
     };
+
+    public Task TrackAsync(string vendorId, string status, CancellationToken ct) =>
+        db.Database.ExecuteSqlAsync($"""
+            update sent_texts set status = {status}, settled = {status} in ('delivered', 'failed')
+            where vendor_id = {vendorId} and array_position(array['queued', 'sent', 'delivered', 'failed'], status) < array_position(array['queued', 'sent', 'delivered', 'failed'], {status}::text)
+            """, ct);
 
     public Task WriteAsync(Guid id, string scope, string source, string eventId, string body, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"insert into hooks (id, scope, source, event_id, body) values ({id}, {scope}, {source}, {eventId}, {body})", ct);
@@ -261,6 +353,7 @@ internal sealed class ChangeHookLineHandler(IHookLines lines) : IOperationHandle
                 "project" => ProjectLine.Of(operation.Id, operation.Owner!),
                 "org" => OrgLine.Of(operation.Id, operation.Owner!, operation.Account!),
                 "platform" => PlatformAccount.Of(operation.Id, operation.Owner!),
+                "site" => SiteLine.Of(operation.Id, operation.Owner!),
                 "kept" => KeptLine.Of(operation.Id, operation.Owner!),
                 _ => ModeLine.Of(operation.Id, operation.Owner!),
             };
@@ -307,6 +400,22 @@ internal sealed class RecordHookHandler(IHookLines lines) : IOperationHandler<Re
     }
 }
 
+/// <summary>A sent text's status, as its vendor reports it, written in the text's project.</summary>
+[Operation("probe.sent_status", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record TrackSentText(string Scope, string VendorId, string Status) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class TrackSentTextHandler(IHookLines lines) : IOperationHandler<TrackSentText, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(TrackSentText operation, OperationContext context, CancellationToken ct)
+    {
+        await lines.TrackAsync(operation.VendorId, operation.Status, ct);
+        return Unit.Value;
+    }
+}
+
 /// <summary>A delivery's write that leaves the hook's record to a job: what the job writes is still the connection's.</summary>
 [Operation("probe.hook_later", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RecordHookLater(string Scope, string Source, string EventId, string Body) : IOperation<Unit>, IScopedOperation
@@ -347,7 +456,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)

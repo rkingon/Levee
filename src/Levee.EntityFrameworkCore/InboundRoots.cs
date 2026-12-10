@@ -102,11 +102,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     {
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Type.Name} is read for a delivery only in Levee's own unit of work.");
         var type = db.Model.FindEntityType(root.Type) ?? throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, typeof(TContext).Name));
-        var schema = sealing.Schemas.TryGetValue(type, out var resolved)
-            ? resolved
-            : throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, root.Type.Name, typeof(TContext).Name));
-        var table = type.GetTableName()!;
-        var relation = $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}";
+        var (schema, table, relation) = await WhereAsync(sealing, type, source, root.Type, ct);
         if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
         {
             var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
@@ -115,6 +111,117 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         }
         return (sealing, type, schema, table, relation, isolation);
     }
+
+    /// <summary>
+    /// The schema a mapped table resolves to here, as its slots were sealed under, or as Postgres finds its name for a table that
+    /// seals nothing (a root polled alone), and its relation so named.
+    /// </summary>
+    private async Task<(string Schema, string Table, string Relation)> WhereAsync(SealedUnit sealing, IEntityType type, string source, Type named, CancellationToken ct)
+    {
+        var table = type.GetTableName()!;
+        var schema = sealing.Schemas.TryGetValue(type, out var resolved) ? resolved
+            : await db.Database.SqlQuery<string>($"""
+                select n.nspname::text as "Value" from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.oid = pg_catalog.to_regclass({AuditedAggregate.RelationOf(type)})
+                """).SingleOrDefaultAsync(ct)
+              ?? throw new RepeatedBugException(InboundRootChecks.RootUnmapped.Format(source, named.Name, typeof(TContext).Name));
+        return (schema, table, $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}");
+    }
+
+    public async Task<string> RowAsync(string source, InboundRoot root, CancellationToken ct)
+    {
+        var (_, _, schema, table, _, _) = await TableAsync(source, root, ct);
+        return RowName(schema, table);
+    }
+
+    public async Task<IReadOnlyList<PolledChild>> ChildrenAsync(string source, InboundRoot root, IReadOnlyList<(Guid Key, InboundBinding Binding)> roots, CancellationToken ct)
+    {
+        var bindings = roots.ToDictionary(r => r.Key, r => r.Binding);
+        return await ChildRowsAsync(source, root, bindings, null, locking: false, ct);
+    }
+
+    public async Task<PolledChild?> ChildAsync(string source, InboundRoot root, Guid key, InboundBinding binding, string child, bool locking, CancellationToken ct) =>
+        (await ChildRowsAsync(source, root, new Dictionary<Guid, InboundBinding> { [key] = binding }, child, locking, ct)) is [var found] ? found : null;
+
+    /// <summary>
+    /// The children of <paramref name="roots"/> (each by its key, with the binding it reads to now) <c>where</c> takes, whose owner
+    /// fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, each row of
+    /// <paramref name="child"/> is held for share until the transaction ends, before anything of it is read.
+    /// </summary>
+    private async Task<IReadOnlyList<PolledChild>> ChildRowsAsync(string source, InboundRoot root, IReadOnlyDictionary<Guid, InboundBinding> roots, string? child,
+        bool locking, CancellationToken ct)
+    {
+        var children = root.Children!;
+        var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{children.Type.Name} is read for a poll only in Levee's own unit of work.");
+        var type = db.Model.FindEntityType(children.Type)
+            ?? throw new RepeatedBugException(InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, typeof(TContext).Name));
+        var (_, _, relation) = await WhereAsync(sealing, type, source, children.Type, ct);
+        if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
+        {
+            var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
+            isolated.Roots.TryAdd((type, sealing.Target), isolation);
+        }
+        string ColumnOf(string property) => Column(type, type.FindProperty(property)
+            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property)));
+        var key = type.FindPrimaryKey()!.Properties[0];
+        await using var command = db.Database.GetDbConnection().CreateCommand();
+        command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
+        command.CommandText = $"select {Identifiers.Quote(Column(type, key))}, {Identifiers.Quote(ColumnOf(children.RootKey))}, {Identifiers.Quote(ColumnOf(children.Name))}::text, "
+            + $"{(children.Age is { } age ? Identifiers.Quote(ColumnOf(age)) : "null::timestamptz")}, "
+            + $"{(isolation.Column is { } owner ? $"{Identifiers.Quote(owner)}::text" : "null::text")} "
+            + $"from {relation} where {Identifiers.Quote(ColumnOf(children.RootKey))} = any(@levee_roots)"
+            + (child is null ? "" : $" and {Identifiers.Quote(ColumnOf(children.Name))}::text = @levee_child")
+            + $" order by 1{(locking ? " for share" : "")}";
+        command.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_roots", [.. roots.Keys]));
+        if (child is not null)
+        {
+            command.Parameters.Add(new NpgsqlParameter<string>("levee_child", child));
+        }
+        var rows = new List<(object Key, Guid Root, string? Name, DateTimeOffset? Age, string? Owner)>();
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                rows.Add((reader.GetValue(0), reader.GetGuid(1), await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2),
+                    await reader.IsDBNullAsync(3, ct) ? null : reader.GetFieldValue<DateTimeOffset>(3), await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
+            }
+        }
+        if (children.Where is { } where && rows.Count > 0)
+        {
+            var taken = await ChildQuery.Of(children.Type).TakenAsync(db, relation, key, Column(type, key), [.. rows.Select(r => r.Key)], where, ct);
+            rows = [.. rows.Where(r => taken.Contains(r.Key))];
+        }
+        var fitting = new List<PolledChild>();
+        foreach (var row in rows)
+        {
+            if (string.IsNullOrEmpty(row.Name))
+            {
+                continue;
+            }
+            if (!Fits(roots[row.Root], isolation, row.Owner))
+            {
+                LogChildUnfit(log, source, $"{row.Key}", relation);
+                continue;
+            }
+            fitting.Add(new PolledChild(row.Root, row.Name, row.Age));
+        }
+        // A name twice under one root is one child, polled at its youngest row's age.
+        return [.. fitting.GroupBy(c => (c.Root, c.Name)).Select(g => g.OrderByDescending(c => c.Age).First())];
+    }
+
+    /// <summary>
+    /// Whether a child's owner, as its table's isolation names it, is where its root's deliveries are bound: so no tenant's row
+    /// names another's connection to be polled for it.
+    /// </summary>
+    internal static bool Fits(InboundBinding root, RootIsolation child, string? owner) =>
+        root.Scope is { } scope ? child.Level == RootLevel.Scope && owner == scope
+        : root.Partition is { } partition ? (child.Level == RootLevel.Partition && owner == partition)
+            || (child.Level == RootLevel.Scope && owner is not null && owner.Split(WorkScope.PartitionSeparator)[0] == partition)
+        : root.Parent is { } parent ? child.Level == RootLevel.Parent && owner == parent
+        : child.Level == RootLevel.Platform;
+
+    private static string RowName(string schema, string table) => $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
 
     /// <summary>
     /// Who the row's deliveries run as and where, from the owner its table's isolation names, as the database holds it; null
@@ -128,7 +235,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             LogOwnerUnusable(log, source, $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}/{key:D}", isolation.Column!);
             return null;
         }
-        var rowName = $"{Uri.EscapeDataString(schema)}.{Uri.EscapeDataString(table)}";
+        var rowName = RowName(schema, table);
         return isolation.Level switch
         {
             RootLevel.Platform => (new SystemPrincipal(ConnectionSubject.Of(source, rowName, key)), InboundBinding.Platform($"{rowName}/{key:D}@platform")),
@@ -244,6 +351,9 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} has a webhook key in {Slot} that holds no key as its text is registered to read; it's left out")]
     private static partial void LogNoKey(ILogger logger, string source, string connection, string slot);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s child {Child} in {Table} names an owner its root's connection isn't bound to; it isn't polled")]
+    private static partial void LogChildUnfit(ILogger logger, string source, string child, string table);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s connection {Connection} names no owner its table's isolation admits in {Column}; it's no connection")]
     private static partial void LogOwnerUnusable(ILogger logger, string source, string connection, string column);
 }
@@ -295,6 +405,46 @@ internal sealed class RootQuery<TRoot> : RootQuery
     }
 
     private static async Task<List<object?>> Keys<TKey>(IQueryable<TRoot> rows, string name, CancellationToken ct) =>
+        [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
+}
+
+/// <summary>Which of a child's rows the app's <c>where</c> takes: its own query, over the rows its keys name.</summary>
+internal abstract class ChildQuery
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ChildQuery> Made = new();
+
+    public static ChildQuery Of(Type child) => Made.GetOrAdd(child, c => (ChildQuery)Activator.CreateInstance(typeof(ChildQuery<>).MakeGenericType(c))!);
+
+    /// <summary>The keys, as the database holds them, of the rows of <paramref name="keys"/> <paramref name="where"/> takes.</summary>
+    public abstract Task<HashSet<object>> TakenAsync(DbContext db, string relation, IProperty key, string keyColumn, IReadOnlyList<object> keys, LambdaExpression where,
+        CancellationToken ct);
+}
+
+internal sealed class ChildQuery<TChild> : ChildQuery
+    where TChild : class
+{
+    public override async Task<HashSet<object>> TakenAsync(DbContext db, string relation, IProperty key, string keyColumn, IReadOnlyList<object> keys, LambdaExpression where,
+        CancellationToken ct)
+    {
+        var stored = Array.CreateInstance(keys[0].GetType(), keys.Count);
+        for (var i = 0; i < keys.Count; i++)
+        {
+            stored.SetValue(keys[i], i);
+        }
+        var rows = db.Set<TChild>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter("levee_keys", stored))
+            .AsNoTracking()
+            .Where((Expression<Func<TChild, bool>>)where);
+        var read = typeof(ChildQuery<TChild>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(key.ClrType);
+        var taken = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
+        var converter = key.GetTypeMapping().Converter;
+        return [.. taken.Select(k => converter is null ? k! : converter.ConvertToProvider(k)!)];
+    }
+
+    // Names the model holds, quoted; the keys are a parameter.
+    private static string Sql(string relation, string keyColumn) => "select * from " + relation + " where " + Identifiers.Quote(keyColumn) + " = any(@levee_keys)";
+
+    private static async Task<List<object?>> Keys<TKey>(IQueryable<TChild> rows, string name, CancellationToken ct) =>
         [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
 }
 
@@ -447,6 +597,31 @@ internal static class InboundRootChecks
         "The inbound source {0} holds its connections open from {1}, whose table {2} is isolated under a parent: a holder's credential is read as the "
         + "connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the "
         + "platform's root, its table isolated by migrationBuilder.EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.");
+
+    public static readonly StartupCheck ChildUnmapped = new(Area,
+        "The inbound source {0} polls per child of {1}, which {2} doesn't map. Fix: map {1} in {2}, its own table, keyed by one column, with its root's key a column of it.");
+
+    public static readonly StartupCheck ChildUnisolated = new(Area,
+        "The inbound source {0} polls per child of {1}, but its table {2} isn't isolated as Levee's own policies isolate a table: {3}. A child is polled only "
+        + "where its owner is its connection's, so it's proven before any is. Fix: in the migration that creates the table, "
+        + "migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourOwnerColumn>\") (or EnableScopePartitionIsolation, EnableScopeParentIsolation, ShareAcrossScopes) "
+        + "as its root's table is, and no policy of its own beside it.");
+
+    public static readonly StartupCheck ChildNotItsRoots = new(Area,
+        "The inbound source {0} polls {1} per child of {2} by {3}, but {1} is a part of {4}'s aggregate, held to it by its own key: a child named by another key "
+        + "would be polled as a connection it isn't under. Fix: o.PolledPer<{4}, {1}>(c => c.{5}, c => c.<YourVendorName>), its root's own key.");
+
+    public static readonly StartupCheck RootKeyNotUuid = new(Area,
+        "The inbound source {0} connects from {1}, whose key isn't one Uuid as the database holds it: a connection is named, sealed and polled by its Guid. "
+        + "Fix: key {1} by one Guid (or a typed id converted to one), public Guid Id {{ get; private set; }}.");
+
+    public static readonly StartupCheck ChildKeyNotUuid = new(Area,
+        "The inbound source {0} polls {1} per child of {3} by {2}, which isn't a Uuid as the database holds it: a child is listed by its root's key. "
+        + "Fix: hold {3}'s key in {1}.{2} as its own Guid (or the typed id {3} is keyed by), public Guid {2} {{ get; private set; }}.");
+
+    public static readonly StartupCheck RootsOneTable = new(Area,
+        "The inbound source {0} connects from {1}, which share one table ({2}): a delivery is resolved to its root by the table its connection is a row of. "
+        + "Fix: connect from each table's root once.");
 
     public static readonly StartupCheck RootUnisolated = new(Area,
         "The inbound source {0} connects from {1}, but its table {2} isn't isolated as Levee's own policies isolate a table: {3}. A delivery is "
