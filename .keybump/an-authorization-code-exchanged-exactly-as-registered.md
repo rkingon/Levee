@@ -15,4 +15,3 @@ bump: major
   client-credentials token's: dot segments, escapes and empty segments kept, and a colon in the first segment sent as a
   path. A token endpoint with a fragment, or a character a request carries only escaped, stops the Host at the start
   ([decision](docs/decisions/an-authorization-code-exchanged-exactly-as-registered.md)).
-

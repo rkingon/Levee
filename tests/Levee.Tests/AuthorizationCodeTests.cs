@@ -420,6 +420,7 @@ public sealed class AuthorizationCodeTests : IDisposable
     [InlineData("https://auth.drive.test/%7Eapp/t%6Fken?tenant=a%2Fb", "/%7Eapp/t%6Fken?tenant=a%2Fb")]
     [InlineData("https://auth.drive.test/oauth/token?tenant=a&tenant=%7Eb&x=%2F", "/oauth/token?tenant=a&tenant=%7Eb&x=%2F")]
     [InlineData("https://auth.drive.test?tenant=a", "/?tenant=a")]
+    [InlineData("https://auth.drive.test/oauth/t%23ken?", "/oauth/t%23ken?")]
     [InlineData("https://Auth.Drive.test:443", "/")]
     public async Task A_code_and_its_refresh_are_exchanged_at_the_token_path_and_named_with_the_redirect_uri_exactly_as_written(string endpoint, string path)
     {
@@ -455,6 +456,9 @@ public sealed class AuthorizationCodeTests : IDisposable
     [InlineData("https://auth.drive.test/oauth/token?key=marked-query-value#v2")]
     [InlineData("https://auth.drive.test/oauth/my token")]
     [InlineData("https://auth.drive.test/oauth/token?x=a ")]
+    [InlineData("https://auth.drive.test/oauth/t%GGken")]
+    [InlineData("https://auth.drive.test/oauth/token%0")]
+    [InlineData("https://auth.drive.test/oauth/token#")]
     [InlineData("https://auth.drive.test/oauth/tökén")]
     [InlineData("https://auth.drive.test/oauth/100%")]
     public async Task A_token_endpoint_that_cant_be_sent_as_written_is_refused_as_the_host_starts_and_spends_no_code_after(string endpoint)
