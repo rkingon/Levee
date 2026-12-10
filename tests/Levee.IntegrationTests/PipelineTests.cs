@@ -14,7 +14,7 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
-public sealed partial class PipelineTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed partial class PipelineTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

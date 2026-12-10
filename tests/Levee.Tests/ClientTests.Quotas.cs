@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
 
@@ -7,14 +8,13 @@ public sealed partial class ClientTests
     [Fact]
     public async Task A_quota_spent_until_past_the_retry_window_is_answered_at_once_with_its_wait()
     {
-        var waited = System.Diagnostics.Stopwatch.StartNew();
         var tag = $"q{Guid.NewGuid():N}";
 
-        var answered = await Client().SendAsync(new SpentQuota(tag, TimeSpan.FromHours(1)), Ct);
+        // A clock that never moves: a wait for the quota would never end.
+        var answered = await Client(time: new FakeTimeProvider()).SendAsync(new SpentQuota(tag, TimeSpan.FromHours(1)), Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         Assert.Equal((LeveeErrors.QuotaExceeded, TimeSpan.FromHours(1)), (answered.Error!.Code, answered.Error.RetryAfter));
         Assert.Equal(1, SpentQuotaHandler.Calls(tag));
-        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5));
     }
 
     /// <summary>The caller's own rate, not the platform down: 429 with its wait, read back as its code.</summary>

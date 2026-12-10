@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.Tests;
 
@@ -24,12 +25,10 @@ public sealed partial class ClientTests
             answer.Headers.RetryAfter = new(TimeSpan.FromDays(60));
             return answer;
         });
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-
-        var answered = await Client(between: busy).SendAsync(new Busy(), Ct);
+        // A clock that never moves: a wait for the retry would never end.
+        var answered = await Client(between: busy, time: new FakeTimeProvider()).SendAsync(new Busy(), Ct).WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         Assert.Equal("probe.busy", answered.Error!.Code);
-        Assert.True(waited.Elapsed < TimeSpan.FromSeconds(5));
     }
 
     [Fact]

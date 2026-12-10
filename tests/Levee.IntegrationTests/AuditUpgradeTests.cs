@@ -13,7 +13,7 @@ namespace Levee.IntegrationTests;
 /// An audit installed as an earlier release made it, upgraded as the docs say. A fixture of its own: it makes the roles and
 /// schema <see cref="AggregateHistoryTests"/>' alpha.1 upgrade makes.
 /// </summary>
-public sealed class AuditUpgradeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class AuditUpgradeTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

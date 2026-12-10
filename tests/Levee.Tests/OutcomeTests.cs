@@ -27,20 +27,41 @@ internal sealed class Hanging : IOperationOutcome
     public Task RecordAsync(OperationOutcome outcome, CancellationToken ct) => Task.Delay(Timeout.Infinite, CancellationToken.None);
 }
 
-internal sealed class Blocking : IOperationOutcome
+internal sealed class Blocking(Hold held) : IOperationOutcome
 {
     public Task RecordAsync(OperationOutcome outcome, CancellationToken ct)
     {
-        Thread.Sleep(3000);
+        held.Block();
         return Task.CompletedTask;
     }
 }
 
 internal sealed class SlowToBuild : IOperationOutcome
 {
-    public SlowToBuild() => Thread.Sleep(3000);
+    public SlowToBuild(Hold held) => held.Block();
 
     public Task RecordAsync(OperationOutcome outcome, CancellationToken ct) => Task.CompletedTask;
+}
+
+/// <summary>
+/// A thread blocked until the test lets it go, as one stuck on a lock is: the dispatcher answering while it's still held is
+/// what bounds it, however long the machine takes to get there.
+/// </summary>
+internal sealed class Hold : IDisposable
+{
+    private readonly TaskCompletionSource _let = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _ended;
+
+    public bool Ended => Volatile.Read(ref _ended) == 1;
+
+    public void Block()
+    {
+        // Bounded only so a dispatcher that waited on it fails the test rather than hanging it.
+        _let.Task.Wait(TimeSpan.FromSeconds(30));
+        Interlocked.Exchange(ref _ended, 1);
+    }
+
+    public void Dispose() => _let.TrySetResult();
 }
 
 [Refuses]
@@ -114,29 +135,29 @@ public sealed class OutcomeTests
     [Fact]
     public async Task A_recorder_that_blocks_is_bounded_too()
     {
+        using var held = new Hold();
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s
-            .AddSingleton<IOperationOutcome, Blocking>()
+            .AddSingleton<IOperationOutcome>(new Blocking(held))
             .AddSingleton(new LeveeOptions { OutcomeTimeout = TimeSpan.FromMilliseconds(100) })).GetRequiredService<Dispatcher>();
-        var clock = System.Diagnostics.Stopwatch.StartNew();
 
         var result = await dispatcher.SendAsync(new CancelSelf(), Admin, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"{clock.Elapsed}");
+        Assert.False(held.Ended);
     }
 
     [Fact]
     public async Task A_recorder_slow_to_build_is_bounded_too()
     {
+        using var held = new Hold();
         var dispatcher = DispatcherTests.Services(new Store(), new Outcomes(), more: s => s
-            .AddScoped<IOperationOutcome, SlowToBuild>()
+            .AddScoped<IOperationOutcome>(_ => new SlowToBuild(held))
             .AddSingleton(new LeveeOptions { OutcomeTimeout = TimeSpan.FromMilliseconds(100) })).GetRequiredService<Dispatcher>();
-        var clock = System.Diagnostics.Stopwatch.StartNew();
 
         var result = await dispatcher.SendAsync(new CancelSelf(), Admin, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), $"{clock.Elapsed}");
+        Assert.False(held.Ended);
     }
 
     [Fact]

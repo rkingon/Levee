@@ -88,6 +88,7 @@ public sealed partial class SealedCredentialTests
         var encoded = Convert.ToBase64String(Encoding.UTF8.GetBytes("acct-22:pä:ss-mark"));
         Assert.Equal(3m, read.Value);
         Assert.Equal($"Basic {encoded}", Assert.Single(_wire.Authorizations));
+        Assert.NotEmpty(heard.Told);
         var told = _logs.Entries.Select(e => $"{e.Message} {e.Exception}").Concat(heard.Told).Concat((await _heard.AtLeastAsync(1)).Select(o => o.ToString()));
         Assert.All(told, t => Assert.DoesNotContain("ss-mark", t, StringComparison.Ordinal));
         Assert.All(told, t => Assert.DoesNotContain(encoded, t, StringComparison.Ordinal));
@@ -221,20 +222,29 @@ public sealed partial class SealedCredentialTests
         public Task OpenedAsync(CredentialOpening opening, CancellationToken ct) => throw new InvalidOperationException("The openings' store is down.");
     }
 
-    /// <summary>Every span's tags and events' tags, as they were told.</summary>
+    /// <summary>
+    /// Every span's tags and events' tags, as they were told, under a root of the test's own, current in its flow from here: tests
+    /// run at once, so it keeps only its own trace's.
+    /// </summary>
     private sealed class SpansHeard : IDisposable
     {
+        private readonly System.Diagnostics.Activity _root = Traced.Root();
         private readonly System.Diagnostics.ActivityListener _listener;
         private readonly ConcurrentQueue<string> _told = new();
 
         public SpansHeard()
         {
+            var trace = _root.TraceId;
             _listener = new()
             {
                 ShouldListenTo = _ => true,
                 Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
                 ActivityStopped = a =>
                 {
+                    if (a.TraceId != trace)
+                    {
+                        return;
+                    }
                     foreach (var tag in a.TagObjects)
                     {
                         _told.Enqueue($"{tag.Value}");
@@ -250,7 +260,11 @@ public sealed partial class SealedCredentialTests
 
         public IEnumerable<string> Told => _told;
 
-        public void Dispose() => _listener.Dispose();
+        public void Dispose()
+        {
+            _root.Stop();
+            _listener.Dispose();
+        }
     }
 }
 

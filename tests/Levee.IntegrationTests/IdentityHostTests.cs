@@ -24,7 +24,7 @@ namespace Levee.IntegrationTests;
 /// Sign-in composed by Levee, over HTTP, against Postgres: Identity's users and OpenIddict's clients on the identity role,
 /// the token's claims made the app's principal by the generated mapping, and the app's role reaching none of it.
 /// </summary>
-public sealed partial class IdentityHostTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

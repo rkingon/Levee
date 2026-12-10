@@ -16,7 +16,7 @@ namespace Levee.IntegrationTests;
 /// message; LeveeDataSource.Create, the one shape that makes one from settings; the owner's connection; and the connection
 /// beside an operation's, which carries the data source's TLS callbacks.
 /// </summary>
-public sealed class DatabaseTlsTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class DatabaseTlsTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

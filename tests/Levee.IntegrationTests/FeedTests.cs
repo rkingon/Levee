@@ -78,7 +78,7 @@ internal sealed class DispatchesDb(DbContextOptions<DispatchesDb> options) : Dis
 internal sealed class DispatchesBeforeFeedDb(DbContextOptions<DispatchesBeforeFeedDb> options) : DispatchesModel(options, feed: false);
 
 /// <summary>A feed as the app's own role reads it, through the unit of work, its table made by the migration EF writes from the model.</summary>
-public sealed class FeedTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

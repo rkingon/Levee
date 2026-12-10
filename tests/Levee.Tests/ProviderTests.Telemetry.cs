@@ -73,7 +73,8 @@ public sealed partial class ProviderTests
 
         Assert.Equal(6, _transport.Sent.Count);
         Assert.NotEmpty(_logs.Entries);
-        foreach (var mark in new[] { "sent-mark", "4242", "read-mark", "refusal-mark", "key-mark", "ctor-mark", "failure-mark", "vendor.test", "k1", "k2" })
+        // The card number whole: a call id's hex beside it in a log can hold four of its digits.
+        foreach (var mark in new[] { "sent-mark", "4242424242424242", "read-mark", "refusal-mark", "key-mark", "ctor-mark", "failure-mark", "vendor.test", "k1", "k2" })
         {
             Assert.All(_logs.Written, w => Assert.DoesNotContain(mark, w, StringComparison.Ordinal));
         }

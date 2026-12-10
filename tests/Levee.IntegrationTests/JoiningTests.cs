@@ -12,7 +12,7 @@ namespace Levee.IntegrationTests;
 /// A person joining a partition as their write's unit of work opens: founding one no one holds, or accepting an invitation to
 /// one of their verified addresses; and the invitations themselves. As the runtime role, never the owner.
 /// </summary>
-public sealed class JoiningTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

@@ -11,7 +11,7 @@ namespace Levee.IntegrationTests;
 /// Levee's grants beside an extension's relations, which PUBLIC may read, and an ordinary table that isn't. A fixture of its
 /// own: it leaves a table PUBLIC reads, which every later grant in the database refuses.
 /// </summary>
-public sealed class ExtensionGrantsTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class ExtensionGrantsTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private sealed class PingDb(DbContextOptions<PingDb> options) : DbContext(options);

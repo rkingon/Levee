@@ -71,9 +71,22 @@ jobs:
           name: packages${{ inputs.ref && format('-{0}', inputs.ref) || '' }}
           path: artifacts/*
 
+  # The CLI's suite is mostly scaffolds built from scratch, CPU-bound on a runner's few cores: split three ways by class,
+  # by measured time, the last shard everything the first two don't name, so a new class is never left out.
   cli:
     if: inputs.cli
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - name: one-line, dev
+            filter: FullyQualifiedName~.ScaffoldOneLineTests.|FullyQualifiedName~.ScaffoldDevTests.|FullyQualifiedName~.GeneratedDiffTests.
+          - name: adapter, pipeline, web
+            filter: FullyQualifiedName~.ScaffoldAdapterTests.|FullyQualifiedName~.ScaffoldPipelineTests.|FullyQualifiedName~.ScaffoldWebTests.
+          - name: the rest
+            filter: FullyQualifiedName!~.ScaffoldOneLineTests.&FullyQualifiedName!~.ScaffoldDevTests.&FullyQualifiedName!~.GeneratedDiffTests.&FullyQualifiedName!~.ScaffoldAdapterTests.&FullyQualifiedName!~.ScaffoldPipelineTests.&FullyQualifiedName!~.ScaffoldWebTests.
+    name: cli (${{ matrix.shard.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +95,7 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet build Levee.slnx -c Release
-      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build
+      - run: dotnet test tests/Levee.Cli.Tests -c Release --no-build --filter "${{ matrix.shard.filter }}"
 
   web:
     needs: playwright

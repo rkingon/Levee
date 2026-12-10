@@ -15,7 +15,7 @@ namespace Levee.IntegrationTests;
 /// A step whose write committed, run again before the step was recorded (its run died, failed, snoozed or was rescued), is
 /// answered what it committed: its handler runs once, under a key made of the process, the step and what the write is.
 /// </summary>
-public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class ProcessStepKeyTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -459,7 +459,7 @@ public sealed class ProcessStepKeyTests(PostgresFixture postgres) : IClassFixtur
 /// The sweep as an owner other than a superuser has it: refused, deleting nothing, wherever row-level security would hide a
 /// job from the owner of Levee's functions, which would otherwise read as gone.
 /// </summary>
-public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class ProcessStepKeySweepOwnerTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -543,7 +543,7 @@ public sealed class ProcessStepKeySweepOwnerTests(PostgresFixture postgres) : IC
 }
 
 /// <summary>Two Oxbow job tables in one database, whose ids are each their own.</summary>
-public sealed class ProcessStepKeyTableTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class ProcessStepKeyTableTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -585,7 +585,7 @@ public sealed class ProcessStepKeyTableTests(PostgresFixture postgres) : IClassF
 }
 
 /// <summary>An installation not yet upgraded keeps no step's key: refused before the step's handler runs.</summary>
-public sealed class ProcessStepKeyUpgradeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class ProcessStepKeyUpgradeTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
