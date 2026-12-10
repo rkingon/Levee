@@ -193,7 +193,8 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
 <!-- end-snippet -->
 
 - **What it counts by:** `QuotaBy.Subject`, each caller's own count wherever it calls, `QuotaBy.Scope`, each tenant's
-  whoever calls, or `QuotaBy.Member`, each value of a member of the input whoever sends it (below). Operations naming one
+  whoever calls, `QuotaBy.Member`, each value of a member of the input whoever sends it (below), `QuotaBy.Parent`, each
+  organization's across its projects, or `QuotaBy.Platform`, one count for every call (below). Operations naming one
   quota share its count, and declare it alike, or the Host doesn't start.
 - **A window** is fixed, `WindowSeconds` long (up to 31 days), on the epoch's multiples of it by the database's clock: a
   caller may spend a window's limit at its end and the next's at the next's start.
@@ -209,6 +210,21 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
   platform down. Its problem still says `unavailable` and transient, so a client branches on its code as on any other.
 - A count of a call made from inside another call of the same quota (a handler sending one) waits on its sender's count,
   which isn't committed yet: past five seconds it's `store.contention`, never a wait forever.
+
+### Counted across an organization or the platform
+
+What an organization buys (messages a day for its whole account) is counted across its projects: `By = QuotaBy.Parent`
+counts every call in any project under one organization, in any of its subscopes, and at the organization's own level, as
+one count. `By = QuotaBy.Platform` counts every call as one, whoever makes it.
+
+- **The parent is the database's:** the one the call's transaction is pinned to as its unit of work opens
+  ([a parent above the partition](postgres.md#setup-as-the-owner)), never one the input or the caller names; a read is
+  counted under the parent its own transaction reads as, even if its project moves before the count.
+- **Under no parent,** a call is refused `scope.parent` and nothing is counted, a read too whatever its `WhenUncounted`
+  says; an operation that runs in no partition (`Platform`, `Unscoped`) can't count by its parent, or the Host doesn't start.
+- **A shared count is shared knowledge:** each tenant learns, from its refusal, that the others spent it, and one can spend
+  it for all. Count across the platform only a limit that's the platform's own (a vendor account it holds).
+  [Why](decisions/a-quota-counted-across-a-parent-or-the-platform.md).
 
 ### Counted by a member of the input
 

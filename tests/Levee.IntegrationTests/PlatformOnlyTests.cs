@@ -99,6 +99,21 @@ public sealed class PlatformOnlyTests(PostgresFixture postgres) : IClassFixture<
         Assert.Contains("has policies of its own (anyone)", custom.MessageText, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_table_made_the_platforms_alone_moves_every_kept_read_on()
+    {
+        await postgres.ExecuteAsync($"""
+            create table if not exists once_read (id uuid primary key, tenant text not null);
+            {LeveeSchema.PartitionReadOnly("once_read", "tenant")}
+            """);
+        const string Generation = "select coalesce(sum(writes), 0)::int8 from levee_read_generation where partition = ''";
+        var before = await postgres.CountAsync(Generation);
+
+        await postgres.ExecuteAsync(LeveeSchema.PlatformOnly("once_read"));
+
+        Assert.True(await postgres.CountAsync(Generation) > before);
+    }
+
     private sealed class StaffSecretsDb(DbContextOptions<StaffSecretsDb> options) : DbContext(options)
     {
         protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<StaffSecret>(e =>

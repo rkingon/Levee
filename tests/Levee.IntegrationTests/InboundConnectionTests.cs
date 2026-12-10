@@ -148,6 +148,11 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
                 o.Queue = queue;
                 o.ConnectFrom<ModeLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
             });
+            builder.Services.AddLeveeInbound<KeptHooks, HookBody>("kept", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<KeptLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
+            });
         }
         var app = builder.Build();
         if (sources is null)
@@ -159,6 +164,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
             app.MapLeveeWebhook<CmsHooks>("/webhooks/cms/{connection}");
             app.MapLeveeWebhook<SchedulerHooks>("/webhooks/scheduler/{connection}");
             app.MapLeveeWebhook<ModeHooks>("/webhooks/modes/{connection}");
+            app.MapLeveeWebhook<KeptHooks>("/webhooks/kept/{connection}");
         }
         return app;
     }
@@ -553,6 +559,31 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
             await Task.Delay(100, Ct);
         }
         Assert.Equal("t1:modes:d1,t1:test:modes:d2,t1:live:modes:d3,t1:test:modes:d4", await HooksAsync(db));
+    }
+
+    /// <summary>
+    /// A line on a table its partition reads and only the platform writes: bound to the partition, as a line its partition writes
+    /// is, its deliveries written in any scope of it and no other.
+    /// </summary>
+    [Fact]
+    public async Task A_line_the_platform_keeps_for_a_partition_binds_to_the_partition_and_writes_in_any_of_its_scopes_and_no_other()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key();
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("kept", line, "connect", "t1", text));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "kept", line, bytes, "r1", new HookBody("t1:test", null, "a subscope")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "kept", line, bytes, "r2", new HookBody(null, null, "the hook's own")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "kept", line, bytes, "r3", new HookBody("t2:live", null, "another partition")));
+
+        Assert.Equal("processed", await SettledAsync(db, "r1"));
+        Assert.Equal("processed", await SettledAsync(db, "r2"));
+        Assert.Equal($"refused|{LeveeErrors.ScopeViolation}", await SettledAsync(db, "r3"));
+        Assert.Equal($"public.kept_lines/{line:D}@scope:t1|t1|", (string)(await OwnerAsync(db.Owner,
+            "select namespace || '|' || bound_partition || '|' || coalesce(bound_scope, '') from levee_inbound where event_key = 'r1'"))!);
+        Assert.Equal("t1:test:kept:r1,t1:live:kept:r2", await HooksAsync(db));
     }
 
     /// <summary>

@@ -194,7 +194,7 @@ own isolation" before it's found. In that transaction it:
   policies one of Levee's installers writes (their commands, roles, predicates as Postgres prints them, and dependencies on
   Levee's own functions and the owner's column). `EnableScopeIsolation` binds the delivery `InScope` the row's owner;
   `EnableScopePartitionIsolation` to the owner's partition, its own key or any of its subscopes, since the row is every
-  subscope's; `EnableScopeParentIsolation` `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated
+  subscope's, and `EnableScopePartitionReadOnly` the same, the row written by the platform alone; `EnableScopeParentIsolation` `UnderParent` the owner; `ShareAcrossScopes` to the platform. A table isolated
   any other way doesn't start;
 - **reads the owner** as the database holds it, the column the policy names, as text: what the policy compares, whatever
   the model makes of it;

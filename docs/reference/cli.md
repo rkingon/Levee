@@ -198,10 +198,10 @@ The app's login roles, made or held to what Levee's grants accept, and PUBLIC's 
 ## db isolate
 
 ```sh
-dotnet levee db isolate <table> <column> [--type TYPE] [--partition | --parent] [--schema S]
+dotnet levee db isolate <table> <column> [--type TYPE] [--partition [--read-only] | --parent] [--schema S]
 ```
 
-A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), or with --parent a parent's rows, read by every partition under it and written by the platform alone.
+A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.
 
 ## db parents
 

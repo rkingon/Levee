@@ -150,7 +150,8 @@ public static class LeveeErrors
 
     /// <summary>
     /// An <see cref="IParentScopedPrincipal"/>'s work for a partition not under its parent as the unit of work opened, or
-    /// where no parent holds it: nothing was read.
+    /// where no parent holds it: nothing was read. Or a call counted by its parent's quota (<see cref="QuotaBy.Parent"/>)
+    /// where it runs under none: nothing was counted, and its handler didn't run.
     /// </summary>
     [LeveeCode(ErrorKind.Forbidden)]
     public const string ParentElsewhere = "scope.parent";
