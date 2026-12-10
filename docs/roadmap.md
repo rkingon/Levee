@@ -57,6 +57,20 @@ What a trial of 0.11.0 from nuget.org and the published site found, most severe 
   transport refused once by LEVEE023 rather than three times, "an `HttpClient`, in an Adapter project", and `new`'s
   next steps aligned.
 
+### What wave 0's trial found
+
+What fresh agents building one app from the brief, before and after its restructuring, met whichever brief they read.
+
+- **Verified addresses without Levee.Identity:** registered in Levee's shape, and a pipeline test of an acceptance has
+  its double ([its decision](decisions/verified-addresses-without-levee-identity.md)).
+- **A new app's caller is a member,** not one fixed to a tenant, so its first membership needs no rewrite
+  ([its decision](decisions/a-new-apps-caller-is-a-member.md)).
+- **A typed id asked for at the build:** whether a rule refuses a versioned operation keyed by an id type two roots
+  share, where today the Host refuses to start ([its decision](decisions/a-typed-id-asked-at-the-build.md)).
+- **LEVEE127 and LEVEE128 agree on a subscription's test** ([its decision](decisions/levee127-and-levee128-agree-on-a-subscription.md)).
+- **Time held to its `TimeProvider`:** `LeveeLive`'s push deadline, the once recorder and a stream's idle timeout, so
+  their tests move a clock rather than race one ([its decision](decisions/time-held-to-its-timeprovider.md)).
+
 ### Membership at the parent level
 
 - **The platform administers an organization's membership.** Platform or staff operations that invite by email (a first
