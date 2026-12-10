@@ -475,7 +475,8 @@ own admits it there first: the docs' app holds an operator to its `operators` ta
 as its first operator (`first-operator backoffice`, [the Tool whole](postgres.md#the-tool-whole)). Staff it matched send the next grants where the policy grants
 them `platform-admin` too. There's no grant the Tool writes as the owner: a grant is the platform's write, recorded as
 whoever sent it (`StaffGrant.GrantedBy`). A grant is to one target, never both: `StaffGrant.Target` says which
-(`StaffTarget.Address` or `StaffTarget.Domain`) and `StaffGrant.To` holds it, canonical.
+(`StaffTarget.Address` or `StaffTarget.Domain`) and `StaffGrant.To` holds it, canonical: an address trimmed and upper-cased, as an invitation's is, a domain
+upper-cased, so a test compares it as Levee answers it.
 
 A grant matches a person as they sign in, by the same verified addresses an invitation is matched against (a confirmed
 email or phone, an email a trusted provider vouches for): an address's grant the first person to sign in with it, and no

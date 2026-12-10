@@ -77,6 +77,9 @@ dotnet levee check                                # every LEVEE rule the app bre
 dotnet levee explain LEVEE004                     # a rule's why, the shape it refuses, the shape to write
 ```
 
+What `generate operation` writes is a start: its test sends the contract as it was generated, so a member added to the
+record is added to its test too, since `dotnet levee dev` and `dotnet test` build the Test project with the rest.
+
 The database's SQL, printed for its owner to run; none of these connects to a database:
 
 <!-- runs: quickstart -->

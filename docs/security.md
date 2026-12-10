@@ -193,7 +193,8 @@ Three limits, each the same trust the rest of this page rests on:
 
 - **A forged enqueue needs the settings.** A job naming another caller passes the insert policy only if the
   transaction's `levee.subject`, `levee.system` and `levee.caller_scope` say so, and SQL that sets them fails the build
-  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds.
+  (LEVEE004), as SQL setting `levee.scope` does for every table a policy holds, in every project but a Test project's,
+  whose SQL may set them to prove a policy holds as the app's role.
 - **The jobs role's credential is in the process that works the queue.** Hostile code in that process can reach it. The
   stronger boundary is the worker as a process of its own: a Host that works the queues, given `Postgres:Logins:jobs`,
   and the Host that serves requests enqueuing only, `AddLeveeOxbow(jobs: null)`, with no jobs login at all

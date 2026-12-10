@@ -98,7 +98,8 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 ## LEVEE004: Only the dispatcher saves and commits
 
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
-of your own commits half an operation, or commits what the audit never saw.
+of your own commits half an operation, or commits what the audit never saw. A Test project is exempt: its SQL sets
+what row-level security trusts to prove a policy holds, as the app's role.
 
 Wrong:
 
