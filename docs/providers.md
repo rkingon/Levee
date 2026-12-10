@@ -108,7 +108,8 @@ internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
 ```
 <!-- end-snippet -->
 
-`tests/Fixtures/Sample` holds a whole one (`Lingo.cs`) with its tests.
+`dotnet levee generate adapter` scaffolds every piece of one from its port, with a test over the vendor's faked wire, each
+left for the vendor's answer to be mapped ([Scaffolding an adapter](#scaffolding-an-adapter)).
 
 ## The typed client
 
@@ -1188,8 +1189,7 @@ authentication, [a credential chosen per call](#which-connection-it-was-made-wit
 prints, holds a credential. A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
 keeps in production (`generate adapter --billed` writes it so). An `Acts.Once` action's marker, inside `AdapterOperation.Enter()`,
-is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`. `tests/Fixtures/Sample/Sample.Tests/TranslationTests.cs` is a
-test of an adapter.
+is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`.
 
 A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real
 adapter over a faked wire, never a stand-in: a development adapter chosen by the port's setting never reaches
@@ -1268,8 +1268,8 @@ name) is named before anything is written, with what chooses it (`--project`, `-
   once marker, claimed, handed over and ended under its claim; the runtime role reads both, held to its scope
   ([Postgres](postgres.md#the-runtime-role)).
 
-`src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
-its refusal is the rule's message rather than a startup check.
+LEVEE023's predicate for a body is compiled into both the analyzer and the client, so its refusal is the rule's message
+rather than a startup check.
 
 ## Your choice
 

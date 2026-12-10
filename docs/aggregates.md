@@ -281,10 +281,8 @@ A root holding children is keyed by a `Guid` or an integer stored as one (`uuid`
 typed id over one: the audit names the aggregate by that key. A child is keyed by one column: a `Guid`, an `int`, a
 `long`, text, or a typed id over one.
 
-This page's code is the example app's (`docs/Examples`), built with Levee's analyzers, and line for line the sample app's
-(`tests/Fixtures/Sample`) and the job test's, which the integration tests run as the app's least-privilege role against Postgres
-16 and 17 (`ChildRowTests`, `SquadTests`, `RuleAcrossRowsTests`). `tests/Levee.Cli.Tests/AggregatesPageTests.cs` holds
-the page to them: the concurrency table's answers are the data those tests assert.
+This page's code is built with Levee's analyzers, and line for line what Levee's integration tests run as an app's
+least-privilege role against Postgres 16 and 17: the concurrency table's answers are what those tests assert.
 
 ## What a save does
 

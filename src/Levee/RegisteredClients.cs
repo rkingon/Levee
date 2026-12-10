@@ -13,6 +13,10 @@ namespace Levee;
     Shape = "As IApiKeys, in a scope's write: IssueAsync(operation.Id, access words) answers a client id and its secret once.",
     Index = "`IRegisteredClients`",
     Doc = "docs/sign-in.md#Registered clients")]
+[Brief("A client's token narrowed to some of its access words (a read-only token)",
+    Shape = "The client asks connect/token for scope=<word> <word>, of the words IRegisteredClients.IssueAsync gave it: the token carries those alone, and a word it wasn't issued is refused. No second client per word.",
+    Index = "`scope=` at `connect/token`",
+    Doc = "docs/sign-in.md#Registered clients")]
 public interface IRegisteredClients
 {
     /// <summary>

@@ -138,7 +138,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   before the key's first `:`, the whole key when it has none. What the platform decides for a partition (its plan, its
   limits, a project's own row) is `EnableScopePartitionReadOnly`: every subscope of the partition reads it, no other
   partition does, and only a platform operation writes it; run on a table under another of Levee's isolations it takes
-  their place ([Why](decisions/a-read-only-partition.md)).
+  their place ([what a partition's write is answered](#read-by-a-partition-written-by-the-platform)).
 - **A parent above the partition.** Where partitions belong to something above them (projects to an organization), one
   table of the app's names each partition's parent, a row per partition: `EnableScopeParents("projects", "Id",
   "OrganizationId")`, once, after that table's own policy. Levee keeps a mapping in step with it, statement by
@@ -234,18 +234,48 @@ the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write))
 
 A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
 `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
-so a rerun never demotes anyone. A person founds a tenant of their own with a founding write
+so a rerun never demotes anyone. As a verb of the Tool's, `dotnet levee dev tool -- first-member acme ada` in development:
+
+<!-- snippet: tool-first-member -->
+```csharp
+// A tenant the platform seeds, its first member, before anyone is there to grant one through an operation: the owner's
+// own transaction. A membership already there is kept, so a rerun never demotes anyone.
+if (args is ["first-member", var tenant, var member])
+{
+    await using var seed = await connection.BeginTransactionAsync(ct);
+    await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct);
+    await seed.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+A person founds a tenant of their own with a founding write
 ([Security](security.md#a-tenant-founded-by-a-person)). An app adopting Levee imports each organization's members the same
 way, `LeveeOwner.GrantParentMembershipAsync(transaction, organization, subject, role, ct)`, its owner among them: a member
 already there keeps their role, and every kept read is dropped as it commits.
 
-`tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
-runs the same for an app's own tests ([Testing](testing.md)).
+`Levee.Testing` runs the same setup for an app's own tests ([Testing](testing.md)).
+
+### Read by a partition, written by the platform
+
+A table under `EnableScopePartitionReadOnly(table, column)` (`db isolate <table> <column> --partition --read-only`) holds
+what the platform decides for a partition: every subscope of the partition its column names reads its rows, no other
+partition reads them, and only a platform operation (`Platform = true`) writes them. A partition's own write operation
+that writes one is answered as Postgres answers it, with no refusal of Levee's own (a read's write is refused
+`effects.undeclared`, as any is):
+
+- **An insert** is refused `scope.violation`, as a row inserted outside the scope is.
+- **An update or delete EF tracked** (the row loaded, changed or removed, then saved) finds no row it may write, so it's
+  refused `store.stale`, as a row changed first is: read again and it's refused the same way, so don't retry it.
+- **A set-based or raw update or delete** (`ExecuteUpdate`, `ExecuteDelete`, `ExecuteSql`) changes no row and answers 0,
+  with no error.
+
+So a partition's change to what it reads is a platform operation of the app's, which the access policy grants to whoever
+may make it. [Why](decisions/a-read-only-partition.md).
 
 ### The Tool, whole
 
-The docs' Tool ([`Program.cs`](Examples/Examples.Tool/Program.cs), [`OwnerWork.cs`](Examples/Examples.Tool/OwnerWork.cs))
-is every step above, in its order, compiled with the rest. Its host and the owner's login:
+The docs' Tool is every step above, in its order, compiled with the rest. Its host and the owner's login:
 
 <!-- snippet: tool-owner -->
 ```csharp
@@ -289,7 +319,7 @@ secret store (`Postgres__Logins__owner__Password`, `Identity__Web__Secret`).
 
 `OwnerWork.RunAsync` runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
 the roles and the grants above, sign-in's store and its clients ([Sign-in](sign-in.md#you-write)), and a verb the run is
-given (`first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
+given (`first-member`, [above](#setup-as-the-owner); `first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
 [Security](security.md#switching-routing-to-claims); `adopt-clients`,
 [Sign-in](sign-in.md#adopting-an-existing-installation)). Whole, with the access words its back office is registered for:
 
@@ -375,6 +405,15 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
               select gen_random_uuid(), $1, now() where not exists (select 1 from {AppDbContext.OperatorsTable})
             """, connection, seed) { Parameters = { new() { Value = subject } } };
         await insert.ExecuteNonQueryAsync(ct);
+        await seed.CommitAsync(ct);
+    }
+
+    // A tenant the platform seeds, its first member, before anyone is there to grant one through an operation: the owner's
+    // own transaction. A membership already there is kept, so a rerun never demotes anyone.
+    if (args is ["first-member", var tenant, var member])
+    {
+        await using var seed = await connection.BeginTransactionAsync(ct);
+        await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct);
         await seed.CommitAsync(ct);
     }
 

@@ -7,6 +7,10 @@ namespace Levee.Identity;
 /// token providers, what it writes), so a method left out has no page, no endpoint and nothing stored. An app that declares
 /// no password stores no password's hash.
 /// </summary>
+[Brief("A sign-in ended for every client it reached (a person signing out)",
+    Shape = "Levee's: a web's revocation (connect/revoke) or connect/endsession ends that sign-in for every client; the person's other sign-ins go on. Only an app keeping something per sign-in adds o.SignIn.SignsOut(...), its write sent after a confirmed sign-out.",
+    Index = "Levee's, at `connect/revoke` and `connect/endsession`; what the app keeps per sign-in: `o.SignIn.SignsOut(...)`",
+    Doc = "docs/sign-in.md#Signing out")]
 public sealed class SignInMethods
 {
     internal SignInMethods()
@@ -284,4 +288,8 @@ public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<
 /// A parent's client asking for a token, as the app's admission (<see cref="SignInMethods.AdmitsParentClients{TOperation}"/>) is
 /// asked it: its <c>client_id</c>, the parent it's bound to (an organization's id), and the access words its token would carry.
 /// </summary>
+[Brief("An organization's own server calling any of its projects (a client registered at its level)",
+    Shape = "IRegisteredClients in a Level = ScopeLevel.Parent write; its token a [SignedIn(Caller.ParentClient)] record (Subject, ParentKey, Access), each call naming its project; o.SignIn.AdmitsParentClients(...) asks whether it's issued one.",
+    Index = "`IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`",
+    Doc = "docs/sign-in.md#Registered clients")]
 public sealed record ParentClientAttempt(string Client, string Parent, IReadOnlySet<string> Access);

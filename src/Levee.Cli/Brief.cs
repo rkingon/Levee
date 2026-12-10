@@ -23,10 +23,6 @@ internal static partial class Brief
     public static string Site { get; } = typeof(Brief).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == "LeveeDocs").Value!;
 
-    /// <summary>The source the tool's version was built from (<c>LeveeSource</c>): its tag, or main for a local build.</summary>
-    public static string Source { get; } = typeof(Brief).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(a => a.Key == "LeveeSource").Value!;
-
     /// <summary>
     /// What a need the brief doesn't list means, said alike wherever an agent starts: Levee has no shape for it, not that the
     /// app goes without it. An agent read "name it as a gap rather than build one" as leaving a feature out.
@@ -43,14 +39,14 @@ internal static partial class Brief
     /// The brief's one ask beyond its shapes, said alike wherever an agent starts (the brief, its page, a scaffold's
     /// AGENTS.md): many ways compile, and only the conventional one is the same in every app.
     /// </summary>
-    /// <param name="source">Where that code is: the tool's own <see cref="Source"/>, or for a page shared by every version, words for it.</param>
+    /// <remarks>Never Levee's repository: an app has its packages and its tool, not Levee's source.</remarks>
     /// <param name="api">Where every public signature is: the version's API page.</param>
-    public static string Idiomatic(string source, string api) => $"""
+    public static string Idiomatic(string api) => $"""
         Write each need in the shape it names, as Levee's own code does: its types, names, project and wiring, never an
         equivalent of your own. The build refuses many wrong shapes, not all: compiling doesn't make it the shape. Every
-        public type and member, with its signature and summary, is on the API page, {api}. Where a page shows too little,
-        read the code it's compiled from before inventing:
-        `docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses), at {source}
+        public type and member, with its signature and summary, is on the API page, {api}. A page's C# is compiled as it's
+        shown; where a page shows too little, read its section whole and the sections it links before inventing, and name
+        what's still missing as Levee's gap.
         """;
 
     public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules(), Model()));
@@ -131,7 +127,7 @@ internal static partial class Brief
 
             {Unlisted}
 
-            {Idiomatic(Source, "`dotnet levee docs api`")}
+            {Idiomatic("`dotnet levee docs api`")}
             """));
         text.Append("\n\n## Index\n");
         var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();

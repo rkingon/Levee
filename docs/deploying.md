@@ -92,6 +92,50 @@ so it reads its own settings.
    worker from before a release skips what a job keeps that it doesn't know, so it would run a job a credential's limited
    caller enqueued without that limit ([Sign-in](sign-in.md#clients)).
 
+## Upgrading
+
+An upgrade is a release like any other, its Tool first. Each step, in order:
+
+1. **The tool and the packages, to one version.** `dotnet tool update levee.cli --version <version>` moves the app's tool
+   manifest, and every `Levee*` `PackageVersion` in `Directory.Packages.props` moves to the same version. Just after a
+   release, a restore can answer `NU1102` (only the release before found) from NuGet's cached list of versions:
+   `dotnet nuget locals http-cache --clear`, then build again.
+2. **What the release asks of the app.** Each of its **Upgrading** notes
+   ([the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md)) that names something the app declares (a
+   long step's port, a sign-in setting, a polled source's roots) is done now, before anything rolls: some stop the build,
+   some a Host's start, and some take a deploy of their own.
+3. **The build.** A rule the version adds refuses what it holds, naming its fix.
+4. **The release's migration, where it gives one** (below): a new migration of the app's, as the owner runs every other.
+5. **The Tool, as the owner, before any Host rolls:** the migrations, then Levee's grants (and Oxbow's, with jobs), then
+   sign-in's store (`LeveeIdentitySetup.MigrateAsync`, then `LeveeIdentitySetup.Grants`, with Levee.Identity), as it runs
+   on every deploy ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role
+   <jobs-role>]` only prints the grants' SQL, for a script the owner runs; it runs nothing. In development,
+   `dotnet levee dev` runs the Tool and the grants.
+6. **Then the Hosts**, as [the release](#the-release) rolls them.
+
+### From 0.11.0 to 0.12
+
+0.12.0 upgrades Levee's schema, and a 0.12 Host doesn't start on one that isn't, naming the fix. Its migration is one,
+whose model change may be none (`dotnet ef migrations add Levee012`): Levee's schema upgraded, then the aggregates held
+again, which an app mapping an `OAuthGrant` needs before its Host starts and any other may run:
+
+<!-- snippet: hold-aggregates -->
+```csharp
+// From the context's model: each root's table and each child table get Levee's triggers. Called again in the migration
+// that adds an aggregate, a child table or renames one of their columns, since the Host doesn't start until it is.
+migrationBuilder.UpgradeLeveeSchema();
+migrationBuilder.HoldAggregates<AppDbContext>();
+```
+<!-- end-snippet -->
+
+The Tool runs it as the owner, then the grants and sign-in's store (`identity.levee_ended_sessions`), before a Host
+starts on 0.12.
+
+### From 0.12.0 to 0.12.1
+
+0.12.1 changes no table: no migration of its own. Move the tool and the packages, run the Tool as every deploy does,
+then roll the Hosts; a 0.12.0 Host runs beside them.
+
 ## Every replica
 
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data

@@ -13,9 +13,9 @@ framework's kind of shape (a pipeline, a ledger, a dispatcher) around it.
 
 Write each need in the shape it names, as Levee's own code does: its types, names, project and wiring, never an
 equivalent of your own. The build refuses many wrong shapes, not all: compiling doesn't make it the shape. Every
-public type and member, with its signature and summary, is on the API page, [API](api.md). Where a page shows too little,
-read the code it's compiled from before inventing:
-`docs/Examples` (an app, a project per role; `Wrong/` is what the build refuses), at this version's tag of https://github.com/rkingon/Levee.
+public type and member, with its signature and summary, is on the API page, [API](api.md). A page's C# is compiled as it's
+shown; where a page shows too little, read its section whole and the sections it links before inventing, and name
+what's still missing as Levee's gap.
 
 ## Index
 
@@ -26,6 +26,7 @@ read the code it's compiled from before inventing:
 - [A capability: anything a caller, an agent or a job does](#a-capability-anything-a-caller-an-agent-or-a-job-does) → an `[Operation(name, access)]` record and handler: `dotnet levee generate operation`
 - [A change to an operation clients or queued jobs were built against](#a-change-to-an-operation-clients-or-queued-jobs-were-built-against) → `[Retired("name")]` on the record; `dotnet levee diff`
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
+- [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
@@ -41,14 +42,17 @@ read the code it's compiled from before inventing:
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`
-- [A rate limit (lookups per hour, invitations per day)](#a-rate-limit-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input
+- [A rate limit (lookups per hour, invitations per day)](#a-rate-limit-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input, `QuotaBy.Parent` across an organization
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping through an operation
 - [A record that outlives the operation's rollback (an attempt kept when it fails)](#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-it-fails) → an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes
 - [A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer](#a-rule-across-rows-concurrent-changes-mustnt-break-a-team-keeps-a-lead-or-work-split-across-workers-where-a-row-lock-looks-like-the-answer) → the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves; one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock
 - [A second drain, or one whose receiver acts on what it's sent (a workflow)](#a-second-drain-or-one-whose-receiver-acts-on-what-its-sent-a-workflow) → `AddLeveeEvents(name, EventsFrom.Now, ...)` with `o.Filter.On<T>()`
+- [A sent item's status polled by its age until it settles (a text's delivery, a payment's)](#a-sent-items-status-polled-by-its-age-until-it-settles-a-texts-delivery-a-payments) → `InboundCadence.ByAge(...)` with `PolledPer(..., age:)`
+- [A sign-in ended for every client it reached (a person signing out)](#a-sign-in-ended-for-every-client-it-reached-a-person-signing-out) → Levee's, at `connect/revoke` and `connect/endsession`; what the app keeps per sign-in: `o.SignIn.SignsOut(...)`
 - [A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)](#a-tenants-credential-handed-to-what-isnt-an-http-send-a-clis-environment-a-sockets-handshake) → `ICredentialHandover` in an `[Adapter(TakesCredentials = true)]`
 - [A test of the pipeline as production runs it, or of a vendor's webhook](#a-test-of-the-pipeline-as-production-runs-it-or-of-a-vendors-webhook) → `LeveePostgres.StartAsync` (Levee.Testing); `LeveeStandardWebhook.Delivery(path, secret, body, eventId)` with the Host's test client
 - [A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)](#a-value-with-rules-of-its-own-an-email-address-a-postcode-a-typed-id-a-code-or-identifier-with-a-fixed-format-a-serial-number-a-registration) → `[ValueObject(typeof(string), Pattern = ...)]` in Kernel, its converter the check
+- [A vendor account's children each polled from a cursor of its own (its numbers, its mailboxes)](#a-vendor-accounts-children-each-polled-from-a-cursor-of-its-own-its-numbers-its-mailboxes) → `o.PolledPer<TRoot, TChild>(...)`
 - [A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)](#a-vendor-call-that-acts-once-per-send-the-app-decides-on-a-charge-each-billing-period-a-message-per-event) → `IExternalEffects`; `[ProviderAction("name", Acts.ByKey)]` keyed `WithIdempotencyKey(sendId)`: each intended send its own stable key in the job's input (the subscription and its billing period, the event's id); the entity's id alone only for an action meant once per entity, ever; `[SendId]` where it's carried
 - [A vendor call that's billed per request, and a record of each for its invoice](#a-vendor-call-thats-billed-per-request-and-a-record-of-each-for-its-invoice) → `IBilledSends.ListAsync(from, to, ct)` in a handler: Levee.Http records each billed send itself; `[ProviderAction(..., Billed = true)]`, recorded before it leaves
 - [A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path](#a-vendor-credential-chosen-per-call-a-tenants-key-the-platforms-as-a-bearer-token-headers-the-query-or-the-path) → `WithCredential(ProviderCredential.Bearer(connection, token))`, `.Header`, `.Query`, or `.Path`; `.Headers(connection, (name, value), ...)`; a tenant's own: `Sealed<TCredential>` on the app's aggregate
@@ -70,14 +74,17 @@ read the code it's compiled from before inventing:
 - [An adapter's own setup (a typed client, its options, a vendor's SDK)](#an-adapters-own-setup-a-typed-client-its-options-a-vendors-sdk) → an internal static `[AdapterSetup]` method in the Adapter project
 - [An agent's tools or a client's operations, listing only what its caller may call](#an-agents-tools-or-a-clients-operations-listing-only-what-its-caller-may-call) → `ListsAsync` on the app's `IAccessPolicy`
 - [An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite](#an-edit-two-people-may-make-at-once-or-a-write-derived-from-a-root-it-only-read-which-an-older-one-mustnt-overwrite) → `IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`); `IVersionedOperation<TId>` (`RootId`, `ExpectedVersion`)
+- [An organization's own server calling any of its projects (a client registered at its level)](#an-organizations-own-server-calling-any-of-its-projects-a-client-registered-at-its-level) → `IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`; `LeveeDeviceSignIn` on a device
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, an account)](#data-that-belongs-to-one-tenant-a-team-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
 - [Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late](#everything-since-a-client-last-asked-a-sync-a-partners-poll-none-missed-even-a-row-committed-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`
 - [Field descriptions in one vocabulary, not on each member, and a number's unit](#field-descriptions-in-one-vocabulary-not-on-each-member-and-a-numbers-unit) → `[property: Unit("USD")]` on a number or numbers, `[Unit("USD")]` on a numeric value object; `[assembly: Vocabulary(typeof(Terms))]` in Contracts
+- [One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)](#one-vendor-source-over-connections-kept-in-several-tables-an-organizations-lines-a-tenants-accounts) → `o.ConnectFrom<TRoot, TKey>("<root>", ...)` per root, `MapLeveeWebhook<TSource>(pattern, "<root>")`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
 - [Product analytics: what every caller did, without instrumenting each screen](#product-analytics-what-every-caller-did-without-instrumenting-each-screen) → `AddLeveeEvents(name, EventsFrom.Beginning, sp => drain, o => ...)` and an `IEventDrain`
 - [Rows belonging above the tenant (an organization's members, read by each of its projects)](#rows-belonging-above-the-tenant-an-organizations-members-read-by-each-of-its-projects) → `EnableScopeParents` and `EnableScopeParentIsolation`, in a migration
+- [Rows the platform decides for a partition (its plan, its limits), which the partition only reads](#rows-the-platform-decides-for-a-partition-its-plan-its-limits-which-the-partition-only-reads) → `EnableScopePartitionReadOnly`, in a migration
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
@@ -87,6 +94,7 @@ read the code it's compiled from before inventing:
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database logins (the app, the jobs, a Tool's owner), over verified TLS](#the-apps-database-logins-the-app-the-jobs-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
 - [The app's own facts about an operation (which agent may call it, its feature)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-its-feature) → an app attribute marked `[OperationMetadata]`
+- [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
@@ -127,6 +135,10 @@ read the code it's compiled from before inventing:
 ### A check that needs the database (a membership row, a lease)
 
 - `IAdmission`: An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition), else in Composition. It decides; it sends, enqueues or calls nothing. ([LEVEE117](../rules.md#levee117-a-check-decides-it-doesnt-act))
+
+### A client's token narrowed to some of its access words (a read-only token)
+
+- `IRegisteredClients`: The client asks connect/token for scope=&lt;word> &lt;word>, of the words IRegisteredClients.IssueAsync gave it: the token carries those alone, and a word it wasn't issued is refused. No second client per word. ([Sign-in: Registered clients](../sign-in.md#registered-clients))
 
 ### A costly read asked again (a dashboard, a price list, a report)
 
@@ -195,7 +207,7 @@ read the code it's compiled from before inventing:
 
 ### A rate limit (lookups per hour, invitations per day)
 
-- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
+- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value; QuotaBy.Parent across an organization, QuotaBy.Platform across all. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
 
 ### A record of how every operation ended, a refusal included
 
@@ -214,6 +226,14 @@ read the code it's compiled from before inventing:
 
 - `LeveeEventsOxbowBuilderExtensions`: Another AddLeveeEvents(name, EventsFrom.Now, ...) with its own filter (o.Filter.Committed().On&lt;CreateInvoice>()): each drain its own cursor, buffer and losses, starting where told, taking what its filter selects. ([Product events: Several drains](../events.md#several-drains))
 
+### A sent item's status polled by its age until it settles (a text's delivery, a payment's)
+
+- `InboundCadence`: Each sent item a child with an age: o.PolledPer&lt;TRoot, TItem>(..., where: i => !i.&lt;YourSettled>, age: i => i.&lt;YourSentAt>), o.PolledBy&lt;TPoll>(InboundCadence.ByAge((until, every), ...)); the hook writes the status. ([A vendor's deliveries: A status by its age](../inbound.md#a-status-by-its-age))
+
+### A sign-in ended for every client it reached (a person signing out)
+
+- `SignInMethods`: Levee's: a web's revocation (connect/revoke) or connect/endsession ends that sign-in for every client; the person's other sign-ins go on. Only an app keeping something per sign-in adds o.SignIn.SignsOut(...), its write sent after a confirmed sign-out. ([Sign-in: Signing out](../sign-in.md#signing-out))
+
 ### A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)
 
 - `ICredentialHandover`: An [Adapter(TakesCredentials = true)] taking ICredentialHandover: in a long step, handover.OpenAsync(this, &lt;yourConnectionId>, (&lt;YourRoot> r) => r.&lt;YourColumn>, [c => c.&lt;YourMember>], (credential, ct) => ..., ct), credential.Of(c => c.&lt;YourMember>) used inside. Never kept, returned or answered. ([A tenant's vendor connection: Handed to what isn't HTTP](../connections.md#handed-to-what-isnt-http))
@@ -226,6 +246,10 @@ read the code it's compiled from before inventing:
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 
 - `[ValueObject]`: A value object in Kernel with its own converter, declared [ValueObject(typeof(string))]; a fixed format, [ValueObject(typeof(string), Pattern = "^[A-Z0-9]{8}$")], its converter refusing a mismatch: no handler checks it. ([Value objects: You write](../value-objects.md#you-write))
+
+### A vendor account's children each polled from a cursor of its own (its numbers, its mailboxes)
+
+- `InboundOptions`: o.PollFrom&lt;TRoot>(where) and o.PolledPer&lt;TRoot, TChild>(c => c.&lt;YourRootKey>, c => c.&lt;YourVendorName>, where) on the source: each child its own cursor, lease and back-off, InboundPoll.Child naming it. No cursor table or poll job of the app's. ([A vendor's deliveries: Per child](../inbound.md#per-child))
 
 ### A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)
 
@@ -323,6 +347,10 @@ read the code it's compiled from before inventing:
 - `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, "&lt;name>", ct) as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 - `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused store.stale before the handler acts. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
 
+### An organization's own server calling any of its projects (a client registered at its level)
+
+- `ParentClientAttempt`: IRegisteredClients in a Level = ScopeLevel.Parent write; its token a [SignedIn(Caller.ParentClient)] record (Subject, ParentKey, Access), each call naming its project; o.SignIn.AdmitsParentClients(...) asks whether it's issued one. ([Sign-in: Registered clients](../sign-in.md#registered-clients))
+
 ### Another service, a CLI or a web calling the platform
 
 - `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
@@ -345,6 +373,10 @@ read the code it's compiled from before inventing:
 - `[Unit]`: [property: Unit("USD")] on a contract record's numeric member or list of numbers, or [Unit("USD")] on a numeric value object's type: its unit in catalog.json and every schema (x-levee-unit), held by levee diff as its type is; the vocabulary is the app's (LEVEE104). ([Product events: In the catalog](../events.md#in-the-catalog))
 - `[Vocabulary]`: [assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings named as the members they describe (public const string LastName = "Surname as on record."); no [Description]. Required = true refuses a member with no term. ([Clients, catalog & MCP: Field descriptions](../clients.md#field-descriptions))
 
+### One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)
+
+- `LeveeWebhookEndpointRouteBuilderExtensions`: Each root named where the app composes, o.ConnectFrom&lt;TRoot, TKey>("&lt;your-root>", ...) or o.PollFrom&lt;TRoot>("&lt;your-root>", where); app.MapLeveeWebhook&lt;TSource>(pattern, "&lt;your-root>") per root; InboundDelivery.Root says which. Never a source per table. ([A vendor's deliveries: Several roots](../inbound.md#several-roots))
+
 ### Pages a browser shows (a marketing site, the app, an admin)
 
 - `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb&lt;App>(); &lt;Picture>, never &lt;img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
@@ -356,6 +388,10 @@ read the code it's compiled from before inventing:
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
 - `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId", "uuid"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+
+### Rows the platform decides for a partition (its plan, its limits), which the partition only reads
+
+- `LeveeMigrationBuilderExtensions`: migrationBuilder.EnableScopePartitionReadOnly(table, column): every subscope of the partition reads its rows, no other partition does, and only a platform operation writes them. Never a check in the handler. ([Postgres & RLS: Read by a partition, written by the platform](../postgres.md#read-by-a-partition-written-by-the-platform))
 
 ### Script a page runs in the browser (a picker, a relative time, a menu)
 
@@ -382,7 +418,7 @@ read the code it's compiled from before inventing:
 - `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. ([Sign-in](../sign-in.md))
 - `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync, ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation). ([Sign-in: You write](../sign-in.md#you-write))
 - `LeveeSignIn`: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync. ([Webs: Signing in](../web.md#signing-in))
-- `[SignedIn]`: Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
+- `[SignedIn]`: Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; Caller.ParentClient IParentScopedPrincipal adding string ParentKey and IReadOnlySet&lt;string> Access; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
 
 ### Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name
 
@@ -400,6 +436,10 @@ read the code it's compiled from before inventing:
 ### The app's own facts about an operation (which agent may call it, its feature)
 
 - `[OperationMetadata]`: An app attribute marked [OperationMetadata], on the operation: captured into the catalog (descriptor.Get&lt;T>()), where the access policy and every projection read it. ([Operations & the pipeline: An operation](../operations.md#an-operation))
+
+### The platform administering an organization's people, its first owner included
+
+- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); m.ParentInvitations(...) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer). ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
 
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 
