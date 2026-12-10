@@ -4,9 +4,11 @@ bump: major
 
 ## Upgrading
 - **The owner upgrades the schema before a Host starts on 0.12.0:** `LeveeSchema.Upgrade`
-  (`migrationBuilder.UpgradeLeveeSchema()`), then the runtime role's grants (`LeveeSchema.Grants`). Until both have run, a
-  Host doesn't start, naming the registered clients' hand-over. A client registered before is let in as it was issued, and
-  keeps its id, its secret and its tokens.
+  (`migrationBuilder.UpgradeLeveeSchema()`), then the runtime role's grants (`LeveeSchema.Grants`). A Host starts only where
+  its runtime role can run every function it reaches registered clients through, and otherwise doesn't, naming the
+  registered clients' hand-over: before the upgrade, always; after it, where its grants never ran or one was revoked since,
+  until they run again. Where they ran before, the upgrade grants those functions to the role they named. A client
+  registered before is let in as it was issued, and keeps its id, its secret and its tokens.
 - **The Tool runs once on 0.12.0 before its clients narrow:** each scope and platform client is permitted its own access
   words as scopes as it's saved again. A registered client's copy is brought up at its next token request.
 - **While a Host from before 0.12.0 still issues tokens,** a token it issues carries every word its client was registered

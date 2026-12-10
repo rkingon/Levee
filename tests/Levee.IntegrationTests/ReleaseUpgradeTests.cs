@@ -189,8 +189,8 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
 
     /// <summary>
     /// 0.12.0 told a client's hand-over from its first token, and bound a client to a parent: a client 0.11.0 registered is let in
-    /// as it was issued, still found by a Host from before and by this release's readers alike, and an upgrade run again lets in no
-    /// client still awaiting its hand-over.
+    /// as it was issued, still found by a Host from before and by this release's readers alike, as the runtime role, and an upgrade
+    /// run again lets in no client still awaiting its hand-over.
     /// </summary>
     [Fact]
     public async Task A_client_registered_on_0_11_0_is_let_in_once_upgraded_and_a_rerun_lets_in_no_held_one()
@@ -211,25 +211,24 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
               values ('{held}', 'lvs_bbbbbbbbbbbbbbbb', sha256('s'::bytea), 'acme:live', array['integration'], 'ada', null);
             """);
         await OwnerAsync(owner, LeveeSchema.Upgrade());
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        // The upgrade's own grants reach every client function the runtime role 0.11.0 granted runs, before its grants rerun.
+        Assert.Equal(true, await AppStepsAsync(app, "select",
+            $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", LeveeSchema.ClientFunctions("public"))}']) f"));
         await OwnerAsync(owner, PostgresFixture.Grants);
 
         Assert.Equal(true, await OwnerScalarAsync(owner, $"select handed_over_at = issued_at from levee_registered_client where id = '{old}'"));
         Assert.Equal(true, await OwnerScalarAsync(owner, $"select handed_over_at is null from levee_registered_client where id = '{held}'"));
-        const string Unit = "select set_config('levee.platform', 'on', false), set_config('levee.system', 'on', false), set_config('levee.subject', 'levee.clients', false)";
-        Assert.Equal(1L, await OwnerScalarAsync(owner, "select count(*) from levee_registered_client_resolve('lvs_aaaaaaaaaaaaaaaa')", Unit));
-        Assert.Equal(true, await OwnerScalarAsync(owner, "select handed_over from levee_registered_client_find('lvs_aaaaaaaaaaaaaaaa')", Unit));
-        Assert.Equal(0L, await OwnerScalarAsync(owner, "select count(*) from levee_registered_client_resolve('lvs_bbbbbbbbbbbbbbbb')", Unit));
+        const string Unit = "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), set_config('levee.subject', 'levee.clients', true)";
+        Assert.Equal(1L, await AppStepsAsync(app, Unit, "select count(*) from levee_registered_client_resolve('lvs_aaaaaaaaaaaaaaaa')"));
+        Assert.Equal(true, await AppStepsAsync(app, Unit, "select handed_over from levee_registered_client_find('lvs_aaaaaaaaaaaaaaaa')"));
+        Assert.Equal(0L, await AppStepsAsync(app, Unit, "select count(*) from levee_registered_client_resolve('lvs_bbbbbbbbbbbbbbbb')"));
     }
 
-    private static async Task<object?> OwnerScalarAsync(string owner, string sql, string? first = null)
+    private static async Task<object?> OwnerScalarAsync(string owner, string sql)
     {
         await using var connection = new NpgsqlConnection(owner);
         await connection.OpenAsync(Ct);
-        if (first is not null)
-        {
-            await using var set = new NpgsqlCommand(first, connection);
-            await set.ExecuteNonQueryAsync(Ct);
-        }
         await using var command = new NpgsqlCommand(sql, connection);
         return await command.ExecuteScalarAsync(Ct);
     }

@@ -330,4 +330,32 @@ public sealed partial class IdentityHostTests
         Assert.True((await dispatcher.SendAsync(new RevokeOrgProbeClient(org.Id, "acme-org"), ivy, Ct)).Value);
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
     }
+
+    /// <summary>Each function a Host reaches registered clients through, its execute taken from the runtime role, keeps the Host from starting.</summary>
+    [Theory]
+    [InlineData("levee_registered_client_find(text)", "select count(*) from levee_registered_client_find('none')")]
+    [InlineData("levee_registered_client_take(text)", "select count(*) from levee_registered_client_take('none')")]
+    [InlineData("levee_registered_client_live(uuid)", "select levee_registered_client_live(gen_random_uuid())")]
+    [InlineData("levee_registered_client_listed()", "select count(*) from levee_registered_client_listed()")]
+    [InlineData("levee_registered_client_hand_over(uuid)", "select levee_registered_client_hand_over(gen_random_uuid())")]
+    [InlineData("levee_registered_client_revoke(uuid)", "select levee_registered_client_revoke(gen_random_uuid())")]
+    [InlineData("levee_registered_client_issue(uuid, text, bytea, text[], boolean)",
+        "select levee_registered_client_issue(gen_random_uuid(), 'none', sha256('x'::bytea), array['integration'], true)")]
+    public async Task A_Host_whose_role_cant_run_a_client_function_it_calls_doesnt_start(string function, string call)
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db, $"revoke execute on function {function} from app");
+        await using (var appRole = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString))
+        {
+            await appRole.OpenAsync(Ct);
+            await using var refused = new NpgsqlCommand(call, appRole);
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => refused.ExecuteScalarAsync(Ct))).SqlState);
+        }
+
+        var unstarted = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
+        Assert.Contains(PostgresChecks.HandedOverClientsNotInstalled.Format("public"), unstarted.Message, StringComparison.Ordinal);
+
+        await OwnerAsync(db, $"grant execute on function {function} to app");
+        await using var started = await HostAsync(db);
+    }
 }
