@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { checkout, decisions, manifest, pages, read, root, rules, statuses } from '../src/lib/source.mjs';
 import { expand, snippets, uncompiled } from '../src/lib/snippets.mjs';
-import { anchor } from '../src/lib/sync.mjs';
+import { anchor, decisionAnchors } from '../src/lib/sync.mjs';
 
 /** Every markdown file a reader opens: the README and docs/, the examples' build output aside. */
 export function markdownFiles(dir = 'docs') {
@@ -106,14 +106,8 @@ export function siteAnchors(tree = checkout, { from = 1 } = {}) {
 	byslug.set('rules', new Set());
 	for (const rule of list) byslug.set(`rules/${rule.slug}`, anchors(rule.body));
 	const all = decisions(tree);
-	const labels = { open: 'Open', built: 'Built', held: 'Held: the consumer changes', declined: 'Declined' };
-	// A status's section is written only when a decision has it (sync.mjs).
-	const page = (wanted) => {
-		const listed = all.filter((d) => wanted.includes(d.status));
-		return new Set([...wanted.filter((s) => listed.some((d) => d.status === s)).map((s) => anchor(labels[s])), ...listed.map((d) => anchor(d.title))]);
-	};
-	byslug.set('decisions', page(statuses));
-	byslug.set('decisions/why-not', page(['declined', 'held']));
+	byslug.set('decisions', decisionAnchors(all).all);
+	byslug.set('decisions/why-not', decisionAnchors(all, ['declined', 'held']).all);
 	for (const slug of Object.keys(generated)) if (!byslug.has(slug)) throw new Error(`No anchors for the generated page ${slug}.`);
 	return byslug;
 }

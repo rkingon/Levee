@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -14,6 +15,13 @@ internal static partial class Docs
 
     /// <summary>The sidebar's sections an app reads; the decisions are the site's.</summary>
     private static readonly string[] Sections = ["Start", "Guides", "Reference"];
+
+    /// <summary>
+    /// The repository's tree for the tool's own version, as the build named it (<c>LeveeTree</c> in Directory.Build.props): a
+    /// release's tag, <c>main</c> for a local build. Declared before the pages, which are cleaned with it as they load.
+    /// </summary>
+    private static string Tree { get; } = typeof(Docs).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+        .Single(a => a.Key == "LeveeTree").Value!;
 
     public sealed record Page(string Slug, string Title, string Markdown);
 
@@ -46,6 +54,21 @@ internal static partial class Docs
     public static string Read(string target)
     {
         var (slug, heading) = Parse(target);
+        try
+        {
+            return Read(slug, heading);
+        }
+        catch (CliException) when (Moved(slug, heading) is { } moved)
+        {
+            // Where the site sends a link a release published to what has since moved, so an older version's link still opens.
+            return moved.Contains("://", StringComparison.Ordinal) && !SiteUrl().IsMatch(moved)
+                ? throw new CliException($"{slug}{(heading is null ? "" : "#" + heading)} moved outside the docs, to {moved}.")
+                : Read(moved);
+        }
+    }
+
+    private static string Read(string slug, string? heading)
+    {
         if (slug == "rules")
         {
             return Rule(heading);
@@ -156,17 +179,25 @@ internal static partial class Docs
         {
             return found.Markdown;
         }
-        if (file is not null || heading is not null)
+        // A status's heading on the page, as a link to the built ones names it: those decisions, listed.
+        var status = heading is null ? null : Statuses.FirstOrDefault(s => Brief.Anchor(Labels[s]) == heading);
+        if (file is not null || (heading is not null && status is null))
         {
             throw new CliException($"There's no decision {file ?? heading}. dotnet levee docs decisions lists them.");
         }
-        var listed = Decisions.Where(d => !whyNot || d.Status is "held" or "declined");
+        var listed = Decisions.Where(d => status is not null ? d.Status == status : !whyNot || d.Status is "held" or "declined");
         return Files.Lf($"# Decisions\n\nEach is read with `dotnet levee docs decisions/<file>.md`.\n\n"
             + string.Concat(listed.Select(d => $"- `decisions/{d.File}.md`: {d.Title} ({d.Status})\n")));
     }
 
     /// <summary>The order the site's decisions page lists the statuses in, each a heading of its own.</summary>
     private static readonly string[] Statuses = ["open", "built", "held", "declined"];
+
+    /// <summary>Each status's heading on the site's decisions page.</summary>
+    private static readonly Dictionary<string, string> Labels = new(StringComparer.Ordinal)
+    {
+        ["open"] = "Open", ["built"] = "Built", ["held"] = "Held: the consumer changes", ["declined"] = "Declined",
+    };
 
     /// <summary>
     /// Each decision by the anchor the site's page gives its title: under each status's heading, in the page's order, a title
@@ -175,15 +206,11 @@ internal static partial class Docs
     /// </summary>
     private static Dictionary<string, Decision> Anchored(string[] statuses)
     {
-        var labels = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["open"] = "Open", ["built"] = "Built", ["held"] = "Held: the consumer changes", ["declined"] = "Declined",
-        };
         var taken = new HashSet<string>(StringComparer.Ordinal);
         var anchored = new Dictionary<string, Decision>(StringComparer.Ordinal);
         foreach (var status in statuses.Where(s => Decisions.Any(d => d.Status == s)))
         {
-            Unique(labels[status]);
+            Unique(Labels[status]);
             foreach (var decision in Decisions.Where(d => d.Status == status))
             {
                 anchored[Unique(decision.Title)] = decision;
@@ -201,6 +228,24 @@ internal static partial class Docs
             }
             return unique;
         }
+    }
+
+    /// <summary>
+    /// Where docs/sidebar.json's <c>moved</c> sends a page that's gone, or a fragment a page no longer has, as the site
+    /// redirects it: a slug and heading of the docs (<c>quickstart/#packages</c>), or a URL; null where nothing moved.
+    /// </summary>
+    private static string? Moved(string slug, string? heading)
+    {
+        using var sidebar = JsonDocument.Parse(Resource(typeof(Docs).Assembly, "Levee.Cli.sidebar.json"));
+        if (!sidebar.RootElement.GetProperty("moved").TryGetProperty(slug, out var moved))
+        {
+            return null;
+        }
+        if (heading is not null && moved.TryGetProperty("fragments", out var fragments) && fragments.TryGetProperty(heading, out var fragment))
+        {
+            return fragment.GetString();
+        }
+        return moved.TryGetProperty("to", out var to) && to.GetString() is { Length: > 0 } page ? page : null;
     }
 
     private static (string Slug, string? Heading) Parse(string target)
@@ -276,7 +321,7 @@ internal static partial class Docs
         static string Capitalized(string status) => string.Concat(status[..1].ToUpperInvariant(), status[1..]);
     }
 
-    private static string Resource(System.Reflection.Assembly assembly, string name)
+    private static string Resource(Assembly assembly, string name)
     {
         using var stream = assembly.GetManifestResourceStream(name)
             ?? throw new InvalidOperationException($"{name} isn't embedded in the tool.");
@@ -288,7 +333,14 @@ internal static partial class Docs
     /// Without the docs' tooling's markers (a snippet's bounds, a generated page's note), which say nothing to a reader, and with
     /// the tool's own version where a page names it, as the site writes its own.
     /// </summary>
-    private static string Clean(string markdown) => Marker().Replace(markdown, "").Replace("levee.cli@<version>", $"levee.cli@{Cli.Version}", StringComparison.Ordinal);
+    private static string Clean(string markdown) =>
+        OwnTree(Marker().Replace(markdown, "").Replace("levee.cli@<version>", $"levee.cli@{Cli.Version}", StringComparison.Ordinal), Tree);
+
+    /// <summary>
+    /// A page's link to main's files on GitHub as <paramref name="tree"/>'s, as the site writes it: main moves on from a release,
+    /// and its changelog moves past the notes the release's upgrade reads.
+    /// </summary>
+    internal static string OwnTree(string markdown, string tree) => MainTree().Replace(markdown, $"https://github.com/rkingon/Levee/$1/{tree}/");
 
     [GeneratedRegex(@"^<!-- (snippet: [a-z0-9-]+|end-snippet|generated from .*?) -->\n", RegexOptions.Multiline)]
     private static partial Regex Marker();
@@ -307,4 +359,7 @@ internal static partial class Docs
 
     [GeneratedRegex(@"^levee\d{3}", RegexOptions.IgnoreCase)]
     private static partial Regex RuleId();
+
+    [GeneratedRegex(@"https://github\.com/rkingon/Levee/(blob|tree)/main/")]
+    private static partial Regex MainTree();
 }

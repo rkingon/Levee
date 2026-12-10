@@ -28,12 +28,39 @@ function summary(body) {
 	return line[0].toUpperCase() + line.slice(1);
 }
 
-function linkTargets(pages, list) {
+export function linkTargets(pages, list) {
 	const targets = new Map(pages.map((p) => [p.source, `${p.slug}/`]));
 	targets.set('docs/rules.md', 'rules/');
 	targets.set('docs/decisions', 'decisions/');
-	for (const d of list) targets.set(`docs/decisions/${d.file}`, `decisions/#${anchor(d.title)}`);
+	const { ids } = decisionAnchors(list);
+	for (const d of list) targets.set(`docs/decisions/${d.file}`, `decisions/#${ids.get(d.slug)}`);
 	return targets;
+}
+
+export const label = { open: 'Open', built: 'Built', held: 'Held: the consumer changes', declined: 'Declined' };
+
+/**
+ * The ids a page listing `wanted`'s decisions gives its headings, in its order: each status's, then its decisions' titles, a
+ * title a heading above took first suffixed -1, -2, as github-slugger does. Two decisions of one title (one superseding the
+ * other) are each linked at their own, as the tool opens them.
+ */
+export function decisionAnchors(list, wanted = statuses) {
+	const taken = new Set();
+	const unique = (heading) => {
+		const id = anchor(heading);
+		let at = id;
+		for (let n = 1; taken.has(at); n++) at = `${id}-${n}`;
+		taken.add(at);
+		return at;
+	};
+	const ids = new Map();
+	for (const status of wanted) {
+		const listed = list.filter((d) => d.status === status);
+		if (!listed.length) continue;
+		unique(label[status]);
+		for (const d of listed) ids.set(d.slug, unique(d.title));
+	}
+	return { ids, all: taken };
 }
 
 // Repository links keep readers on the rendered page when one exists: a rule's section on its own page, a decision at its
@@ -78,12 +105,11 @@ function write(slug, fields, body) {
 
 const edit = (source) => `${repo}/edit/main/${source}`;
 
-const label = { open: 'Open', built: 'Built', held: 'Held: the consumer changes', declined: 'Declined' };
-
-function decision(d, list) {
+export function decision(d, list) {
 	const superseded = d.supersedes && list.find((x) => x.slug === d.supersedes);
 	if (d.supersedes && !superseded) throw new Error(`docs/decisions/${d.file} supersedes ${d.supersedes}, which isn't a decision.`);
-	const meta = [`*${d.status}*`, d.release, d.from && `from ${d.from}`, superseded && `supersedes [${superseded.title}](#${anchor(superseded.title)})`];
+	const at = superseded && decisionAnchors(list).ids.get(superseded.slug);
+	const meta = [`*${d.status}*`, d.release, d.from && `from ${d.from}`, superseded && `supersedes [${superseded.title}](#${at})`];
 	return `### ${d.title}\n\n${meta.filter(Boolean).join(' · ')}\n\n${d.body}`;
 }
 
@@ -98,8 +124,9 @@ function decisionPages(list, relink) {
 			.map((s) => `## ${label[s]}\n\n` + by(s).map(render).join('\n\n'))
 			.join('\n\n');
 	// The answer alone, its why a link away: the combined download carries each decision's whole text once, on Decisions.
+	const { ids } = decisionAnchors(list);
 	const linked = (d) =>
-		`### ${d.title}\n\n` + relink(d.body.split(/\n\s*\n/)[0], `docs/decisions/${d.file}`) + ` [Why →](${base}decisions/#${anchor(d.title)})`;
+		`### ${d.title}\n\n` + relink(d.body.split(/\n\s*\n/)[0], `docs/decisions/${d.file}`) + ` [Why →](${base}decisions/#${ids.get(d.slug)})`;
 	const counts = statuses.map((s) => `${by(s).length} ${s}`).join(', ');
 	write(
 		'decisions/index',

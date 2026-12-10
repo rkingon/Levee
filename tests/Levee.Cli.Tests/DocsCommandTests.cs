@@ -69,6 +69,51 @@ public sealed class DocsCommandTests
         Assert.Contains("; supersedes `decisions/a-vendors-held-connection.md`._", Docs.Read(Anchor), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A link a release published to what has since moved opens where the site sends it (docs/sidebar.json's <c>moved</c>):
+    /// every fragment it maps within the docs, and a page that's gone.
+    /// </summary>
+    [Fact]
+    public void A_link_to_what_moved_opens_where_the_site_sends_it()
+    {
+        Assert.Equal(Docs.Read("decisions/a-child-a-converter-cant-read-holds-back-its-siblings.md"),
+            Docs.Read("decisions/why-not/#a-child-its-converter-cant-read-holding-back-its-siblings-poll"));
+        Assert.Equal(Docs.Read("clients"), Docs.Read("catalog"));
+        using var manifest = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(BriefTests.Repo, "docs", "sidebar.json")));
+        var unread = manifest.RootElement.GetProperty("moved").EnumerateObject()
+            .SelectMany(page => page.Value.TryGetProperty("fragments", out var fragments)
+                ? fragments.EnumerateObject().Select(f => (Link: $"{page.Name}#{f.Name}", To: f.Value.GetString()!)) : [])
+            .Where(f => !f.To.Contains("://", StringComparison.Ordinal) && !f.To.StartsWith("rules/", StringComparison.Ordinal))
+            .Where(f => Throws(() => Docs.Read(f.Link)))
+            .Select(f => $"{f.Link} -> {f.To}");
+        Assert.Empty(unread);
+        Assert.Contains("moved outside the docs, to https://github.com/rkingon/Levee#read-more",
+            Assert.Throws<CliException>(() => Docs.Read("overview#build")).Message, StringComparison.Ordinal);
+
+        static bool Throws(Action read)
+        {
+            try
+            {
+                read();
+                return false;
+            }
+            catch (CliException)
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>A link to main's files on GitHub reads the tree the tool was built from, as the site's pages do.</summary>
+    [Fact]
+    public void A_link_to_mains_files_reads_the_tools_own_tree()
+    {
+        Assert.Equal("[the changelog](https://github.com/rkingon/Levee/blob/v0.12.1/CHANGELOG.md), [d](https://github.com/rkingon/Levee/tree/v0.12.1/docs)",
+            Docs.OwnTree("[the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md), [d](https://github.com/rkingon/Levee/tree/main/docs)", "v0.12.1"));
+        // A local build is of no release: main is its tree.
+        Assert.Contains("https://github.com/rkingon/Levee/blob/main/CHANGELOG.md", Docs.Read("deploying#upgrading"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Why_not_lists_what_levee_held_or_declined_and_nothing_else()
     {

@@ -7,7 +7,7 @@ import { decisions, manifest, pages, parseDecision, read, repo, root } from '../
 import { leaks, quoted } from './leaks.mjs';
 import { expand, regions, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
 import { ref, tool, versioned } from '../src/lib/llms.mjs';
-import { relinker } from '../src/lib/sync.mjs';
+import { decision, linkTargets, relinker } from '../src/lib/sync.mjs';
 import { lands, published, reaches, releasedTags } from './moved.mjs';
 import { brokenLinks, decisionProblems, guideProblems, linkedFiles, siteAnchors, staleSnippets, startPages } from './docs.mjs';
 
@@ -114,6 +114,19 @@ test("a page's link to main's files on GitHub names the tree its build is of, as
 	assert.ok(relinked.includes(`(${repo}/blob/${ref}/CHANGELOG.md)`), 'the changelog link names the build\'s tree');
 	assert.doesNotMatch(relinked, /github\.com\/rkingon\/Levee\/(blob|tree)\/main\//);
 	assert.equal(relinker(new Map())('[c](https://github.com/rkingon/Levee/tree/main/docs/changelog)', 'docs/roadmap.md'), `[c](${repo}/tree/${ref}/docs/changelog)`);
+});
+
+test("two decisions of one title are each linked at the anchor the decisions page gives it, as the tool opens it", () => {
+	const list = decisions();
+	const held = 'a-vendors-held-connection';
+	const built = list.find((d) => d.slug === 'a-vendors-socket-held-for-a-term');
+	assert.equal(built.supersedes, held);
+	const at = '/Levee/decisions/#a-vendors-connection-held-open-by-one-node-at-a-time';
+	const relink = relinker(linkTargets(pages(), list));
+	assert.equal(relink(`[it](${held}.md)`, `docs/decisions/${built.file}`), `[it](${at}-1)`);
+	assert.equal(relink(`[it](${built.file})`, `docs/decisions/${held}.md`), `[it](${at})`);
+	assert.match(decision(built, list), /supersedes \[A vendor's connection held open, by one node at a time\]\(#a-vendors-connection-held-open-by-one-node-at-a-time-1\)/);
+	assert.ok(siteAnchors().get('decisions').has('a-vendors-connection-held-open-by-one-node-at-a-time-1'));
 });
 
 test("a rule's link to another rule's section is to that rule's page, as every page's is", () => {
