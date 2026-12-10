@@ -12,7 +12,7 @@ namespace Levee.Cli;
 /// refusal and its keys.
 /// </summary>
 [Brief("A form whose input may be refused",
-    Shape = "Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment<TResult>), sending the operation as the page's caller from the route, --set and a field per member the reader types (named by the platform's key, refused beside it unparsed); refused, the form again, 422, input kept, errors beside fields, <levee-focus> on the first; done, NewNoteEvents.Sent (an HxEvent<NewNoteSent>), a toast, a fresh form. The page: <NewNoteForm Tenant=\"@Tenant\" />.",
+    Shape = "Start from dotnet levee generate form NewNote --operation CreateNote --on Notes: a post fragment, NewNote (Fragment<TResult>), a field per member; refused, the form again, 422; done, NewNoteEvents.Sent (an HxEvent<NewNoteSent>). The page: <NewNoteForm Tenant=\"@Tenant\" />.",
     Doc = "docs/web.md#Failures and 422")]
 internal static partial class GenerateForm
 {

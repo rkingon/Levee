@@ -422,7 +422,7 @@ internal enum Joined
 
 /// <summary>How a person joins the partition of a write they aren't yet a member of (<see cref="OperationAttribute.Joins"/>).</summary>
 [Brief("Who may do what",
-    Shape = "The founding write, an IScopedOperation keyed by the app (a fresh id or slug), [Operation(..., Effects = Effects.Write, Joins = Join.Found)]: its caller (an IMemberPrincipal) takes the partition's top role as the unit of work opens, in the handler's transaction; a partition with a member or an audited write: scope.taken.",
+    Shape = "The founding write: an IScopedOperation keyed by the app (a fresh id or slug), [Operation(..., Effects = Effects.Write, Joins = Join.Found)]; its caller (an IMemberPrincipal) takes the partition's top role, in the handler's transaction; a partition already taken: scope.taken.",
     Index = "`[Operation(..., Joins = Join.Found)]` on the founding write",
     Doc = "docs/security.md#A tenant founded by a person")]
 public enum Join
@@ -452,7 +452,7 @@ public enum Join
     Index = "the app's one `IAccessPolicy`, in Composition",
     Doc = "LEVEE113")]
 [Brief("An agent's tools or a client's operations, listing only what its caller may call",
-    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync: true when some scope would grant the principal the operation by the same access words, with no input or scope. MCP's tools/list and GET /ops leave out what it doesn't list, and what an IAdmission's ListsAsync refuses the caller whatever the input; it never grants: each call is still judged as before.",
+    Shape = "ListsAsync on the app's IAccessPolicy, beside AuthorizeAsync (an IAdmission's ListsAsync too): true when some scope would grant the principal the operation, given no input or scope; MCP's tools/list and GET /ops leave out what it doesn't list. It never grants.",
     Index = "`ListsAsync` on the app's `IAccessPolicy`",
     Doc = "docs/security.md#What a caller is shown")]
 public interface IAccessPolicy
@@ -474,7 +474,7 @@ public interface IAccessPolicy
 /// and before the handler. Registered as scoped; every one is asked, in registration order.
 /// </summary>
 [Brief("A check that needs the database (a membership row, a lease)",
-    Shape = "An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition, named in Application's InternalsVisibleTo), in Composition when it reads nothing of the app's. It decides; it sends, enqueues or calls nothing.",
+    Shape = "An IAdmission, run in the operation's transaction before its handler, its refusals declared with [Refuses]: in Application when it reads through a port (internal, registered by Composition), else in Composition. It decides; it sends, enqueues or calls nothing.",
     Index = "an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition",
     Doc = "LEVEE117")]
 public interface IAdmission
@@ -536,7 +536,7 @@ public interface IOperationOutcome
 /// throws the same failure, so nothing the operation wrote commits.
 /// </summary>
 [Brief("A later query seeing pending writes, or answering what a save writes (a root's new Version)",
-    Shape = "IFlush, taken by the handler or the adapter, sends pending writes in the open transaction the dispatcher still commits. A handler answering what the save writes (a versioned edit's new Version, which the caller's next edit is held to) flushes before reading it, or answers the starting version and the next edit is refused store.stale. Never SaveChanges.",
+    Shape = "IFlush, taken by the handler or the adapter, sends pending writes in the open transaction the dispatcher still commits; a handler answering what the save writes (a versioned edit's new Version) flushes before reading it. Never SaveChanges.",
     Index = "`IFlush.FlushAsync`, never `SaveChanges`",
     Doc = "LEVEE004")]
 public interface IFlush

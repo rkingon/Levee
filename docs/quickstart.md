@@ -64,7 +64,7 @@ Inside the app, in order, each line as written:
 
 <!-- runs: quickstart -->
 ```sh
-dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule's fix
+dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule
 dotnet levee docs jobs#steps                      # a page, or one section, as markdown: the depth a need's entry names
 dotnet test                                       # the scaffold's tests; its pipeline test runs Postgres in Docker
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
@@ -114,7 +114,7 @@ list (a vendored sample, a copy of these docs' examples, a submodule) is no part
 ### The brief
 
 `brief` is read from the tool's own packages, not written beside them: each shape from the internal `[Brief]` on the type
-an app writes against, each rule's fix from its descriptor. So the pinned tool prints the brief of the version the app is
+an app writes against, each rule from its descriptor. So the pinned tool prints the brief of the version the app is
 on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
 After its index it holds what every need sits in (the shape of an app, an operation's path, every kind of failure), and
 each need's entry names the section to read before writing it: `dotnet levee docs <page>#<heading>` prints that section

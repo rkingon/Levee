@@ -10,7 +10,7 @@ namespace Levee;
 /// <c>AddLeveeApiKeys</c> scheme into the app's <c>[SignedIn(Caller.Client)]</c> principal.
 /// </summary>
 [Brief("A caller bound to one tenant by its credentials (an API key, an OAuth client)",
-    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, as the contract's result, the key [property: Secret]; RevokeAsync(id) from a scope's write, ListAsync() from its read, never [Cached]. Its caller is a [SignedIn(Caller.Client)] record (string Subject, string ScopeKey, IReadOnlySet<string> Access), an IAccessLimitedPrincipal held to its access words and scope key.",
+    Shape = "IApiKeys in a scope's write (Effects.Write, Idempotency.Conflicts): IssueAsync(operation.Id, access words, expiresAt) answers the key once, [property: Secret]; RevokeAsync(id), ListAsync(), never [Cached]. Its caller: a [SignedIn(Caller.Client)] record, an IAccessLimitedPrincipal.",
     Index = "`IApiKeys` in the scope's write",
     Doc = "docs/sign-in.md#API keys")]
 public interface IApiKeys

@@ -13,7 +13,7 @@ namespace Levee;
 [JsonConverter(typeof(FeedCursorJson))]
 [ValueObject(typeof(string), Pattern = Format)]
 [Brief("Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late",
-    Shape = "The entity HasFeed() in the model, EnableFeed(table, key) in its migration; the read, the entity's set, filtered, AfterAsync(cursor, take, ct), answering a FeedPage<T> whose Next the contract carries back as a FeedCursor. Never \"where id > last\" or \"where created_at > last\", which skip for good a row committed late with a lower id or earlier time.",
+    Shape = "The entity HasFeed() in the model, EnableFeed(table, key) in its migration; the read: the entity's set, filtered, AfterAsync(cursor, take, ct), answering a FeedPage<T> whose Next the contract carries back as a FeedCursor. Never \"where id > last\" or \"where created_at > last\".",
     Index = "`HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`",
     Doc = "docs/postgres.md#A feed")]
 public readonly record struct FeedCursor

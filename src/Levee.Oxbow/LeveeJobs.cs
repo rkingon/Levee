@@ -9,7 +9,7 @@ using Oxbow;
 namespace Levee.Oxbow;
 
 [Brief("Work after a commit (an email, a vendor call, an integration event)",
-    Shape = "AddLeveeOxbow(jobs, o => o.Queues[\"default\"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, \"jobs\")), not the app's; a process runs only the queues it works (none: it only enqueues), so some process works every queue the jobs name.",
+    Shape = "AddLeveeOxbow(jobs, o => o.Queues[\"default\"] = ...).AddLeveeJobs() where the app composes, jobs the jobs role's data source (LeveeDataSource.Create(configuration, environment, \"jobs\")), not the app's; some process works every queue the jobs name.",
     Index = "`AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes",
     Doc = "docs/jobs.md#Which process works which queue")]
 public static partial class LeveeOxbowServiceCollectionExtensions

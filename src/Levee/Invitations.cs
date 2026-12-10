@@ -9,7 +9,7 @@ namespace Levee;
 /// holds an address is never looked up as it's invited, so inviting one no one holds reads the same.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt) (address [property: Personal]; a role beyond the inviter's: access.beyond_issuer), RevokeAsync(id), ListAsync(); the invitee's unscoped MineAsync() and DeclineAsync(id); accepting, their write in the partition, [Operation(..., Effects = Effects.Write, Joins = Join.Invited)], matched to IVerifiedAddresses (else scope.uninvited). Its email: o.Membership(m => m....Invitations(invite => new <YourSendInvitation>(invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy))), an internal operation enqueued as the platform (InvitationSender.Subject), granted by the policy. At an organization (Level = ScopeLevel.Parent, IParentScopedOperation) the same, accepted by the invitee's write there with Joins = Join.Invited, sent by o.Membership(m => m.ParentInvitations(...)).",
+    Shape = "IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new <YourSendInvitation>(...))).",
     Index = "`IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's",
     Doc = "docs/security.md#An invitation by address")]
 public interface IInvitations

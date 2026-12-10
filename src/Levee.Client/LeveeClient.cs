@@ -49,7 +49,7 @@ public sealed class LeveeClientOptions
 /// caller's cancellation is thrown, never answered.
 /// </summary>
 [Brief("Another service, a CLI or a web calling the platform",
-    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result, a write retried under one key; a caller resending a lost write passes its key, SendAsync(operation, key, ct); a web's form sends its own. Never its own HttpClient aimed at /ops.",
+    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops.",
     Index = "`AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`",
     Doc = "docs/clients.md#You write")]
 public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, LeveeClientOptions? options = null)

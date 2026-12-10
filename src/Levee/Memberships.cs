@@ -7,7 +7,7 @@ namespace Levee;
 /// that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships in the partition's write: GrantAsync(subject, role) adds or changes a member, RevokeAsync(subject) removes one (none left in the top role: scope.last_owner); at an organization (Level = ScopeLevel.Parent, IParentScopedOperation), its members, who reach every project under it. MineAsync() in an unscoped read: the caller's partitions and organizations (Membership.Level). FoundParentAsync(parent, subject): an organization's first owner, in the platform's write creating it.",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; FoundParentAsync(parent, subject) in the write creating an organization.",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
@@ -150,7 +150,7 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "The app's principal records, internal in Composition (public in the Host if none): [SignedIn(Caller.Person)] (IMemberPrincipal, (string Subject)), [SignedIn(Caller.Staff)] ((string Subject), Kind => SubjectKind.Operator, no membership: the policy grants it), [SignedIn(Caller.Client)] (IScopedPrincipal, (string Subject, string ScopeKey)), [SignedIn(Caller.Platform)] ((string Subject)), [SignedIn(Caller.Guest)] (IGuestPrincipal, (string Subject, string ScopeKey)), a person, staff or guest adding string SessionId (the token's sid) if it needs it; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Shape = "Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`[SignedIn]` principal records",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute

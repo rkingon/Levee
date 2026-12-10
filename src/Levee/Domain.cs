@@ -2,11 +2,11 @@ namespace Levee;
 
 /// <summary>An aggregate's root: the only thing a repository loads or saves, and changed only through its own methods (LEVEE007).</summary>
 [Brief("State with rules of its own (an order, an account)",
-    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only by its methods, loaded whole, saved through an IRepository<TAggregate> port its adapter implements; a part needing a table (a unique index, its own key), a child row in one collection of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()), in the root's scope; an unconstrained value, a complex type on the root's row.",
+    Shape = "An aggregate: its root an IAggregateRoot in Domain, changed only by its methods, saved through an IRepository<TAggregate> port; a part needing its own table, a child row of the root (HasMany(t => t.Members).WithOne().HasForeignKey(m => m.TeamId).IsRequired()); a plain value, a complex type.",
     Index = "an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port",
     Doc = "docs/aggregates.md#You write")]
 [Brief("A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
-    Shape = "The rows are child rows of one aggregate (a team's members, HasMany(t => t.Members) on the team), the rule a method of its root refusing the change (Team.StepDown: Error.Conflict when no other lead is left). Any child's change writes the root's row: of two concurrent changes to two members one is refused as store.stale; retried, the rule refuses it. Not `for update` in an adapter (raw SQL a renamed column breaks at run time); with each row an aggregate of its own, two changes to two rows both commit.",
+    Shape = "The rows are child rows of one aggregate (a team's members, HasMany(t => t.Members) on the team), the rule a method of its root (Team.StepDown); of two concurrent changes one is refused as store.stale. Not `for update`: with each row an aggregate of its own, two changes to two rows both commit.",
     Index = "the rule a method of the one `IAggregateRoot` whose child rows those are, whose version every change moves",
     Doc = "docs/aggregates.md#A rule across rows, without a row lock")]
 public interface IAggregateRoot;

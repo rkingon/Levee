@@ -78,7 +78,7 @@ public sealed class AuthorizationCodeOptions
 /// <c>AddLeveeAuthorizationCode</c>; the sends themselves carry <c>ProviderCredential.Granted(connection.Grant)</c>.
 /// </summary>
 [Brief("A vendor that acts for each of the app's users by their consent (OAuth 2.0's authorization code, a refresh token kept and refreshed on every node)",
-    Shape = "An OAuthGrant on the connection aggregate (Grant = OAuthGrant.New() as it's made); the provider registered .AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl)); the adapter takes AuthorizationCode<YourApi>: ConsentAsync(connection.Grant, code, ct, verifier) from the callback's External operation, DisconnectAsync(connection.Grant, ct) before the grant's replaced or its row removed; actions send WithCredential(ProviderCredential.Granted(connection.Grant)). Never a refresh token or code exchanged by hand (LEVEE150, LEVEE151).",
+    Shape = "OAuthGrant.New() on the connection; AddLeveeAuthorizationCode<YourSettings>(s => new AuthorizationCodeClient(...)); AuthorizationCode<YourApi>.ConsentAsync(grant, code, ct), DisconnectAsync(grant, ct) before it goes; WithCredential(ProviderCredential.Granted(grant)). Never a token exchanged by hand.",
     Index = "a user's consent: `OAuthGrant` on the connection, `AddLeveeAuthorizationCode`, `ProviderCredential.Granted`",
     Doc = "docs/connections.md#A user's consent")]
 public sealed class AuthorizationCode<TClient>

@@ -15,7 +15,7 @@ namespace Levee.Web;
 /// </summary>
 /// <typeparam name="TData">What the markup shows: an operation's result, or a record the load makes of several.</typeparam>
 [Brief("A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes",
-    Shape = "A Razor component: @inherits Fragment<IReadOnlyList<NoteView>>, protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data, loaded before the one render, never null. A failure answers as .OrFail() does; a post fragment's validation failure (or return Refuse(\"text\", \"...\")) is its form's Refused, 422. Never an awaiting OnInitializedAsync (LEVEE036); OnInitialized if it sends nothing.",
+    Shape = "A Razor component: @inherits Fragment<IReadOnlyList<NoteView>>, protected override Task<Result<IReadOnlyList<NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data. Never an awaiting OnInitializedAsync (LEVEE036).",
     Index = "`@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`",
     Doc = "docs/web.md#Fragments")]
 public abstract class Fragment<TData> : ComponentBase where TData : notnull

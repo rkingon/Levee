@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Http;
 namespace Levee.AspNetCore;
 
 [Brief("A vendor's callback answered with an operation's result (a synchronous webhook)",
-    Shape = "A Projection route in MapLeveeApi's group, LeveeBody<T> the vendor's payload; its caller delegate (the Host's or Composition's) reads Request.LeveeRawBodyAsync(maxBytes, ct), finds the connection's secret, verifies the signature over those bytes (CryptographicOperations.FixedTimeEquals for an HMAC), making the connection's principal, or null for 401. LeveeBody<T> binds the same bytes; over the cap, 413. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the stream read twice.",
+    Shape = "A route in MapLeveeApi's group, LeveeBody<T> the payload; its caller delegate verifies Request.LeveeRawBodyAsync(maxBytes, ct), making the connection's principal or null. Never a signature checked in the operation, a SystemPrincipal sending what a webhook says, or the stream read twice.",
     Index = "the caller delegate verifying `Request.LeveeRawBodyAsync(maxBytes, ct)`; `LeveeBody<T>`",
     Doc = "docs/clients.md#A webhook")]
 public static class LeveeHttpRequestExtensions
