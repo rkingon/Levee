@@ -74,7 +74,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         var attempted = job.Row.AttemptedAt!.Value;
         try
         {
-            await ProcessAsync(job.Args.Receipt, link, attempted, cancellationToken);
+            await ProcessAsync(job.Args.Receipt, link, attempted, Run.Told(job.Errors), cancellationToken);
         }
         catch (AttemptSuperseded)
         {
@@ -83,7 +83,8 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         }
     }
 
-    private async Task ProcessAsync(Guid named, JobLink job, DateTimeOffset attempted, CancellationToken ct)
+    /// <param name="before">The code the attempt before this one ended with, if it told one.</param>
+    private async Task ProcessAsync(Guid named, JobLink job, DateTimeOffset attempted, string? before, CancellationToken ct)
     {
         var seal = queue.Seal ?? throw new OperationUnavailableException(InboundChecks.UnsealedAtStart.Format("here"));
         var receipt = await OwnAsync((inbox, token) => inbox.LoadAsync(job, attempted, token), ct);
@@ -168,29 +169,36 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             await Settle("processed", null);
             return;
         }
-        var error = Raced(delivered.Error);
-        if (!error.Transient)
+        var error = delivered.Error;
+        var raced = MayHaveRaced(error, before);
+        if (!error.Transient && !raced)
         {
             await Settle("refused", error.Code);
             return;
         }
         if (receipt.Attempts >= receipt.MaxAttempts)
         {
-            await Settle("failed", LeveeErrors.InboundAttemptsSpent, error.Code);
+            // A race still lost on the last attempt ends as the refusal it is, its code kept.
+            await (raced ? Settle("refused", error.Code) : Settle("failed", LeveeErrors.InboundAttemptsSpent, error.Code));
             return;
         }
-        throw Run.Ending(error);
+        throw Run.Ending(raced ? Error.Unavailable(error.Code, error.Message) with { Trace = error.Trace } : error);
     }
 
     /// <summary>
-    /// A write another delivery won the race to, as a failure that may pass: deliveries run at once (a page's, a webhook's),
-    /// so two of one aggregate meet. <c>store.stale</c> is a row changed under the write, <c>conflict</c> a duplicate of a key the
-    /// other created first (Levee's own code for a unique violation); a fresh run reads what won. A conflict the app declares
-    /// under a code of its own, and <c>store.constraint</c>, stay refusals: no fresh read changes them.
+    /// A refusal a fresh run may not repeat, since another delivery of the same aggregate may have committed first: deliveries
+    /// run at once (a page's, a webhook's). Both codes are the store's own, never an app's. <c>store.stale</c> means a write
+    /// committed between this run's read and its save; racers on one row resolve one a round, so it's retried while attempts
+    /// last. <c>conflict</c> is a unique violation, which Postgres raises only once the duplicate's writer has committed, so
+    /// the next run reads it and every racer on the key resolves there; refused the same on that run, the duplicate is the
+    /// write's own.
     /// </summary>
-    private static Error Raced(Error error) => error.Code is LeveeErrors.Stale or LeveeErrors.Conflict && error.Kind == ErrorKind.Conflict
-        ? Error.Unavailable(error.Code, error.Message) with { Trace = error.Trace }
-        : error;
+    private static bool MayHaveRaced(Error error, string? before) => error.Kind == ErrorKind.Conflict && error.Code switch
+    {
+        LeveeErrors.Stale => true,
+        LeveeErrors.Conflict => before != LeveeErrors.Conflict,
+        _ => false,
+    };
 
     /// <summary><paramref name="run"/> in a transaction of Levee's own bookkeeping of deliveries, as the platform, committed once it returns.</summary>
     private Task<T> OwnAsync<T>(Func<IInbox, CancellationToken, Task<T>> run, CancellationToken ct) =>

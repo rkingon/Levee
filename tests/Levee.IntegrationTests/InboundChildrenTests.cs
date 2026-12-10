@@ -144,7 +144,24 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             o.PolledPer<ProjectLine, AgedText>(t => t.Line, t => t.VendorId, age: t => t.SentAt);
             o.PolledBy<NumberPoll>(InboundCadence.ByAge((TimeSpan.FromHours(6), TimeSpan.FromMinutes(15))));
         });
+        builder.Services.AddLeveeInbound<ThreadHooks, HookBody>("threads", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineThread>(t => t.Line, t => t.Name, where: t => t.Active);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<LabelHooks, HookBody>("labels", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineLabel>(l => l.Line, l => l.Name, where: l => l.Active);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
         builder.Services.AddLeveeInbound<InboxHooks, HookBody>("inbox", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledBy<InboxPoll>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<StartHooks, HookBody>("starts", o =>
         {
             o.PollFrom<ProjectLine>(where: l => l.Enabled);
             o.PolledBy<InboxPoll>(TimeSpan.FromHours(1));
@@ -427,6 +444,41 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal(["tx-young"], due.Select(t => t.Child));
     }
 
+    /// <summary>A child keyed by a moment (<c>timestamptz</c>): the rows its <c>where</c> takes are its keys as the model reads them, so the active thread is due.</summary>
+    [Fact]
+    public async Task A_child_keyed_by_a_moment_is_listed_as_its_where_takes_it()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"""
+            insert into line_threads values ('2026-01-01T00:00:00Z', '{line}', 'acme', 'open', true), ('2026-01-02T00:00:00Z', '{line}', 'acme', 'closed', false)
+            """);
+
+        var due = await host.Poller.DueAsync(host.Source("threads"), Ct);
+
+        Assert.Equal(["open"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("threads", line, child: "open"));
+    }
+
+    /// <summary>A child's vendor name kept through a converter: listed, and polled, by the name the model holds, never the text it's stored as.</summary>
+    [Fact]
+    public async Task A_name_kept_through_a_converter_is_listed_and_polled_by_the_name_it_is()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"insert into line_labels values (gen_random_uuid(), '{line}', 'acme', 'stored:general', true), (gen_random_uuid(), '{line}', 'acme', 'stored:archived', false)");
+
+        var due = await host.Poller.DueAsync(host.Source("labels"), Ct);
+
+        Assert.Equal(["general"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("labels", line, child: "general"));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("labels", line, child: "archived"));
+    }
+
     /// <summary>
     /// Each sent text's status polled by its age: due again at its age's step, unpolled past the last; a status already kept read
     /// again keeps nothing; and an earlier status's write retried after a later one committed leaves the later.
@@ -511,6 +563,26 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal("processed", await SettledAsync(db, "second"));
         Assert.Equal(2, (int)(await AcrossAsync(db, $"select received from conversations where sender = '{InboxPoll.Sender}'"))!);
         Assert.True((int)(await OwnerAsync(db.Owner, "select max(attempts) from levee_inbound where source = 'inbox'"))! > 1);
+    }
+
+    /// <summary>
+    /// A delivery whose write duplicates a row no other delivery is writing: retried once, as a race it may have lost, and
+    /// refused the same on that fresh run, it ends refused with the store's code, its other attempts unspent.
+    /// </summary>
+    [Fact]
+    public async Task A_write_that_duplicates_a_kept_row_is_refused_conflict_after_one_retry()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"insert into conversations values (gen_random_uuid(), 'acme', '{InboxPoll.Sender}', 1)");
+        NumberFeed.Of(line, "inbox").Add("started-twice");
+
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("starts", line));
+
+        Assert.Equal("refused|conflict", await SettledAsync(db, "started-twice"));
+        Assert.Equal(2, (int)(await OwnerAsync(db.Owner, "select attempts from levee_inbound where event_key = 'started-twice'"))!);
     }
 }
 
@@ -701,6 +773,10 @@ internal sealed class ChannelHooks() : RecordedHooks("channels");
 
 internal sealed class AgedHooks() : RecordedHooks("aged");
 
+internal sealed class ThreadHooks() : RecordedHooks("threads");
+
+internal sealed class LabelHooks() : RecordedHooks("labels");
+
 /// <summary>A line's inbox, every text on it from one sender: each a delivery of its own, as it's named.</summary>
 internal sealed class InboxPoll : IInboundPoll<HookBody>
 {
@@ -718,6 +794,16 @@ internal sealed class InboxHooks : IInboundHook<HookBody>
     {
         var received = await send.WriteAsync("receive", new ReceiveText(record.Project!, record.Account!), ct);
         return received.IsSuccess ? Unit.Value : received.Error;
+    }
+}
+
+/// <summary>A text received as the start of its sender's conversation, whether or not one is kept already.</summary>
+internal sealed class StartHooks : IInboundHook<HookBody>
+{
+    public async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var started = await send.WriteAsync("start", new StartConversation(record.Project!, record.Account!), ct);
+        return started.IsSuccess ? Unit.Value : started.Error;
     }
 }
 

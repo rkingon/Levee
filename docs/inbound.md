@@ -839,11 +839,13 @@ public sealed class ShortCodeInbound : IInboundSource<ShortCodeText>
 ## How a delivery ends
 
 - **Processed:** the hook succeeded. Its payload and what it decided are dropped.
-- **Refused:** the hook answered a refusal (`Error.Transient` false), kept with its code.
+- **Refused:** the hook answered a refusal (`Error.Transient` false), kept with its code. A write another delivery may
+  have won the race to is retried first, since deliveries run at once and a fresh run reads what won
+  ([A status by its age](#a-status-by-its-age)): `store.stale` while attempts last, `conflict` (a duplicate of a unique
+  key) once, and refused `conflict` again on that fresh run, the duplicate is the write's own. Either ends refused with
+  its code, never `inbound.attempts_spent`.
 - **Failed:** a failure that may pass, every time, until the source's `MaxAttempts` are spent (`inbound.attempts_spent`,
-  the last failure's code beside it). A failure's own wait (`RetryAfter`) is honoured, and spends an attempt. A write
-  another delivery won the race to (`store.stale`, or `conflict`, a duplicate of a key it created first) is retried the
-  same way, since deliveries run at once and a fresh run reads what won ([A status by its age](#a-status-by-its-age)).
+  the last failure's code beside it). A failure's own wait (`RetryAfter`) is honoured, and spends an attempt.
 - **Rejected:** a payload that doesn't read as the record, or names no event. One that doesn't read is logged at
   `Warning`, with the source, its event id and what didn't read (a member it lacks, a member whose value isn't its type,
   never a value). Its hook never ran, so a later copy of the same event (the vendor's retry, a poll's), verified as it
@@ -1018,7 +1020,8 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 A connection read per number, mailbox or channel under it is polled per child, each a row of the app's own under the root
 (`o.PolledPer<TRoot, TChild>(c => c.<YourRootKey>, c => c.<YourVendorName>, where)`): each its own cursor, lease and back-off,
 so a child the vendor refuses holds back no other, and `InboundPoll.Child` names the one being read. A root polled per child
-isn't polled whole.
+isn't polled whole. Its key, its name and its age are read as the model maps them, through a converter where one is
+configured, so `InboundPoll.Child` is the name the app's model holds, never the text it's stored as.
 
 <!-- snippet: inbound-children-registration -->
 ```csharp
@@ -1211,10 +1214,11 @@ public sealed class SentMessage : IAggregateRoot
 
 A hook's write that finds a row or creates it (the conversation a sender's first text starts) races the same way: two first
 texts on one page both find none and both create it, and the store refuses the second as a duplicate of its unique key
-(`conflict`). That delivery is retried too, and its fresh run finds the first's row and writes to it. So the write is
-find-or-create in the handler, over a unique key the store holds, never a create the hook assumes is the first. A
-`conflict` the app declares under a code of its own, and `store.constraint`, stay refusals: a fresh read doesn't change
-them.
+(`conflict`). That delivery is retried once, and its fresh run finds the first's row and writes to it: the store refuses
+a duplicate only once its writer has committed, so every racer for the key reads it then. So the write is find-or-create
+in the handler, over a unique key the store holds, never a create the hook assumes is the first: a create refused
+`conflict` on its fresh run too is the write's own duplicate, and ends the delivery refused `conflict`. A `conflict` the
+app declares under a code of its own, and `store.constraint`, stay refusals: a fresh read doesn't change them.
 
 A test polls an item with every status it means to deliver on one page: once a poll of it is kept, its next isn't due until
 its age's step has passed (a minute, for a young one, on the database's clock, which a test's `TimeProvider` doesn't move),
