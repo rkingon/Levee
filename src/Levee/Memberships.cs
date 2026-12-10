@@ -7,7 +7,7 @@ namespace Levee;
 /// that grants it.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; FoundParentAsync(parent, subject) in the write creating an organization.",
+    Shape = "IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; a platform write names an organization: FoundParentAsync(parent, subject), GrantAsync(parent, subject, role).",
     Index = "`IMemberships` in the partition's write",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberships
@@ -46,6 +46,27 @@ public interface IMemberships
     /// with a member already fails the operation with <see cref="LeveeErrors.Taken"/>.
     /// </summary>
     Task FoundParentAsync(string parent, string subject, CancellationToken ct);
+
+    /// <summary>
+    /// <paramref name="parent"/>'s members, each with their role: from a platform operation (<c>Platform = true</c>), read or
+    /// write, whoever the access policy lets send it (staff, the platform's client, the system).
+    /// </summary>
+    Task<IReadOnlyList<PartitionMember>> ListAsync(string parent, CancellationToken ct);
+
+    /// <summary>
+    /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> with <paramref name="role"/>, or changes their role:
+    /// from a platform write, never one sent from inside another operation. Leaving the parent with members and no holder of the
+    /// top role fails the operation with <see cref="LeveeErrors.LastOwner"/>; a parent with none may be granted its top role.
+    /// Refused with <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what the caller's credential doesn't hold.
+    /// </summary>
+    Task<Result<Unit>> GrantAsync(string parent, string subject, string role, CancellationToken ct);
+
+    /// <summary>
+    /// Removes <paramref name="subject"/> from <paramref name="parent"/>: from a platform write, never one sent from inside another
+    /// operation. False when they weren't a member; removing the last holder of the top role fails the operation with
+    /// <see cref="LeveeErrors.LastOwner"/>.
+    /// </summary>
+    Task<bool> RevokeAsync(string parent, string subject, CancellationToken ct);
 }
 
 /// <summary>A member of a partition, or of a parent.</summary>
@@ -86,7 +107,7 @@ public sealed class MembershipRoles
     }
 
     /// <summary>
-    /// Delivers each invitation (<see cref="IInvitations.InviteAsync"/>) through the app's own operation, so Levee picks no
+    /// Delivers each invitation (<see cref="IInvitations.InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>) through the app's own operation, so Levee picks no
     /// vendor: <paramref name="send"/> makes it from the invitation (an internal, unscoped operation, its address a
     /// <c>[property: Personal]</c>), and Levee enqueues it as a job with the invitation, as its inviter, so it's sent only if the
     /// invitation commits. Without it, an invitee finds theirs once signed in (<see cref="IInvitations.MineAsync"/>).
@@ -99,7 +120,7 @@ public sealed class MembershipRoles
     }
 
     /// <summary>
-    /// Delivers each invitation to a parent (<see cref="IInvitations.InviteAsync"/> at a parent's level) through the app's own
+    /// Delivers each invitation to a parent (<see cref="IInvitations.InviteAsync(string, string, DateTimeOffset, CancellationToken)"/> at a parent's level, or naming it from the platform) through the app's own
     /// operation, as <see cref="Invitations{TOperation}"/> does a partition's: made from the invitation, its
     /// <see cref="InvitationDelivery.Level"/> <see cref="ScopeLevel.Parent"/> and its <see cref="InvitationDelivery.Partition"/>
     /// the parent's key. Declared apart, so a partition's email is never sent for an organization. Without it, an invitee finds
@@ -307,6 +328,14 @@ internal static class MembershipChecks
     public static readonly RunTimeCheck ChangedByJoin = new(Area,
         "{0} joins its caller by an invitation (Joins = Join.Invited) and asked to {1}: the accepting write joins and does nothing else, so no invitation grants more than it names. "
         + "Fix: {1} from a member's own write, whose role there grants it.");
+
+    public static readonly RunTimeCheck ParentNamedOutsidePlatform = new(Area,
+        "{0} asked {1} to {2} the parent {3} by its key, which is the platform's to do, from an operation across every scope (Platform = true){4}. "
+        + "Fix: {5}.");
+
+    public static readonly RunTimeCheck ParentNamedSent = new(Area,
+        "{0} asked {1} to {2} the parent {3}, and it was sent from inside {4}, whose transaction may hold the parent's turn until it commits, so the change could wait on it forever. "
+        + "Fix: make the change in {4}'s own handler, which shares its transaction, or send {0} from the caller as its own request.");
 
     public static readonly RunTimeCheck FoundParentOutsidePlatform = new(Area,
         "{0} asked IMemberships to found the parent {1} as {2}, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). "

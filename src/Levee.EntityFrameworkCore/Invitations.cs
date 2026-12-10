@@ -15,11 +15,48 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
 {
     private string Schema => db.LeveeSchemaName();
 
-    public async Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct)
+    public Task<Result<Invitation>> InviteAsync(string address, string role, DateTimeOffset expiresAt, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(address);
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
-        var context = InPartition("invite", write: true);
+        return InviteAsync(InPartition("invite", write: true), named: null, address, role, expiresAt, ct);
+    }
+
+    public async Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        ArgumentNullException.ThrowIfNull(address);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        var context = await ParentAdministration.OpenAsync(db, Running("invite"), nameof(IInvitations), "invite to", parent, write: true, ct);
+        return await InviteAsync(context, parent, address, role, expiresAt, ct);
+    }
+
+    public async Task<bool> RevokeAsync(string parent, Guid id, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        var context = await ParentAdministration.OpenAsync(db, Running("revoke an invitation"), nameof(IInvitations), "revoke an invitation to", parent, write: true, ct);
+        context.HoldsParentTurn = true;
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_parent_invitation_admin_revoke({{0}}, {{1}}) as \"Value\"", parent, id)).SingleAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<Invitation>> ListAsync(string parent, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        var context = await ParentAdministration.OpenAsync(db, Running("list invitations"), nameof(IInvitations), "list the invitations to", parent, write: false, ct);
+        // An invitation expires with no write, so no generation covers what this answers, however many reads up.
+        context.ReadsBeyondEveryPartition();
+        return Listed(await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
+            $"select {ListedColumns} from {Schema}.levee_parent_invitation_admin_list({{0}})", parent)).ToListAsync(ct));
+    }
+
+    /// <summary>
+    /// An invitation to the operation's partition, to its parent at its level, or to <paramref name="named"/>, the parent a
+    /// platform write names: refused alike, and delivered before its row is written.
+    /// </summary>
+    private async Task<Result<Invitation>> InviteAsync(OperationContext context, string? named, string address, string role, DateTimeOffset expiresAt,
+        CancellationToken ct)
+    {
         if (!options.Roles.Declares(role))
         {
             throw new InvalidOperationException(InvitationChecks.InvitedRoleUndeclared.Format(context.Descriptor.Name, role, string.Join(", ", options.Roles.Names)));
@@ -41,9 +78,15 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         {
             return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't invite as {role}, which does.");
         }
-        var parent = context.Scope.Parent;
-        var id = await db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
-            $"select {Schema}.{(parent is null ? "levee_invitation_slot" : "levee_parent_invitation_slot")}({{0}}) as \"Value\"", canonical)).SingleAsync(ct)
+        var parent = named ?? context.Scope.Parent;
+        if (named is not null)
+        {
+            context.HoldsParentTurn = true;
+        }
+        var id = await (named is not null
+            ? db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create($"select {Schema}.levee_parent_invitation_admin_slot({{0}}, {{1}}) as \"Value\"", named, canonical))
+            : db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
+                $"select {Schema}.{(parent is null ? "levee_invitation_slot" : "levee_parent_invitation_slot")}({{0}}) as \"Value\"", canonical))).SingleAsync(ct)
             ?? context.NewId();
         var trimmed = address.Trim();
         // Before the row: a delivery the queue refuses leaves no invitation it would have announced. A parent's is delivered
@@ -62,9 +105,13 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
                 return enqueued.Error;
             }
         }
-        var row = await db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
-            $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.{(parent is null ? "levee_invitation_invite" : "levee_parent_invitation_invite")}({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
-            id, trimmed, canonical, role, expiresAt.ToUniversalTime())).SingleAsync(ct);
+        var row = await (named is not null
+            ? db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
+                $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.levee_parent_invitation_admin_invite({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
+                named, id, trimmed, canonical, role, expiresAt.ToUniversalTime()))
+            : db.Database.SqlQuery<InvitedRow>(FormattableStringFactory.Create(
+                $"select o_id as \"Id\", o_invited_at as \"InvitedAt\" from {Schema}.{(parent is null ? "levee_invitation_invite" : "levee_parent_invitation_invite")}({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
+                id, trimmed, canonical, role, expiresAt.ToUniversalTime()))).SingleAsync(ct);
         return new Invitation(row.Id, trimmed, role, context.Principal.Subject, row.InvitedAt, expiresAt, InvitationState.Pending, null);
     }
 
@@ -84,12 +131,15 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
             throw new InvalidOperationException(InvitationChecks.InvitationsCached.Format(context.Descriptor.Name, "the partition's invitations"));
         }
         context.ReadsBeyondEveryPartition();
-        var rows = await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", address as \"Address\", role as \"Role\", invited_by as \"InvitedBy\", invited_at as \"InvitedAt\", "
-            + $"expires_at as \"ExpiresAt\", state as \"State\", ended_at as \"EndedAt\" from {Schema}.{(context.Scope.Parent is null ? "levee_invitation_list" : "levee_parent_invitation_list")}()"))
-            .ToListAsync(ct);
-        return [.. rows.Select(r => new Invitation(r.Id, r.Address, r.Role, r.InvitedBy, r.InvitedAt, r.ExpiresAt, StateOf(r.State), r.EndedAt))];
+        return Listed(await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
+            $"select {ListedColumns} from {Schema}.{(context.Scope.Parent is null ? "levee_invitation_list" : "levee_parent_invitation_list")}()")).ToListAsync(ct));
     }
+
+    private const string ListedColumns = "id as \"Id\", address as \"Address\", role as \"Role\", invited_by as \"InvitedBy\", invited_at as \"InvitedAt\", "
+        + "expires_at as \"ExpiresAt\", state as \"State\", ended_at as \"EndedAt\"";
+
+    private static List<Invitation> Listed(List<ListedRow> rows) =>
+        [.. rows.Select(r => new Invitation(r.Id, r.Address, r.Role, r.InvitedBy, r.InvitedAt, r.ExpiresAt, StateOf(r.State), r.EndedAt))];
 
     public async Task<IReadOnlyList<PendingInvitation>> MineAsync(CancellationToken ct)
     {

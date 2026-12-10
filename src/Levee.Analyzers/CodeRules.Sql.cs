@@ -173,13 +173,13 @@ public sealed partial class CodeRules
     /// <summary>
     /// A statement that calls one of the functions the runtime role writes the audit, a key or a job's end through, however its name is
     /// put together: what can do harm is the call, since the role holds no privilege on the tables themselves. SQL is text
-    /// that begins as a statement does (a query, a CTE, a DO block), wherever it's written (a helper's, a constant); a
-    /// message that names one, as a call or not, doesn't begin that way.
+    /// that begins as a statement does (a query, a CTE, a DO block, a <c>VALUES</c>), wherever it's written (a helper's, a
+    /// constant); a message that names one, as a call or not, doesn't begin that way.
     /// </summary>
     private static bool CallsLevee(string text)
     {
         var clean = SqlComment.Replace(text, " ");
-        return Statement.IsMatch(clean)
+        return (Statement.IsMatch(clean) || ValuesStatement.IsMatch(clean))
             && LeveeCall.IsMatch(new string(clean.ToLowerInvariant().Where(c => !char.IsWhiteSpace(c) && c is not ('\'' or '"' or '|' or '+')).ToArray()));
     }
 
@@ -201,11 +201,11 @@ public sealed partial class CodeRules
     // A parent's pin, hold and claims set or write what the parent policies trust: the unit of work's and IPartitionClaims' alone.
     // A job's end is Levee's jobs' alone: a platform operation's SQL could otherwise end a job before it runs, or refuse its discard.
     // A vendor's delivery is Levee's inbox's alone: SQL of the app's could otherwise accept one no signature verified, or settle one unprocessed.
-    // A membership is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise pin a member anywhere, or
-    // grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
+    // A membership, a partition's or a parent's, is the unit of work's pin and IMemberships' alone: SQL of the app's could otherwise
+    // pin a member anywhere, or grant a role no declaration names past the top role's hold. An invitation is IInvitations' and a joining write's alone: SQL
     // of the app's could otherwise accept one for an address its caller never verified. A once marker is IExternalEffects' and
     // Levee.Http's alone: SQL of the app's could otherwise land, take over or settle one no read or operator spoke for.
-    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|membership_[a-z_]+|invitation_[a-z_]+|once_[a-z_]+)\(",
+    private static readonly Regex LeveeCall = new(@"levee_(?:audit_write|idempotency_[a-z_]+|scope_parent_(?:pin|hold)[a-z_]*|partition_(?:claim|route)[a-z_]*|job_end_[a-z_]+|inbound_[a-z_]+|(?:parent_)?membership_[a-z_]+|(?:parent_)?invitation_[a-z_]+|once_[a-z_]+)\(",
         RegexOptions.CultureInvariant);
 
     // How a statement that calls a function begins: a query, a CTE, or a DO block (whose body PERFORMs it).

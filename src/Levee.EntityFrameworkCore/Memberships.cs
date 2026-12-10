@@ -8,7 +8,7 @@ namespace Levee.EntityFrameworkCore;
 /// so a partition's operation learns only its own partition's members, one at a parent's level only its parent's, and a member
 /// only its own partitions and parents.
 /// </summary>
-internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperation current, LeveeOptions options) : IMemberships
+internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperation current, LeveeOptions options, OperationCatalog catalog) : IMemberships
     where TContext : DbContext
 {
     private string Schema => db.LeveeSchemaName();
@@ -78,8 +78,53 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         {
             throw new InvalidOperationException(MembershipChecks.FoundParentOutsidePlatform.Format(context.Descriptor.Name, parent, subject));
         }
+        if (ParentAdministration.HeldAbove(context) is { } holder)
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentNamedSent.Format(context.Descriptor.Name, nameof(IMemberships), "found", parent, holder.Descriptor.Name));
+        }
         await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_parent_membership_found({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, Top(context))).SingleAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<PartitionMember>> ListAsync(string parent, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        var context = await ParentAdministration.OpenAsync(db, Running("list a parent's members"), nameof(IMemberships), "list the members of", parent, write: false, ct);
+        context.ReadsBeyondEveryPartition();
+        return await db.Database.SqlQuery<PartitionMember>(FormattableStringFactory.Create(
+            $"select subject as \"Subject\", role as \"Role\" from {Schema}.levee_parent_membership_admin_list({{0}})", parent)).ToListAsync(ct);
+    }
+
+    public async Task<Result<Unit>> GrantAsync(string parent, string subject, string role, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        var context = await ParentAdministration.OpenAsync(db, Running($"grant {role}"), nameof(IMemberships), "grant a membership of", parent, write: true, ct);
+        if (!options.Roles.Declares(role))
+        {
+            throw new InvalidOperationException(MembershipChecks.UndeclaredRole.Format(context.Descriptor.Name, role, string.Join(", ", options.Roles.Names)));
+        }
+        if (ParentAdministration.Beyond(context, catalog, options, role) is { } refused)
+        {
+            return refused;
+        }
+        var top = Top(context);
+        context.HoldsParentTurn = true;
+        await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
+            $"select 1 as \"Value\" from {Schema}.levee_parent_membership_admin_grant({{0}}, {{1}}, {{2}}, {{3}})", parent, subject, role, top)).SingleAsync(ct);
+        return Unit.Value;
+    }
+
+    public async Task<bool> RevokeAsync(string parent, string subject, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        var context = await ParentAdministration.OpenAsync(db, Running("revoke a membership"), nameof(IMemberships), "revoke a membership of", parent, write: true, ct);
+        var top = Top(context);
+        context.HoldsParentTurn = true;
+        return await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select {Schema}.levee_parent_membership_admin_revoke({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, top)).SingleAsync(ct);
     }
 
     private static bool AtParent(OperationContext context) => context.Scope.Parent is not null;
@@ -114,6 +159,57 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         public string Key { get; init; } = "";
         public string Role { get; init; } = "";
     }
+}
+
+/// <summary>
+/// What every call naming a parent holds to before any SQL: the platform's operation, a write to change anything, sent from no
+/// other operation's handler (whose transaction may hold the parent's turn), and an installation that has the calls (0.12.0).
+/// </summary>
+internal static class ParentAdministration
+{
+    public static async Task<OperationContext> OpenAsync(DbContext db, OperationContext context, string service, string what, string parent, bool write,
+        CancellationToken ct)
+    {
+        if (!context.Scope.Platform || (write && context.Scope.ReadOnly))
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentNamedOutsidePlatform.Format(context.Descriptor.Name, service, what, parent,
+                write ? " that writes" : "",
+                write ? "name the parent from a platform write, [Operation(..., Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]; "
+                        + "a member changes their own organization's at its level, without naming it (Level = ScopeLevel.Parent)"
+                    : "name the parent from a platform operation, [Operation(..., Platform = true)]; a member lists their own organization's at its level (Level = ScopeLevel.Parent)"));
+        }
+        if (write && context.SentBy is { } sender)
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentNamedSent.Format(context.Descriptor.Name, service, what, parent, sender.Descriptor.Name));
+        }
+        // Asked on every call, never kept: a Tool of an earlier release rerunning its grants takes them back from a running Host.
+        var schema = db.LeveeSchemaName();
+        var installed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
+            $"select coalesce(bool_and(has_function_privilege(to_regprocedure(f), 'execute')), false) as \"Value\" from unnest({{0}}::text[]) f",
+            (object)LeveeSchema.ParentAdminFunctions(schema))).SingleAsync(ct);
+        return installed ? context : throw new InvalidOperationException(PostgresChecks.ParentAdminNotInstalled.Format(context.Descriptor.Name, service, what, parent, schema));
+    }
+
+    /// <summary>The operation above <paramref name="context"/>, in another transaction, that holds a parent's turn: null where none does.</summary>
+    public static OperationContext? HeldAbove(OperationContext context)
+    {
+        for (var above = context.SentBy; above is not null; above = above.SentBy)
+        {
+            if (above.HoldsParentTurn)
+            {
+                return above;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>A membership as <paramref name="role"/> reaches what the caller's credential doesn't: refused as an invitation is.</summary>
+    public static Error? Beyond(OperationContext context, OperationCatalog catalog, LeveeOptions options, string role) =>
+        CredentialLimits.BoundTo(context.Principal).Any()
+            ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, "The caller's credential is bound to one scope key, and a parent's membership reaches every partition under it.")
+            : CredentialLimits.HeldBy(context, catalog, options) is { } held && options.Roles.GrantsOf(role).FirstOrDefault(w => !held.Contains(w)) is { } beyond
+                ? Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't make a member {role}, which does.")
+                : null;
 }
 
 /// <summary>Whether the installation holds a parent's members (0.10.0): one from before answers a partition's alone.</summary>

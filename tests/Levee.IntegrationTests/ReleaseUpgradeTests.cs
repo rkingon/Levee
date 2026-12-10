@@ -128,6 +128,65 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         Assert.Equal("required", await AppAsync(app, tenant, send));
     }
 
+    /// <summary>
+    /// 0.12.0 lets the platform administer a parent's membership by naming it, through the bodies a member's calls at its level
+    /// now share: what 0.11.0's member calls wrote is the platform's to read once upgraded, a first owner the platform invites
+    /// joins through 0.11.0's acceptance, 0.11.0's grant still changes what the platform lists, and 0.11.0's grants rerun take
+    /// the platform's calls back until this release's run again.
+    /// </summary>
+    [Fact]
+    public async Task A_parents_membership_from_0_11_0_is_the_platforms_to_administer_once_upgraded_and_its_member_calls_still_change_it()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.11.0");
+        var grants = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct);
+        var owner = await InstalledAsync("parents", await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct), grants);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        const string Ada = "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'ada', true), levee_parent_membership_pin('acme')";
+        const string Platform = "select set_config('levee.platform', 'on', true), set_config('levee.subject', 'sam', true)";
+        await OwnerAsync(owner, "insert into levee_parent_membership (parent, subject, role) values ('acme', 'ada', 'owner')");
+        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('bo', 'reader', 'owner')");
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+
+        // The upgrade's own grants reach the platform's calls before anyone reruns the runtime role's.
+        Assert.Equal("ada:owner,bo:reader", await AppStepsAsync(app, Platform,
+            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+        await AppStepsAsync(app, Platform,
+            "select o_id::text from levee_parent_invitation_admin_invite('globex', gen_random_uuid(), 'gia@example.test', 'gia@example.test', 'owner', now() + interval '1 day')");
+        Assert.Equal("owner", await AppStepsAsync(app,
+            "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'gia', true), set_config('levee.joining', 'invited', true)",
+            "select o_role from levee_parent_invitation_accept('globex', array['gia@example.test'], array['owner', 'reader'], 'owner')"));
+        await AppStepsAsync(app, Ada, "select levee_parent_membership_grant('cy', 'reader', 'owner')");
+        Assert.Equal("ada:owner,bo:reader,cy:reader", await AppStepsAsync(app, Platform,
+            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('acme')"));
+        Assert.Equal("gia:owner", await AppStepsAsync(app, Platform,
+            "select string_agg(subject || ':' || role, ',' order by subject) from levee_parent_membership_admin_list('globex')"));
+
+        await OwnerAsync(owner, grants);
+        Assert.Equal(false, await AppStepsAsync(app, Platform,
+            $"select has_function_privilege('{LeveeSchema.ParentAdminFunctions("public")[0]}', 'execute')"));
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        Assert.Equal(true, await AppStepsAsync(app, Platform,
+            $"select bool_and(has_function_privilege(f, 'execute')) from unnest(array['{string.Join("', '", LeveeSchema.ParentAdminFunctions("public"))}']) f"));
+    }
+
+    /// <summary>Runs <paramref name="settings"/>, then <paramref name="sql"/>, in one transaction of the runtime role, answering the last.</summary>
+    private static async Task<object?> AppStepsAsync(string app, string settings, string sql)
+    {
+        await using var connection = new NpgsqlConnection(app);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand(settings, connection, tx))
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, tx);
+        var answer = await command.ExecuteScalarAsync(Ct);
+        await tx.CommitAsync(Ct);
+        return answer;
+    }
+
     private static async Task<object?> AppAsync(string app, string scope, string sql)
     {
         await using var connection = new NpgsqlConnection(app);

@@ -205,44 +205,107 @@ public static partial class LeveeSchema
                 end if;
                 return substr(v_pinned, {{PinnedParent.Length + 1}});
               end $$;
-            create or replace function {{schema}}.levee_parent_membership_list() returns table (subject text, role text) language plpgsql stable security definer
+            -- A parent's members, its memberships changed and its invitations made, listed and revoked, by the parent's spelled key:
+            -- what a member's call at its level and the platform's naming the parent both do, so they hold one rule. Neither
+            -- checks who calls nor takes the parent's turn, so they're granted to no one.
+            create or replace function {{schema}}.levee_parent_members_of(p_parent text) returns table (subject text, role text) language sql stable
+              set search_path = {{schema}}, pg_temp
+              as $$ select g.subject, g.role from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent order by g.subject $$;
+            -- p_subject a member of p_parent as p_role, leaving it a holder of p_top.
+            create or replace function {{schema}}.levee_parent_membership_set(p_parent text, p_subject text, p_role text, p_top text) returns void language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(false);
-              begin
-                return query select g.subject, g.role from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent order by g.subject;
-              end $$;
-            -- p_subject a member of the pinned parent as p_role, leaving it a holder of p_top. Its turn was taken as the write was pinned.
-            create or replace function {{schema}}.levee_parent_membership_grant(p_subject text, p_role text, p_top text) returns void language plpgsql volatile security definer
-              set search_path = {{schema}}, pg_temp
-              as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(true);
               begin
                 if coalesce(p_subject, '') = '' or coalesce(p_role, '') = '' or coalesce(p_top, '') = '' then
                   raise exception 'A membership names a subject and a role' using errcode = '22023';
                 end if;
-                insert into {{schema}}.{{ParentMembershipTable}} as g (parent, subject, role) values (v_parent, p_subject, p_role)
+                insert into {{schema}}.{{ParentMembershipTable}} as g (parent, subject, role) values (p_parent, p_subject, p_role)
                   on conflict (parent, subject) do update set role = excluded.role,
                     granted_at = case when g.role = excluded.role then g.granted_at else now() end;
-                if not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.role = p_top) then
+                if not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.role = p_top) then
                   raise exception 'The parent would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
               end $$;
-            -- p_subject no longer a member of the pinned parent, its turn taken as it was pinned: false when it wasn't one.
-            create or replace function {{schema}}.levee_parent_membership_revoke(p_subject text, p_top text) returns boolean language plpgsql volatile security definer
+            -- p_subject no longer a member of p_parent: false when it wasn't one; refused where it was the last holder of p_top.
+            create or replace function {{schema}}.levee_parent_membership_unset(p_parent text, p_subject text, p_top text) returns boolean language plpgsql volatile
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(true);
               declare v_was text;
               begin
                 if coalesce(p_subject, '') = '' or coalesce(p_top, '') = '' then
                   raise exception 'A membership names a subject' using errcode = '22023';
                 end if;
-                delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.subject = p_subject returning g.role into v_was;
-                if v_was = p_top and not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = v_parent and g.role = p_top) then
+                delete from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.subject = p_subject returning g.role into v_was;
+                if v_was = p_top and not exists (select 1 from {{schema}}.{{ParentMembershipTable}} g where g.parent = p_parent and g.role = p_top) then
                   raise exception 'The parent would have no %', p_top using errcode = '{{LastOwnerState}}';
                 end if;
                 return v_was is not null;
+              end $$;
+            -- The pending invitation to p_canonical at p_parent, its address's turn held until the transaction ends.
+            create or replace function {{schema}}.levee_parent_invitation_pending(p_parent text, p_canonical text) returns uuid language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_id uuid;
+              begin
+                perform pg_advisory_xact_lock(hashtextextended('{{ParentInvitationTable}}:' || p_parent || ':' || coalesce(p_canonical, ''), 0));
+                select i.id into v_id from {{schema}}.{{ParentInvitationTable}} i where i.parent = p_parent and i.canonical = p_canonical and i.state = 'pending'
+                  for update;
+                return v_id;
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_put(p_parent text, p_id uuid, p_address text, p_canonical text, p_role text, p_expires timestamptz)
+              returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_subject text := coalesce(current_setting('levee.subject', true), '');
+              begin
+                if v_subject = '' or coalesce(p_role, '') = '' or coalesce(p_canonical, '') = '' or p_expires is null then
+                  raise exception 'An invitation names its caller, an address, a role and its expiry' using errcode = '22023';
+                end if;
+                return query
+                  with invited as (
+                    insert into {{schema}}.{{ParentInvitationTable}} as i (id, parent, address, canonical, role, invited_by, expires_at)
+                      values (p_id, p_parent, p_address, p_canonical, p_role, v_subject, p_expires)
+                      on conflict (parent, canonical) where state = 'pending' do update
+                        set address = excluded.address, role = excluded.role, invited_by = excluded.invited_by, invited_at = now(),
+                          expires_at = excluded.expires_at
+                      returning i.id, i.invited_at)
+                  select invited.id, invited.invited_at from invited;
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_end(p_parent text, p_id uuid) returns boolean language plpgsql volatile
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                update {{schema}}.{{ParentInvitationTable}} i set state = 'revoked', ended_at = now(), ended_by = coalesce(current_setting('levee.subject', true), '')
+                  where i.id = p_id and i.parent = p_parent and i.state = 'pending';
+                return found;
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitations_of(p_parent text)
+              returns table (id uuid, address text, role text, invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
+              language sql stable
+              set search_path = {{schema}}, pg_temp
+              as $$ select i.id, i.address, i.role, i.invited_by, i.invited_at, i.expires_at,
+                    case when i.state = 'pending' and i.expires_at <= now() then 'expired' else i.state end, i.ended_at
+                  from {{schema}}.{{ParentInvitationTable}} i where i.parent = p_parent
+                  order by i.invited_at desc, i.id $$;
+            create or replace function {{schema}}.levee_parent_membership_list() returns table (subject text, role text) language plpgsql stable security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return query select * from {{schema}}.levee_parent_members_of({{schema}}.levee_parent_membership_parent(false));
+              end $$;
+            -- p_subject a member of the pinned parent as p_role, leaving it a holder of p_top. Its turn was taken as the write was pinned.
+            create or replace function {{schema}}.levee_parent_membership_grant(p_subject text, p_role text, p_top text) returns void language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_parent_membership_set({{schema}}.levee_parent_membership_parent(true), p_subject, p_role, p_top);
+              end $$;
+            -- p_subject no longer a member of the pinned parent, its turn taken as it was pinned: false when it wasn't one.
+            create or replace function {{schema}}.levee_parent_membership_revoke(p_subject text, p_top text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return {{schema}}.levee_parent_membership_unset({{schema}}.levee_parent_membership_parent(true), p_subject, p_top);
               end $$;
             -- The calling member's own parents: only in a member's transaction at no partition and no parent.
             create or replace function {{schema}}.levee_parent_membership_mine() returns table (parent text, role text) language sql stable security definer
@@ -281,54 +344,93 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_parent_invitation_slot(p_canonical text) returns uuid language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(true);
-              declare v_id uuid;
               begin
-                perform pg_advisory_xact_lock(hashtextextended('{{ParentInvitationTable}}:' || v_parent || ':' || coalesce(p_canonical, ''), 0));
-                select i.id into v_id from {{schema}}.{{ParentInvitationTable}} i where i.parent = v_parent and i.canonical = p_canonical and i.state = 'pending'
-                  for update;
-                return v_id;
+                return {{schema}}.levee_parent_invitation_pending({{schema}}.levee_parent_membership_parent(true), p_canonical);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_invite(p_id uuid, p_address text, p_canonical text, p_role text, p_expires timestamptz)
               returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(true);
-              declare v_subject text := coalesce(current_setting('levee.subject', true), '');
               begin
-                if v_subject = '' or coalesce(p_role, '') = '' or coalesce(p_canonical, '') = '' or p_expires is null then
-                  raise exception 'An invitation names its caller, an address, a role and its expiry' using errcode = '22023';
-                end if;
-                return query
-                  with invited as (
-                    insert into {{schema}}.{{ParentInvitationTable}} as i (id, parent, address, canonical, role, invited_by, expires_at)
-                      values (p_id, v_parent, p_address, p_canonical, p_role, v_subject, p_expires)
-                      on conflict (parent, canonical) where state = 'pending' do update
-                        set address = excluded.address, role = excluded.role, invited_by = excluded.invited_by, invited_at = now(),
-                          expires_at = excluded.expires_at
-                      returning i.id, i.invited_at)
-                  select invited.id, invited.invited_at from invited;
+                return query select * from {{schema}}.levee_parent_invitation_put({{schema}}.levee_parent_membership_parent(true), p_id, p_address, p_canonical, p_role, p_expires);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_revoke(p_id uuid) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(true);
               begin
-                update {{schema}}.{{ParentInvitationTable}} i set state = 'revoked', ended_at = now(), ended_by = coalesce(current_setting('levee.subject', true), '')
-                  where i.id = p_id and i.parent = v_parent and i.state = 'pending';
-                return found;
+                return {{schema}}.levee_parent_invitation_end({{schema}}.levee_parent_membership_parent(true), p_id);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_list()
               returns table (id uuid, address text, role text, invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
               language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
-              declare v_parent text := {{schema}}.levee_parent_membership_parent(false);
               begin
-                return query select i.id, i.address, i.role, i.invited_by, i.invited_at, i.expires_at,
-                    case when i.state = 'pending' and i.expires_at <= now() then 'expired' else i.state end, i.ended_at
-                  from {{schema}}.{{ParentInvitationTable}} i where i.parent = v_parent
-                  order by i.invited_at desc, i.id;
+                return query select * from {{schema}}.levee_parent_invitations_of({{schema}}.levee_parent_membership_parent(false));
+              end $$;
+            -- p_parent as its column spells it, named by the platform's transaction (0.12.0): refused in any other, and a change
+            -- in a read. A write takes the parent's turn, as a member's is taken as it's pinned, before its address's or its rows.
+            create or replace function {{schema}}.levee_parent_admin(p_parent text, p_write boolean) returns text language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              declare v_parent text;
+              begin
+                if not {{schema}}.levee_platform() then
+                  raise exception 'A parent named by its key is administered by the platform''s operation' using errcode = '42501';
+                end if;
+                if p_write and current_setting('transaction_read_only') = 'on' then
+                  raise exception 'A parent''s membership is changed in a write' using errcode = '25006';
+                end if;
+                v_parent := {{schema}}.levee_parent_key(p_parent);
+                if p_write then
+                  perform {{schema}}.levee_parent_membership_turn(v_parent);
+                end if;
+                return v_parent;
+              end $$;
+            create or replace function {{schema}}.levee_parent_membership_admin_list(p_parent text) returns table (subject text, role text) language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return query select * from {{schema}}.levee_parent_members_of({{schema}}.levee_parent_admin(p_parent, false));
+              end $$;
+            create or replace function {{schema}}.levee_parent_membership_admin_grant(p_parent text, p_subject text, p_role text, p_top text) returns void language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                perform {{schema}}.levee_parent_membership_set({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_role, p_top);
+              end $$;
+            create or replace function {{schema}}.levee_parent_membership_admin_revoke(p_parent text, p_subject text, p_top text) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return {{schema}}.levee_parent_membership_unset({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_top);
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_admin_slot(p_parent text, p_canonical text) returns uuid language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return {{schema}}.levee_parent_invitation_pending({{schema}}.levee_parent_admin(p_parent, true), p_canonical);
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_admin_invite(p_parent text, p_id uuid, p_address text, p_canonical text, p_role text, p_expires timestamptz)
+              returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return query select * from {{schema}}.levee_parent_invitation_put({{schema}}.levee_parent_admin(p_parent, true), p_id, p_address, p_canonical, p_role, p_expires);
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_admin_revoke(p_parent text, p_id uuid) returns boolean language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return {{schema}}.levee_parent_invitation_end({{schema}}.levee_parent_admin(p_parent, true), p_id);
+              end $$;
+            create or replace function {{schema}}.levee_parent_invitation_admin_list(p_parent text)
+              returns table (id uuid, address text, role text, invited_by text, invited_at timestamptz, expires_at timestamptz, state text, ended_at timestamptz)
+              language plpgsql volatile security definer
+              set search_path = {{schema}}, pg_temp
+              as $$
+              begin
+                return query select * from {{schema}}.levee_parent_invitations_of({{schema}}.levee_parent_admin(p_parent, false));
               end $$;
             -- The caller a member of p_parent by the pending invitation to one of p_addresses it names, of the declared p_roles, the
             -- highest first, after the parent's turn; refused where none does, and where it would leave the parent with no p_top.
@@ -402,10 +504,19 @@ public static partial class LeveeSchema
             revoke all on function {{schema}}.levee_membership_top_held(text, text) from public;
             {{string.Join("\n", ParentMembershipFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             revoke all on function {{schema}}.levee_parent_membership_parent(boolean) from public;
+            revoke all on function {{schema}}.levee_parent_members_of(text) from public;
+            revoke all on function {{schema}}.levee_parent_membership_set(text, text, text, text) from public;
+            revoke all on function {{schema}}.levee_parent_membership_unset(text, text, text) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_pending(text, text) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_put(text, uuid, text, text, text, timestamptz) from public;
+            revoke all on function {{schema}}.levee_parent_invitation_end(text, uuid) from public;
+            revoke all on function {{schema}}.levee_parent_invitations_of(text) from public;
+            revoke all on function {{schema}}.levee_parent_admin(text, boolean) from public;
+            {{string.Join("\n", ParentAdminFunctions(schema).Select(f => $"revoke all on function {f} from public;"))}}
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", ParentMembershipFunctions(schema).Concat(ParentAdminFunctions(schema)))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
@@ -420,5 +531,14 @@ public static partial class LeveeSchema
         $"{schema}.levee_parent_invitation_revoke(uuid)", $"{schema}.levee_parent_invitation_list()",
         $"{schema}.levee_parent_invitation_accept(text, text[], text[], text)", $"{schema}.levee_parent_invitation_mine(text[])",
         $"{schema}.levee_parent_invitation_decline(uuid, text[])",
+    ];
+
+    /// <summary>The functions the runtime role reaches a parent's memberships and invitations through, named by the platform (0.12.0).</summary>
+    internal static string[] ParentAdminFunctions(string schema) =>
+    [
+        $"{schema}.levee_parent_membership_admin_list(text)", $"{schema}.levee_parent_membership_admin_grant(text, text, text, text)",
+        $"{schema}.levee_parent_membership_admin_revoke(text, text, text)", $"{schema}.levee_parent_invitation_admin_slot(text, text)",
+        $"{schema}.levee_parent_invitation_admin_invite(text, uuid, text, text, text, timestamptz)",
+        $"{schema}.levee_parent_invitation_admin_revoke(text, uuid)", $"{schema}.levee_parent_invitation_admin_list(text)",
     ];
 }

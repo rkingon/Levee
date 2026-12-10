@@ -47,6 +47,27 @@ public interface IInvitations
     /// member sends. False when none of theirs is pending by that id.
     /// </summary>
     Task<bool> DeclineAsync(Guid id, CancellationToken ct);
+
+    /// <summary>
+    /// Invites <paramref name="address"/> to <paramref name="parent"/> as <paramref name="role"/> until <paramref name="expiresAt"/>:
+    /// from a platform write, never one sent from inside another operation, refused as <see cref="InviteAsync(string, string, DateTimeOffset, CancellationToken)"/>
+    /// refuses. A parent with no member yet is invited its first owner this way, by address, as the top role: accepting it
+    /// (<c>Joins = Join.Invited</c> at the parent's level) makes them its owner. Delivered through <c>ParentInvitations</c>, its
+    /// inviter the platform's caller.
+    /// </summary>
+    Task<Result<Invitation>> InviteAsync(string parent, string address, string role, DateTimeOffset expiresAt, CancellationToken ct);
+
+    /// <summary>
+    /// Revokes <paramref name="parent"/>'s invitation <paramref name="id"/>: false when it has none of that id still pending. From
+    /// a platform write, never one sent from inside another operation.
+    /// </summary>
+    Task<bool> RevokeAsync(string parent, Guid id, CancellationToken ct);
+
+    /// <summary>
+    /// <paramref name="parent"/>'s invitations, each with its state: from a platform operation (<c>Platform = true</c>), read or
+    /// write, whoever the access policy lets send it (staff, the platform's client, the system).
+    /// </summary>
+    Task<IReadOnlyList<Invitation>> ListAsync(string parent, CancellationToken ct);
 }
 
 /// <summary>An invitation of the partition, as its members see it.</summary>

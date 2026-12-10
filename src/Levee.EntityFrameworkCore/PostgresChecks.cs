@@ -117,6 +117,13 @@ internal static class PostgresChecks
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
 
+    // A run-time check, not a start check: nothing an app declares says a handler names a parent, so the Host can't ask at start.
+    public static readonly RunTimeCheck ParentAdminNotInstalled = new(Area,
+        "{0} asked {1} to {2} the parent {3}, and {4}'s Levee schema can't do it for the platform (an installation from before 0.12.0), or the "
+        + "runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run "
+        + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
+        + "dotnet levee db grants).");
+
     public static readonly RunTimeCheck MembershipNotInstalled = new(Area,
         "Work in {0} runs as {1}, a member (IMemberPrincipal), and {2}'s Levee schema can't hold it to its membership (an installation from "
         + "before 0.8.0), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run "
