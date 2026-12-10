@@ -54,6 +54,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapTeams();
         modelBuilder.MapCampaigns();
         modelBuilder.MapConnections();
+        modelBuilder.MapSentMessages();
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();

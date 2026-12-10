@@ -152,7 +152,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{children.Type.Name} is read for a poll only in Levee's own unit of work.");
         var type = db.Model.FindEntityType(children.Type)
             ?? throw new RepeatedBugException(InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, typeof(TContext).Name));
-        var (_, table, relation) = await WhereAsync(sealing, type, source, children.Type, ct);
+        var (_, _, relation) = await WhereAsync(sealing, type, source, children.Type, ct);
         if (!isolated.Roots.TryGetValue((type, sealing.Target), out var isolation))
         {
             var (proven, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
@@ -198,7 +198,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             }
             if (!Fits(roots[row.Root], isolation, row.Owner))
             {
-                LogChildUnfit(log, source, $"{relation}/{row.Key}", table);
+                LogChildUnfit(log, source, $"{row.Key}", relation);
                 continue;
             }
             fitting.Add(new PolledChild(row.Root, row.Name, row.Age));

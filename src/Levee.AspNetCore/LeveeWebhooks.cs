@@ -51,7 +51,7 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
             throw new InvalidOperationException(InboundChecks.NotAWebhook.Format(typeof(TSource).Name));
         }
         var keyed = source.Options.Roots.Where(r => !r.Keyless).ToList();
-        if (keyed.Count > 0 && source.WebhookRoot(root) is null)
+        if ((keyed.Count > 0 || root is not null) && source.WebhookRoot(root) is null)
         {
             throw new InvalidOperationException(root is null
                 ? WebhookChecks.RootUnnamed.Format(pattern, typeof(TSource).Name, string.Join(", ", keyed.Select(r => r.Name)))

@@ -68,3 +68,26 @@ public sealed class TextsInbound : IInboundSource<VendorText>
     }
 }
 // end-snippet
+
+// begin-snippet: inbound-roots-source
+// A partner's texts, to an organization's line or to a tenant's own account: signed alike (Standard Webhooks), so verified as
+// one, then processed by the root the connection is a row of.
+public sealed class PartnerTextsInbound : IInboundSource<VendorText>
+{
+    private readonly TextsInbound _texts = new();
+
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(VendorText text, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        if (delivery.Root == "lines")
+        {
+            return await _texts.DeliverAsync(text, delivery, send, ct);
+        }
+        var kept = await send.WriteAsync("keep", new KeepAcmeEvent(delivery.Id, text.Body), ct);
+        return kept.IsSuccess ? Unit.Value : kept.Error;
+    }
+}
+// end-snippet

@@ -103,3 +103,21 @@ internal sealed class ReadAcmeFeedHandler(ITenantConnections connections, IAcmeF
             ? await feeds.PageAsync(operation.Feed, operation.Cursor, connection.Account, ct)
             : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
 }
+
+public interface ISentMessages : IRepository<SentMessage>
+{
+    Task<SentMessage?> FindAsync(string acmeId, CancellationToken ct);
+}
+
+internal sealed class TrackAcmeMessageHandler(ISentMessages messages) : IOperationHandler<TrackAcmeMessage, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(TrackAcmeMessage operation, OperationContext context, CancellationToken ct)
+    {
+        if (await messages.FindAsync(operation.AcmeId, ct) is not { } message)
+        {
+            return Error.NotFound("acme.unknown_message", "The tenant sent no such message.");
+        }
+        message.Track(operation.Status);
+        return Unit.Value;
+    }
+}

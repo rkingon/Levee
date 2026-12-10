@@ -238,14 +238,12 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         {
             var found = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's connection", (unit, token) =>
                 Roots(unit, source, polledRoot).ChildAsync(source.Name, polledRoot, connection, polled.Binding, child, locking: false, token), ct);
-            if (found is null || (wait = Wait(source, found, time.GetUtcNow())) is null)
+            if (found is null || Wait(source, found, time.GetUtcNow()) is not { } due)
             {
                 return PollEnd.Gone;
             }
-            if (source.Options.Poll!.Cadence is { Aged: false })
-            {
-                wait = null;
-            }
+            // By age, the next poll is due at the age's step; every so often, at the next fan-out, as a connection polled whole.
+            wait = source.Options.Poll!.Cadence.Aged ? due : null;
         }
         var target = child ?? "";
         var lease = source.Options.PollLease;

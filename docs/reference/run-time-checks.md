@@ -263,10 +263,40 @@ A sealed …'s credential was made from …, which isn't one of its record's mem
 
 ## Inbound
 
+### Aged unchilded
+
+```text wrap
+The inbound source … is polled by age (InboundCadence.ByAge), but … isn't polled per child with an age: nothing says how old its connection is. Fix: o.PolledPer<…, <YourItem>>(i => i.<YourRootKey>, i => i.<YourVendorId>, where: i => !i.<YourSettled>, age: i => i.<YourSentAt>); or poll it every so often, o.PolledBy<<YourPoll>>(<YourInterval>).
+```
+
+### Child not a property
+
+```text wrap
+The inbound source …'s PolledPer names …, which isn't one of …'s own properties: Levee reads a child's root key, name and age from its row's columns. Fix: name each property itself, o.PolledPer<<YourRoot>, …>(c => c.<YourRootKey>, c => c.<YourVendorName>).
+```
+
+### Child of no root
+
+```text wrap
+The inbound source … polls … per child of …, which isn't one of its roots: a child is polled as its root's connection. Fix: connect from …, o.PollFrom<…>(where: r => r.<YourEnabled>) or o.ConnectFrom<…, <YourWebhookKey>>(...), beside PolledPer.
+```
+
+### Child twice
+
+```text wrap
+The inbound source … names …'s children twice: each root is polled per one kind of child. Fix: one o.PolledPer<…, <YourChild>>(...) per root.
+```
+
+### Child unpolled
+
+```text wrap
+The inbound source … names … as children to poll, but no poll: nothing would read them. Fix: o.PolledBy<<YourPoll>>(<YourInterval>) beside PolledPer, <YourPoll> an IInboundPoll<TRecord> of the source's record.
+```
+
 ### Connect twice
 
 ```text wrap
-The inbound source … names its connection twice (two of Connect, ConnectFrom and PollFrom): a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold.
+The inbound source … names its connection twice (Connect beside a root, or one root type twice): a delivery would be read as two connections. Fix: ConnectFrom alone, for a webhook key the connection's root keeps sealed, with PolledBy beside it to poll it too; PollFrom alone, for a vendor with no webhook; Connect alone, for one the app's settings hold; each root type once.
 ```
 
 ### Decision unreadable
@@ -305,6 +335,12 @@ The inbound source … is held by …, which isn't an interface marked [Port(Run
 The inbound source … is held open (HeldBy), but connects with Connect: a connection the app's settings hold has no row Levee claims, binds and fences its holder by. Fix: connect from the connection's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>) beside HeldBy.
 ```
 
+### Held from several
+
+```text wrap
+The inbound source … is held open (HeldBy), but connects from several roots (…): its socket's adapter opens one root's credential. Fix: hold it from one root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), and register a source of its own for another.
+```
+
 ### Held out of bounds
 
 ```text wrap
@@ -321,6 +357,12 @@ The inbound sources … and … share a queue between one's socket holders and t
 
 ```text wrap
 The inbound source … holds its connections open from …, whose table is isolated under a parent: its holder's credential is read as the connection, and a parent's level reads only in a transaction that can't hold the holder's claim. Fix: hold it from a scope's, a partition's or the platform's root, o.HoldFrom<<YourRoot>>(where: r => r.<YourEnabled>), its table isolated by EnableScopeIsolation, EnableScopePartitionIsolation or ShareAcrossScopes.
+```
+
+### Kept unrooted
+
+```text wrap
+The inbound source … kept a delivery for a root none of its roots here (…) is: this Host's configuration hasn't it yet, or it was removed. It's tried again, its attempts counting, so a Host that has the root processes it. Fix: run every Host with the source's same roots; a delivery whose attempts this spends is replayed once they do.
 ```
 
 ### Key unreachable
@@ -431,6 +473,12 @@ The inbound source …'s ConnectFrom reads the vendor's account as …, which is
 The inbound source …'s ConnectFrom names … as a webhook key, which isn't one of …'s own Sealed<…> properties, each once: Levee opens the keys from the row's own columns, never a value computed from them. Fix: name each property itself, [r => r.<YourKeySlot>, r => r.<YourOtherKeySlot>].
 ```
 
+### Root named twice
+
+```text wrap
+The inbound source … names two of its roots alike, or one blank (…): a poll, a hook and a webhook's route would read one as the other. Fix: give each root a name of its own, o.PollFrom<<YourRoot>>("<your-root>", where: r => r.<YourEnabled>).
+```
+
 ### Root secret not a member
 
 ```text wrap
@@ -441,6 +489,24 @@ The inbound source …'s ConnectFrom reads its key as …, which isn't one of �
 
 ```text wrap
 The inbound source …'s ConnectFrom reads its key from ….…, which isn't [Secret]: what verifies a vendor's deliveries is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the webhook key's own [Credential] record.
+```
+
+### Root unknown
+
+```text wrap
+The webhook … for … names the root …, which isn't one its source takes webhooks for (…). Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("…", ...), or map the route to one of ….
+```
+
+### Root unnamed
+
+```text wrap
+The inbound source … connects from several roots (…), and … isn't named: a poll, a hook and a webhook's route say which root a connection is by its name. Fix: name each root, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>("<your-root>", [r => r.<YourKeySlot>], k => k.<YourSecret>) or o.PollFrom<<YourRoot>>("<your-root>", where: r => r.<YourEnabled>).
+```
+
+### Root unnamed
+
+```text wrap
+The webhook … for … names no root, and its source takes webhooks for several (…): a connection's Guid may be a row of more than one. Fix: map one route per root, app.MapLeveeWebhook<…>("/webhooks/<vendor>/<your-root>/{connection}", "<your-root>"), keeping an existing route as it was for the root it served.
 ```
 
 ### Root unstored
