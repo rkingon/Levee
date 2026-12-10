@@ -1376,7 +1376,7 @@ there to write it with.
 - `Unit() -> void`
 - `static readonly Value -> Levee.Unit`
 
-**`Levee.UnitAttribute`**: What a number is counted in (`USD`, `month`, `percent`), published with the catalog so a warehouse reads the value by it, and held by `dotnet levee diff` as its type is: the same number in another unit means something else. On a contract record's numeric member or list of numbers, `[property: Unit("USD")]`, counting its items; or on a value object written as a number, `[Unit("USD")]`, counting it wherever it's carried. The vocabulary is the app's.
+**`Levee.UnitAttribute`**: What a number is counted in (`USD`, `month`, `percent`), published with the catalog and in every JSON schema (`x-levee-unit`) so a warehouse reads the value by it, and held by `dotnet levee diff` as its type is: the same number in another unit means something else. On a contract record's numeric member or list of numbers, `[property: Unit("USD")]`, counting its items; or on a value object written as a number, `[Unit("USD")]`, counting it wherever it's carried. The vocabulary is the app's.
 
 - `Name { get; } -> string!`
 - `UnitAttribute(string! name) -> void`

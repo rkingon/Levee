@@ -119,10 +119,10 @@ public sealed class OutcomeTests
         """;
 
     private static async Task<Probe.Output> Compile(string tests, IReadOnlyDictionary<string, string>? properties = null, bool testing = true, bool referenceAssemblies = false,
-        params MetadataReference[] more)
+        string declared = Contracts, string handled = Application, params MetadataReference[] more)
     {
-        var contracts = await Probe.CompileAsync("Contracts", Contracts, "App.Contracts", Levee);
-        var application = await Probe.CompileAsync("Application", Application, "App.Application", Levee, Reference(contracts, referenceAssemblies));
+        var contracts = await Probe.CompileAsync("Contracts", declared, "App.Contracts", Levee);
+        var application = await Probe.CompileAsync("Application", handled, "App.Application", Levee, Reference(contracts, referenceAssemblies));
         var adapters = await Probe.CompileAsync("Adapter", Adapters, "App.Adapters", Levee, Http, GeneratorTests.Di, Logging, Reference(contracts, referenceAssemblies),
             Reference(application, referenceAssemblies));
         MetadataReference[] references = [Levee, Http, Xunit, Services, GeneratorTests.Di, GeneratorTests.Configuration, Logging,
@@ -411,8 +411,73 @@ public sealed class OutcomeTests
         """, test, StringComparison.Ordinal), members));
 
         var untraced = Assert.Single(Messages(output, "LEVEE128"));
-        Assert.Contains("which no dispatcher's send here answered, so it counts for no operation's code", untraced, StringComparison.Ordinal);
+        Assert.Contains("which no dispatcher's send or subscription here answered, so it counts for no operation's code", untraced, StringComparison.Ordinal);
         Assert.StartsWith("notes.create declares it fails with notes.too_long", Assert.Single(Messages(output, "LEVEE127")), StringComparison.Ordinal);
+    }
+
+    private const string Watched = """
+        [Operation("notes.watch", "member", Platform = true)]
+        public sealed record WatchNotes : ISubscription<NoteView>;
+        """;
+
+    private const string Watching = """
+        internal sealed class WatchNotesHandler : ISubscriptionHandler<WatchNotes, NoteView>
+        {
+            public async System.Collections.Generic.IAsyncEnumerable<NoteView> SubscribeAsync(WatchNotes subscription, SubscriptionContext context,
+                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+            {
+                await Task.Yield();
+                yield return new NoteView("x");
+            }
+        }
+        """;
+
+    /// <summary>
+    /// A subscription, sent as LEVEE127's fix names (<c>SubscribeAsync</c>), has its refusal asserted on what that call answered,
+    /// as a send's is.
+    /// </summary>
+    [Theory]
+    [InlineData("""Outcomes.Failed(await Dispatcher.SubscribeAsync(new WatchNotes(), Ada, Ct), ErrorKind.Forbidden, "access.not_granted");""")]
+    [InlineData("""
+            var watched = await Dispatcher.SubscribeAsync(new WatchNotes(), Ada, Ct);
+            Outcomes.Failed(watched, ErrorKind.Forbidden, "access.not_granted");
+        """)]
+    public async Task A_code_asserted_on_a_subscriptions_result_counts_as_a_sends(string assertion)
+    {
+        var unsent = await Compile(Tests(Everything), declared: Contracts + Watched, handled: Application + Watching);
+        var output = await Compile(Tests(Everything + assertion), declared: Contracts + Watched, handled: Application + Watching);
+
+        Assert.Contains("SubscribeAsync(new WatchNotes(<YourArguments>)", Assert.Single(Messages(unsent, "LEVEE127")), StringComparison.Ordinal);
+        Assert.Empty(Messages(output, "LEVEE127"));
+        Assert.Empty(Messages(output, "LEVEE128"));
+        Assert.Contains("""LeveeAsserted("notes.watch", "App.Contracts.WatchNotes", "access.not_granted")""", output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_subscriptions_result_assigned_again_counts_for_nothing()
+    {
+        var output = await Compile(Tests(Everything + """
+                var watched = await Dispatcher.SubscribeAsync(new WatchNotes(), Ada, Ct);
+                watched = await Dispatcher.SubscribeAsync(new WatchNotes(), Ada, Ct);
+                Outcomes.Failed(watched, ErrorKind.Forbidden, "access.not_granted");
+        """), declared: Contracts + Watched, handled: Application + Watching);
+
+        Assert.Contains("SubscribeAsync(new <YourSubscription>(<YourArguments>)", Assert.Single(Messages(output, "LEVEE128")), StringComparison.Ordinal);
+    }
+
+    /// <summary>LEVEE128's fix names the call its result's type says answered it, or both, with when each applies, where it can't say.</summary>
+    [Theory]
+    [InlineData("Result<NoteView>", "<yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(")]
+    [InlineData("Result<System.Collections.Generic.IAsyncEnumerable<NoteView>>", "<yourDispatcher>.SubscribeAsync(new <YourSubscription>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(")]
+    [InlineData("Result<T>", "SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>) for an operation, or <yourDispatcher>.SubscribeAsync(new <YourSubscription>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>) for a subscription;")]
+    public async Task A_code_asserted_on_a_handed_result_is_told_the_call_that_answers_it(string result, string fix)
+    {
+        var generic = result == "Result<T>" ? "<T>" : "";
+        var output = await Compile(Tests(Everything + "await Dispatcher.SubscribeAsync(new WatchNotes(), Ada, Ct);",
+            $$"""private static void Check{{generic}}({{result}} result) => Outcomes.Failed(result, ErrorKind.Forbidden, "access.not_granted");"""),
+            declared: Contracts + Watched, handled: Application + Watching);
+
+        Assert.Contains(fix, Assert.Single(Messages(output, "LEVEE128")), StringComparison.Ordinal);
     }
 
     [Fact]

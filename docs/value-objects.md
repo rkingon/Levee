@@ -182,8 +182,9 @@ internal sealed class CentsJson : JsonConverter<Cents>
 no one; changed or no longer said is breaking, at every number it counts. A value whose unit varies from one to the next
 (an amount in its own currency) has no unit of its type: it's a record of the amount and its currency.
 
-Every JSON schema (`GET /ops`, each MCP tool's input) shows the member as that scalar, with its format, its pattern and
-the member's `[Description]`, so a client or an agent sends a matching value without reading the converter:
+Every JSON schema (`GET /ops`, OpenAPI, each MCP tool's input) shows the member as that scalar, with its format, its
+pattern, its unit (`x-levee-unit`) and the member's `[Description]`, so a client or an agent sends a matching value
+without reading the converter:
 
 ```json
 "serial": { "type": "string", "pattern": "^[A-Z]{3}-[0-9]{6}$", "description": "As printed on the device." }

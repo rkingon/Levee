@@ -1,14 +1,21 @@
 ---
-status: open
-release: 0.11.0
+status: built
+release: next
 from: an audit
 ---
 
 # LEVEE142 held to every way a long step's port is reached
 
-Open, slotted into [0.12.0](../roadmap.md#0120): LEVEE142 follows a long-running port through a base interface it's
-handed as, requires its task awaited, allows `nameof` in a capture, and the catalog generator reads a step's name by its
-parameter rather than its position.
+Built: LEVEE142 holds one model of a long step's port: its value goes on only as itself, and its task only to an await.
+Handed on as anything else, an interface it extends, `object` or a type parameter, as an argument, a conversion, a
+method or delegate handed as the step's run, or named by a pattern's local, it's refused, since nothing follows it there;
+a member it inherits is still called on it. Its task is awaited where it's called, or is what a function that isn't async
+returns, outside any `try` with a `finally`; kept in a local, discarded, handed to `Task.WhenAll` or `ContinueWith`, it's
+refused, and so is a helper handed the port that's `async void` or an iterator. `nameof` names the port without running
+anything, so it's allowed. A long step's port is never a type parameter (LEVEE143). The catalog reads each step's name by
+its `name` parameter, so a named argument in any order is the step `dotnet levee diff` holds.
 
 **Why:** 0.11.0's release audit found each in its third round on LEVEE142, after two rounds of narrower fixes; a rule
-that can be walked around lets the wrong shape compile, so the rule's model of a port's reach gets one design.
+that can be walked around lets the wrong shape compile, so the rule's model of a port's reach gets one design. The step
+disposes the adapter as its run completes, so anything that lets the port or its task outlive the run calls it with its
+adapter gone.
