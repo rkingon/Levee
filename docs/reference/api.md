@@ -1629,7 +1629,7 @@ there to write it with.
 
 **`Levee.AspNetCore.LeveeDevelopmentAuthentication`**
 
-- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. Any other request is left to the app's schemes. The Host refuses to start outside Development with it registered.
+- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. A token with Development's prefix that it can't read fails; any other request it answers no result and forwards nowhere, so where it's the default scheme no other scheme reads it. A Host on Levee.Identity takes the provider's tokens alone, and a person signs in to it from a command line as a device does (Levee.Client's `LeveeDeviceSignIn`). The Host refuses to start outside Development with it registered.
 - `const Scheme = "LeveeDevelopment" -> string!`: The scheme's name, the default one in Development unless the app names another.
 
 **`Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions`**
@@ -2283,7 +2283,7 @@ there to write it with.
 
 **`Levee.Testing.VerifiedAddressBookServiceCollectionExtensions`**
 
-- `static AddLeveeVerifiedAddressBook(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VerifiedAddressBook!`: Answers the verified addresses of what `services` composes from a book the test fills, in place of any provider's, and returns the book.
+- `static AddLeveeVerifiedAddressBook(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VerifiedAddressBook!`: Answers the verified addresses of what `services` composes from a book the test fills, in place of any provider's (Levee.Identity's, which its sign-in matches staff grants and invitations against, too), and returns the book.
 
 ## Levee.Web
 

@@ -1304,8 +1304,11 @@ steps, in this order, each building:
 4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
    its own ([Security](security.md#you-write)).
 5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
-   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients),
-   [the Tool, whole](postgres.md#the-tool-whole)).
+   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients)). The
+   scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
+   the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
+   `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`), as [the Tool, whole](postgres.md#the-tool-whole) does, in
+   [the owner's order](postgres.md#setup-as-the-owner).
 6. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
    `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the
    client the Tool registers) in its settings, and `Identity:Authority` (the Host's URL) in each environment's but
@@ -1510,3 +1513,5 @@ first token, as any client is, and read only by this release's Hosts.
   development adapter of the app's own mail port.
 - [A command-line sign-in as a person in development, on Levee.Identity](decisions/a-command-line-person-in-development-on-levee-identity.md):
   held; the device grant, as any command line signs a person in.
+- [`AddLeveeDevelopment()` forwarding other bearers to Levee.Identity](decisions/development-authentication-beside-levee-identity.md):
+  held; the provider's tokens alone, a command line's person by the device grant.

@@ -3,6 +3,7 @@ using Examples.Composition;
 using Examples.Host;
 using Levee;
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Levee.Identity;
 using Levee.Testing;
 using Microsoft.AspNetCore.Hosting;
@@ -94,6 +95,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
             host.ConfigureTestServices(services =>
             {
+                // This project's own operations, on top of the Host's catalog: what a test proves and the app never sends.
+                services.AddLeveeTestOperations();
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");

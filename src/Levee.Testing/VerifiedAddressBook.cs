@@ -36,7 +36,7 @@ public static class VerifiedAddressBookServiceCollectionExtensions
 {
     /// <summary>
     /// Answers the verified addresses of what <paramref name="services"/> composes from a book the test fills, in place of any
-    /// provider's, and returns the book.
+    /// provider's (Levee.Identity's, which its sign-in matches staff grants and invitations against, too), and returns the book.
     /// </summary>
     public static VerifiedAddressBook AddLeveeVerifiedAddressBook(this IServiceCollection services)
     {
