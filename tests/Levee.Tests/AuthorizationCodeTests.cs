@@ -397,6 +397,96 @@ public sealed class AuthorizationCodeTests : IDisposable
         Assert.Equal("grant_type=refresh_token&refresh_token=r-1", tokens.Sent.Last().Body);
     }
 
+    /// <summary>The services of a provider whose settings a test changes between calls, its token endpoint faked by <paramref name="tokens"/>.</summary>
+    private ServiceProvider Changing(TokenWire tokens, Func<DriveSettings> settings, ScriptedWire? api = null)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<TimeProvider>(_time);
+        services.AddTransient(_ => settings());
+        services.AddSingleton<IOAuthGrantLedger>(_ledger);
+        services.AddSingleton<IOAuthGrantSeal, PurposeSeal>();
+        services.AddSingleton(s => new OAuthGrants(s.GetRequiredService<IOAuthGrantLedger>(), s.GetRequiredService<IOAuthGrantSeal>(), _time));
+        services.AddKeyedSingleton<HttpMessageHandler>(GrantTransport.FakeKey("drive_authorization_code"), tokens);
+        services.AddLeveeProvider<DriveApi>(http => http.BaseAddress = new Uri("https://drive.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .ConfigurePrimaryHttpMessageHandler(() => api ?? new ScriptedWire())
+            .AddLeveeAuthorizationCode<DriveSettings>(s => new AuthorizationCodeClient(s.TokenUrl, s.ClientId, s.ClientSecret, s.RedirectUrl));
+        return services.BuildServiceProvider();
+    }
+
+    [Theory]
+    [InlineData("https://auth.drive.test/oauth/./v2/../token", "/oauth/./v2/../token")]
+    [InlineData("https://auth.drive.test//token", "//token")]
+    [InlineData("https://auth.drive.test/tenant:acme/oauth/token", "/tenant:acme/oauth/token")]
+    [InlineData("https://auth.drive.test/%7Eapp/t%6Fken?tenant=a%2Fb", "/%7Eapp/t%6Fken?tenant=a%2Fb")]
+    [InlineData("https://auth.drive.test/oauth/token?tenant=a&tenant=%7Eb&x=%2F", "/oauth/token?tenant=a&tenant=%7Eb&x=%2F")]
+    [InlineData("https://auth.drive.test?tenant=a", "/?tenant=a")]
+    [InlineData("https://auth.drive.test/oauth/t%23ken?", "/oauth/t%23ken?")]
+    [InlineData("https://Auth.Drive.test:443", "/")]
+    public async Task A_code_and_its_refresh_are_exchanged_at_the_token_path_and_named_with_the_redirect_uri_exactly_as_written(string endpoint, string path)
+    {
+        using var tokens = new TokenWire();
+        var targets = new ConcurrentQueue<string>();
+        foreach (var (access, refresh) in new[] { ("a-1", "r-1"), ("a-2", "r-2") })
+        {
+            tokens.Next(request =>
+            {
+                targets.Enqueue(request.RequestUri!.PathAndQuery);
+                return Task.FromResult(ScriptedWire.Answer(HttpStatusCode.OK,
+                    $$"""{"access_token":"{{access}}","token_type":"bearer","expires_in":120,"refresh_token":"{{refresh}}"}"""));
+            });
+        }
+        using var api = new ScriptedWire();
+        api.Json(HttpStatusCode.OK, Files(1));
+        const string redirect = "https://App.test:443/drive/c%61llback";
+        await using var built = Changing(tokens, () => new DriveSettings(new Uri(endpoint), "app", "s3cret", new Uri(redirect)), api);
+
+        var consented = await InAsync((grant, _) => built.GetRequiredService<AuthorizationCode<DriveApi>>().ConsentAsync(grant, "code-1", Ct));
+        _time.Advance(TimeSpan.FromMinutes(2));
+        var files = await InAsync((grant, _) => built.GetRequiredService<DriveApi>().FilesAsync(grant, Ct), Effects.Read);
+
+        Assert.True(consented.IsSuccess, consented.Error?.Message);
+        Assert.Equal(1, files.Value?.Count);
+        Assert.Equal([path, path], targets);
+        Assert.Equal($"grant_type=authorization_code&code=code-1&redirect_uri={Uri.EscapeDataString(redirect)}", tokens.Sent.First().Body);
+        Assert.Equal("grant_type=refresh_token&refresh_token=r-1", tokens.Sent.Last().Body);
+        Assert.Equal("Bearer a-2", Assert.Single(api.Sent).Authorization);
+    }
+
+    [Theory]
+    [InlineData("https://auth.drive.test/oauth/token?key=marked-query-value#v2")]
+    [InlineData("https://auth.drive.test/oauth/my token")]
+    [InlineData("https://auth.drive.test/oauth/token?x=a ")]
+    [InlineData("https://auth.drive.test/oauth/t%GGken")]
+    [InlineData("https://auth.drive.test/oauth/token%0")]
+    [InlineData("https://auth.drive.test/oauth/token#")]
+    [InlineData("https://auth.drive.test/oauth/tökén")]
+    [InlineData("https://auth.drive.test/oauth/100%")]
+    public async Task A_token_endpoint_that_cant_be_sent_as_written_is_refused_as_the_host_starts_and_spends_no_code_after(string endpoint)
+    {
+        using var tokens = new TokenWire();
+        tokens.Issues("a-1", null);
+        var settings = new DriveSettings(new Uri(endpoint), "app", "s3cret", new Uri("https://app.test/drive/callback"));
+        await using var unwritten = Changing(tokens, () => settings);
+        var problems = await AuthorizationCodeAtStart.Instance.ProblemsAsync(unwritten, Ct);
+        settings = settings with { TokenUrl = new Uri("https://auth.drive.test/oauth/token") };
+        await using var built = Changing(tokens, () => settings);
+        Task<Result<Unit>> Consent(string code) => InAsync((grant, _) => built.GetRequiredService<AuthorizationCode<DriveApi>>().ConsentAsync(grant, code, Ct));
+        _ = built.GetRequiredService<AuthorizationCode<DriveApi>>();
+
+        settings = settings with { TokenUrl = new Uri(endpoint) };
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Consent("code-1"));
+        settings = settings with { TokenUrl = new Uri("https://auth.drive.test/oauth/token") };
+        var consented = await Consent("code-1");
+
+        Assert.StartsWith("drive's token endpoint is https://auth.drive.test/oauth/", Assert.Single(problems), StringComparison.Ordinal);
+        Assert.Contains("exactly as given", problems[0], StringComparison.Ordinal);
+        Assert.Equal(problems[0], refused.Message);
+        Assert.DoesNotContain("marked-query-value", problems[0], StringComparison.Ordinal);
+        // The refused consent recorded nothing spent: the same code is exchanged once the endpoint is one that can be sent.
+        Assert.True(consented.IsSuccess, consented.Error?.Message);
+        Assert.Contains("code=code-1", Assert.Single(tokens.Sent).Body, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_redirect_uri_that_isnt_absolute_spends_no_code()
     {
