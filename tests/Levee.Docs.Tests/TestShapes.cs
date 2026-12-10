@@ -19,9 +19,6 @@ internal static class TestShapes
     /// </summary>
     public static readonly IReadOnlyDictionary<(string Shape, string Path), string> Excepted = new Dictionary<(string, string), string>
     {
-        [(WallClock, "tests/Levee.Web.Tests/FragmentSignInTests.cs")] =
-            "LeveeLive holds a push to the session's end by DateTimeOffset.UtcNow, not the TimeProvider the session is read by, so a "
-            + "render outlasts it only by taking that long; it's a FakeTimeProvider advanced once LeveeLive takes the session's clock.",
         [(Overheard, "tests/Levee.IntegrationTests/Traced.cs")] =
             "It keeps every span, and is read back only by trace (InTrace, LinkedTo).",
     };
