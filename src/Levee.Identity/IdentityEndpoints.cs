@@ -10,6 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
+using OpenIddict.Server;
 using OpenIddict.Server.AspNetCore;
 using OpenIddict.Validation.AspNetCore;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -607,7 +608,33 @@ public static class IdentityEndpoints
         {
             [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
             [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description,
+            [LeveesOwnRefusal.Item] = "",
         }), [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+}
+
+/// <summary>
+/// A refusal of Levee's own carries its error and description and no <c>error_uri</c>: OpenIddict gives any challenge without one
+/// its endpoint's generic page (ID2024 at the token endpoint, ID2015 at authorization), which isn't about Levee's refusal.
+/// </summary>
+internal sealed class LeveesOwnRefusal : IOpenIddictServerHandler<OpenIddictServerEvents.ProcessChallengeContext>
+{
+    public const string Item = "levee.refused";
+
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.ProcessChallengeContext>()
+        .UseSingletonHandler<LeveesOwnRefusal>()
+        .SetOrder(OpenIddictServerHandlers.AttachDefaultChallengeError.Descriptor.Order + 500)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public ValueTask HandleAsync(OpenIddictServerEvents.ProcessChallengeContext context)
+    {
+        if (context.Transaction.GetProperty<AuthenticationProperties>(typeof(AuthenticationProperties).FullName!)?.Items.ContainsKey(Item) == true)
+        {
+            context.Response.ErrorUri = null;
+        }
+        return ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>
