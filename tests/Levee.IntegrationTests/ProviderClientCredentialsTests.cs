@@ -567,6 +567,35 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         Assert.Equal("/", Assert.Single(_wire.Exchanges).Path);
     }
 
+    [Theory]
+    [InlineData("https://auth.ledger.test/oauth2/./v2/../token", "/oauth2/./v2/../token")]
+    [InlineData("https://auth.ledger.test//token", "//token")]
+    [InlineData("https://auth.ledger.test/tenant:acme/token", "/tenant:acme/token")]
+    [InlineData("https://auth.ledger.test/%7Eapp/t%6Fken", "/%7Eapp/t%6Fken")]
+    public async Task A_token_endpoint_is_sent_its_path_exactly_as_written(string endpoint, string path)
+    {
+        await using var services = Build(endpoint: endpoint);
+
+        var balance = await services.GetRequiredService<LedgerApi>().BalanceAsync(Ct);
+
+        Assert.True(balance.IsSuccess, balance.Error?.Message);
+        Assert.Equal(path, Assert.Single(_wire.Exchanges).Path);
+    }
+
+    [Theory]
+    [InlineData("https://auth.ledger.test/oauth2/token#v2")]
+    [InlineData("https://auth.ledger.test/oauth2/my token")]
+    public void A_token_endpoint_that_cant_be_sent_as_written_is_refused_before_anything_is_sent(string endpoint)
+    {
+        using var services = Build(endpoint: endpoint);
+
+        var refused = Assert.ThrowsAny<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>());
+
+        Assert.StartsWith("ledger's token endpoint is https://auth.ledger.test/oauth2/", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("are sent exactly as written", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(_wire.Sent);
+    }
+
     [Fact]
     public async Task A_providers_token_endpoint_is_faked_by_its_own_name()
     {

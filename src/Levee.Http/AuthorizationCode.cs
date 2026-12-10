@@ -31,13 +31,16 @@ public sealed class AuthorizationCodeClient
         RedirectUri = redirectUri;
     }
 
-    /// <summary>The vendor's token endpoint, absolute and https: <c>https://auth.acme.example/oauth/token</c>.</summary>
+    /// <summary>The vendor's token endpoint, absolute and https, its path and query sent as written: <c>https://auth.acme.example/oauth/token</c>.</summary>
     public Uri TokenEndpoint { get; }
 
     /// <summary>The app's client id at the vendor.</summary>
     public string ClientId { get; }
 
-    /// <summary>Where the vendor sends the user back with a code, as the authorization request named it: absolute.</summary>
+    /// <summary>
+    /// Where the vendor sends the user back with a code, as the authorization request named it: absolute, and named again in the
+    /// code's exchange exactly as written here, since a vendor compares it byte for byte.
+    /// </summary>
     public Uri RedirectUri { get; }
 
     internal string Secret { get; }
@@ -165,6 +168,10 @@ internal sealed class ProviderGrants
         {
             throw new ClientCredentialsRefused(AuthorizationCodeChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(made.TokenEndpoint)));
         }
+        if (TokenEndpointPath.Written(address) is null)
+        {
+            throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointUnwritten.Format(provider.Name, ClientCredentials.Shown(address)));
+        }
         _origin = ProviderClientCredentials.OriginOf(address);
         Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
             ? registered
@@ -207,6 +214,10 @@ internal sealed class ProviderGrants
         if (client.TokenEndpoint is not { IsAbsoluteUri: true } address || address.Scheme != Uri.UriSchemeHttps || !ProviderSnapshot.OnOrigin(address, _origin))
         {
             throw new InvalidOperationException(AuthorizationCodeChecks.OriginMoved.Format(_provider.Name, ClientCredentials.Shown(_origin), ClientCredentials.Shown(client.TokenEndpoint)));
+        }
+        if (TokenEndpointPath.Written(address) is null)
+        {
+            throw new InvalidOperationException(ClientCredentialsChecks.EndpointUnwritten.Format(_provider.Name, ClientCredentials.Shown(address)));
         }
         return client;
     }
@@ -459,7 +470,7 @@ internal sealed class ProviderGrants
         {
             return Error.Conflict(LeveeErrors.ProviderConsentSuperseded, $"{_provider.Name}'s consent for {key.Row.Connection} wasn't taken: its code was delivered before, and exchanged then.");
         }
-        var form = new AuthorizationCodeForm("authorization_code", code, client.RedirectUri.AbsoluteUri, verifier,
+        var form = new AuthorizationCodeForm("authorization_code", code, client.RedirectUri.OriginalString, verifier,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.ClientId : null,
             _options.Authentication == TokenEndpointAuthentication.Body ? client.Secret : null);
         // The code is spent as the begin commits: the exchange runs whatever its caller does now.
@@ -499,8 +510,8 @@ internal sealed class ProviderGrants
     private static ProviderRequest Request<TForm>(AuthorizationCodeClient client, TForm form)
         where TForm : notnull
     {
-        // An endpoint at its origin's root is the base address itself.
-        var request = ProviderRequest.PostForm(client.TokenEndpoint.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".", form);
+        // Client() refused an endpoint that can't be sent as written before anything was spent.
+        var request = ProviderRequest.PostFormTo(TokenEndpointPath.Written(client.TokenEndpoint)!, form);
         return form switch
         {
             AuthorizationCodeForm { ClientId: null } or RefreshTokenForm { ClientId: null } => request.WithHeader("Authorization",

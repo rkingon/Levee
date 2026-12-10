@@ -22,7 +22,7 @@ public sealed class ClientCredentials
         Secret = clientSecret;
     }
 
-    /// <summary>The vendor's token endpoint, absolute and https: <c>https://auth.acme.example/oauth/token</c>.</summary>
+    /// <summary>The vendor's token endpoint, absolute and https, its path and query sent as written: <c>https://auth.acme.example/oauth/token</c>.</summary>
     public Uri TokenEndpoint { get; }
 
     /// <summary>The app's client id at the vendor.</summary>
@@ -88,4 +88,49 @@ public enum TokenEndpointAuthentication
 
     /// <summary>The client id and secret as fields of the form (<c>client_secret_post</c>).</summary>
     Body,
+}
+
+/// <summary>
+/// A token endpoint's path and query as the app wrote them: never resolved, unescaped or collapsed, since a vendor may match
+/// the path byte for byte and an exchange spends what it carries.
+/// </summary>
+internal static class TokenEndpointPath
+{
+    private static readonly UriCreationOptions AsWritten = new() { DangerousDisablePathAndQueryCanonicalization = true };
+
+    /// <summary>
+    /// The path and query of <paramref name="endpoint"/>, absolute, as written ("/" for none); null where it can't be sent so: a
+    /// fragment, which a token endpoint never has (RFC 6749 §3.2), or a character a request's target carries only escaped.
+    /// </summary>
+    public static string? Written(Uri endpoint)
+    {
+        var written = new Uri(endpoint.OriginalString, AsWritten).PathAndQuery;
+        written = written.StartsWith('/') ? written : $"/{written}";
+        return Sendable(written) ? written : null;
+    }
+
+    /// <summary>The address a request to <paramref name="written"/> is sent to, at <paramref name="origin"/>, its path and query untouched.</summary>
+    public static Uri At(Uri origin, string written) => new(origin.GetLeftPart(UriPartial.Authority) + written, AsWritten);
+
+    /// <summary>Only RFC 3986's characters of a path and a query, each percent sign beginning an escape.</summary>
+    private static bool Sendable(string written)
+    {
+        for (var i = 0; i < written.Length; i++)
+        {
+            var c = written[i];
+            if (c == '%')
+            {
+                if (i + 2 >= written.Length || !char.IsAsciiHexDigit(written[i + 1]) || !char.IsAsciiHexDigit(written[i + 2]))
+                {
+                    return false;
+                }
+                i += 2;
+            }
+            else if (!char.IsAsciiLetterOrDigit(c) && !"-._~!$&'()*+,;=:@/?".Contains(c, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 }
