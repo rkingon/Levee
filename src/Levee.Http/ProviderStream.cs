@@ -119,6 +119,9 @@ public sealed class ProviderStream<TEvent> : IAsyncEnumerable<TEvent>, IAsyncDis
         answer.Holder = this;
     }
 
+    /// <summary>When bytes last reached the reader, on the call's clock: what a test waits for before it moves that clock past the idle timeout.</summary>
+    internal long Heard => Volatile.Read(ref _last);
+
     public IAsyncEnumerator<TEvent> GetAsyncEnumerator(CancellationToken cancellationToken = default) =>
         Interlocked.Exchange(ref _enumerated, 1) == 0
             ? Events(cancellationToken).GetAsyncEnumerator(cancellationToken)
