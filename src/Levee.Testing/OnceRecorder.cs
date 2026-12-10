@@ -6,17 +6,23 @@ namespace Levee.Testing;
 /// <summary>
 /// The once markers a test made, kept in memory where the app keeps them in its database: what a test of an adapter alone,
 /// inside <see cref="AdapterOperation.Enter"/>, sends an <c>Acts.Once</c> action against, and asserts. Claimed, handed over,
-/// reconciled and ended as the database's are, by the clock of its own.
+/// reconciled and ended as the database's are, by the composition's <see cref="TimeProvider"/>.
 /// </summary>
 public sealed class OnceRecorder : IOnceLedger
 {
     private readonly Lock _lock = new();
     private readonly List<Mark> _marks = [];
-    private readonly TimeProvider _time;
+    private TimeProvider _time = TimeProvider.System;
 
-    internal OnceRecorder(TimeProvider time)
+    internal OnceRecorder()
+    {
+    }
+
+    /// <summary>Bound to the clock of the container that resolves it, so a test's fake clock moves its leases and waits too.</summary>
+    internal OnceRecorder On(TimeProvider time)
     {
         _time = time;
+        return this;
     }
 
     /// <summary>Every marker, oldest first, as it stands.</summary>
@@ -183,8 +189,8 @@ public static class OnceRecorderServiceCollectionExtensions
     public static OnceRecorder AddLeveeOnceRecorder(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        var recorder = new OnceRecorder(TimeProvider.System);
-        services.Replace(ServiceDescriptor.Singleton<IOnceLedger>(recorder));
+        var recorder = new OnceRecorder();
+        services.Replace(ServiceDescriptor.Singleton<IOnceLedger>(provider => recorder.On(provider.GetService<TimeProvider>() ?? TimeProvider.System)));
         return recorder;
     }
 }

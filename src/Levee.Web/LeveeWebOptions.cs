@@ -31,6 +31,8 @@ public sealed class LeveeWebOptions
     /// How often a live page's stream asks the browser who's signed in there now, as the platform rechecks the stream's own
     /// caller (<c>LeveeOptions.SubscriptionRecheck</c>): signed out, or signed in as someone else, the stream ends and the page
     /// loads again as whoever is. A browser that doesn't answer before the next has its stream ended, to open again as it is.
+    /// It asks who, and never replaces the stream's token: the token a push is rendered with is held to
+    /// <c>LeveeSignInOptions.Recheck</c>, whatever an answer here says.
     /// </summary>
     public TimeSpan LiveRecheck { get; set; } = TimeSpan.FromSeconds(30);
 
