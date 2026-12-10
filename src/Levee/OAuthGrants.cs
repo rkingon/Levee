@@ -610,7 +610,8 @@ internal static class OAuthGrantChecks
 
     public static readonly RunTimeCheck GrantOnUnisolatedRoot = new(Area,
         "{0} reached {1}'s OAuth grant on {2}, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row "
-        + "one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.");
+        + "one scope, or one partition, owns and writes: a partition's read-only table (EnableScopePartitionReadOnly) is the platform's to write, so it keeps none. "
+        + "Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.");
 
     public static readonly RunTimeCheck GrantKeptElsewhere = new(Area,
         "{0} reached {1}'s OAuth grant on {2} from scope '{3}', and the grant is kept under the scope its row was first consented in, spelled "

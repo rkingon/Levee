@@ -1696,7 +1696,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Grant on unisolated root
 
 ```text wrap
-… reached …'s OAuth grant on …, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row one scope, or one partition, owns. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.
+… reached …'s OAuth grant on …, whose table isn't isolated by scope or by partition, and a user's consent is kept on a row one scope, or one partition, owns and writes: a partition's read-only table (EnableScopePartitionReadOnly) is the platform's to write, so it keeps none. Fix: keep the connection on a root isolated by EnableScopeIsolation or EnableScopePartitionIsolation.
 ```
 
 ### Grant outside its operation
