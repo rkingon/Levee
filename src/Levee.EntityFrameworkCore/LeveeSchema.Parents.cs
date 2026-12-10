@@ -297,7 +297,7 @@ public static partial class LeveeSchema
     /// (an organization). Levee keeps a mapping in step with the table, statement by statement, and a table under
     /// <see cref="ParentIsolation"/> is read by every partition of its parent's alone. Moving a partition to another parent is
     /// an update of its row. Refused unless the partition column is unique by itself, both columns are not null, and the table
-    /// is held by <see cref="ParentIsolation"/> or <see cref="Shared"/>, which only the platform writes, so no partition
+    /// is held by <see cref="ParentIsolation"/>, <see cref="Shared"/> or <see cref="PartitionReadOnly"/>, which only the platform writes, so no partition
     /// chooses its own parent; and refused for a second table, since a schema has one hierarchy. Run by the owner after
     /// the table's policy; the rows already there are mapped as it runs.
     /// </summary>

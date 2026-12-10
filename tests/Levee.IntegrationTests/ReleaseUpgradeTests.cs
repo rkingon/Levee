@@ -194,7 +194,7 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         var after = await ProblemsAsync();
 
         Assert.Contains(before, p => p.Contains("are counted across a parent or the platform", StringComparison.Ordinal));
-        Assert.DoesNotContain(after, p => p.Contains("levee_quota_take_across", StringComparison.Ordinal));
+        Assert.Empty(after);
         await using var connection = new NpgsqlConnection(app);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);
@@ -202,6 +202,7 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
             select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true);
             select levee_quota_take('probe.kept', 'scope', 'ada', 2, 3600) is not null;
             select count(*) from kept_plans;
+            select levee_quota_take_across('probe.everyone', 'platform', 1, 3600) is null;
             """, connection, tx);
         await using var reader = await read.ExecuteReaderAsync(Ct);
         await reader.NextResultAsync(Ct);
@@ -210,6 +211,9 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         await reader.NextResultAsync(Ct);
         await reader.ReadAsync(Ct);
         Assert.Equal(1, reader.GetInt64(0));
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        Assert.True(reader.GetBoolean(0));
     }
 
     private async Task<string> InstalledAsync(string kind, string schema, string grants)

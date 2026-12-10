@@ -78,6 +78,22 @@ public sealed class QuotaAcrossTests(PostgresFixture postgres) : IClassFixture<P
     }
 
     [Fact]
+    public async Task Two_projects_of_one_organization_at_its_last_slot_are_counted_once_each()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (_, projects) = await OrganizationAsync(2);
+        Assert.True((await dispatcher.SendAsync(new SendAcross(projects[0]), Caller, Ct)).IsSuccess);
+
+        var both = await Task.WhenAll(
+            dispatcher.SendAsync(new SendAcross(projects[0]), Caller, Ct),
+            dispatcher.SendAsync(new SendAcross(projects[1]), Caller, Ct));
+
+        Assert.Single(both, r => r.IsSuccess);
+        Assert.Single(both, r => r.Error?.Code == LeveeErrors.QuotaExceeded);
+    }
+
+    [Fact]
     public async Task A_read_and_its_kept_answer_are_counted_by_its_organization_with_a_read_at_the_organizations_own_level()
     {
         using var host = await BuildAsync();
