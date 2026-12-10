@@ -214,15 +214,19 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    /// <summary>Decisions made but not finished, decided before <paramref name="before"/>: the sweep's to resume.</summary>
-    public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, CancellationToken ct)
+    /// <summary>Decisions made but not finished, decided before <paramref name="before"/>: the sweep's to resume, a page after <paramref name="after"/>.</summary>
+    public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, GuestRow? after, int page, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
             select subject, member, proof, decided_at, promoted_at, deleted_at, keeps from identity.levee_guests
             where member is not null and promoted_at is null and deleted_at is null and decided_at < $1
-            order by decided_at limit 100
+              and (decided_at, subject) > ($2, $3)
+            order by decided_at, subject limit $4
             """);
         command.Parameters.Add(new() { Value = before });
+        command.Parameters.Add(new() { Value = after?.DecidedAt ?? DateTimeOffset.UnixEpoch });
+        command.Parameters.Add(new() { Value = after?.Subject ?? "" });
+        command.Parameters.Add(new() { Value = page });
         var rows = new List<GuestRow>();
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

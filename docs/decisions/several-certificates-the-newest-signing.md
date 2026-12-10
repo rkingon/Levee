@@ -7,9 +7,9 @@ from: a consumer
 # Certificate rollover: several signing and encryption certificates
 
 Built: `Identity:Signing` and `Identity:Encryption` take one certificate (`:Path`) and several beside it (`:0:Path`,
-`:1:Path`): the newest signs and encrypts, every one configured validates and decrypts. Every one must be valid as the
-Host starts, and the newest must expire after every other: a certificate not yet valid refuses to start, naming it, and
-an older one that outlives, or expires with, the newest refuses to start, naming both.
+`:1:Path`): the newest signs and encrypts, every one configured validates and decrypts. A certificate not yet valid
+refuses to start, naming it; an older one that outlives, or expires with, the newest refuses to start, naming both; an
+older one already expired is tolerated, since the newest outlives it and it's never the one in use.
 
 **Why:** with one certificate, replacing it invalidated every token it issued at once. OpenIddict signs with the valid
 certificate that expires last, and of two that expire together with whichever it was given first; held to be the newest,

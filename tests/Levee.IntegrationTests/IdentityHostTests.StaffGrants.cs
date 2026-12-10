@@ -86,6 +86,31 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_staff_session_refreshed_once_an_older_grant_matches_too_is_still_held_to_the_grant_it_was_admitted_by()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Decided(m.Passwords()), staff: true);
+        var noa = await UserAsync(app, "noa.staff@example.test", "Correct-horse-54");
+        await ConfirmedAsync(app, noa, "noa.staff@example.test");
+        var older = await StaffGrantAsync(app, "noa.staff@corp.example.test");
+        var admitted = await StaffGrantAsync(app, "noa.staff@example.test");
+        using var http = Client(app);
+        await PasswordAsync(http, "noa.staff@example.test", "Correct-horse-54");
+        var admin = await AuthorizedAsync(http, "admin");
+
+        await ConfirmedAsync(app, noa, "noa.staff@corp.example.test");
+        var refreshed = await RefreshedAsync(http, admin, "admin");
+        var listed = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new ListStaff(), PlatformAdmin, Ct)).Value;
+        await StaffRevokedAsync(app, admitted.Id);
+        var after = await SendAsync(http, "identity.whoami", new { }, refreshed.GetProperty("access_token").GetString());
+        var again = await RefreshedAsync(http, refreshed, "admin");
+
+        Assert.Equal([noa], listed.Single(g => g.Id == older.Id).Subjects);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.Status);
+        Assert.Equal("invalid_grant", Error(again));
+    }
+
+    [Fact]
     public async Task Staff_by_their_domain_take_an_address_grant_made_for_them_since_as_they_sign_in_again()
     {
         var db = await DatabaseAsync();

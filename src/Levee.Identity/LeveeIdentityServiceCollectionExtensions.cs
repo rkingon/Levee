@@ -268,7 +268,8 @@ public static class LeveeIdentityServiceCollectionExtensions
         }
         var loaded = paths.Select(p => (p.Path, Certificate: Read(p.Key, p.Path, p.Password))).ToList();
         // OpenIddict orders the certificates once, as it starts, and uses the valid one that expires last (of two together, the
-        // one given first): every one valid now and the newest outliving the rest is what keeps "the newest signs" true.
+        // one given first): none valid only from later and the newest outliving the rest is what keeps "the newest signs" true;
+        // an older one expired is never that one, so it's tolerated.
         var now = DateTime.Now;
         if (loaded.FirstOrDefault(c => c.Certificate.NotBefore > now) is { Path: not null } staged)
         {
