@@ -382,11 +382,42 @@ internal static partial class Files
         {
             throw new CliException($"{existing} already exists; nothing was written.");
         }
+        var fresh = Unfoldered(files.Keys);
         foreach (var (path, content) in files)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, Lf(content));
             output.WriteLine($"  create  {path}");
+        }
+        Announce(fresh);
+    }
+
+    /// <summary>Of <paramref name="paths"/>, those whose folder isn't there yet: what <see cref="Announce"/> is told once they're written.</summary>
+    public static IReadOnlyList<string> Unfoldered(IEnumerable<string> paths) => [.. paths.Where(p => !Directory.Exists(Path.GetDirectoryName(p)))];
+
+    /// <summary>
+    /// Tells a running <c>dotnet watch</c> (<c>dotnet levee dev</c>'s) of files written into folders that weren't there. On
+    /// Linux a new folder is watched only once its own event is handled, so a file written into it at once is never seen;
+    /// a change to a project file always is, and has the watch evaluate the project again, which finds them. So each project
+    /// holding one is written again, byte for byte as it was.
+    /// </summary>
+    public static void Announce(IEnumerable<string> written)
+    {
+        foreach (var project in written.Select(Owner).OfType<string>().Distinct(StringComparer.Ordinal))
+        {
+            File.WriteAllBytes(project, File.ReadAllBytes(project));
+        }
+
+        static string? Owner(string file)
+        {
+            for (var dir = new DirectoryInfo(Path.GetDirectoryName(Path.GetFullPath(file))!); dir is not null; dir = dir.Parent)
+            {
+                if (dir.EnumerateFiles("*.csproj").FirstOrDefault() is { } project)
+                {
+                    return project.FullName;
+                }
+            }
+            return null;
         }
     }
 
