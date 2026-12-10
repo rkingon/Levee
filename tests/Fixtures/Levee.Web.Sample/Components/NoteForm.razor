@@ -6,7 +6,8 @@
     {
         <p id="text-error" class="text-sm text-destructive">@error</p>
     }
-    <button type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
+    @* An id, as generate form gives every control: htmx gives the button focus back after the swap, which a refusal takes. *@
+    <button id="note-form-submit" type="submit" class="rounded-control bg-primary p-2 text-primary-foreground">Save</button>
 </HxForm>
 
 @code {

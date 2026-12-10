@@ -145,6 +145,38 @@ public sealed class ProviderSdkTests
     }
 
     [Theory]
+    [InlineData("private readonly HttpClient _kept = acme.Transport();", "public override HttpClient CreateHttpClient(AcmeConfig config) => _kept;", "AcmeKeeps._kept")]
+    [InlineData("private HttpClient Kept { get; } = acme.Transport();", "public override HttpClient CreateHttpClient(AcmeConfig config) => Kept;", "AcmeKeeps.Kept")]
+    public async Task A_transport_kept_for_a_vendors_factory_is_refused_once_as_the_transport(string kept, string handed, string where)
+    {
+        var refused = await Refused($$"""
+            {{Api}}
+
+            public sealed class AcmeKeeps(ProviderClient<AcmeApi> acme) : AcmeHttpFactory
+            {
+                {{kept}}
+
+                {{handed}}
+            }
+            """);
+
+        Assert.StartsWith($"{where} keeps or uses the transport ProviderClient<AcmeApi>.Transport() makes", Assert.Single(refused), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_field_holding_a_client_made_otherwise_is_still_refused_as_held() =>
+        Assert.Contains(await Refused($$"""
+            {{Api}}
+
+            public sealed class AcmeKeeps : AcmeHttpFactory
+            {
+                private readonly HttpClient _kept = new();
+
+                public override HttpClient CreateHttpClient(AcmeConfig config) => _kept;
+            }
+            """), m => m.StartsWith("AcmeKeeps._kept, an HttpClient,", StringComparison.Ordinal));
+
+    [Theory]
     [InlineData("=> (HttpClient)_held;")]
     [InlineData("{ Func<HttpClient> made = () => acme.Transport(); return made(); }")]
     public async Task A_vendors_factory_returning_anything_but_the_transport_is_refused(string body)

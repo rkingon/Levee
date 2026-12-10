@@ -63,6 +63,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                     OperationKind.ObjectCreation, OperationKind.Invocation, OperationKind.MethodReference, OperationKind.PropertyReference,
                     OperationKind.FieldReference, OperationKind.EventReference);
                 start.RegisterSymbolAction(c => http.OnHeld(c, role), SymbolKind.NamedType);
+                start.RegisterOperationAction(c => Known.Unless(c, () => http.OnInitialized(c, role)), OperationKind.FieldInitializer, OperationKind.PropertyInitializer);
                 start.RegisterOperationAction(c => Known.Unless(c, () => http.OnReturned(c)), OperationKind.Return);
             }
             if (start.Compilation.GetTypeByMetadataName(ProviderClient) is { } client)
@@ -849,8 +850,8 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                 IObjectCreationOperation { Type: INamedTypeSymbol type } when Sends(type) => $"new {type.Name}",
                 IInvocationOperation i => Member(i.TargetMethod, i.TargetMethod.ReturnType),
                 IMethodReferenceOperation m => Member(m.Method, m.Method.ReturnType),
-                IPropertyReferenceOperation p when !Configures(p, role) => Member(p.Property, p.Property.Type),
-                IFieldReferenceOperation f => Member(f.Field, f.Field.Type),
+                IPropertyReferenceOperation p when !Configures(p, role) && (Held(p.Property.Type) is null || !KeptTransport(p.Property, p.SemanticModel)) => Member(p.Property, p.Property.Type),
+                IFieldReferenceOperation f when Held(f.Field.Type) is null || !KeptTransport(f.Field, f.SemanticModel) => Member(f.Field, f.Field.Type),
                 IEventReferenceOperation e => Member(e.Event, e.Event.Type),
                 _ => null,
             };
@@ -893,12 +894,59 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                 {
                     continue;
                 }
+                // What it's initialized with decides it: the transport kept is LEVEE023 once, as the transport (OnInitialized).
+                if (Initializer(symbol) is not null)
+                {
+                    continue;
+                }
                 if (Held(heldType) is { } raw && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
                 {
-                    context.ReportDiagnostic(Raw(role, location, $"{type.Name}.{symbol.Name}, a {raw.Name},"));
+                    context.ReportDiagnostic(Raw(role, location, Holding(type, symbol, raw)));
                 }
             }
         }
+
+        /// <summary>
+        /// A field or property of a sender's type held by its initializer: refused as held unless what initializes it is the
+        /// transport, which the transport's own use already refuses (OnUsed), so a kept transport is refused once.
+        /// </summary>
+        public void OnInitialized(OperationAnalysisContext context, Role role)
+        {
+            var (members, value) = context.Operation switch
+            {
+                IFieldInitializerOperation f => (f.InitializedFields.Cast<ISymbol>().Select(m => (m, ((IFieldSymbol)m).Type)), f.Value),
+                IPropertyInitializerOperation p => (p.InitializedProperties.Cast<ISymbol>().Select(m => (m, ((IPropertySymbol)m).Type)), p.Value),
+                _ => (Enumerable.Empty<(ISymbol, ITypeSymbol)>(), null),
+            };
+            if (IsTransportMade(value))
+            {
+                return;
+            }
+            foreach (var (member, heldType) in members)
+            {
+                if (Held(heldType) is { } raw && member.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
+                {
+                    context.ReportDiagnostic(Raw(role, location, Holding(member.ContainingType, member, raw)));
+                }
+            }
+        }
+
+        private static string Holding(INamedTypeSymbol type, ISymbol member, INamedTypeSymbol raw) =>
+            $"{type.Name}.{member.Name}, {(raw.Name.StartsWith("Http", StringComparison.Ordinal) || "AEIOU".IndexOf(raw.Name[0]) >= 0 ? "an" : "a")} {raw.Name},";
+
+        private static bool IsTransportMade(IOperation? value) => Unwrapped(value) is IInvocationOperation made && IsTransport(made.TargetMethod);
+
+        /// <summary>What a field or property declared here is initialized with, as written: null for one with none.</summary>
+        private static ExpressionSyntax? Initializer(ISymbol member) => member.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax() switch
+        {
+            VariableDeclaratorSyntax { Initializer.Value: { } value } => value,
+            PropertyDeclarationSyntax { Initializer.Value: { } value } => value,
+            _ => null,
+        };
+
+        /// <summary>A field or property initialized with the transport, as <paramref name="model"/>'s tree declares it: its uses are the transport's, refused where it's made.</summary>
+        private static bool KeptTransport(ISymbol member, SemanticModel? model) =>
+            model is not null && Initializer(member) is { } value && value.SyntaxTree == model.SyntaxTree && IsTransportMade(model.GetOperation(value));
 
         /// <summary>
         /// What a vendor SDK's factory member returns is the transport, handed to the SDK as it's made: anything else (a value

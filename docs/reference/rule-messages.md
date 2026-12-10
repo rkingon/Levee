@@ -136,7 +136,7 @@ ProcessContext sends a process's operations through the dispatcher, taken in a �
 ## LEVEE013: The Host reaches the application only through the dispatcher
 
 ```text wrap
-… is …'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; move wiring that needs … into Composition, and owner work (migrations) into a Tool
+… is …'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; owner work (migrations) is a Tool's; …
 ```
 
 ## LEVEE014: Composition exposes only registration
@@ -248,7 +248,7 @@ This SQL calls levee_oxbow_cancel_job, which IJobs.CancelAsync alone calls, from
 ## LEVEE023: A vendor is called only through its typed provider client
 
 ```text wrap
-… in a … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
+… in an … project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider("<your-vendor>")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction("<your-action>", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client
 ```
 
 ```text wrap

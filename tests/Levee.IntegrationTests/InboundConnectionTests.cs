@@ -4,6 +4,7 @@ using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
+using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
@@ -127,6 +128,11 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
                 o.Queue = queue;
                 o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
             });
+            builder.Services.AddLeveeInbound<TelnyxNowHooks, HookBody>("telnyx-now", o =>
+            {
+                o.Queue = queue;
+                o.ConnectFrom<OrgLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.Base64, where: l => l.Enabled, account: l => l.Profile);
+            });
             builder.Services.AddLeveeInbound<CmsHooks, HookBody>("cms", o =>
             {
                 o.Queue = queue;
@@ -149,6 +155,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
             app.MapLeveeWebhook<ProjectHooks>("/webhooks/projects/{connection}");
             app.MapLeveeWebhook<OrgHooks>("/webhooks/orgs/{connection}");
             app.MapLeveeWebhook<TelnyxHooks>("/webhooks/telnyx/{connection}");
+            app.MapLeveeWebhook<TelnyxNowHooks>("/webhooks/telnyx-now/{connection}");
             app.MapLeveeWebhook<CmsHooks>("/webhooks/cms/{connection}");
             app.MapLeveeWebhook<SchedulerHooks>("/webhooks/scheduler/{connection}");
             app.MapLeveeWebhook<ModeHooks>("/webhooks/modes/{connection}");
@@ -313,6 +320,27 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         Assert.Equal(HttpStatusCode.OK, await PostAsync(a));
         Assert.Equal("processed", await SettledAsync(db, "t1"));
         Assert.Equal("rocket:telnyx:t1", await HooksAsync(db));
+    }
+
+    [Fact]
+    public async Task An_ed25519_delivery_a_test_signs_at_the_Hosts_time_posts_through_the_route_and_is_processed()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var key = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("org", line, "connect", "org-a", Convert.ToBase64String(LeveeEd25519Webhook.PublicKey(key)), Account: "profile-a"));
+        const string Body = """{"id":"n1","project":"rocket","account":"profile-a","text":"hi"}""";
+
+        using var stale = LeveeEd25519Webhook.Delivery($"/webhooks/telnyx-now/{line:D}", key, Body, "telnyx-signature-ed25519", InboundSignatureText.Base64,
+            "telnyx-timestamp", "|", DateTimeOffset.UtcNow.AddMinutes(-10));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.Http.SendAsync(stale, Ct)).StatusCode);
+        using var fresh = LeveeEd25519Webhook.Delivery($"/webhooks/telnyx-now/{line:D}", key, Body, "telnyx-signature-ed25519", InboundSignatureText.Base64,
+            "telnyx-timestamp", "|");
+        Assert.Equal(HttpStatusCode.OK, (await host.Http.SendAsync(fresh, Ct)).StatusCode);
+
+        Assert.Equal("processed", await SettledAsync(db, "n1"));
+        Assert.Equal("rocket:telnyx-now:n1", await HooksAsync(db));
     }
 
     [Fact]

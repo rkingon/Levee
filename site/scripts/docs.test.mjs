@@ -105,6 +105,14 @@ test("a page's link to main's files on GitHub names the tree its build is of, as
 	assert.equal(relinker(new Map())('[c](https://github.com/rkingon/Levee/tree/main/docs/changelog)', 'docs/roadmap.md'), `[c](${repo}/tree/${ref}/docs/changelog)`);
 });
 
+test("a rule's link to another rule's section is to that rule's page, as every page's is", () => {
+	const relink = relinker(new Map());
+	const own = relink('[LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)', 'docs/rules.md');
+	assert.match(own, /\]\([^)]*rules\/levee120\/\)$/);
+	assert.equal(relink('[below](#the-wrong-shape)', 'docs/rules.md'), '[below](#the-wrong-shape)');
+	assert.equal(relink('[LEVEE120](#levee120-x)', 'docs/web.md'), '[LEVEE120](#levee120-x)');
+});
+
 test("a page's pinned tool is pinned to a release: the docs' own, or the latest before them", () => {
 	const page = read('docs/quickstart.md');
 	assert.match(page, /dotnet tool exec levee\.cli@<version> new Acme\.Billing/);

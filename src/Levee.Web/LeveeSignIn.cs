@@ -510,7 +510,7 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         && accepts.Any(a => a.MediaType.Equals("text/event-stream", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The page an htmx request came from (<c>HX-Current-URL</c>), when it's this web's; its root otherwise.</summary>
-    private static string Page(HttpRequest request) =>
+    internal static string Page(HttpRequest request) =>
         Uri.TryCreate(request.Headers["HX-Current-URL"].ToString(), UriKind.Absolute, out var page)
         && string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
         && string.Equals(page.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)

@@ -575,7 +575,8 @@ internal static class InboundChecks
 
     public static readonly RunTimeCheck Unsealed = new(Area,
         "The inbound source {0} has nothing to seal a delivery with: Levee's jobs aren't composed here, or have no args protector. "
-        + "Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.");
+        + "Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), "
+        + "over a key ring every node shares, in every Host that accepts or processes deliveries.");
 
     public static readonly RunTimeCheck ParentUnheld = new(Area,
         "The inbound source {0}'s connection is bound under the parent {2}, but its caller, a {1}, isn't held to that parent: its writes would run where nothing holds them. "
@@ -617,7 +618,8 @@ internal static class InboundChecks
 
     public static readonly StartupCheck UnsealedAtStart = new(Area,
         "The inbound sources {0} keep what they accept sealed, and Levee's jobs here have no args protector: nothing would seal a delivery or what its processing keeps, so the app doesn't start. "
-        + "Fix: AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), over a key ring every node shares, in every Host that accepts or processes deliveries.");
+        + "Fix: reference the Oxbow.DataProtection package where the app composes, at the version of Oxbow Levee.Oxbow takes, and call AddLeveeOxbow(...).AddLeveeJobs().AddArgsEncryption(...), "
+        + "over a key ring every node shares, in every Host that accepts or processes deliveries.");
 }
 
 /// <summary>

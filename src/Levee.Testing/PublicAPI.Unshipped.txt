@@ -1,1 +1,5 @@
 #nullable enable
+static Levee.Testing.AccessRequests.For(string! access, Levee.Principal! principal, Levee.WorkScope! scope, Levee.Join joins) -> Levee.AccessRequest!
+Levee.Testing.LeveeEd25519Webhook
+static Levee.Testing.LeveeEd25519Webhook.Delivery(string! path, byte[]! privateKey, string! body, string! signatureHeader, Levee.InboundSignatureText signatureText, string! timestampHeader, string! separator, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!
+static Levee.Testing.LeveeEd25519Webhook.PublicKey(byte[]! privateKey) -> byte[]!

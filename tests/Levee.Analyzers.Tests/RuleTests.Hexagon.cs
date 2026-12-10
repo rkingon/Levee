@@ -91,6 +91,20 @@ public sealed partial class RuleTests
         Assert.Equal(refused, output.Ids.Contains("LEVEE015"));
     }
 
+    [Theory]
+    [InlineData(false, "moves into a Composition project, which this app has none of yet: a project with <LeveeRole>Composition</LeveeRole> referencing the Adapters project")]
+    [InlineData(true, "wiring that needs Ticket moves into App.Composition, beside the app's registration")]
+    public async Task A_hosts_wiring_that_names_a_domain_type_is_told_where_it_moves_with_or_without_a_Composition_project(bool composed, string fix)
+    {
+        var domain = await CompileWithTasks("Domain", "namespace App;\npublic sealed class Ticket;", "App.Domain");
+        var composition = await CompileWithTasks("Composition", "public static class Wiring { public static void Add() { } }", "App.Composition");
+        var host = await CompileWithTasks("Host", "public static class Program { public static Type Root() => typeof(App.Ticket); }", "App.Host",
+            [domain.Reference(), .. composed ? new[] { composition.Reference() } : []]);
+
+        var refused = Assert.Single(host.Errors, e => e.Id == "LEVEE013").GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains(fix, refused, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_host_reaches_nothing_of_the_applications_through_var()
     {

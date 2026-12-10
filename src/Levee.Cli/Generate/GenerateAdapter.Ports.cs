@@ -140,6 +140,16 @@ internal static partial class GenerateAdapter
                 x.p.GetCustomAttributesData().Any(a => a.AttributeType.FullName == "Levee.SendIdAttribute"), x.p.ParameterType.FullName ?? ""))]);
     }
 
+    private static readonly Dictionary<string, string> Keywords = new(StringComparer.Ordinal)
+    {
+        ["System.Boolean"] = "bool", ["System.Byte"] = "byte", ["System.SByte"] = "sbyte", ["System.Char"] = "char", ["System.Decimal"] = "decimal",
+        ["System.Double"] = "double", ["System.Single"] = "float", ["System.Int16"] = "short", ["System.UInt16"] = "ushort", ["System.Int32"] = "int",
+        ["System.UInt32"] = "uint", ["System.Int64"] = "long", ["System.UInt64"] = "ulong", ["System.Object"] = "object", ["System.String"] = "string",
+    };
+
+    /// <summary>The C# keyword for a type, as a port declares it, or null.</summary>
+    private static string? Keyword(Type type) => Keywords.GetValueOrDefault(type.FullName ?? "");
+
     /// <summary>
     /// Types as C# writes them, each by its simple name under a using of its namespace, unless that name is ambiguous: two
     /// types the port names share it, or a namespace the adapter imports (Levee's, System's) has one.
@@ -159,13 +169,6 @@ internal static partial class GenerateAdapter
 
         // Levee.Http isn't in an Application's build, so its public names are its own.
         private static readonly string[] Http = ["Acts", "ProviderActionAttribute", "ProviderAttribute", "ProviderClient", "ProviderOptions", "ProviderReply", "ProviderRequest"];
-
-        private static readonly Dictionary<string, string> Keywords = new(StringComparer.Ordinal)
-        {
-            ["System.Boolean"] = "bool", ["System.Byte"] = "byte", ["System.SByte"] = "sbyte", ["System.Char"] = "char", ["System.Decimal"] = "decimal",
-            ["System.Double"] = "double", ["System.Single"] = "float", ["System.Int16"] = "short", ["System.UInt16"] = "ushort", ["System.Int32"] = "int",
-            ["System.UInt32"] = "uint", ["System.Int64"] = "long", ["System.UInt64"] = "ulong", ["System.Object"] = "object", ["System.String"] = "string",
-        };
 
         private readonly Dictionary<string, HashSet<string>> _named = new(StringComparer.Ordinal);
         private HashSet<string>? _ambiguous;
@@ -254,7 +257,7 @@ internal static partial class GenerateAdapter
                     Walk(argument);
                 }
             }
-            if (Keywords.ContainsKey(type.FullName ?? "") || IsTuple(type) || type.FullName?.StartsWith("System.Nullable`", StringComparison.Ordinal) == true)
+            if (Keyword(type) is not null || IsTuple(type) || type.FullName?.StartsWith("System.Nullable`", StringComparison.Ordinal) == true)
             {
                 return;
             }
@@ -278,7 +281,7 @@ internal static partial class GenerateAdapter
             {
                 return $"{Render(type.GetElementType()!, nullability?.ElementType, tupleNames)}[{new string(',', type.GetArrayRank() - 1)}]{nullable}";
             }
-            if (Keywords.TryGetValue(type.FullName ?? "", out var keyword))
+            if (Keyword(type) is { } keyword)
             {
                 return keyword + nullable;
             }

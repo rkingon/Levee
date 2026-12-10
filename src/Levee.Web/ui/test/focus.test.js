@@ -59,11 +59,26 @@ describe('whereFocusGoes', () => {
     assert.equal(focus.whereFocusGoes(old.form, null, new WeakSet()), null);
   });
 
-  it('leaves focus where it is when it is already inside what settled', () => {
+  it('leaves focus where it is when it is already on a refused field of what settled', () => {
+    const answered = form(true);
+
+    assert.equal(focus.whereFocusGoes(answered.form, answered.field, new WeakSet()), null);
+  });
+
+  it('takes focus from the submit button htmx gave it back to, by its id, to the refused field', () => {
     const answered = form(true);
     const button = answered.form.children[2];
+    button.attributes.id = 'new-note-submit';
 
-    assert.equal(focus.whereFocusGoes(answered.form, button, new WeakSet()), null);
+    assert.equal(focus.whereFocusGoes(answered.form, button, new WeakSet()), answered.field);
+  });
+
+  it('takes focus from a field that was not refused, submitted from with Enter, to the one that was', () => {
+    const title = new Node('input', { 'aria-invalid': 'false' });
+    const text = new Node('textarea', { 'aria-invalid': 'true' });
+    const answered = new Node('form', {}, [title, text, new Node('button')]);
+
+    assert.equal(focus.whereFocusGoes(answered, title, new WeakSet()), text);
   });
 
   it('otherwise focuses the first [data-focus] the swap brought, once', () => {

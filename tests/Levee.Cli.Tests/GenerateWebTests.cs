@@ -27,6 +27,24 @@ public sealed class GenerateWebTests : IDisposable
     private static int Count(string text, string part) => (text.Length - text.Replace(part, "", StringComparison.Ordinal).Length) / part.Length;
 
     [Fact]
+    public async Task A_web_added_to_an_app_whose_Host_reads_a_tenant_claim_signs_in_for_development_with_one()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--no-build")).Code);
+        // As an app made before its caller was a member alone has it.
+        var policy = Path.Combine(App, "src", "Acme.Billing.Host", "AccessPolicy.cs");
+        await File.WriteAllTextAsync(policy, (await File.ReadAllTextAsync(policy, TestContext.Current.CancellationToken))
+            .Replace("return user.FindFirstValue(\"sub\")", "var tenant = user.FindFirstValue(\"tenant\");\n        return user.FindFirstValue(\"sub\")", StringComparison.Ordinal),
+            TestContext.Current.CancellationToken);
+
+        var (code, _, error) = await Run(App, "generate", "web", "Admin");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\", \"ada\"), new DevelopmentSignInField(\"tenant\", \"Tenant\", \"acme\"));",
+            Read("src", "Acme.Billing.Admin", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("[new(\"sub\", \"ada\"), new(\"tenant\", \"acme\"), new(\"returnUrl\", \"/\")", Read("tests", "Acme.Billing.Tests", "Admin", "AdminPagesTests.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task New_with_two_webs_writes_each_through_the_generator_and_one_shared_project()
     {
         var (code, output, error) = await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--web", "Admin", "--no-build");
@@ -58,8 +76,9 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("web.UseSetting(\"Levee:Platform\", ", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         // Signed in for development, with the Host authenticating what the web forwards.
         // The sign-in's fields are the app's, the claims its Host's Authentication.Principal reads: nothing of Levee's names them.
-        Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\", \"ada\"), new(\"tenant\", \"Tenant\", \"acme\"));", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
-        Assert.Contains("user.FindFirstValue(\"tenant\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\", \"ada\"));", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains("user.FindFirstValue(\"sub\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("FindFirstValue(\"tenant\")", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeDevelopmentSignIn();", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         // Outside Development, the identity provider, the session's tokens kept.
         Assert.Contains("authentication.AddLeveeSignIn(builder.Configuration);", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
@@ -70,7 +89,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("Published_before_the_identity_provider_is_wired_a_caller_who_didnt_sign_in_is_sent_as_no_one", Read("tests", "Acme.Billing.Tests", "Site", "SitePagesTests.cs"), StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopment();", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("app.UseAuthentication();\napp.MapLeveeOperations(http => Authentication.Principal(http.User));", Read("src", "Acme.Billing.Host", "Program.cs"), StringComparison.Ordinal);
-        Assert.Contains("(\"member\", Member member) when", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.Contains("(\"member\", Member) => null,", Read("src", "Acme.Billing.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Web", "ui", "src", "elements", "acme-time.ts")));
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ui", "src", "elements", "acme-count.ts")));
         Assert.Contains("<acme-time><time", Read("src", "Acme.Billing.Admin", "Components", "PingAnswer.razor"), StringComparison.Ordinal);

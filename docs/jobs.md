@@ -95,7 +95,9 @@ operation as a principal it makes, as [the nightly run's worker](#scheduled-work
   into the app's own principal; one restored as another subject, or a caller-scoped job whose caller is now scoped
   elsewhere, is cancelled rather than moved. A member's job (`job.Member`) runs only restored as a member principal, so
   an app whose members enqueue registers one in Composition (`services.AddScoped<IJobPrincipals, JobMembers>()`);
-  without it, their jobs and processes are cancelled:
+  without it, their jobs and processes are cancelled. `dotnet levee new` writes the one its member needs, `JobPrincipals`
+  beside the access policy (`job.Member ? new Member(job.Subject) : job`), with its tests; an app with more principals
+  grows it as these docs' app does:
 
 <!-- snippet: job-principals -->
 ```csharp
@@ -1064,3 +1066,5 @@ whether a job's operation declares a discard and what it writes, and whether job
   a job.
 - [Skip Oxbow's unknown-kind check where a process works some queues](decisions/every-worker-registered-in-every-process.md):
   register every worker in every process; choose queues per process.
+- [A rule refusing a job's id taken from the caller](decisions/a-job-id-taken-from-the-caller.md): keep the id the
+  enqueue answered on what the write changes, and cancel from there; the write's scope bounds the rest.

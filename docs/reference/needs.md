@@ -221,7 +221,7 @@ read the code it's compiled from before inventing:
 ### A test of the pipeline as production runs it, or of a vendor's webhook
 
 - `LeveePostgres`: The scaffold's PipelineFixture: WebApplicationFactory&lt;Entry> on LeveePostgres.StartAsync, connected as the app's role under row-level security; tests send through the Dispatcher as a principal in their own tenant. An adapter's test fakes the vendor's wire. ([Testing](../testing.md))
-- `LeveeStandardWebhook`: LeveeStandardWebhook.Delivery("/webhooks/&lt;vendor>/&lt;connection>", secret, body, eventId) with the Host's test client, through MapLeveeWebhook as in production, awaiting what processing committed. A source signed otherwise: posted as its vendor documents. ([A vendor's deliveries: Testing it](../inbound.md#testing-it))
+- `LeveeStandardWebhook`: LeveeStandardWebhook.Delivery("/webhooks/&lt;vendor>/&lt;connection>", secret, body, eventId) with the Host's test client, through MapLeveeWebhook as in production, awaiting what processing committed. Ed25519: LeveeEd25519Webhook.Delivery, a test's own key. Otherwise: as its vendor documents. ([A vendor's deliveries: Testing it](../inbound.md#testing-it))
 
 ### A value with rules of its own (an email address, a postcode, a typed id, a code or identifier with a fixed format: a serial number, a registration)
 
@@ -371,8 +371,8 @@ read the code it's compiled from before inventing:
 
 ### Signing in while developing (a web, curl, an MCP client, a test over HTTP)
 
-- `LeveeDevelopmentAuthentication`: Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new("sub", "Subject"), new("tenant", "Tenant")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. ([Webs: Signing in](../web.md#signing-in))
-- `LeveeDevelopmentToken`: A Development token as the bearer: dotnet levee token sub=ada tenant=acme prints one; a test, LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")); each a claim the Host's AddLeveeDevelopment() reads. Development only; no token format of the app's. ([Webs: Signing in](../web.md#signing-in))
+- `LeveeDevelopmentAuthentication`: Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. ([Webs: Signing in](../web.md#signing-in))
+- `LeveeDevelopmentToken`: A Development token as the bearer: dotnet levee token sub=ada prints one; a test, LeveeDevelopmentToken.For(("sub", "ada")); each a claim the Host's AddLeveeDevelopment() reads. Development only; no token format of the app's. ([Webs: Signing in](../web.md#signing-in))
 
 ### Signing people in, in production (a password, a passkey, an external login)
 

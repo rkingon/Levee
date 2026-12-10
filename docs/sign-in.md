@@ -993,15 +993,15 @@ steps, in this order, each building:
 
 1. **The package:** `Levee.Identity` in `Directory.Packages.props`, at Levee's version, referenced by the Host, the Tool and
    the tests.
-2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)), beside the scaffold's
-   `Member` for now, and the membership's roles on `AddLeveeOperations`
-   ([Operations](operations.md#you-write)).
+2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)); the scaffold's `Member` is
+   already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
+   `AddLeveeOperations` ([Operations](operations.md#you-write)).
 3. **The Host:** `AddLeveeIdentity` with the methods it declares, then `UseAuthentication`, `UseAuthorization`,
    `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` ([You write](#you-write)); its MCP
    takes `LeveeSignIn.Principal(request.User)` where it took `Authentication.Principal(request.User)`
    ([Third-party clients](#third-party-clients)). `AddLeveeDevelopment` and `Authentication.cs` go.
-4. **The policy:** grants by the roles' words to the person record, `Member` gone with its grants, and its tests with them
-   ([Security](security.md#you-write)).
+4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
+   its own ([Security](security.md#you-write)).
 5. **The Tool:** the store migrated and granted every deploy ([You write](#you-write)).
 6. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
 

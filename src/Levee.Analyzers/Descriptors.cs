@@ -154,7 +154,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor HostReach = Rule(
         "LEVEE013", "The Host reaches the application only through the dispatcher",
-        "{0} is {1}'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; move wiring that needs {0} into Composition, and owner work (migrations) into a Tool");
+        "{0} is {1}'s, and a Host names nothing of Application's or Domain's and drives nothing of theirs or an adapter's. Fix: send an operation through the Dispatcher; owner work (migrations) is a Tool's; {2}");
 
     public static readonly DiagnosticDescriptor CompositionSurface = Rule(
         "LEVEE014", "Composition exposes only registration",
@@ -235,7 +235,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor RawHttp = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",
-        "{0} in a {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
+        "{0} in an {1} project sends HTTP around a typed provider client: its calls have no total timeout, retry whatever they send whatever it does at the vendor, aren't told per attempt, and fail as exceptions instead of Levee's errors. Fix: declare a typed provider client, a class marked [Provider(\"<your-vendor>\")] taking ProviderClient<itself>, each vendor action a method marked [ProviderAction(\"<your-action>\", Acts.Reads)], Acts.Idempotently or Acts.ByKey sending through it; register it in the adapter's registration, services.AddLeveeProvider<<YourVendorClient>>(http => http.BaseAddress = <YourVendorUri>), authentication a DelegatingHandler added to what that returns; the adapter takes the typed client");
 
     public static readonly DiagnosticDescriptor UndeclaredAction = Rule(
         "LEVEE023", "A vendor is called only through its typed provider client",

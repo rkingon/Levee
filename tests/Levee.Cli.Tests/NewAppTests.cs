@@ -116,7 +116,10 @@ public sealed class NewAppTests : IDisposable
 
         // The default: HTTP, jobs, the Host its own composition root.
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
-        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration);", plain, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));", plain, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
+        Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.Tests", "JobPrincipalsTests.cs")));
         Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Mcp", plain, StringComparison.Ordinal);
@@ -127,6 +130,9 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("WithLeveeOperations(request => ValueTask.FromResult(Authentication.Principal(request.User)));", full, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", full, StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);
+        // Working no queue, it runs no job, so nothing restores one.
+        Assert.DoesNotContain("JobPrincipal", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(_dir, "Full", "tests", "Full.Tests", "JobPrincipalsTests.cs")));
         Assert.Contains("<LeveeRole>Composition</LeveeRole>", Read("Full", "src", "Full.Composition", "Full.Composition.csproj"), StringComparison.Ordinal);
         Assert.Contains("../Full.Composition/Full.Composition.csproj", Read("Full", "src", "Full.Host", "Full.Host.csproj"), StringComparison.Ordinal);
         Assert.Contains("internal sealed class AccessPolicy", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);

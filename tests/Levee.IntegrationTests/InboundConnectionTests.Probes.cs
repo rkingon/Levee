@@ -327,7 +327,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
             ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "sockets" }) => null,
-            ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" }) => null,
+            ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" or "telnyx-now" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
                 || job.Subject.StartsWith("connection/modes/", StringComparison.Ordinal) => null,
@@ -388,6 +388,20 @@ internal sealed class TelnyxHooks() : HookSource("telnyx")
 
     public override bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
         InboundSignatures.Ed25519(envelope, material, SignedAt, "telnyx-signature-ed25519", InboundSignatureText.Base64, "telnyx-timestamp", "|")
+        && JsonSerializer.Deserialize<HookBody>(envelope.Body.Span, JsonSerializerOptions.Web)?.Account is { } signed && signed == material.Account;
+}
+
+/// <summary>As Telnyx signs, verified at the Host's own time: what a test signs fresh (LeveeEd25519Webhook) posts through its route.</summary>
+internal sealed class TelnyxNowHooks() : HookSource("telnyx-now")
+{
+    public override string? EventId(InboundEnvelope envelope)
+    {
+        using var body = JsonDocument.Parse(envelope.Body);
+        return body.RootElement.GetProperty("id").GetString();
+    }
+
+    public override bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) =>
+        InboundSignatures.Ed25519(envelope, material, now, "telnyx-signature-ed25519", InboundSignatureText.Base64, "telnyx-timestamp", "|")
         && JsonSerializer.Deserialize<HookBody>(envelope.Body.Span, JsonSerializerOptions.Web)?.Account is { } signed && signed == material.Account;
 }
 

@@ -1994,9 +1994,10 @@ there to write it with.
 
 ## Levee.Testing
 
-**`Levee.Testing.AccessRequests`**: What the dispatcher asks an app's `IAccessPolicy`, for the policy's own tests: the policy is the app's, so no rule of Levee's can know its tenancy, and its tests are what fail when a grant stops comparing the caller's tenant with the scope.
+**`Levee.Testing.AccessRequests`**: What the dispatcher asks an app's `IAccessPolicy`, for the policy's own tests: the policy is the app's, so no rule of Levee's can know what it grants, and its tests are what fail when a grant widens.
 
 - `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope) -> Levee.AccessRequest!`: A request for an operation declaring `access`, sent by `principal` in `scope`: a tenant's (`new WorkScope("acme", ReadOnly: true)`), every tenant's (`new WorkScope(null, ReadOnly: true)`), no one's (`new WorkScope(null, ReadOnly: true) { Unscoped = true }`) or, for a caller held to a parent, its parent's level (`new WorkScope(null, ReadOnly: true) { Parent = "org-1" }`). A read-only scope is a read's, any other a write's.
+- `static For(string! access, Levee.Principal! principal, Levee.WorkScope! scope, Levee.Join joins) -> Levee.AccessRequest!`: As `AccessRequests.For`, for a write that makes its caller a member as it opens (`joins`): its caller's role there is the one it joins as, so no role of theirs is checked.
 
 **`Levee.Testing.AdapterOperation`**: An operation's handler, as a test of an adapter alone runs one: what an adapter's keyed or state-changing vendor actions are sent from in production (an `Effects.External` operation's handler), so its test sends them over a `VendorWire` as production does, its key held as there and on each `VendorSend`. Levee.Testing is a test's alone (LEVEE002), so nothing that ships runs code this way.
 
@@ -2042,9 +2043,14 @@ there to write it with.
 - `Lost = 6 -> Levee.Testing.InboundPollEnd`: Its lease, cursor or root changed while it read: nothing kept.
 - `Refused = 5 -> Levee.Testing.InboundPollEnd`: Refused, or the poll threw: backed off.
 
-**`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada tenant=acme` prints one.
+**`Levee.Testing.LeveeDevelopmentToken`**: A Development token, as a web's Development sign-in makes one, for a test that calls the Host over HTTP or MCP as a signed-in caller: `Authorization: Bearer` it, and the Host's `AddLeveeDevelopment()` makes each value a claim of its name, the first who signed in, so its principal is made by the same delegate production's token goes through. Outside a test, `dotnet levee token sub=ada` prints one.
 
 - `static For(params (string! Claim, string! Value)[]! claims) -> string!`: A token carrying `claims`, each named as the app's identity provider names it (`("sub", "ada")`, `("tenant", "acme")`), in order: at least one, each named once, none blank.
+
+**`Levee.Testing.LeveeEd25519Webhook`**: A delivery signed as a vendor that signs with Ed25519 signs it (Telnyx, Discord), for a test that posts to a Host's `MapLeveeWebhook` route at the Host's own time: verified by `InboundSignatures.Ed25519` as production's is. .NET signs no Ed25519, and a vector kept from the vendor is outside the five-minute window minutes after it was signed. For a test's own key only: it isn't constant time.
+
+- `static Delivery(string! path, byte[]! privateKey, string! body, string! signatureHeader, Levee.InboundSignatureText signatureText, string! timestampHeader, string! separator, System.DateTimeOffset? at = null) -> System.Net.Http.HttpRequestMessage!`: A POST of `body` (JSON) to `path`, signed with `privateKey` over `{timestamp}{separator}{body}`, as `InboundSignatures.Ed25519` verifies it with the same headers, encoding and separator, the timestamp in seconds as sent at `at` (now when null).
+- `static PublicKey(byte[]! privateKey) -> byte[]!`: The public key (32 bytes) of `privateKey`, a 32-byte seed: what the connection is given, as the vendor publishes its own.
 
 **`Levee.Testing.LeveePostgres`**: Postgres for pipeline tests as production has it. The dispatcher's guarantees (row-level security, the guard on the context, the audit) live in the database, so a test of the pipeline runs against one, not a fake.
 
@@ -2339,7 +2345,7 @@ there to write it with.
 **`Levee.Web.LeveeResults`**: What a web's endpoint answers: a component as a fragment for htmx to swap, the form again when its input was refused, or an operation's failure as the browser should see it.
 
 - `static Answer<T>(Levee.Result<T> result, System.Func<T, Microsoft.AspNetCore.Http.IResult!>! ok, System.Func<Levee.Error!, Microsoft.AspNetCore.Http.IResult!>? invalid = null) -> Microsoft.AspNetCore.Http.IResult!`
-- `static Failure(Levee.Error! error) -> Microsoft.AspNetCore.Http.IResult!`: An operation's failure, at its kind's status. To htmx it's the problem, which the layout's `<levee-failure>` shows (signed out, the page reloads so the sign-in takes over); to a whole page it's the status alone, so the app's status pages (`UseStatusCodePagesWithReExecute`) render it.
+- `static Failure(Levee.Error! error) -> Microsoft.AspNetCore.Http.IResult!`: An operation's failure, at its kind's status. To htmx it's the problem, which the layout's `<levee-failure>` shows (signed out, the browser goes to the web's sign-in and back to its page); to a whole page it's the status alone, so the app's status pages (`UseStatusCodePagesWithReExecute`) render it.
 - `static Fragment<TComponent>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
 - `static Invalid<TForm>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
 

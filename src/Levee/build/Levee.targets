@@ -15,7 +15,16 @@
   </ItemGroup>
 
   <!--
-    The rules are the build's: a project that turns its analyzers off, or leaves Levee's out, has none of them, with no reason
+    dotnet watch watches, each as a tree, only the folders that hold a project's items: a project with no file at its root
+    (Contracts, Application, whose files are all in folders) never sees a folder added beside the others, as a new
+    operation's is. Its project file is one at its root.
+  -->
+  <ItemGroup Condition="'$(LeveeRole)' != '' and '$(DotNetWatchBuild)' == 'true'">
+    <Watch Include="$(MSBuildProjectFullPath)" />
+  </ItemGroup>
+
+  <!--
+    The rules are the build's:a project that turns its analyzers off, or leaves Levee's out, has none of them, with no reason
     beside the code. dotnet levee check compiles once without them on purpose (LeveeCheck), then analyzes every project.
   -->
   <!--

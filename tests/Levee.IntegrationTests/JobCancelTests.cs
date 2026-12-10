@@ -23,7 +23,7 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
     private static readonly SystemPrincipal Platform = new("ops");
 
     /// <summary>A node: one that works the queue, or (<paramref name="works"/> false) one that only enqueues and cancels.</summary>
-    private IHost Build(bool works = true, bool pollOnly = false, Logs? logs = null)
+    private IHost Build(bool works = true, bool pollOnly = false, ILoggerProvider? logs = null)
     {
         var builder = Host.CreateApplicationBuilder();
         if (logs is not null)
@@ -139,6 +139,37 @@ public sealed class JobCancelTests(PostgresFixture postgres) : IClassFixture<Pos
         await StepHosts.EventuallyAsync(async () => await StateAsync(job) == "cancelled");
         Assert.Equal(1, Cancellable.Runs[id]);
         await writer.StopAsync(Ct);
+        await worker.StopAsync(Ct);
+    }
+
+    /// <summary>Oxbow's own log of a failed attempt: what a cancel the app asked for isn't.</summary>
+    private const int OxbowJobFailed = 4;
+
+    [Fact]
+    public async Task A_running_job_or_process_cancelled_by_a_write_is_logged_as_cancelled_never_as_a_failed_attempt()
+    {
+        var logs = new EventLogs();
+        using var worker = Build(logs: logs);
+        await worker.StartAsync(Ct);
+        var ada = NewMember();
+        var (busy, running, process) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        // A failed attempt, so the test sees Oxbow's warning where there is one.
+        var failed = await SendAsync(worker, new QueueCancellable(ada.Tenant, busy, null, CancellableWork.BusyOnce), ada);
+        var job = await SendAsync(worker, new QueueCancellable(ada.Tenant, running, null, CancellableWork.UntilCancelled), ada);
+        var started = await SendAsync(worker, new StartCancellableProcess(ada.Tenant, process), ada);
+        await StepHosts.EventuallyAsync(() => Task.FromResult(Cancellable.Runs.ContainsKey(running) && Cancellable.Runs.ContainsKey(process)));
+        Cancellable.Release(process);
+
+        var cancelled = await SendAsync(worker, new CancelJobs(ada.Tenant, [job, started]), ada);
+
+        Assert.Equal(["Running", "Running"], cancelled);
+        await StepHosts.EventuallyAsync(async () => await StateAsync(job) == "cancelled" && await StateAsync(started) == "cancelled" && await StateAsync(failed) == "completed");
+        Assert.Contains(logs.Entries, e => e.EventId == OxbowJobFailed && e.Level == LogLevel.Warning && e.Message.Contains($"Job {failed} ", StringComparison.Ordinal));
+        foreach (var each in new[] { job, started })
+        {
+            Assert.DoesNotContain(logs.Entries, e => e.EventId == OxbowJobFailed && e.Message.Contains($"Job {each} ", StringComparison.Ordinal));
+            Assert.Single(logs.Entries, e => e.Level == LogLevel.Information && e.Message == $"Job {each} was cancelled by IJobs.CancelAsync as it ran, and isn't run again.");
+        }
         await worker.StopAsync(Ct);
     }
 
@@ -391,6 +422,7 @@ public enum CancellableWork
 {
     UntilCancelled,
     UntilReleased,
+    BusyOnce,
 }
 
 /// <summary>What each cancellable run saw, by its input's id, and the gates a test opens.</summary>
@@ -448,7 +480,7 @@ public sealed record QueueCancellableAsPlatform(string Tenant, DateTimeOffset Ru
 [Operation("probe.queue_cancellable_unscoped", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Unscoped = true)]
 public sealed record QueueCancellableUnscoped(DateTimeOffset RunAt) : IOperation<long>;
 
-[Operation("probe.run_cancellable", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true)]
+[Operation("probe.run_cancellable", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Internal = true, Errors = ["probe.busy"])]
 public sealed record RunCancellable(string Tenant, Guid Id, CancellableWork Work) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
@@ -577,6 +609,8 @@ internal sealed class RunCancellableHandler : IOperationHandler<RunCancellable, 
             case CancellableWork.UntilReleased:
                 await Cancellable.WaitAsync(operation.Id, Cancellable.Gate(operation.Id), ct);
                 break;
+            case CancellableWork.BusyOnce when Cancellable.Runs[operation.Id] == 1:
+                return Error.Unavailable("probe.busy", "Busy, once.", TimeSpan.FromMilliseconds(10));
         }
         return Unit.Value;
     }
@@ -679,5 +713,28 @@ internal sealed class CancellableProcess : IProcess<CancellableProcessInput>
             Cancellable.Cancelled[input.Id] = true;
             throw;
         }
+    }
+}
+
+/// <summary>Every log entry by its category, level and event id, as Oxbow's and Levee's own events name them.</summary>
+internal sealed class EventLogs : ILoggerProvider
+{
+    public ConcurrentQueue<(string Category, LogLevel Level, int EventId, string Message)> Entries { get; } = new();
+
+    public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+
+    public void Dispose()
+    {
+    }
+
+    private sealed class Logger(EventLogs logs, string category) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            logs.Entries.Enqueue((category, logLevel, eventId.Id, formatter(state, exception)));
     }
 }

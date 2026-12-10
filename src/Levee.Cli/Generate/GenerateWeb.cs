@@ -88,7 +88,11 @@ internal static partial class GenerateWeb
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
         // An app whose Host signs people in with Levee.Identity: the web signs in through it everywhere, Development too.
         var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(DevDatabase.SignsIn);
-        var web = new Web(app, name, prefix, isPublic, sharedTime, version, signsIn);
+        // An app made before its caller was a member alone reads a tenant claim too: its new web's Development sign-in asks for it.
+        var readsTenant = !isPublic && !signsIn && Files.ProjectsOf(app.Root, "Host").Concat(Files.ProjectsOf(app.Root, "Composition"))
+            .SelectMany(p => Directory.EnumerateFiles(Path.GetDirectoryName(p)!, "*.cs", SearchOption.TopDirectoryOnly))
+            .Any(f => File.ReadAllText(f).Contains("FindFirstValue(\"tenant\")", StringComparison.Ordinal));
+        var web = new Web(app, name, prefix, isPublic, sharedTime, version, signsIn, readsTenant);
 
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
         {
@@ -364,7 +368,7 @@ internal static partial class GenerateWeb
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
     /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
-    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, bool SignsIn)
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, bool SignsIn, bool ReadsTenant = false)
     {
         private string Project => $"{App.Name}.{Name}";
 
@@ -654,7 +658,7 @@ internal static partial class GenerateWeb
                     builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);
                     builder.Services.AddAuthorization();
                     """
-                : """
+                : $$"""
                     // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
                     builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
@@ -665,7 +669,7 @@ internal static partial class GenerateWeb
                     var authentication = builder.Services.AddAuthentication();
                     if (builder.Environment.IsDevelopment())
                     {
-                        authentication.AddLeveeDevelopmentSignIn(new("sub", "Subject", "ada"), new("tenant", "Tenant", "acme"));
+                        authentication.AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject", "ada"){{(ReadsTenant ? ", new DevelopmentSignInField(\"tenant\", \"Tenant\", \"acme\")" : "")}});
                     }
                     else
                     {
@@ -911,7 +915,7 @@ internal static partial class GenerateWeb
                     var form = await client.GetStringAsync("/_levee/sign-in", Ct);
 
                     using var signedIn = await client.PostAsync("/_levee/sign-in", new FormUrlEncodedContent(
-                        [new("sub", "ada"), new("tenant", "acme"), new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
+                        [new("sub", "ada"),{{(ReadsTenant ? " new(\"tenant\", \"acme\")," : "")}} new("returnUrl", "/"), new("__RequestVerificationToken", Field(form))]), Ct);
                     using var ping = new HttpRequestMessage(HttpMethod.Get, "/ping");
                     ping.Headers.Add("HX-Request", "true");
                     using var answered = await client.SendAsync(ping, Ct);

@@ -442,6 +442,22 @@ Wiring that needs Application's types moves into Composition. A Host may name an
 (a store, a migrator) drives it around the pipeline, so that's refused too: migrations are a Tool's. A delegate to an Application method
 (`Func<int> f = Rules.Decide`) is a call all the same.
 
+An app `dotnet levee new` made without `--composition` registers everything in the Host's `Program.cs`, and some wiring
+can't stay there: a connection's source (`ConnectFrom`) names the Domain root the connection is kept in. Nothing adds a
+Composition project after `new`, so the app adds it as `new --composition` writes it:
+
+1. **The project:** `src/<YourApp>.Composition/<YourApp>.Composition.csproj`, `<LeveeRole>Composition</LeveeRole>`,
+   referencing the Adapters project (and the Projection, where the app has one), `Levee.Oxbow` where the app works jobs,
+   and `<InternalsVisibleTo Include="<YourApp>.Host" />` and the tests' beside it; listed in the solution.
+2. **The registration:** a public static class holding `Add<YourApp>(this IServiceCollection services, IConfiguration
+   configuration, IHostEnvironment environment)`, with what `Program.cs` registers (the data source, `AddLeveeOperations`,
+   `AddLeveePostgres`, `AddLeveeOxbow`, the access policy and its principals, internal there) and the wiring that needs the
+   Domain.
+3. **The Host:** references the Composition project in place of Adapters, and calls
+   `builder.Services.Add<YourApp>(builder.Configuration, builder.Environment)`; its `Authentication` stays, the principals
+   it makes now Composition's.
+4. **The tests:** `AccessPolicyTests` and the rest name the policy's namespace, Composition's.
+
 ## LEVEE014: Composition exposes only registration
 
 Composition's public surface is what hosts call to wire the app: extension methods on `IServiceCollection` or an
