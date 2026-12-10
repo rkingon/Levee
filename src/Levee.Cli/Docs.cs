@@ -19,6 +19,12 @@ internal static partial class Docs
 
     public static IReadOnlyList<Page> Pages { get; } = Load();
 
+    /// <param name="File">Its file's name without <c>.md</c>, as a page's link names it.</param>
+    public sealed record Decision(string File, string Title, string Status, string Markdown);
+
+    /// <summary>Every decision, as <c>docs/decisions/</c> has it: a page's link to one opens it here as on the site.</summary>
+    public static IReadOnlyList<Decision> Decisions { get; } = LoadDecisions();
+
     public static void Run(Args a, TextWriter output)
     {
         if (a.Count == 0)
@@ -43,6 +49,10 @@ internal static partial class Docs
         if (slug == "rules")
         {
             return Rule(heading);
+        }
+        if (slug is "decisions" or "decisions/why-not" || slug.StartsWith("decisions/", StringComparison.Ordinal))
+        {
+            return ReadDecision(slug, heading);
         }
         var page = Find(slug);
         if (heading is null)
@@ -108,8 +118,9 @@ internal static partial class Docs
             # Levee {Cli.Version}: the docs
 
             `dotnet levee docs <page>` prints a page, `dotnet levee docs <page>#<heading>` one section and what's under it (a
-            heading as written, or its anchor). A link in a page (`jobs.md#steps`, `../web.md#failures-and-422`) reads the
-            same way. A rule is `dotnet levee explain LEVEEnnn`. Each page, then its sections:
+            heading as written, or its anchor). A link in a page (`jobs.md#steps`, `../web.md#failures-and-422`,
+            `decisions/<file>.md`) reads the same way. A rule is `dotnet levee explain LEVEEnnn`; `dotnet levee docs decisions`
+            lists the decisions. Each page, then its sections:
 
 
             """);
@@ -126,6 +137,70 @@ internal static partial class Docs
         var page = Pages.FirstOrDefault(p => p.Slug == slug)
             ?? (Pages.Where(p => p.Slug.EndsWith("/" + slug, StringComparison.Ordinal)).ToList() is [var only] ? only : null);
         return page ?? throw new CliException($"There's no page {slug}. dotnet levee docs lists them.");
+    }
+
+    /// <summary>
+    /// A decision by its file (<c>decisions/a-read-only-partition.md</c>, as a page links it) or by its title's anchor, as the
+    /// site serves it (<c>decisions/#a-partitions-rows-it-reads-and-only-the-platform-writes</c>); the list, without either.
+    /// </summary>
+    private static string ReadDecision(string slug, string? heading)
+    {
+        var whyNot = slug == "decisions/why-not";
+        var file = slug is "decisions" || whyNot ? null : slug["decisions/".Length..];
+        var found = file is not null
+            ? Decisions.FirstOrDefault(d => d.File == file)
+            : heading is null ? null
+            : Anchored(whyNot ? ["declined", "held"] : Statuses).GetValueOrDefault(heading)
+                ?? Decisions.FirstOrDefault(d => string.Equals(d.Title, heading, StringComparison.OrdinalIgnoreCase));
+        if (found is not null)
+        {
+            return found.Markdown;
+        }
+        if (file is not null || heading is not null)
+        {
+            throw new CliException($"There's no decision {file ?? heading}. dotnet levee docs decisions lists them.");
+        }
+        var listed = Decisions.Where(d => !whyNot || d.Status is "held" or "declined");
+        return Files.Lf($"# Decisions\n\nEach is read with `dotnet levee docs decisions/<file>.md`.\n\n"
+            + string.Concat(listed.Select(d => $"- `decisions/{d.File}.md`: {d.Title} ({d.Status})\n")));
+    }
+
+    /// <summary>The order the site's decisions page lists the statuses in, each a heading of its own.</summary>
+    private static readonly string[] Statuses = ["open", "built", "held", "declined"];
+
+    /// <summary>
+    /// Each decision by the anchor the site's page gives its title: under each status's heading, in the page's order, a title
+    /// another heading took first suffixed <c>-1</c>, <c>-2</c>, as github-slugger does, so two decisions of one title (one
+    /// superseding the other) open as the site's links do.
+    /// </summary>
+    private static Dictionary<string, Decision> Anchored(string[] statuses)
+    {
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["open"] = "Open", ["built"] = "Built", ["held"] = "Held: the consumer changes", ["declined"] = "Declined",
+        };
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        var anchored = new Dictionary<string, Decision>(StringComparer.Ordinal);
+        foreach (var status in statuses.Where(s => Decisions.Any(d => d.Status == s)))
+        {
+            Unique(labels[status]);
+            foreach (var decision in Decisions.Where(d => d.Status == status))
+            {
+                anchored[Unique(decision.Title)] = decision;
+            }
+        }
+        return anchored;
+
+        string Unique(string heading)
+        {
+            var anchor = Brief.Anchor(heading);
+            var unique = anchor;
+            for (var n = 1; !taken.Add(unique); n++)
+            {
+                unique = $"{anchor}-{n}";
+            }
+            return unique;
+        }
     }
 
     private static (string Slug, string? Heading) Parse(string target)
@@ -173,6 +248,34 @@ internal static partial class Docs
         })];
     }
 
+    private static List<Decision> LoadDecisions()
+    {
+        const string Prefix = "Levee.Cli.decisions/";
+        var assembly = typeof(Docs).Assembly;
+        return [.. assembly.GetManifestResourceNames()
+            .Where(n => n.StartsWith(Prefix, StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .Select(name =>
+            {
+                var file = name[Prefix.Length..^".md".Length];
+                var match = DecisionFile().Match(Resource(assembly, name));
+                if (!match.Success)
+                {
+                    throw new InvalidOperationException($"docs/decisions/{file}.md isn't front matter, a \"# \" title, then its answer.");
+                }
+                var fields = match.Groups[1].Value.Split('\n').Select(l => l.Split(": ", 2)).Where(f => f.Length == 2).ToDictionary(f => f[0], f => f[1]);
+                var (status, release) = (fields.GetValueOrDefault("status", "open"), fields.GetValueOrDefault("release", "next"));
+                // A decision links its siblings by file alone; read here, each names where it is, as a page's link does.
+                var body = Sibling().Replace(match.Groups[3].Value.TrimEnd(), "](decisions/$1)");
+                var when = release == "next" ? "the next release" : release;
+                var supersedes = fields.TryGetValue("supersedes", out var earlier) ? $"; supersedes `decisions/{earlier}.md`" : "";
+                return new Decision(file, match.Groups[2].Value, status,
+                    $"# {match.Groups[2].Value}\n\n_{Capitalized(status)}, {when}{supersedes}._\n\n{body}\n");
+            })];
+
+        static string Capitalized(string status) => string.Concat(status[..1].ToUpperInvariant(), status[1..]);
+    }
+
     private static string Resource(System.Reflection.Assembly assembly, string name)
     {
         using var stream = assembly.GetManifestResourceStream(name)
@@ -189,6 +292,12 @@ internal static partial class Docs
 
     [GeneratedRegex(@"^<!-- (snippet: [a-z0-9-]+|end-snippet|generated from .*?) -->\n", RegexOptions.Multiline)]
     private static partial Regex Marker();
+
+    [GeneratedRegex(@"^---\n(.*?)\n---\n+# ([^\n]+)\n+(.*)$", RegexOptions.Singleline)]
+    private static partial Regex DecisionFile();
+
+    [GeneratedRegex(@"\]\(([a-z0-9-]+\.md(?:#[^)]*)?)\)")]
+    private static partial Regex Sibling();
 
     [GeneratedRegex(@"^(#{1,6}) (.+)$")]
     private static partial Regex HeadingLine();

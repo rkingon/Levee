@@ -107,6 +107,17 @@ public static class OwnerWork
         }
         // end-snippet
 
+        // begin-snippet: tool-first-member
+        // A tenant the platform seeds, its first member, before anyone is there to grant one through an operation: the owner's
+        // own transaction. A membership already there is kept, so a rerun never demotes anyone.
+        if (args is ["first-member", var tenant, var member])
+        {
+            await using var seed = await connection.BeginTransactionAsync(ct);
+            await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct);
+            await seed.CommitAsync(ct);
+        }
+        // end-snippet
+
         // begin-snippet: tool-claims-backfill
         // Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
         // route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the

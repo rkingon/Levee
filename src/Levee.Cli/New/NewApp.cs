@@ -486,7 +486,7 @@ internal static partial class NewApp
 
                 {{Brief.Unlisted}}
 
-                {{Brief.Idiomatic(Brief.Source, "`dotnet levee docs api`")}}
+                {{Brief.Idiomatic("`dotnet levee docs api`")}}
 
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to, merged entry by

@@ -119,7 +119,7 @@ internal static class Cli
         new(["dotnet levee db grants <role> [--jobs-role JOBS] [--schema S]"], "What the app's runtime role needs (and, with jobs, enqueuing alone; the jobs role, Oxbow's worker).", DbRun),
         new(["dotnet levee db drain <role> [--schema S]"], "What the product-event drains' own role needs: the audit, every scope's, their cursors, and the replay of what they rejected.", DbRun),
         new(["dotnet levee db replay <drain> [--event ID]... [--schema S]"], "The events a drain rejected for good (levee_event_rejected), every one or each --event, asked for again: run by the owner, the drain's next run delivers each as it was kept, to the drain as it is now.", DbRun),
-        new(["dotnet levee version"], "The tool's version.", Done((_, _, output) => output.WriteLine(Version))),
+        new(["dotnet levee version"], "The tool's version; --version prints it too.", Done((_, _, output) => output.WriteLine(Version))),
     ];
 
     /// <summary>The command <paramref name="args"/> name, by its words: the one table help prints and the CLI reference lists.</summary>
@@ -202,6 +202,11 @@ internal static class Cli
         {
             await output.WriteLineAsync(Usage);
             return args.Length == 0 ? 2 : 0;
+        }
+        if (args is ["--version"])
+        {
+            await output.WriteLineAsync(Version);
+            return 0;
         }
         var (own, forwarded) = Forwarding(args);
         if (Help(own) is { } help)

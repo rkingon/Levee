@@ -188,6 +188,10 @@ public sealed record InboundDelivery(Guid Id, string Source, string Connection, 
 }
 
 /// <summary>A source's settings, where the app composes.</summary>
+[Brief("A vendor account's children each polled from a cursor of its own (its numbers, its mailboxes)",
+    Shape = "o.PollFrom<TRoot>(where) and o.PolledPer<TRoot, TChild>(c => c.<YourRootKey>, c => c.<YourVendorName>, where) on the source: each child its own cursor, lease and back-off, InboundPoll.Child naming it. No cursor table or poll job of the app's.",
+    Index = "`o.PolledPer<TRoot, TChild>(...)`",
+    Doc = "docs/inbound.md#Per child")]
 public sealed class InboundOptions
 {
     /// <summary>
@@ -661,6 +665,10 @@ internal sealed record InboundPolling(Type Type, InboundCadence Cadence)
 /// How often a source's connections are polled: every so often, or by a child's age (a sent item's status, often while it's young
 /// and less as it ages, then not at all).
 /// </summary>
+[Brief("A sent item's status polled by its age until it settles (a text's delivery, a payment's)",
+    Shape = "Each sent item a child with an age: o.PolledPer<TRoot, TItem>(..., where: i => !i.<YourSettled>, age: i => i.<YourSentAt>), o.PolledBy<TPoll>(InboundCadence.ByAge((until, every), ...)); the hook writes the status.",
+    Index = "`InboundCadence.ByAge(...)` with `PolledPer(..., age:)`",
+    Doc = "docs/inbound.md#A status by its age")]
 public sealed class InboundCadence
 {
     private readonly IReadOnlyList<(TimeSpan Until, TimeSpan Every)> _steps;

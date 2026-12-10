@@ -60,6 +60,16 @@ public sealed partial class CliTests : IDisposable
         Assert.Contains("--access is required", error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_version_is_printed_by_its_command_and_by_the_flag_dotnet_tools_take()
+    {
+        var (code, output, error) = await Run(_dir, "--version");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal($"{Levee.Cli.Cli.Version}\n", output.ReplaceLineEndings("\n"));
+        Assert.Equal(output, (await Run(_dir, "version")).Output);
+    }
+
     [Theory]
     [InlineData("db", "isolate", "notes; drop table x", "tenant")]
     [InlineData("db", "isolate", "a.b.c", "tenant")]

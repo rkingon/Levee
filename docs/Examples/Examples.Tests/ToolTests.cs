@@ -91,6 +91,39 @@ public sealed class ToolTests
     }
 
     [Fact]
+    public async Task The_tool_seeds_a_tenants_first_member_and_keeps_a_membership_already_there()
+    {
+        await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
+        await container.StartAsync(Ct);
+        var owner = container.GetConnectionString();
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var roles = new NpgsqlCommand("create role app login password 'app' nosuperuser nobypassrls; create role jobs login password 'jobs' nosuperuser nobypassrls;", connection);
+            await roles.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using (var source = Owner(owner))
+        {
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-member", "acme", "ada"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-member", "acme", "ada"], Ct);
+            await using (var connection = await source.OpenConnectionAsync(Ct))
+            await using (var member = await connection.BeginTransactionAsync(Ct))
+            {
+                await LeveeOwner.GrantMembershipAsync(member, "globex", "bo", "member", Ct);
+                await member.CommitAsync(Ct);
+            }
+            // Already a member there, so the verb makes no owner of them.
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-member", "globex", "bo"], Ct);
+        }
+
+        await using var check = new NpgsqlConnection(owner);
+        await check.OpenAsync(Ct);
+        await using var state = new NpgsqlCommand("select string_agg(partition || ':' || subject || ':' || role, ',' order by partition) from levee_membership", check);
+        Assert.Equal("acme:ada:owner,globex:bo:member", await state.ExecuteScalarAsync(Ct));
+    }
+
+    [Fact]
     public async Task The_tool_sets_up_a_fresh_database_seeds_its_first_operator_and_runs_again_as_a_deploy()
     {
         await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();

@@ -38,6 +38,61 @@ public sealed class DocsCommandTests
         Assert.StartsWith(first + "\n", Docs.Read(target), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A page links a decision by its file and the site serves it at its title's anchor, which differ: either opens it.
+    /// </summary>
+    [Theory]
+    [InlineData("decisions/a-read-only-partition.md")]
+    [InlineData("../decisions/a-read-only-partition.md")]
+    [InlineData("docs/decisions/a-read-only-partition")]
+    [InlineData("decisions#a-partitions-rows-it-reads-and-only-the-platform-writes")]
+    [InlineData("https://rkingon.github.io/Levee/decisions/#a-partitions-rows-it-reads-and-only-the-platform-writes")]
+    [InlineData("https://rkingon.github.io/Levee/v/0.12.0/decisions/#a-partitions-rows-it-reads-and-only-the-platform-writes")]
+    public void A_decision_is_read_as_a_page_links_it_or_as_the_site_serves_it(string target)
+    {
+        Assert.NotEqual("a-read-only-partition", Brief.Anchor("A partition's rows it reads and only the platform writes"));
+
+        Assert.StartsWith("# A partition's rows it reads and only the platform writes\n\n_Built, 0.12.0._\n\nBuilt: ", Docs.Read(target), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Two decisions of one title, the later superseding the earlier: the site lists built before held, so its unsuffixed anchor
+    /// is the one that holds now, and the other takes <c>-1</c>.
+    /// </summary>
+    [Fact]
+    public void A_title_two_decisions_share_opens_each_at_the_anchor_the_site_gives_it()
+    {
+        const string Anchor = "decisions#a-vendors-connection-held-open-by-one-node-at-a-time";
+
+        Assert.Equal(Docs.Read("decisions/a-vendors-socket-held-for-a-term.md"), Docs.Read(Anchor));
+        Assert.Equal(Docs.Read("decisions/a-vendors-held-connection.md"), Docs.Read(Anchor + "-1"));
+        Assert.Contains("; supersedes `decisions/a-vendors-held-connection.md`._", Docs.Read(Anchor), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Why_not_lists_what_levee_held_or_declined_and_nothing_else()
+    {
+        var listed = Docs.Read("decisions/why-not").Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(Docs.Decisions.Count(d => d.Status is "held" or "declined"), listed.Count);
+        Assert.All(listed, l => Assert.True(l.EndsWith("(held)", StringComparison.Ordinal) || l.EndsWith("(declined)", StringComparison.Ordinal), l));
+    }
+
+    [Fact]
+    public void Every_decision_ships_in_the_tool_its_siblings_linked_where_the_tool_reads_them_and_the_list_names_each()
+    {
+        var files = Directory.GetFiles(Path.Combine(BriefTests.Repo, "docs", "decisions"), "*.md").Select(Path.GetFileNameWithoutExtension).Order(StringComparer.Ordinal);
+        var list = Docs.Read("decisions");
+
+        Assert.Equal(files, Docs.Decisions.Select(d => d.File));
+        Assert.All(Docs.Decisions, d => Assert.Contains($"\n- `decisions/{d.File}.md`: {d.Title} ({d.Status})\n", list, StringComparison.Ordinal));
+        var sibling = System.Text.RegularExpressions.Regex.Match(Docs.Read("decisions/per-call-credentials.md"), @"\]\((decisions/a-vendor-key-in-the-urls-path\.md)\)");
+        Assert.True(sibling.Success);
+        Assert.StartsWith("# ", Docs.Read(sibling.Groups[1].Value), StringComparison.Ordinal);
+        Assert.Contains("dotnet levee docs decisions lists them", Assert.Throws<CliException>(() => Docs.Read("decisions/no-such-decision.md")).Message, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee docs decisions lists them", Assert.Throws<CliException>(() => Docs.Read("decisions#no-such-title")).Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_section_runs_to_the_next_heading_at_its_level_past_code_that_looks_like_one()
     {
@@ -95,5 +150,27 @@ public sealed class DocsCommandTests
         // stays a read that leaves room to work, its depth a docs section away. About 4 characters a token; a release's new
         // shapes take their room from the headroom, not from what the brief already says.
         Assert.InRange(brief.Length, 0, 100_000);
+    }
+
+    /// <summary>Each shape 0.12.0 added is named in the index itself, where an agent designs from, not only on its page.</summary>
+    [Fact]
+    public async Task The_briefs_index_names_each_shape_an_app_designs_from()
+    {
+        using var output = new StringWriter();
+        await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
+        var brief = output.ToString();
+        var index = brief[brief.IndexOf("\n## Index\n", StringComparison.Ordinal)..brief.IndexOf("\n## How an app holds together\n", StringComparison.Ordinal)];
+
+        foreach (var named in new[]
+        {
+            "`o.PolledPer<TRoot, TChild>(...)`", "`InboundCadence.ByAge(...)`", "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)`",
+            "`MapLeveeWebhook<TSource>(pattern, \"<root>\")`", "`o.SignIn.SignsOut(...)`", "`connect/endsession`", "`scope=` at `connect/token`",
+            "`[SignedIn(Caller.ParentClient)]`", "`AdmitsParentClients`", "`IInvitations.InviteAsync(organization, ...)`",
+            "`IMemberships.GrantAsync(organization, ...)`", "`ParentInvitations`", "the top role's words", "`QuotaBy.Parent`",
+            "`EnableScopePartitionReadOnly`",
+        })
+        {
+            Assert.Contains(named, index, StringComparison.Ordinal);
+        }
     }
 }
