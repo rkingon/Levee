@@ -10,17 +10,19 @@ namespace Levee.Identity;
 
 /// <summary>
 /// What a token Levee issued is held to beyond its signature and lifetime, read as it's used: a guest's, that it's still a
-/// guest; a registered client's, that its row is live; a staff token under the platform's grant, that the grant is. One
+/// guest; a registered client's, that its row is live; one of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff
+/// token under the platform's grant, that the grant is live. One
 /// answer for every place a token is used (a request, a stream's recheck, introspection, a code's or refresh token's
 /// redemption), so no place holds a token to less than another.
 /// </summary>
-internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff)
+internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions)
 {
     /// <summary>Whether anything holds <paramref name="token"/> beyond its signature, so a long-lived response asks again.</summary>
     public static bool Held(ClaimsPrincipal token) =>
         token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
         || token.GetClaim(RegisteredClientUnit.RegisteredProperty) is not null
-        || token.GetClaim(StaffUnit.Claim) is not null;
+        || token.GetClaim(StaffUnit.Claim) is not null
+        || token.GetClaim(LeveeClaims.SessionId) is not null;
 
     /// <summary>Why <paramref name="token"/> no longer holds, or null while it does.</summary>
     public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct)
@@ -35,6 +37,10 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
             && (!Guid.TryParse(client, out var row) || !await registered.LiveAsync(row, ct)))
         {
             return "The client this token was issued to is revoked.";
+        }
+        if (token.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && await sessions.EndedAsync(session, ct))
+        {
+            return "The sign-in this token was issued under has ended.";
         }
         if (token.GetClaim(StaffUnit.Claim) is { } held
             && (subject is null || !Guid.TryParse(held, out var grant) || !await staff.LiveAsync(grant, subject, ct)))

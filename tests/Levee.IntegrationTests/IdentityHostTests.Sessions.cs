@@ -1,0 +1,243 @@
+using System.Net;
+using System.Text.Json;
+using Levee.Identity;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A provider sign-in (<c>sid</c>) ended for every client it reached: by its web's revocation or its person's sign-out, each
+/// token carrying it refused as it's used (a request, a stream, introspection, a refresh), its cookie signing no one in, and
+/// the app told once of a confirmed sign-out. Another sign-in of the same person goes on.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    private const string Other = "other";
+
+    private static async Task<Database> TwoWebsAsync(IdentityHostTests tests)
+    {
+        var db = await tests.DatabaseAsync();
+        await using var source = NpgsqlDataSource.Create(db.Owner);
+        await LeveeIdentitySetup.WebClientAsync(source, Other, Other + "-secret", new Uri(Web), new Uri(OtherSignedOut), Ct);
+        return db;
+    }
+
+    private static async Task RevokedAsync(HttpClient http, string client, JsonElement tokens)
+    {
+        using var revoked = await http.PostAsync("connect/revoke", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["client_id"] = client, ["client_secret"] = client + "-secret", ["token"] = tokens.GetProperty("refresh_token").GetString()!,
+            ["token_type_hint"] = "refresh_token",
+        }), Ct);
+        Assert.Equal(HttpStatusCode.OK, revoked.StatusCode);
+    }
+
+    private static string Sid(JsonElement tokens) => IdClaims(tokens).GetProperty("sid").GetString()!;
+
+    private static async Task<HttpStatusCode> WhoStatusAsync(HttpClient http, JsonElement tokens) =>
+        (await SendAsync(http, "identity.whoami", new { }, tokens.GetProperty("access_token").GetString())).Status;
+
+    private async Task<string> ResourceServerAsync(Database db)
+    {
+        var resource = $"rs-{Guid.CreateVersion7():N}";
+        await using var source = NpgsqlDataSource.Create(db.Owner);
+        await LeveeIdentitySetup.ResourceServerAsync(source, resource, "rs-secret", Ct);
+        return resource;
+    }
+
+    /// <summary>A signed-in stream opened with <paramref name="tokens"/>, <paramref name="end"/> run once its first item is read: what it said until it closed.</summary>
+    private static async Task<List<string>> StreamedAsync(WebApplication app, HttpClient http, JsonElement tokens, Func<Task> end)
+    {
+        var options = app.Services.GetRequiredService<LeveeOptions>();
+        options.SubscriptionKeepAlive = TimeSpan.FromMilliseconds(40);
+        options.SubscriptionRecheck = TimeSpan.FromMilliseconds(150);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "ops/identity.watch_signed_in/events?input=" + Uri.EscapeDataString("{}"));
+        request.Headers.Authorization = new("Bearer", tokens.GetProperty("access_token").GetString());
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        var said = new List<string>();
+        var ended = false;
+        string? line;
+        while ((line = await reader.ReadLineAsync(timeout.Token)) is not null)
+        {
+            said.Add(line);
+            if (line.StartsWith("data: 1", StringComparison.Ordinal) && !ended)
+            {
+                ended = true;
+                await end();
+            }
+        }
+        return said;
+    }
+
+    private static void EndedUnauthenticated(List<string> said)
+    {
+        Assert.Contains(said, l => l.StartsWith("data: 1", StringComparison.Ordinal));
+        Assert.Contains(said, l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_web_revoking_its_session_ends_it_for_every_client_it_reached_and_another_sign_in_of_the_same_person_goes_on()
+    {
+        var db = await TwoWebsAsync(this);
+        var resource = await ResourceServerAsync(db);
+        await using var app = await HostAsync(db, m => Decided(m.Passwords()));
+        await UserAsync(app, "max.sessions@example.test", "Correct-horse-61");
+        using var browser = Client(app);
+        using var phone = Client(app);
+        await PasswordAsync(browser, "max.sessions@example.test", "Correct-horse-61");
+        await PasswordAsync(phone, "max.sessions@example.test", "Correct-horse-61");
+        var web = await AuthorizedAsync(browser, "web");
+        var other = await AuthorizedAsync(browser, Other);
+        var second = await AuthorizedAsync(phone, "web");
+
+        await RevokedAsync(browser, "web", web);
+
+        Assert.Equal(Sid(web), Sid(other));
+        Assert.NotEqual(Sid(web), Sid(second));
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (await WhoStatusAsync(browser, web), await WhoStatusAsync(browser, other)));
+        Assert.Equal("invalid_grant", Error(await RefreshedAsync(browser, other, Other)));
+        Inactive(await IntrospectAsync(browser, resource, "rs-secret", other.GetProperty("access_token").GetString()!));
+        // Its cookie signs no one in: the browser is asked to sign in again.
+        using (var again = await browser.GetAsync("connect/authorize?client_id=web&response_type=code&scope=openid&redirect_uri="
+                   + Uri.EscapeDataString(Web) + "&code_challenge=x&code_challenge_method=S256", Ct))
+        {
+            Assert.Equal("/Identity/Account/Login", new Uri(new Uri("https://localhost/"), again.Headers.Location!).AbsolutePath);
+        }
+        Assert.Equal(HttpStatusCode.OK, await WhoStatusAsync(phone, second));
+        Assert.True((await RefreshedAsync(phone, second, "web")).TryGetProperty("access_token", out _));
+    }
+
+    [Fact]
+    public async Task A_confirmed_sign_out_tells_the_app_once_and_one_asked_about_ends_only_the_browsers_own_session()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
+        var nia = await UserAsync(app, "nia.sessions@example.test", "Correct-horse-62");
+        using var a = Client(app);
+        using var b = Client(app);
+        using var c = Client(app);
+        var atA = await SignInAsync(a, "nia.sessions@example.test", "Correct-horse-62");
+        var atB = await SignInAsync(b, "nia.sessions@example.test", "Correct-horse-62");
+        var atC = await SignInAsync(c, "nia.sessions@example.test", "Correct-horse-62");
+
+        // A web's sign-out: its revocation first, then the provider's, with the ID token it was given.
+        await RevokedAsync(a, "web", atA);
+        using var signedOut = await EndSessionAsync(a, atA.GetProperty("id_token").GetString(), WebSignedOut);
+        using var twice = await EndSessionAsync(a, atA.GetProperty("id_token").GetString(), WebSignedOut);
+        // On b, a hint naming c's sign-in is asked about, and confirming it signs b's own out.
+        using var asked = await EndSessionAsync(b, atC.GetProperty("id_token").GetString(), WebSignedOut);
+        var returnUrl = System.Web.HttpUtility.ParseQueryString(new Uri(new Uri("https://localhost/"), asked.Headers.Location!).Query)["returnUrl"]!;
+        var page = await b.GetStringAsync("Identity/Account/Logout?returnUrl=" + Uri.EscapeDataString(returnUrl), Ct);
+        using var confirmed = await b.PostAsync("Identity/Account/Logout", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["ReturnUrl"] = returnUrl, ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
+        }), Ct);
+        using var returned = await b.GetAsync(confirmed.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.StartsWith(WebSignedOut, signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith(WebSignedOut, twice.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.True(AsksFirst(asked));
+        Assert.Equal(HttpStatusCode.Redirect, returned.StatusCode);
+        Assert.Single(SignedOut.Told, t => t == (nia, Sid(atA)));
+        Assert.Single(SignedOut.Told, t => t == (nia, Sid(atB)));
+        Assert.DoesNotContain(SignedOut.Told, t => t.Session == Sid(atC));
+        Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.OK), (await WhoStatusAsync(b, atB), await WhoStatusAsync(c, atC)));
+    }
+
+    [Fact]
+    public async Task A_sign_out_the_app_failed_to_hear_is_told_by_the_sweep_and_one_past_the_replay_window_never()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
+        var ola = await UserAsync(app, "ola.sessions@example.test", "Correct-horse-63");
+        using var a = Client(app);
+        using var b = Client(app);
+        var atA = await SignInAsync(a, "ola.sessions@example.test", "Correct-horse-63");
+        var atB = await SignInAsync(b, "ola.sessions@example.test", "Correct-horse-63");
+        SignedOut.FailingOnce[Sid(atA)] = true;
+        SignedOut.FailingOnce[Sid(atB)] = true;
+
+        using (await EndSessionAsync(a, atA.GetProperty("id_token").GetString(), WebSignedOut))
+        using (await EndSessionAsync(b, atB.GetProperty("id_token").GetString(), WebSignedOut))
+        {
+        }
+        var untold = SignedOut.Told.Count(t => t.Subject == ola);
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        await using (var aged = source.CreateCommand($"""
+            update identity.levee_ended_sessions set signed_out_at = now() - interval '2 minutes' where session = '{Sid(atA)}';
+            update identity.levee_ended_sessions set signed_out_at = now() - interval '25 hours' where session = '{Sid(atB)}';
+            """))
+        {
+            await aged.ExecuteNonQueryAsync(Ct);
+        }
+        await SweepAsync(app);
+        await SweepAsync(app);
+
+        Assert.Equal(0, untold);
+        Assert.Single(SignedOut.Told, t => t == (ola, Sid(atA)));
+        Assert.DoesNotContain(SignedOut.Told, t => t.Session == Sid(atB));
+    }
+
+    [Fact]
+    public async Task An_ended_browser_session_approves_no_device_and_a_device_it_approved_before_keeps_its_own()
+    {
+        var db = await DatabaseAsync();
+        var cli = $"cli-{Guid.CreateVersion7():N}";
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.DeviceClientAsync(source, cli, "Acme CLI", Ct);
+        }
+        await using var app = await HostAsync(db);
+        await UserAsync(app, "pia.sessions@example.test", "Correct-horse-64");
+        using var browser = Client(app);
+        using var device = Client(app);
+        var tokens = await SignInAsync(browser, "pia.sessions@example.test", "Correct-horse-64");
+        var before = await DeviceAsync(device, cli);
+        using (await AnswerAsync(browser, before.GetProperty("user_code").GetString()!, allow: true))
+        {
+        }
+        var approved = await PollAsync(device, cli, before);
+
+        await RevokedAsync(browser, "web", tokens);
+        var after = await DeviceAsync(device, cli);
+        using var asked = await browser.GetAsync($"Identity/Account/Device?user_code={after.GetProperty("user_code").GetString()}", Ct);
+
+        Assert.Equal("/Identity/Account/Login", new Uri(new Uri("https://localhost/"), asked.Headers.Location!).AbsolutePath);
+        Assert.NotEqual(Sid(tokens), (await WhoAsync(device, approved)).Session);
+        Assert.Equal(HttpStatusCode.OK, await WhoStatusAsync(device, approved));
+    }
+
+    [Fact]
+    public async Task A_staff_stream_and_introspection_end_with_its_grant_alone_and_with_its_session_alone()
+    {
+        var db = await DatabaseAsync();
+        var resource = await ResourceServerAsync(db);
+        await using var app = await HostAsync(db, m => Decided(m.Passwords()), staff: true);
+        foreach (var name in new[] { "quinn", "rae" })
+        {
+            var subject = await UserAsync(app, $"{name}.staff@example.test", "Correct-horse-65");
+            await ConfirmedAsync(app, subject, $"{name}.staff@example.test");
+        }
+        var quinnsGrant = await StaffGrantAsync(app, "quinn.staff@example.test");
+        await StaffGrantAsync(app, "rae.staff@example.test");
+        using var quinn = Client(app);
+        using var rae = Client(app);
+        await PasswordAsync(quinn, "quinn.staff@example.test", "Correct-horse-65");
+        await PasswordAsync(rae, "rae.staff@example.test", "Correct-horse-65");
+        var byGrant = await AuthorizedAsync(quinn, "admin");
+        var bySession = await AuthorizedAsync(rae, "admin");
+
+        var grantRevoked = await StreamedAsync(app, quinn, byGrant, () => StaffRevokedAsync(app, quinnsGrant.Id));
+        var sessionEnded = await StreamedAsync(app, rae, bySession, () => RevokedAsync(rae, "admin", bySession));
+
+        EndedUnauthenticated(grantRevoked);
+        EndedUnauthenticated(sessionEnded);
+        Inactive(await IntrospectAsync(quinn, resource, "rs-secret", byGrant.GetProperty("access_token").GetString()!));
+        Inactive(await IntrospectAsync(rae, resource, "rs-secret", bySession.GetProperty("access_token").GetString()!));
+    }
+}

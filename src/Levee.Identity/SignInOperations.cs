@@ -140,6 +140,12 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, decider.Operation, "o.SignIn.Decides", "an internal read of no one's scope, Unscoped = true, never [Cached]",
                 d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(SignInAs));
         }
+        if (methods.SignOut is { } signOut)
+        {
+            // Sent once per session under its key, so a confirmation asked again answers the first.
+            Held(catalog, known, signOut.Operation, "o.SignIn.SignsOut", "an internal, idempotent write of no one's scope, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
+                d => d.Unscoped && !d.Platform && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+        }
         if (methods.ClientAdmission is { } admission)
         {
             // Asked for every token, in the client's own scope, so it reads that scope's standing as it is now.

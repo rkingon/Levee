@@ -428,3 +428,43 @@ internal sealed class RevokeConsentInReadHandler(IConsents consents) : IOperatio
     public async Task<Result<bool>> HandleAsync(RevokeConsentInRead operation, OperationContext context, CancellationToken ct) =>
         await consents.RevokeAsync(operation.Id, ct);
 }
+
+/// <summary>Each session the app was told signed out, and sessions whose telling fails once.</summary>
+internal static class SignedOut
+{
+    public static readonly System.Collections.Concurrent.ConcurrentQueue<(string Subject, string Session)> Told = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingOnce = new();
+}
+
+/// <summary>What the app keeps per session, ended as its person signs out.</summary>
+[Operation("identity.forget_session", "sign-in", Internal = true, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
+    Errors = ["probe.unavailable"])]
+public sealed record ForgetSession(string Subject, string Session) : IOperation<Unit>;
+
+internal sealed class ForgetSessionHandler : IOperationHandler<ForgetSession, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ForgetSession operation, OperationContext context, CancellationToken ct)
+    {
+        if (SignedOut.FailingOnce.TryRemove(operation.Session, out _))
+        {
+            return Task.FromResult<Result<Unit>>(Error.Unavailable("probe.unavailable", "The session store couldn't be reached."));
+        }
+        SignedOut.Told.Enqueue((operation.Subject, operation.Session));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>A signed-in caller's stream that says one thing and stays open: only its credential ends it.</summary>
+[Operation("identity.watch_signed_in", "signed-in", Unscoped = true)]
+public sealed record WatchSignedIn : ISubscription<int>;
+
+internal sealed class WatchSignedInHandler : ISubscriptionHandler<WatchSignedIn, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(WatchSignedIn subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return 1;
+        await Task.Delay(Timeout.Infinite, ct);
+    }
+}

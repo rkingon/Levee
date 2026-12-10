@@ -31,6 +31,8 @@ public sealed class SignInMethods
 
     internal ClientAdmitter? ClientAdmission { get; private set; }
 
+    internal SignOutTeller? SignOut { get; private set; }
+
     private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
 
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
@@ -166,7 +168,23 @@ public sealed class SignInMethods
         return this;
     }
 
+    /// <summary>
+    /// What the app does when a person signs out: <paramref name="signedOut"/> makes the app's internal, unscoped, idempotent
+    /// write from the session that ended, which Levee sends once as the system after a confirmed sign-out
+    /// (<c>connect/endsession</c> at once for the web that named it, or the sign-out page's confirmation), so the app ends
+    /// what it keeps per session (<c>sid</c>). The session is ended for every client either way, every token carrying it
+    /// refused as it's used.
+    /// </summary>
+    public SignInMethods SignsOut<TOperation>(Func<SessionEnded, TOperation> signedOut) where TOperation : IOperation<Unit>
+    {
+        ArgumentNullException.ThrowIfNull(signedOut);
+        SignOut = new(typeof(TOperation), ended => signedOut(ended));
+        return this;
+    }
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
+
+    internal sealed record SignOutTeller(Type Operation, Func<SessionEnded, IOperation<Unit>> Make);
 
     internal sealed record SignInDecider(Type Operation, Func<SignInAttempt, IOperation<SignInAs>> Make);
 
@@ -174,6 +192,9 @@ public sealed class SignInMethods
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
+
+/// <summary>A provider sign-in a person ended by signing out: whose, and the session (<c>sid</c>) every token of it carried.</summary>
+public sealed record SessionEnded(string Subject, string Session);
 
 /// <summary>A code to send: to whom (an email or a phone number, as given), the code, and when it stops being honored.</summary>
 public sealed record SignInCode(string Address, string Code, DateTimeOffset Expires);

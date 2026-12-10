@@ -540,20 +540,27 @@ public static class IdentityEndpoints
     }
 
     // Signs out at once only for a client that names who it's signing out (the ID token it was given) and names who's signed in
-    // here; anything else (a link another site sent) asks first, on a form of the provider's own.
-    private static async Task<IResult> EndSessionAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications)
+    // here; anything else (a link another site sent) asks first, on a form of the provider's own. A cookie whose sign-in already
+    // ended (its web revoked it first) still names who's signing out, and is asked about by no one: nothing's left to sign out.
+    private static async Task<IResult> EndSessionAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, SessionEnds sessions)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie.Principal is { } signedIn)
+        var userId = http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
+        (string Subject, string? Session)? signedIn = cookie.Principal?.FindFirstValue(userId) is { } live
+            ? (live, cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null)
+            : EndedCookie.Of(http);
+        if (signedIn is var (who, session))
         {
             var hint = (await http.AuthenticateAsync(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme)).Principal;
-            var who = signedIn.FindFirstValue(http.RequestServices.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType);
-            var session = cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var id) == true ? id : null;
             // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
             var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
             // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
             if (named is not var (hinted, hintedSession) || hinted != who || hintedSession is not null && hintedSession != session)
             {
+                if (cookie.Principal is null)
+                {
+                    return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+                }
                 if (!methods.Any)
                 {
                     return Refused(Errors.InvalidRequest, "Signing out here names who's signing out.");
@@ -562,8 +569,15 @@ public static class IdentityEndpoints
                     ? QueryString.Create(http.Request.Form.AsEnumerable()) : http.Request.QueryString);
                 return Results.Redirect(SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
             }
-            await http.SignOutAsync(IdentityConstants.ApplicationScheme);
-            PendingLogin.End(http);
+            if (session is { Length: > 0 })
+            {
+                await sessions.SignedOutAsync(who, session, http.RequestAborted);
+            }
+            if (cookie.Principal is not null)
+            {
+                await http.SignOutAsync(IdentityConstants.ApplicationScheme);
+                PendingLogin.End(http);
+            }
         }
         return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }

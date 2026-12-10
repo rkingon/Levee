@@ -93,6 +93,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
+        services.AddScoped<SessionEnds>();
         services.AddScoped<ClientAdmissions>();
         services.TryAddSingleton<RegisteredClientUnit>();
         services.AddHttpContextAccessor();
@@ -214,6 +215,16 @@ public static class LeveeIdentityServiceCollectionExtensions
                 {
                     if (Accounts.Past(context.Properties, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>()))
                     {
+                        context.RejectPrincipal();
+                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
+                        return;
+                    }
+                    // A sign-in ended for every client (its web revoked it, or it signed out elsewhere) signs no one in here
+                    // either; who it was is kept for this request alone, so the sign-out it's ending in still names it.
+                    if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
+                        && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
+                    {
+                        EndedCookie.Keep(context.HttpContext, context.Principal, session);
                         context.RejectPrincipal();
                         await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
