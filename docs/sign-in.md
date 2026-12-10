@@ -470,7 +470,9 @@ registers, `LeveeIdentitySetup.PlatformClientAsync(owner, "backoffice", secret, 
 ([above](#you-write), [Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant` with
 `{"address": "kim@corp.example"}`, or `POST /ops/staff.grant_domain` with `{"domain": "corp.example"}`
 ([Over HTTP](clients.md#over-http)), with its token, made the app's `[SignedIn(Caller.Platform)]` record, which the
-policy grants `platform-admin` at the platform's scope. Staff it matched send the next grants where the policy grants
+policy grants `platform-admin` at the platform's scope. An app whose admission holds such a caller to a table of its
+own admits it there first: the docs' app holds an operator to its `operators` table, so its Tool seeds the back office
+as its first operator (`first-operator backoffice`, [the Tool whole](postgres.md#the-tool-whole)). Staff it matched send the next grants where the policy grants
 them `platform-admin` too. There's no grant the Tool writes as the owner: a grant is the platform's write, recorded as
 whoever sent it (`StaffGrant.GrantedBy`). A grant is to one target, never both: `StaffGrant.Target` says which
 (`StaffTarget.Address` or `StaffTarget.Domain`) and `StaffGrant.To` holds it, canonical.
