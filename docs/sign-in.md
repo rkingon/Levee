@@ -1233,9 +1233,9 @@ declared where sign-in composes, `.SignsOut(ended => new SignedOut(ended.Subject
 It's sent once per sign-in, under a key of its session, after a confirmed sign-out alone: a sign-in a web's revocation
 ended, its cookie gone and no hint naming it, isn't one its person confirmed. A send that fails is sent again by the
 provider's sweep while the dispatcher still answers a repeat from its first (`IdempotencyKeyLifetime`), and logged at
-Error once past it; a lifetime under 20 minutes, which leaves no sweep inside that window, refuses the start, with
-`SignsOut` or `Guests` declared. An ended sign-in is kept, not swept: what bounds every credential that could still
-carry it isn't recorded.
+Error once past it. Each sweep tries every one waiting, once; a lifetime under 20 minutes, which leaves no sweep inside
+that window, refuses the start, with `SignsOut` or `Guests` declared. An ended sign-in is kept, not swept: what bounds
+every credential that could still carry it isn't recorded.
 
 ## Certificates
 
@@ -1244,9 +1244,11 @@ The provider signs its tokens with one certificate and encrypts its access token
 (`Identity:Signing:0:Path`, `Identity:Signing:1:Path`, with their `Password`s): the newest signs and encrypts from then on,
 and every one configured still validates and decrypts what it issued. The old one comes out once nothing it issued is
 still honored (an access token's lifetime after the new one went in; a refresh token is its session's, re-issued under
-the new one at its next refresh). A replacement can be staged ahead, valid from later. Each certificate must expire after
-every one it overlaps that's valid from earlier: a configuration where an older one outlives a newer, staged or not, or
-expires with it, so OpenIddict could keep using the older one, refuses to start, naming both.
+the new one at its next refresh). Every certificate configured must be valid as the Host starts, and the newest must
+expire after every other. OpenIddict picks the one it signs and encrypts with once, as the Host starts: a replacement
+staged ahead, valid from later, would never be picked by a Host already running, so it refuses to start, naming it; add it
+once it's valid, and restart or deploy. An older one that outlives the newest, or expires with it, would be the one in
+use, so it refuses to start, naming both.
 
 ## In development
 
@@ -1406,7 +1408,7 @@ first token, as any client is, and read only by this release's Hosts.
 - **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
-  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, or a newer one an older
+  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
   outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not

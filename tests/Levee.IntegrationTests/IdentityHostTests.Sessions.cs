@@ -183,6 +183,62 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_sweep_tells_every_untold_sign_out_past_its_page_each_once_so_none_but_a_failed_send_is_stranded_by_the_next()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        // The test's sweeps alone, so none of the Host's comes between.
+        await using var app = await HostAsync(db, m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))),
+            services: s =>
+            {
+                s.AddSingleton<TimeProvider>(clock);
+                s.Remove(s.Single(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) && d.ImplementationType == typeof(IdentitySweep)));
+            },
+            levee: o => o.IdempotencyKeyLifetime = SignInCaller.ShortestLifetime);
+        var batch = Guid.CreateVersion7().ToString("N");
+        var sessions = Enumerable.Range(0, 5).Select(i => $"paged-{batch}-{i}").ToList();
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            foreach (var (session, i) in sessions.Select((s, i) => (s, i)))
+            {
+                await using var insert = source.CreateCommand("""
+                    insert into identity.levee_ended_sessions (session, subject, ended_at, signed_out_at) values ($1, 'paged', $2, $2)
+                    """);
+                insert.Parameters.AddWithValue(session);
+                insert.Parameters.AddWithValue(clock.GetUtcNow() - TimeSpan.FromMinutes(6) - TimeSpan.FromSeconds(sessions.Count - i));
+                await insert.ExecuteNonQueryAsync(Ct);
+            }
+        }
+        var (failing, rest) = (sessions[0], sessions[1..]);
+        SignedOut.FailingOnce[failing] = true;
+
+        await RetryAsync(app);
+        var toldFirst = SignedOut.Told.Where(t => sessions.Contains(t.Session)).Select(t => t.Session).ToList();
+        clock.Advance(IdentitySweep.Every);
+        await RetryAsync(app);
+        List<string> stranded = [];
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        await using (var read = source.CreateCommand("select session from identity.levee_ended_sessions where stranded_at is not null and session like 'paged-%'"))
+        await using (var reader = await read.ExecuteReaderAsync(Ct))
+        {
+            while (await reader.ReadAsync(Ct))
+            {
+                stranded.Add(reader.GetString(0));
+            }
+        }
+
+        Assert.Equal(rest, toldFirst.Order());
+        Assert.Equal(rest, SignedOut.Told.Where(t => sessions.Contains(t.Session)).Select(t => t.Session).Order());
+        Assert.Equal([failing], stranded);
+
+        static async Task RetryAsync(WebApplication app)
+        {
+            await using var scope = app.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(Ct, page: 2);
+        }
+    }
+
+    [Fact]
     public async Task A_sign_out_the_app_failed_to_hear_is_told_by_the_sweep_and_one_past_the_replay_window_never()
     {
         var db = await DatabaseAsync();
