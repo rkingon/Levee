@@ -337,6 +337,10 @@ internal static class MembershipChecks
         "{0} asked {1} to {2} the parent {3}, and it was sent from inside {4}, whose transaction may hold the parent's turn until it commits, so the change could wait on it forever. "
         + "Fix: make the change in {4}'s own handler, which shares its transaction, or send {0} from the caller as its own request.");
 
+    public static readonly RunTimeCheck ParentTurnHeldSend = new(Area,
+        "{0} changed a parent's membership or invitations by naming it, which holds the parent's turn and the rows it changed until {0} commits, and it sends {1}, a write, whose own transaction could wait on them forever. "
+        + "Fix: send {1} from the caller once {0} has committed, or before {0} names the parent.");
+
     public static readonly RunTimeCheck FoundParentOutsidePlatform = new(Area,
         "{0} asked IMemberships to found the parent {1} as {2}, and a parent's first member is made by the platform's write, the one that makes the parent's row (Platform = true). "
         + "Fix: call FoundParentAsync from the platform operation that creates the parent; later members are granted and invited by its members, at its level.");

@@ -405,11 +405,14 @@ public static partial class LeveeSchema
               begin
                 return {{schema}}.levee_parent_membership_unset({{schema}}.levee_parent_admin(p_parent, true), p_subject, p_top);
               end $$;
-            create or replace function {{schema}}.levee_parent_invitation_admin_slot(p_parent text, p_canonical text) returns uuid language plpgsql volatile security definer
+            -- The parent as its column spells it, which its delivery names, and its pending invitation to p_canonical.
+            create or replace function {{schema}}.levee_parent_invitation_admin_slot(p_parent text, p_canonical text) returns table (o_parent text, o_id uuid)
+              language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
+              declare v_parent text := {{schema}}.levee_parent_admin(p_parent, true);
               begin
-                return {{schema}}.levee_parent_invitation_pending({{schema}}.levee_parent_admin(p_parent, true), p_canonical);
+                return query select v_parent, {{schema}}.levee_parent_invitation_pending(v_parent, p_canonical);
               end $$;
             create or replace function {{schema}}.levee_parent_invitation_admin_invite(p_parent text, p_id uuid, p_address text, p_canonical text, p_role text, p_expires timestamptz)
               returns table (o_id uuid, o_invited_at timestamptz) language plpgsql volatile security definer

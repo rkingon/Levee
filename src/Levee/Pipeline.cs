@@ -140,7 +140,7 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
 
     /// <summary>
     /// Whether its transaction took a parent's turn by naming the parent (<c>IMemberships.GrantAsync(parent, ...)</c> and its
-    /// kin), held until it commits: a founding sent from inside it would wait on that turn forever.
+    /// kin), held with the rows it changed until it commits: a write sent from inside it could wait on them forever.
     /// </summary>
     internal bool HoldsParentTurn { get; set; }
 

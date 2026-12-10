@@ -198,12 +198,16 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         var asMember = await dispatcher.SendAsync(new PlatformGrant(Acme, "cy", "owner"), new Person("ada"), Ct);
         var nested = await dispatcher.SendAsync(new PlatformNested(Globex, Initech, Found: false), new OrgStaff("sam"), Ct);
         var nestedFound = await dispatcher.SendAsync(new PlatformNested(Globex, Initech, Found: true), new OrgStaff("sam"), Ct);
+        // Ada's membership row, regranted as it was, is held until the platform's write commits: her write in a project under it would wait on it.
+        var nestedWrite = await dispatcher.SendAsync(new PlatformGrantThenWrite(Acme, Rocket, "ada"), new OrgStaff("sam"), Ct);
 
         Assert.Equal(LeveeErrors.Internal, member.Error?.Code);
         Assert.Equal(LeveeErrors.Internal, inRead.Error?.Code);
         Assert.Equal(LeveeErrors.NotAMember, asMember.Error?.Code);
         Assert.Equal(LeveeErrors.Internal, nested.Error?.Code);
         Assert.Equal(LeveeErrors.Internal, nestedFound.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, nestedWrite.Error?.Code);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from project_notes"));
         Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
         Assert.Equal("", await OrgMembersAsync(db, Globex));
         Assert.Equal("", await OrgMembersAsync(db, Initech));
@@ -380,10 +384,14 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         var ungranted = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
         await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
         var regranted = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        // As a schema from before, with one of the calls not there at all.
+        await OwnerAsync(db.Owner, $"drop function {LeveeSchema.ParentAdminFunctions("public")[^1]}");
+        var missing = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
 
         Assert.True(granted.IsSuccess, granted.Error?.Message);
         Assert.Equal(LeveeErrors.Internal, ungranted.Error?.Code);
         Assert.True(regranted.IsSuccess, regranted.Error?.Message);
+        Assert.Equal(LeveeErrors.Internal, missing.Error?.Code);
     }
 
     private static async Task AppAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)

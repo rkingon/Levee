@@ -78,16 +78,21 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         {
             return Error.Forbidden(LeveeErrors.AccessBeyondIssuer, $"The caller doesn't hold '{beyond}', so it can't invite as {role}, which does.");
         }
-        var parent = named ?? context.Scope.Parent;
+        var parent = context.Scope.Parent;
+        Guid? pending;
         if (named is not null)
         {
             context.HoldsParentTurn = true;
+            var slot = await db.Database.SqlQuery<SlotRow>(FormattableStringFactory.Create(
+                $"select o_parent as \"Parent\", o_id as \"Id\" from {Schema}.levee_parent_invitation_admin_slot({{0}}, {{1}})", named, canonical)).SingleAsync(ct);
+            (parent, pending) = (slot.Parent, slot.Id);
         }
-        var id = await (named is not null
-            ? db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create($"select {Schema}.levee_parent_invitation_admin_slot({{0}}, {{1}}) as \"Value\"", named, canonical))
-            : db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
-                $"select {Schema}.{(parent is null ? "levee_invitation_slot" : "levee_parent_invitation_slot")}({{0}}) as \"Value\"", canonical))).SingleAsync(ct)
-            ?? context.NewId();
+        else
+        {
+            pending = await db.Database.SqlQuery<Guid?>(FormattableStringFactory.Create(
+                $"select {Schema}.{(parent is null ? "levee_invitation_slot" : "levee_parent_invitation_slot")}({{0}}) as \"Value\"", canonical)).SingleAsync(ct);
+        }
+        var id = pending ?? context.NewId();
         var trimmed = address.Trim();
         // Before the row: a delivery the queue refuses leaves no invitation it would have announced. A parent's is delivered
         // only through the delivery declared for parents, never as a partition's.
@@ -214,6 +219,12 @@ internal sealed class PostgresInvitations<TContext>(TContext db, CurrentOperatio
         AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(InvitationChecks.InvitationOutsideHandler.Format(what));
+
+    private sealed class SlotRow
+    {
+        public string Parent { get; init; } = "";
+        public Guid? Id { get; init; }
+    }
 
     private sealed class InvitedRow
     {

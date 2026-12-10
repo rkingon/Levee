@@ -126,6 +126,19 @@ internal sealed class PlatformNestedHandler(IInvitations invitations, Dispatcher
     }
 }
 
+/// <summary>A platform write that regrants an owner, then sends a write in a project the organization reaches, as that owner.</summary>
+[Operation("org_admin.grant_then_write", "org.platform", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record PlatformGrantThenWrite(string Organization, string Project, string Owner) : IOperation<Unit>;
+
+internal sealed class PlatformGrantThenWriteHandler(IMemberships memberships, Dispatcher dispatcher) : IOperationHandler<PlatformGrantThenWrite, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(PlatformGrantThenWrite operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = await memberships.GrantAsync(operation.Organization, operation.Owner, "owner", ct);
+        return granted.IsSuccess ? await dispatcher.SendAsync(new AddProjectNote(operation.Project), new Person(operation.Owner), ct) : granted.Error;
+    }
+}
+
 /// <summary>
 /// The sign-in decision's shape: an unscoped read sent as the system, which asks the platform's read of an organization it
 /// already knows by sending it.

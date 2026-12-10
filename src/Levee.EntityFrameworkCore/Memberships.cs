@@ -78,10 +78,6 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
         {
             throw new InvalidOperationException(MembershipChecks.FoundParentOutsidePlatform.Format(context.Descriptor.Name, parent, subject));
         }
-        if (ParentAdministration.HeldAbove(context) is { } holder)
-        {
-            throw new InvalidOperationException(MembershipChecks.ParentNamedSent.Format(context.Descriptor.Name, nameof(IMemberships), "found", parent, holder.Descriptor.Name));
-        }
         await db.Database.SqlQuery<string>(FormattableStringFactory.Create(
             $"select {Schema}.levee_parent_membership_found({{0}}, {{1}}, {{2}}) as \"Value\"", parent, subject, Top(context))).SingleAsync(ct);
     }
@@ -184,22 +180,9 @@ internal static class ParentAdministration
         // Asked on every call, never kept: a Tool of an earlier release rerunning its grants takes them back from a running Host.
         var schema = db.LeveeSchemaName();
         var installed = await db.Database.SqlQuery<bool>(FormattableStringFactory.Create(
-            $"select coalesce(bool_and(has_function_privilege(to_regprocedure(f), 'execute')), false) as \"Value\" from unnest({{0}}::text[]) f",
+            $"select bool_and(coalesce(has_function_privilege(to_regprocedure(f), 'execute'), false)) as \"Value\" from unnest({{0}}::text[]) f",
             (object)LeveeSchema.ParentAdminFunctions(schema))).SingleAsync(ct);
         return installed ? context : throw new InvalidOperationException(PostgresChecks.ParentAdminNotInstalled.Format(context.Descriptor.Name, service, what, parent, schema));
-    }
-
-    /// <summary>The operation above <paramref name="context"/>, in another transaction, that holds a parent's turn: null where none does.</summary>
-    public static OperationContext? HeldAbove(OperationContext context)
-    {
-        for (var above = context.SentBy; above is not null; above = above.SentBy)
-        {
-            if (above.HoldsParentTurn)
-            {
-                return above;
-            }
-        }
-        return null;
     }
 
     /// <summary>A membership as <paramref name="role"/> reaches what the caller's credential doesn't: refused as an invitation is.</summary>

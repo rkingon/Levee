@@ -188,11 +188,29 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
                 "send it from the caller once this write has committed, or from a partition's write"));
         }
+        // A parent's turn, and the membership rows it changed, are held until the sender commits: a write's pin could wait on them forever.
+        if (!descriptor.ReadOnly && HoldingParentTurn(observed.SentBy) is { } holder)
+        {
+            throw new InvalidOperationException(MembershipChecks.ParentTurnHeldSend.Format(holder.Descriptor.Name, descriptor.Name));
+        }
         // Sent from inside another operation, it could wait on a membership row its sender holds until it commits.
         if (descriptor.Level == ScopeLevel.Parent && !descriptor.ReadOnly && AmbientOperation.Current is { } sender)
         {
             throw new InvalidOperationException(MembershipChecks.ParentWriteSent.Format(sender.Descriptor.Name, descriptor.Name));
         }
+    }
+
+    /// <summary>The operation sending, or one above it, whose transaction took a parent's turn by naming the parent: null where none did.</summary>
+    private static OperationContext? HoldingParentTurn(OperationContext? sending)
+    {
+        for (var above = sending; above is not null; above = above.SentBy)
+        {
+            if (above.HoldsParentTurn)
+            {
+                return above;
+            }
+        }
+        return null;
     }
 
     /// <summary>The input of a call by name, its refusal ending the call: sent when it streams, opened when it answers once, or not its contract.</summary>

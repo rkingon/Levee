@@ -19,8 +19,9 @@ grant answers a `Result`. An organization with no member is invited its first ow
 
 The database refuses each call outside the platform's transaction, and a change in a read. Levee refuses, as a bug with its
 fix, a call from any other operation, and a change sent from inside another operation's handler, whose transaction may hold
-the organization's turn until it commits, so the change would wait on it forever; a founding sent from inside one that took a
-turn this way is refused for the same reason. A founding sent from one that founded is as 0.10.0 shipped it.
+the organization's turn until it commits, so the change would wait on it forever. An operation that took the turn this way
+sends no write until it commits, a founding or a member's write under the organization included, since its pin would wait on
+the membership row the change holds. A write sent from one that founded is as 0.10.0 shipped it.
 
 For the sign-in decision (Levee.Identity's `o.SignIn.Decides`, an unscoped read the identity provider sends as the system): its
 handler sends an internal platform read naming the organization it already knows, and answers from that read's

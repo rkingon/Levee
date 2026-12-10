@@ -967,7 +967,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 - **The platform's alone.** Naming an organization from any other operation, or changing one from a read, is refused as a bug,
   with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
   organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
-  its transaction.
+  its transaction. For the same reason, a write that changed an organization this way sends no other write until it commits.
 - **A decision that reads them.** An unscoped read sent as the system (Levee.Identity's sign-in decision) sends an internal
   platform read naming the organization, and answers from it.
 - **Upgrading.** The calls are this release's (0.12.0): on a schema the owner hasn't upgraded, or whose runtime role an earlier

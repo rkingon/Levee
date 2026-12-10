@@ -1133,6 +1133,12 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 … asked … to … the parent …, and it was sent from inside …, whose transaction may hold the parent's turn until it commits, so the change could wait on it forever. Fix: make the change in …'s own handler, which shares its transaction, or send … from the caller as its own request.
 ```
 
+### Parent turn held send
+
+```text wrap
+… changed a parent's membership or invitations by naming it, which holds the parent's turn and the rows it changed until … commits, and it sends …, a write, whose own transaction could wait on them forever. Fix: send … from the caller once … has committed, or before … names the parent.
+```
+
 ### Parent write sent
 
 ```text wrap

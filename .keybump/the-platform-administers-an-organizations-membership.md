@@ -16,7 +16,7 @@ bump: minor
   `scope.last_owner`, invitations refreshed by address and delivered through `ParentInvitations`, and
   `access.beyond_issuer` for a role beyond a limited credential's access. An organization with no member is invited its first
   owner by address, who accepts at its level. Refused, with the fix, from any other operation, from a read, and sent from
-  inside another operation's handler.
+  inside another operation's handler; a write that made such a change sends no other write until it commits.
 
 ## Levee.Analyzers
 - **LEVEE004 refuses the app's SQL calling a parent's membership or invitation functions** (`levee_parent_membership_*`,
