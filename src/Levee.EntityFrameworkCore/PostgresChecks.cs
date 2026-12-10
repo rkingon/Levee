@@ -105,6 +105,17 @@ internal static class PostgresChecks
         + "before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, "
         + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
+    public static readonly StartupCheck QuotaAcrossNotInstalled = new(Area,
+        "{0} {1} counted across a parent or the platform (By = QuotaBy.Parent or QuotaBy.Platform), and {2}'s Levee schema can't count one (an "
+        + "installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's "
+        + "owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
+
+    public static readonly StartupCheck HandedOverClientsNotInstalled = new(Area,
+        "{0}'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime "
+        + "role isn't granted levee_registered_client_take and levee_registered_client_hand_over, so the app doesn't start. Fix: as the schema's owner, "
+        + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
+        + "dotnet levee db grants).");
+
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
         + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
@@ -135,6 +146,19 @@ internal static class PostgresChecks
         + "before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so nothing is read. Fix: as the schema's owner, run "
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
+
+    public static readonly RunTimeCheck ClientUnadoptable = new(Area,
+        "LeveeOwner.AdoptClientAsync was given the client id '{0}', and {1}: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', "
+        + "never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
+        + "client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.");
+
+    public static readonly RunTimeCheck ClientAdoptedIsolated = new(Area,
+        "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in a transaction above read committed, whose snapshot could miss the Tool's "
+        + "client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.");
+
+    public static readonly RunTimeCheck ClientAdoptedElsewhere = new(Area,
+        "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}', and {1} holds it, so it isn't adopted: an id is one client's for good. "
+        + "Fix: adopt each client once, under its own id and the row id it was first adopted with; a rerun with the same values keeps it as it is.");
 
     public static readonly RunTimeCheck BackfillNotAcrossScopes = new(Area,
         "A claim is backfilled in a transaction that isn't held across scopes ({0}'s levee_platform() is off), so it would claim for a partition no "

@@ -30,7 +30,13 @@ internal static partial class Db
                 output.WriteLine(LeveeSchema.Roles(made));
                 return;
             case "isolate":
+                if (args.Flag("read-only") && (!args.Flag("partition") || args.Flag("parent")))
+                {
+                    throw new CliException("--read-only is a partition's: dotnet levee db isolate <table> <column> --partition --read-only, read by every scope of "
+                        + "the partition and written by the platform alone. A parent's rows (--parent) are written by the platform already.");
+                }
                 var isolate = args.Flag("parent") ? LeveeSchema.ParentIsolation
+                    : args.Flag("read-only") ? LeveeSchema.PartitionReadOnly
                     : args.Flag("partition") ? (Func<string, string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
                 output.WriteLine(isolate(
                     Table(args.Positional(1, "the table"), schema),

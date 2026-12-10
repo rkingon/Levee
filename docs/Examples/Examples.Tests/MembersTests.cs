@@ -162,6 +162,25 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_organizations_owner_registers_its_client_and_its_admission_reads_the_organization()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var (ada, bo) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"bo-{Guid.NewGuid():N}"));
+        await Owner.RunAsync(pipeline, $"insert into levee_scope_parent (partition, parent) values ('{organization}-help', '{organization}')", Ct);
+        Assert.True((await Dispatcher.SendAsync(new CreateOrganization(organization, ada.Subject), new SystemPrincipal("signup"), Ct)).IsSuccess);
+
+        var registered = await Dispatcher.SendAsync(new RegisterOrganizationClient(Guid.CreateVersion7(), organization), ada, Ct);
+        var stranger = await Dispatcher.SendAsync(new RegisterOrganizationClient(Guid.CreateVersion7(), organization), bo, Ct);
+        var admitted = await Dispatcher.SendAsync(new AdmitOrganizationClient(organization), SignInCallers.ParentClientAdmission(organization), Ct);
+        var elsewhere = await Dispatcher.SendAsync(new AdmitOrganizationClient($"{organization}-other"), SignInCallers.ParentClientAdmission(organization), Ct);
+
+        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        Outcomes.Failed(stranger, ErrorKind.Forbidden, LeveeErrors.NotAMember);
+        Assert.True(admitted.Value);
+        Outcomes.Failed(elsewhere, ErrorKind.Forbidden, LeveeErrors.ParentElsewhere);
+    }
+
+    [Fact]
     public async Task An_organizations_owner_grants_a_member_who_reaches_every_project_under_it()
     {
         var organization = $"org-{Guid.NewGuid():N}";

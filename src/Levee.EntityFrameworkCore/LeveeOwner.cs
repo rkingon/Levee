@@ -223,6 +223,130 @@ public static class LeveeOwner
         return await grant.ExecuteScalarAsync(ct) is not null;
     }
 
+    /// <summary>
+    /// Adopts a client an app already has (from the provider it moves from) as a registered client of <paramref name="scopeKey"/>,
+    /// in the owner's own transaction: <paramref name="clientId"/> is the app's own, held by the row for good, and
+    /// <paramref name="secretSha256"/> the SHA-256 of its secret's UTF-8 bytes, the one hash Levee keeps, so a secret that's
+    /// high-entropy, as a client's is, is all it's fit for. Limited to <paramref name="access"/>, let in at once, and pending
+    /// until its first token, which makes the provider's copy with the secret it presents. A rerun with the same values keeps
+    /// the row as it is (revoked, or active, included); an id or row another holds is refused. A Tool's alone (LEVEE018).
+    /// </summary>
+    /// <returns>Whether it made the row.</returns>
+    public static Task<bool> AdoptClientAsync(System.Data.Common.DbTransaction transaction, string scopeKey, Guid id, string clientId, byte[] secretSha256,
+        IReadOnlyCollection<string> access, CancellationToken ct) =>
+        AdoptClientAsync(transaction, scopeKey, id, clientId, secretSha256, access, "public", ct);
+
+    /// <summary>As <see cref="AdoptClientAsync(System.Data.Common.DbTransaction, string, Guid, string, byte[], IReadOnlyCollection{string}, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task<bool> AdoptClientAsync(System.Data.Common.DbTransaction transaction, string scopeKey, Guid id, string clientId, byte[] secretSha256,
+        IReadOnlyCollection<string> access, string schema, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(scopeKey);
+        ArgumentNullException.ThrowIfNull(secretSha256);
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(schema);
+        LeveeSchema.Identifier(schema, nameof(schema));
+        if (ClientText.Unadoptable(clientId) is { } why)
+        {
+            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
+        }
+        if (secretSha256.Length != 32)
+        {
+            throw new ArgumentException("A client's secret is adopted as its SHA-256, 32 bytes of the secret's UTF-8.", nameof(secretSha256));
+        }
+        if (access.Count == 0 || access.Any(a => string.IsNullOrWhiteSpace(a) || a.Any(char.IsWhiteSpace)))
+        {
+            throw new ArgumentException("A client is adopted for one access word or more, each without spaces: an operation's access.", nameof(access));
+        }
+        var words = access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: adopt in an open one.");
+        // Each check below must see what committed while this waited for the lock: a snapshot taken before it would not.
+        if (await ScalarAsync(connection, transaction, "select current_setting('transaction_isolation')", ct) != "read committed")
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedIsolated.Format(clientId));
+        }
+        // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
+        await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
+        var applications = await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null;
+        var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
+        // The provider's application at the id is only ever this row's own copy, made at its first token.
+        if (applications
+            && await ScalarAsync(connection, transaction, """select coalesce(a."Properties", '') from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, clientId)
+                is { } properties
+            && !CopyOf(properties, id))
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
+        }
+        // Its tokens' subject, lvs/<id>, is no one else's: no application's id, no account's.
+        var subject = StoredClient.Subject(clientId);
+        if (applications && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
+            || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
+        }
+        // Another schema's registered client, as the Tool's save looks in every one.
+        if (await ScalarAsync(connection, transaction, $"""
+                select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.relname = '{LeveeSchema.RegisteredClientTable}' and c.relkind = 'r' and n.nspname <> $1
+                  and (xpath('/row/held/text()', query_to_xml(format('select exists (select from %I.%I where client_id = %L) as held', n.nspname, c.relname, $2), false, false, '')))[1]::text = 'true'
+                limit 1
+                """, ct, schema, clientId) is { } other)
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"a registered client's row in {other}"));
+        }
+        if (await ScalarAsync(connection, transaction, $"""
+                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by)
+                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}')
+                on conflict do nothing returning 'made'
+                """, ct, id, clientId, secretSha256, scopeKey, words) is not null)
+        {
+            return true;
+        }
+        // A rerun finds its own row as it made it; anything else holds the id or the row.
+        var same = await ScalarAsync(connection, transaction, $"""
+            select 'same' from {schema}.{LeveeSchema.RegisteredClientTable} c
+            where c.id = $1 and c.client_id = $2 and c.hash = $3 and c.scope_key = $4 and c.parent is null and c.access = $5
+            """, ct, id, clientId, secretSha256, scopeKey, words);
+        return same is not null ? false
+            : throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "a registered client's row other than this one, or this row's id with other values"));
+    }
+
+    // An application with no properties (OpenIddict keeps none as null) is no copy, as one of another row's isn't.
+    private static bool CopyOf(string properties, Guid id)
+    {
+        if (properties.Length == 0)
+        {
+            return false;
+        }
+        try
+        {
+            using var json = System.Text.Json.JsonDocument.Parse(properties);
+            return json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && json.RootElement.TryGetProperty(ClientText.CopyProperty, out var row) && row.ValueKind == System.Text.Json.JsonValueKind.String
+                && Guid.TryParse(row.GetString(), out var copied) && copied == id;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<string?> ScalarAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, string sql,
+        CancellationToken ct, params object[] values)
+    {
+        await using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = sql;
+        foreach (var value in values)
+        {
+            var parameter = command.CreateParameter();
+            parameter.Value = value;
+            command.Parameters.Add(parameter);
+        }
+        return await command.ExecuteScalarAsync(ct) as string;
+    }
+
     private static async Task<bool> PlatformAsync(System.Data.Common.DbTransaction transaction, string schema, CancellationToken ct)
     {
         await using var platform = transaction.Connection!.CreateCommand();

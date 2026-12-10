@@ -102,6 +102,7 @@ there to write it with.
 - `Client = 1 -> Levee.Caller`: A server's client, bound to the one scope it was registered for: an `IScopedPrincipal`.
 - `Delegate = 4 -> Levee.Caller`: A third-party client a member consented to, acting for them: an `IDelegatePrincipal`, held to the partition the member chose and the access words they consented to.
 - `Guest = 3 -> Levee.Caller`: A visitor who hasn't verified who they are, held to a partition of its own (its subject): an `IGuestPrincipal`. Verifying makes it a person, and what it made moves to them in the operation the app declares.
+- `ParentClient = 6 -> Levee.Caller`: A server's client registered at a parent's level (an organization's), reaching each partition under that parent that a call names: an `IParentScopedPrincipal`.
 - `Person = 0 -> Levee.Caller`: A person, signed in with a password, a passkey or an external login: an `IMemberPrincipal`.
 - `Platform = 2 -> Levee.Caller`: The platform's own client (a back-office server), registered as the platform's.
 - `Staff = 5 -> Levee.Caller`: The platform's own staff, signed in as people are, decided per sign-in by the app (`o.SignIn.Decides`): no `IMemberPrincipal`, holding no membership, granted by the access policy, its `Principal.Kind``SubjectKind.Operator`.
@@ -451,9 +452,11 @@ there to write it with.
 - `ReadRootId { get; } -> TId`: The id of the one root the write was derived from.
 - `ReadVersion { get; } -> uint`: The root's version as it was read: its `Version`.
 
-**`Levee.IRegisteredClients`**: The OAuth clients registered in the operation's scope: Levee's one table, each bound to the full scope key it was issued in (mode and all), limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in the scope's own write; the Host's identity provider takes a client's token request against its row, and every token it was issued against it as it's used, so a client revoked stops at once.
+**`Levee.IRegisteredClients`**: The OAuth clients registered in the operation's scope, or at the parent's level a member's write runs at: Levee's one table, each bound to the full scope key it was issued in (mode and all) or to that parent, limited to the access words it was issued, its secret kept as a SHA-256 hash and answered once. Issued and revoked in that write; the Host's identity provider takes a client's token request against its row, and every token it was issued against it as it's used, so a client revoked stops at once.
 
+- `HandOverAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Lets in the client `id`, issued by `IRegisteredClients.IssueForHandOverAsync`, now that its secret is where its server reads it. False when there's no such client awaiting its hand-over here (let in already, revoked, or another's). From the write it was issued in's scope or parent.
 - `IssueAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: Registers a client in the operation's scope, limited to `access` (operations' access words), its id `id`, so a repeat of the write conflicts rather than registering a second. From a scope's write. Refused with `LeveeErrors.AccessUnknown` for a word no operation declares and `LeveeErrors.AccessBeyondIssuer` for one its caller doesn't hold, as `IApiKeys.IssueAsync` is. The client is pending until its first token.
+- `IssueForHandOverAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!`: As `IRegisteredClients.IssueAsync`, but the client is let in only once `IRegisteredClients.HandOverAsync` records its secret delivered (to a vault, a secrets manager): until then its token requests are refused, its secret right or not.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.RegisteredClient!>!>!`: The scope's clients, never their secret or its hash. From an operation in the scope, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the scope's client `id` at once: no token is issued to it again, and none it holds is honored again. False when the scope has no such client unrevoked. From a scope's write.
 
@@ -772,9 +775,10 @@ there to write it with.
 **`Levee.LeveeClaims`**: The claims Levee's identity provider issues and its generated mapping reads: Levee's vocabulary, never the app's.
 
 - `const Access = "levee_access" -> string!`: An access word a client's or a key's credential was issued, one claim each: what the dispatcher holds it to.
-- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `platform`, `guest` or `delegate`.
+- `const Caller = "levee_caller" -> string!`: Which `Caller` it was issued to: `person`, `staff`, `client`, `parent_client`, `platform`, `guest` or `delegate`.
 - `const Client = "levee_client" -> string!`: A delegate's client: the id of the third-party client acting for the member.
 - `static Of(Levee.Caller caller) -> string!`: `Caller` as the claim writes it.
+- `const Parent = "levee_parent" -> string!`: A parent's client's parent, the one it was registered at (an organization's id).
 - `const Scope = "levee_scope" -> string!`: A client's scope key, the one it was registered for; a guest's, its own partition.
 - `const SessionId = "sid" -> string!`: The provider's sign-in a person's, staff's or guest's token came from (OpenID Connect's `sid`): the same across its refreshes, another for each sign-in; a device's approval is a session of its own.
 - `const Subject = "sub" -> string!`: Who the token was issued to, an opaque id: a user's or a client's.
@@ -825,7 +829,7 @@ there to write it with.
 - `const LastOwner = "scope.last_owner" -> string!`: It would leave the partition no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written.
 - `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
-- `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read.
+- `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`QuotaBy.Parent`) where it runs under none: nothing was counted, and its handler didn't run.
 - `const ProviderConsentRequired = "provider.consent_required" -> string!`: The connection's OAuth grant can't be sent with: never consented to, disconnected, or spent (the vendor refused its refresh token, or a refresh may have reached it with no answer that could be kept). Nothing was sent, and nothing helps until the user consents again.
 - `const ProviderConsentSuperseded = "provider.consent_superseded" -> string!`: A consent overtaken: its code delivered before (a callback twice), or the connection's consent changed while it, or a send under the one before, was under way. Nothing was exchanged or sent under the other; what stands is the other's.
 - `const ProviderCredentialRefused = "provider.credential_refused" -> string!`: A vendor refused the call's credential (revoked, disabled, refused again once had afresh): nothing helps until the platform fixes the connection's credential.
@@ -1062,6 +1066,11 @@ there to write it with.
 - `Result { get; init; } -> string?`: What it answered, redacted as its input is (a [Secret] it issues is `"[secret]"`), when it succeeded; null otherwise.
 - `Scope { get; init; } -> Levee.WorkScope?`
 
+**`Levee.ParentClientAdmitter`**: Who Levee asks a parent's client's admission as (Levee.Identity's `AdmitsParentClients`): held to that client's parent, so it reads at that parent's level and nowhere else, as any caller held to a parent does. Made by Levee alone, so the access policy grants it by its type; recorded as the system acting.
+
+- `override Kind { get; } -> Levee.SubjectKind`
+- `Parent { get; } -> string!`: The parent whose client is asking for a token.
+
 **`Levee.PartitionClaim`**: What a claim found.
 
 - `Acquired { get; init; } -> bool`: Whether this transaction made the claim: false when it was held already, by `Partition`.
@@ -1243,7 +1252,7 @@ there to write it with.
 
 **`Levee.QuotaAttribute`**: How many calls of an operation (and of every operation naming the same quota) one subject, one scope, or one value of a member of its input may make in a window: `QuotaAttribute.Limit` per `QuotaAttribute.WindowSeconds`, in fixed windows. A write's call is counted in its own transaction, after its admissions and its idempotency key's claim, so a repeat its key answers isn't counted and a rollback gives the call back; a read's is counted apart, before its kept answer or its handler, and stays counted. Past it, the call is refused `LeveeErrors.QuotaExceeded`, with the time until the window ends.
 
-- `By { get; set; } -> Levee.QuotaBy`: What a count is kept for: each subject, each scope, or each value of `QuotaAttribute.Member`.
+- `By { get; set; } -> Levee.QuotaBy`: What a count is kept for: each subject, each scope, each value of `QuotaAttribute.Member`, each parent, or the platform.
 - `Limit { get; set; } -> int`: How many calls a window allows, at least 1.
 - `Member { get; set; } -> string?`: The input's property a `QuotaBy.Member` quota counts by, written `nameof(...)`: a non-nullable `string`, `Guid`, `int`, `long`, or a value object written as one of them. Values are the same when Levee writes them the same, so a normalized value is its value object's to make (an address lower-cased by its parse).
 - `Name { get; } -> string!`: Lowercase and dotted (`lookups`, `invitations.sent`): operations naming one quota share its count, and declare it alike.
@@ -1254,6 +1263,8 @@ there to write it with.
 **`Levee.QuotaBy`**: What a `QuotaAttribute` counts by.
 
 - `Member = 2 -> Levee.QuotaBy`: Each value of the input's `QuotaAttribute.Member`'s count, whoever calls: within the scope the operation runs in, or across the platform for one that runs in none. Kept under a keyed digest of the value, never the value.
+- `Parent = 3 -> Levee.QuotaBy`: Each parent's count (an organization's), whoever calls in any partition under it, in any subscope, or at its level: the parent the database pins the call's transaction to, never one the caller names.
+- `Platform = 4 -> Levee.QuotaBy`: One count across the platform, whoever calls, in any scope or none.
 - `Scope = 1 -> Levee.QuotaBy`: Each scope's count, whoever calls in it.
 - `Subject = 0 -> Levee.QuotaBy`: Each caller's own count (`Principal.Subject`), wherever it calls.
 
@@ -1267,16 +1278,18 @@ there to write it with.
 - `Access { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
 - `ActivatedAt { get; init; } -> System.DateTimeOffset?`
 - `ClientId { get; init; } -> string!`
+- `HandedOverAt { get; init; } -> System.DateTimeOffset?`: When it was let in: as it was issued, or by its hand-over write (`IRegisteredClients.HandOverAsync`); null while it awaits that. Distinct from `RegisteredClient.ActivatedAt`, its first token.
 - `Id { get; init; } -> System.Guid`
 - `IssuedAt { get; init; } -> System.DateTimeOffset`
 - `IssuedBy { get; init; } -> string!`
 - `RegisteredClient(System.Guid Id, string! ClientId, System.Collections.Generic.IReadOnlyList<string!>! Access, string! IssuedBy, System.DateTimeOffset IssuedAt, System.DateTimeOffset? ActivatedAt, System.DateTimeOffset? RevokedAt) -> void`
 - `RevokedAt { get; init; } -> System.DateTimeOffset?`
-- `State { get; } -> Levee.RegisteredClientState`: Pending until its first token, active from then, revoked once it is.
+- `State { get; } -> Levee.RegisteredClientState`: Awaiting its hand-over, if it was issued for one; pending until its first token; active from then; revoked once it is.
 
 **`Levee.RegisteredClientState`**: Where a registered client is in its life.
 
 - `Active = 1 -> Levee.RegisteredClientState`: It has taken a token with its secret.
+- `AwaitingHandOver = 3 -> Levee.RegisteredClientState`: Issued for a hand-over that hasn't been written yet: no token is issued to it.
 - `Pending = 0 -> Levee.RegisteredClientState`: Issued, and no token taken with it yet.
 - `Revoked = 2 -> Levee.RegisteredClientState`: Revoked: no token is issued to it, and none it holds is honored.
 
@@ -1491,6 +1504,7 @@ there to write it with.
 - `static EnableScopeParentIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ParentIsolation`: `table` a parent's own rows (an organization's members), read by every partition whose parent `column` names, written by the platform alone.
 - `static EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ScopeParents`: `table` names each partition's parent, a row per partition (a project, in `partitionColumn`, under its organization, in `parentColumn`). After the table's own `LeveeMigrationBuilderExtensions.EnableScopeParentIsolation`.
 - `static EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.PartitionIsolation`: `table` shared by every subscope of the partition its `column` names (a tenant's connections, read in its live and test modes alike).
+- `static EnableScopePartitionReadOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.PartitionReadOnly`: `table` read by every subscope of the partition its `column` names (a project's own row, its plan), written by the platform alone.
 - `static HoldAggregates<TContext>(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
 - `static HoldChildToRoot(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! root, string! rootKey, string! column) -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates a child table, after its isolation: see `LeveeSchema.ChildOf`.
 - `static MakeAppendOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
@@ -1505,6 +1519,8 @@ there to write it with.
 
 - `static AcrossScopesAsync(System.Data.Common.DbTransaction! transaction, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Holds `transaction`, the owner's own, across every scope until it ends, as a platform operation's is. Levee forces row-level security, so its policies bind the tables' owner too: a Tool's bootstrap write (the first operator, seeded before any exists to add one through the platform) is refused without it. A Tool's alone (LEVEE018).
 - `static AcrossScopesAsync(System.Data.Common.DbTransaction! transaction, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: As `LeveeOwner.AcrossScopesAsync`, where Levee's objects are in `schema`.
+- `static AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Adopts a client an app already has (from the provider it moves from) as a registered client of `scopeKey`, in the owner's own transaction: `clientId` is the app's own, held by the row for good, and `secretSha256` the SHA-256 of its secret's UTF-8 bytes, the one hash Levee keeps, so a secret that's high-entropy, as a client's is, is all it's fit for. Limited to `access`, let in at once, and pending until its first token, which makes the provider's copy with the secret it presents. A rerun with the same values keeps the row as it is (revoked, or active, included); an id or row another holds is refused. A Tool's alone (LEVEE018).
+- `static AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.AdoptClientAsync`, where Levee's objects are in `schema`.
 - `static BackfillClaimAsync(System.Data.Common.DbTransaction! transaction, Levee.ClaimKind kind, string! key, string! partition, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Claims `key` for `partition` under the parent the partition is mapped to, in the owner's transaction held across scopes (`LeveeOwner.AcrossScopesAsync`): a Tool's backfill of what was written before claims were (a conversation's route, an event already written), so that routing that reads them finds them. A claim made already, live or by an earlier run, is kept, never moved; a partition with no parent claims nothing. The partition's mapping row is held for share, so a move waits for the backfill's commit.
 - `static BackfillClaimAsync(System.Data.Common.DbTransaction! transaction, Levee.ClaimKind kind, string! key, string! partition, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: As `LeveeOwner.BackfillClaimAsync`, where Levee's objects are in `schema`.
 - `static GrantMembershipAsync(System.Data.Common.DbTransaction! transaction, string! partition, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Makes `subject` a member of `partition` as `role`, in the owner's own transaction: a Tool's bootstrap of a partition's first member (its owner, the top role), before anyone is there to grant it through an operation. A membership there already is kept as it is, so a rerun never demotes anyone. Its partition's kept reads are dropped as it commits. A Tool's alone (LEVEE018).
@@ -1530,11 +1546,12 @@ there to write it with.
 - `static Isolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table`: an operation sees and writes only rows whose `column` is its scope; a platform operation, every row. Forced, so even the table's owner is held to it. `schema` is where Levee's functions are. A parent's rows, read by its partitions: `LeveeSchema.ParentIsolation`.
 - `static ParentIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on a parent's own table (an organization's members, its vendor connections): every partition of the parent `column` names reads its rows, in every subscope (a project's live and test modes alike), and no other partition does; only a platform operation writes them, as a `LeveeSchema.Shared` table is written. Run on a table that was `LeveeSchema.Shared` it takes that policy's place in the same statement; any policy that isn't Levee's is refused, since Postgres admits a row any one policy admits. Where a parent is declared (`LeveeSchema.ScopeParents`), `column` is the type of its parent column. Forced, and checked as the app starts as any policy is.
 - `static PartitionIsolation(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table` by the scope's partition: an operation sees and writes only rows whose `column` is the partition of its scope's key (what's before its first `:`, the whole key when it has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation, every row. Forced, as `LeveeSchema.Isolation` is, and checked as the app starts as any policy is.
+- `static PartitionReadOnly(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!`: Row-level security on `table` by the scope's partition, read-only to it: an operation reads only the rows whose `column` is its scope's partition, in every subscope, as `LeveeSchema.PartitionIsolation` reads them, and writes none; only a platform operation writes, as a `LeveeSchema.Shared` table is written. Run on a table under another of Levee's isolations it takes their place in the same statement; any policy that isn't Levee's is refused, since Postgres admits a row any one policy admits. Forced, and checked as the app starts as any policy is.
 - `static PlatformOnly(string! table, string! schema = "public") -> string!`: Row-level security on a table no tenant reaches (secrets, staff, a challenge sent before anyone exists): only a platform operation reads or writes it, and every other operation sees no row and writes none. Forced, granted and checked at start as `LeveeSchema.Isolation` and `LeveeSchema.Shared` are, where a policy of the app's own is neither granted nor vouched for.
 - `static ProcessJobTable(string! jobs = "public.oxbow_job", string! schema = "public") -> string!`: Names Oxbow's job table `jobs` as one whose processes' keys Levee's sweep releases, once each job's row is gone: run by the owner after Oxbow's tables (`dotnet levee db schema --jobs` does; `LeveeSchema.Upgrade` names Oxbow's own where it's already there). The sweep reads no other table, and refuses one not named here, so a process's keys stay until it is.
 - `static ReplayRejected(string! drain, System.Collections.Generic.IReadOnlyCollection<string!>? eventIds = null, string! schema = "public") -> string!`: The events `drain` rejected for good, asked for again: every one, or those of `eventIds`. Run by the database's owner; the drain's next run delivers each as it was kept, to the drain as it is now. Asking again before it's delivered changes nothing.
 - `static Roles(params string![]! roles) -> string!`: The app's login roles (the runtime role, the jobs role, a drain's), made where they aren't, as logins with no password, and held where they are to what Levee's grants and the Host's start accept: no superuser, no bypassing row-level security, no making roles or databases, no replication. PUBLIC's defaults that reach the app's schema are revoked (`create` and `usage` on `public`, `temporary` on the database), so a login Levee's grants don't name can't use `public` through PUBLIC. Run before the grants, each deploy, safe to run again, by a role that makes roles: the owner, or a managed database's master. Each of PUBLIC's grants is revoked as the role that made it (the owner's as the owner), so where PUBLIC still holds one the role running this is that role, inherits it, or can `set role` to it (RDS's master granted the owner `with inherit false, set true`), and is refused naming the grant otherwise; where PUBLIC holds nothing there's nothing to revoke. Each role's password, or the hosting's own way in (an IAM token), is the Tool's to set from its secrets: Levee never holds one.
-- `static ScopeParents(string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> string!`: Names `table` as where each partition's parent is: its `partitionColumn` is a scope's partition (what's before the key's first `:`, a project), its `parentColumn` the parent above it (an organization). Levee keeps a mapping in step with the table, statement by statement, and a table under `LeveeSchema.ParentIsolation` is read by every partition of its parent's alone. Moving a partition to another parent is an update of its row. Refused unless the partition column is unique by itself, both columns are not null, and the table is held by `LeveeSchema.ParentIsolation` or `LeveeSchema.Shared`, which only the platform writes, so no partition chooses its own parent; and refused for a second table, since a schema has one hierarchy. Run by the owner after the table's policy; the rows already there are mapped as it runs.
+- `static ScopeParents(string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> string!`: Names `table` as where each partition's parent is: its `partitionColumn` is a scope's partition (what's before the key's first `:`, a project), its `parentColumn` the parent above it (an organization). Levee keeps a mapping in step with the table, statement by statement, and a table under `LeveeSchema.ParentIsolation` is read by every partition of its parent's alone. Moving a partition to another parent is an update of its row. Refused unless the partition column is unique by itself, both columns are not null, and the table is held by `LeveeSchema.ParentIsolation`, `LeveeSchema.Shared` or `LeveeSchema.PartitionReadOnly`, which only the platform writes, so no partition chooses its own parent; and refused for a second table, since a schema has one hierarchy. Run by the owner after the table's policy; the rows already there are mapped as it runs.
 - `static Shared(string! table, string! schema = "public") -> string!`: Row-level security on a table every scope reads (plans, countries, feature flags), which only a platform operation writes. Every table the app's context maps has a policy, this one or `LeveeSchema.Isolation`: one with none is refused before the first operation, so a forgotten policy fails closed instead of opening the table to every tenant.
 - `static Sql { get; } -> string!`: Levee's objects in `public`: `LeveeSchema.Create`.
 - `static SweepExpiredKeys(string! schema = "public") -> string!`: Removes the keys whose lifetime has passed, every scope's, and the once markers past their keeping that no job's end still waits on, run by the owner: for an app no process of which works a queue, on a schedule of its own, since Levee's jobs sweep them every few minutes wherever one does. A key past its lifetime is claimed afresh whether or not this has run; this only keeps the table small.
@@ -1680,6 +1697,13 @@ there to write it with.
 - `RegistrationsPerAddressPerHour { get; set; } -> int`: How many clients a client address registers in an hour, where `LeveeThirdPartyClients.DynamicRegistration` allows it.
 - `UnusedClientLifetime { get; set; } -> System.TimeSpan`: How long a client no one uses is kept, its consents and tokens with it.
 
+**`Levee.Identity.ParentClientAttempt`**: A parent's client asking for a token, as the app's admission (`SignInMethods.AdmitsParentClients`) is asked it: its `client_id`, the parent it's bound to (an organization's id), and the access words its token would carry.
+
+- `Access { get; init; } -> System.Collections.Generic.IReadOnlySet<string!>!`
+- `Client { get; init; } -> string!`
+- `Parent { get; init; } -> string!`
+- `ParentClientAttempt(string! Client, string! Parent, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
+
 **`Levee.Identity.SignInAttempt`**: A person or a guest signing into one of the app's clients, as the app's decision (`SignInMethods.Decides`) is asked it: the account, the client (a web's or a device's client id), and how the provider's sign-in was proved, as of that sign-in: `pwd`, `pwd+otp`, `otp`, `passkey`, `external`, `guest`, or empty for a session issued before Levee kept it. What can be taken away since (staff standing) is the app's own data to read.
 
 - `Client { get; init; } -> string!`
@@ -1700,6 +1724,7 @@ there to write it with.
 **`Levee.Identity.SignInMethods`**: How the app's people sign in, each method declared, none assumed: Levee composes only what's declared (its pages, its token providers, what it writes), so a method left out has no page, no endpoint and nothing stored. An app that declares no password stores no password's hash.
 
 - `AdmitsClients<TOperation>(System.Func<Levee.Identity.ClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!`
+- `AdmitsParentClients<TOperation>(System.Func<Levee.Identity.ParentClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!`
 - `CodesPerAddressPerHour { get; set; } -> int`: How many codes one address (an email, a phone) is sent in an hour; past it, the page answers the same and sends none.
 - `CodesPerClientPerHour { get; set; } -> int`: How many codes one client address may ask for in an hour, whatever addresses it names.
 - `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`
@@ -2114,6 +2139,10 @@ there to write it with.
 **`Levee.Testing.Outcomes`**: What a test asserts an operation answered, as the build reads it: a code asserted here on the result of the dispatcher's send counts for that operation's declared code (LEVEE127), where one compared by hand counts for nothing.
 
 - `static Failed<T>(Levee.Result<T> result, Levee.ErrorKind kind, string! code) -> Levee.Error!`
+
+**`Levee.Testing.SignInCallers`**: The callers Levee's identity provider sends the app's sign-in operations as, which in production it alone makes: for a test that sends one through the dispatcher as the provider would, so the access policy's grant to it is what admits it.
+
+- `static ParentClientAdmission(string! parent) -> Levee.ParentClientAdmitter!`: A parent's client's admission (`AdmitsParentClients`), held to `parent`.
 
 **`Levee.Testing.TestOutputLogs`**: A Host's logs in the output of the test whose call wrote them. A pipeline test sees a failure as a client does, `internal` and a trace to quote, so the exception behind it is in the Host's logs alone: the scaffold's fixture adds this to the Host it composes, and a failing test's output holds them.
 

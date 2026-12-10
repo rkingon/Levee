@@ -787,6 +787,24 @@ LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own
 A claim is backfilled in a transaction that isn't held across scopes (…'s levee_platform() is off), so it would claim for a partition no scope chose. Fix: await LeveeOwner.AcrossScopesAsync(transaction, ct) first, as the owner, in the Tool's own transaction.
 ```
 
+### Client adopted elsewhere
+
+```text wrap
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…', and … holds it, so it isn't adopted: an id is one client's for good. Fix: adopt each client once, under its own id and the row id it was first adopted with; a rerun with the same values keeps it as it is.
+```
+
+### Client adopted isolated
+
+```text wrap
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transaction above read committed, whose snapshot could miss the Tool's client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.
+```
+
+### Client unadoptable
+
+```text wrap
+LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
+```
+
 ### Cursor of another feed
 
 ```text wrap
@@ -965,10 +983,16 @@ IPartitionClaims was asked to … outside an operation's handler (an access poli
 … claimed … …: a claim is a partition's, made in one partition's write. Fix: claim in the write the route sends to the partition (IScopedOperation, Effects.Write), and find a route from the parent-level read.
 ```
 
+### Client led
+
+```text wrap
+The Tool registered the client …, whose id leads '…', which is Levee's own (an adopted client's subject), so a token issued to it could be taken for one of theirs. Fix: give the Tool's client an id of its own, <YourClientId>.
+```
+
 ### Client registered
 
 ```text wrap
-The Tool registered the client …, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
+The Tool registered the client …, and a registered client's row holds it (IRegisteredClients, or LeveeOwner.AdoptClientAsync), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
 ```
 
 ### Found outside parent level

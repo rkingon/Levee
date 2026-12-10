@@ -21,6 +21,10 @@ public sealed record StaffMember(string Subject, string SessionId) : Principal(S
 [SignedIn(Caller.Client)]
 public sealed record Integration(string Subject, string ScopeKey, IReadOnlySet<string> Access) : Principal(Subject), IScopedPrincipal, IAccessLimitedPrincipal;
 
+/// <summary>An organization's server, its client registered at the organization's level: every project under it that a call names.</summary>
+[SignedIn(Caller.ParentClient)]
+public sealed record OrgIntegration(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
+
 /// <summary>The platform's own back office.</summary>
 [SignedIn(Caller.Platform)]
 public sealed record Backoffice(string Subject, IReadOnlySet<string> Access) : Principal(Subject), IAccessLimitedPrincipal

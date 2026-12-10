@@ -399,12 +399,7 @@ public static partial class LeveeSchema
             declare v_other text;
             begin
               -- Levee's own isolations give way, so no permissive policy of theirs is left beside it to read the table open.
-              execute format('drop policy if exists levee_scope on %s', v_table);
-              execute format('drop policy if exists levee_shared_read on %s', v_table);
-              execute format('drop policy if exists levee_shared_write on %s', v_table);
-              execute format('drop policy if exists levee_parent_read on %s', v_table);
-              execute format('drop policy if exists levee_parent_write on %s', v_table);
-              execute format('drop policy if exists levee_platform_only on %s', v_table);
+            {DropLevees("v_table")}
               select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
               if v_other is not null then
                 raise exception '% has policies of its own (%), which would read beside the platform''s', v_table, v_other
@@ -416,8 +411,73 @@ public static partial class LeveeSchema
             create policy levee_platform_only on {table}
               using ({schema}.levee_platform()) with check ({schema}.levee_platform());
             {Admit(table, schema, "select, insert, update, delete")}
+            {ReadsMoveOn(schema)}
             """;
     }
+
+    /// <summary>
+    /// Row-level security on <paramref name="table"/> by the scope's partition, read-only to it: an operation reads only the
+    /// rows whose <paramref name="column"/> is its scope's partition, in every subscope, as <see cref="PartitionIsolation"/>
+    /// reads them, and writes none; only a platform operation writes, as a <see cref="Shared"/> table is written. Run on a
+    /// table under another of Levee's isolations it takes their place in the same statement; any policy that isn't Levee's is
+    /// refused, since Postgres admits a row any one policy admits. Forced, and checked as the app starts as any policy is.
+    /// </summary>
+    public static string PartitionReadOnly(string table, string column, string columnType = "text", string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        var relation = Relation(table, nameof(table));
+        var quoted = Quoted(column, nameof(column));
+        Identifier(columnType, nameof(columnType));
+        var literal = relation.Replace("'", "''", StringComparison.Ordinal);
+        return $"""
+            do $levee$
+            declare v_table regclass := '{literal}'::regclass;
+            declare v_other text;
+            begin
+              -- A schema from before 0.12.0 founds a partition without looking at these rows, so one the platform seeded reads as
+              -- untaken; levee_quota_take_across is what the same upgrade adds.
+              if to_regprocedure('{schema}.levee_partition_written(text)') is not null
+                and to_regprocedure('{schema}.levee_quota_take_across(text, text, integer, integer)') is null then
+                raise exception 'Levee''s schema predates a partition''s read-only rows'
+                  using hint = 'Fix: run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration) as the owner first.';
+              end if;
+            {DropLevees("v_table")}
+              select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
+              if v_other is not null then
+                raise exception '% has policies of its own (%), and Postgres admits a row any one of them admits', v_table, v_other
+                  using hint = 'Fix: drop them: a partition''s read-only rows are only as held as the loosest policy on them.';
+              end if;
+            end $levee$;
+            alter table {relation} enable row level security;
+            alter table {relation} force row level security;
+            create policy levee_partition_read on {relation} for select
+              using ({schema}.levee_platform() or {quoted} = nullif(split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1), '')::{columnType});
+            create policy levee_partition_write on {relation} for all
+              using ({schema}.levee_platform()) with check ({schema}.levee_platform());
+            {Admit(relation, schema, "select, insert, update, delete")}
+            {ReadsMoveOn(schema)}
+            """;
+    }
+
+    /// <summary>Every kept read moves on (a write of no tenant's): what a table's new policy shows a scope isn't what it was kept under.</summary>
+    private static string ReadsMoveOn(string schema) => $"""
+        do $levee$
+        begin
+          if to_regprocedure('{schema}.levee_read_generation_count(text)') is not null then
+            perform {schema}.levee_read_generation_count('');
+          end if;
+        end $levee$;
+        """;
+
+    /// <summary>Every policy one of Levee's installers writes on an app's table.</summary>
+    private static readonly string[] LeveePolicies =
+        ["levee_scope", "levee_shared_read", "levee_shared_write", "levee_parent_read", "levee_parent_write", "levee_platform_only", "levee_partition_read", "levee_partition_write"];
+
+    /// <summary><see cref="LeveePolicies"/> as SQL's list of literals.</summary>
+    private static string LeveePolicyList => string.Join(", ", LeveePolicies.Select(p => $"'{p}'"));
+
+    /// <summary>Drops each of Levee's own policies on the table <paramref name="table"/> (a plpgsql regclass) names, inside a <c>do</c> block.</summary>
+    private static string DropLevees(string table) => string.Join("\n", LeveePolicies.Select(p => $"  execute format('drop policy if exists {p} on %s', {table});"));
 
     /// <summary>Refuses every update and delete on <paramref name="table"/>, whoever asks.</summary>
     public static string AppendOnly(string table, string schema = "public")

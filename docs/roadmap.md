@@ -81,8 +81,9 @@ What fresh agents building one app from the brief, before and after its restruct
 - **The sign-in decision sees the subject's memberships and invitations,** for an app that admits a web only to members.
 - **Staff granted by the platform.** A staff registry Levee keeps, matched at first sign-in by a vouched address or a
   domain rule, revoked from the next call; today `Decides` can't write, so an app can't link its staff to a subject.
-- **A quota counted across an organization or the platform** for a caller-scoped operation.
-- **A read-only partition:** the platform writes, the partition reads.
+- **A quota counted across an organization or the platform** for a caller-scoped operation
+  ([its decision](decisions/a-quota-counted-across-a-parent-or-the-platform.md)).
+- **A read-only partition:** the platform writes, the partition reads ([its decision](decisions/a-read-only-partition.md)).
 
 ### Sessions and keys
 
@@ -93,11 +94,13 @@ What fresh agents building one app from the brief, before and after its restruct
 ### Registered clients
 
 - **An existing client adopted:** registered with the app's id and an existing secret's hash, for an app moving from
-  another provider.
+  another provider ([its decision](decisions/an-existing-client-adopted.md)).
 - **A client pending until the app's hand-over write,** its secret delivered out of band (a secrets manager, a vault)
-  before it's let in.
-- **A token narrowed by its request's `scope=`** to a subset of the client's access words.
-- **A client at the parent level:** one server credential for an organization, reaching the partitions it names.
+  before it's let in ([its decision](decisions/a-client-pending-until-its-hand-over.md)).
+- **A token narrowed by its request's `scope=`** to a subset of the client's access words
+  ([its decision](decisions/a-token-narrowed-by-its-scope.md)).
+- **A client at the parent level:** one server credential for an organization, reaching the partitions it names
+  ([its decision](decisions/a-client-at-the-parent-level.md)).
 
 ### Inbound
 

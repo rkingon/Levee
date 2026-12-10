@@ -112,6 +112,27 @@ public sealed class LockedMeterConnection : IAggregateRoot
     public static LockedMeterConnection Connect(Guid id, MeterKey key) => new(id, Sealed.Of(key));
 }
 
+/// <summary>A meter account the platform keeps for a tenant (EnableScopePartitionReadOnly): the tenant's to read, the platform's to write, and no fill's.</summary>
+public sealed class KeptMeterConnection : IAggregateRoot
+{
+    private KeptMeterConnection(Guid id, string tenant, Sealed<MeterKey> key)
+    {
+        Id = id;
+        Tenant = tenant;
+        Key = key;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public Sealed<MeterKey> Key { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static KeptMeterConnection Connect(Guid id, string tenant, MeterKey key) => new(id, tenant, Sealed.Of(key));
+}
+
 internal sealed class MeterConnectionsDb(DbContextOptions<MeterConnectionsDb> options) : DbContext(options)
 {
     public const string Table = "meter_connections";
@@ -121,6 +142,8 @@ internal sealed class MeterConnectionsDb(DbContextOptions<MeterConnectionsDb> op
     public const string PlatformTable = "platform_meter_connections";
 
     public const string LockedTable = "locked_meter_connections";
+
+    public const string KeptTable = "kept_meter_connections";
 
     public const string PlatformLedgerTable = "platform_ledger_connections";
 
@@ -133,6 +156,8 @@ internal sealed class MeterConnectionsDb(DbContextOptions<MeterConnectionsDb> op
         {LeveeSchema.Shared(PlatformTable)}
         create table {LockedTable} (id uuid primary key, key bytea not null);
         {LeveeSchema.PlatformOnly(LockedTable)}
+        create table {KeptTable} (id uuid primary key, tenant text not null, key bytea not null);
+        {LeveeSchema.PartitionReadOnly(KeptTable, "tenant")}
         create table {PlatformLedgerTable} (id uuid primary key, client bytea not null);
         {LeveeSchema.Shared(PlatformLedgerTable)}
         """;
@@ -177,6 +202,14 @@ internal sealed class MeterConnectionsDb(DbContextOptions<MeterConnectionsDb> op
             e.ToTable(LockedTable);
             e.HasKey(c => c.Id);
             e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Key).HasColumnName("key");
+        });
+        modelBuilder.Entity<KeptMeterConnection>(e =>
+        {
+            e.ToTable(KeptTable);
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Tenant).HasColumnName("tenant");
             e.Property(c => c.Key).HasColumnName("key");
         });
     }
@@ -245,6 +278,8 @@ internal interface IConnections
 
     IQueryable<LockedMeterConnection> LockedMeters { get; }
 
+    IQueryable<KeptMeterConnection> KeptMeters { get; }
+
     IQueryable<PlatformLedgerConnection> PlatformLedgers { get; }
 
     void Add(object connection);
@@ -261,6 +296,8 @@ internal sealed class EfConnections(MeterConnectionsDb db) : IConnections
     public IQueryable<PlatformMeterConnection> PlatformMeters => db.Set<PlatformMeterConnection>();
 
     public IQueryable<LockedMeterConnection> LockedMeters => db.Set<LockedMeterConnection>();
+
+    public IQueryable<KeptMeterConnection> KeptMeters => db.Set<KeptMeterConnection>();
 
     public IQueryable<PlatformLedgerConnection> PlatformLedgers => db.Set<PlatformLedgerConnection>();
 
