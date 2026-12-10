@@ -46,23 +46,35 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
     /// <summary>
     /// Each confirmed sign-out the app's operation wasn't told of (a failed send, a stop between), told now while the
     /// dispatcher still answers a send again from its first; past that it's never sent, and an operator is told. A lifetime
-    /// that leaves no sweep inside that window refuses the start (<see cref="SignInCaller.ShortestLifetime"/>).
+    /// that leaves no sweep inside that window refuses the start (<see cref="SignInCaller.ShortestLifetime"/>), so each sweep
+    /// visits every one settled, page after page, each once: a send that fails waits for the next sweep, not the rest.
     /// </summary>
-    public async Task RetryAsync(CancellationToken ct)
+    public async Task RetryAsync(CancellationToken ct, int page = 100)
     {
         if (methods.SignOut is null)
         {
             return;
         }
-        var untold = await db.Database.SqlQuery<Untold>($"""
-            select subject as "Subject", session as "Session" from identity.levee_ended_sessions
-            where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {time.GetUtcNow() - SignInCaller.Settle}
-            order by signed_out_at limit 100
-            """).ToListAsync(ct);
-        foreach (var row in untold)
+        var settled = time.GetUtcNow() - SignInCaller.Settle;
+        var after = new Untold { Subject = "", Session = "", SignedOutAt = DateTimeOffset.UnixEpoch };
+        while (true)
         {
-            ct.ThrowIfCancellationRequested();
-            await TellAsync(row.Subject, row.Session, ct);
+            var untold = await db.Database.SqlQuery<Untold>($"""
+                select subject as "Subject", session as "Session", signed_out_at as "SignedOutAt" from identity.levee_ended_sessions
+                where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {settled}
+                  and (signed_out_at, session) > ({after.SignedOutAt}, {after.Session})
+                order by signed_out_at, session limit {page}
+                """).ToListAsync(ct);
+            foreach (var row in untold)
+            {
+                ct.ThrowIfCancellationRequested();
+                await TellAsync(row.Subject, row.Session, ct);
+            }
+            if (untold.Count < page)
+            {
+                return;
+            }
+            after = untold[^1];
         }
     }
 
@@ -112,6 +124,8 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
         public required string Subject { get; init; }
 
         public required string Session { get; init; }
+
+        public required DateTimeOffset SignedOutAt { get; init; }
     }
 
     [LoggerMessage(LogLevel.Error, "o.SignIn.SignsOut made {Made}, not the declared {Declared}, so it isn't sent.")]

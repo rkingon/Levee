@@ -808,7 +808,13 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 ### Certificate outlived
 
 ```text wrap
-AddLeveeIdentity's … certificate … expires no sooner than …, which is valid from later, so while both are valid … would be the one in use. Fix: replace … with one that expires after every other it overlaps, or take … out of Identity:… once nothing it issued is still honored.
+AddLeveeIdentity's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+```
+
+### Certificate staged
+
+```text wrap
+AddLeveeIdentity's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
 ```
 
 ### Certificate unreadable
