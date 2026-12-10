@@ -965,7 +965,8 @@ timestampHeader, separator)` signs as `InboundSignatures.Ed25519` verifies with 
 the kept vector still holds `Verify` to the vendor's bytes.
 
 A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule, since a poll would take the answers
-another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, with
+another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, or one child of it,
+`await wire.PollAsync("<source>", connection, root: null, child: "<child>", ct)`, with
 the poll's page queued on the wire its read goes through, then waits for what processing commits
 ([Testing](testing.md#polls-and-a-faked-wire)).
 
@@ -984,7 +985,8 @@ A connection read on a schedule into the inbox its webhook feeds: a backstop for
 vendor's outage, an endpoint it disabled), or the only way in for a vendor with none. Each event a page names is kept under
 the key its webhook's delivery would be, in the connection's namespace, so what both bring is one delivery, processed once.
 
-The poll, in a Projection, reads the connection's events since its cursor and answers them with the next cursor. Its one
+The poll, in a Projection (one that only polls serves no route, so it references Contracts alone: no ASP.NET Core
+framework, no `Levee.AspNetCore`), reads the connection's events since its cursor and answers them with the next cursor. Its one
 way to the vendor is a read sent as the connection, held to where its deliveries are bound, so a billed read is the
 connection's scope's. The poll is held as the hook is, so a Composition service it calls that sends as its own is refused
 before that send runs:
