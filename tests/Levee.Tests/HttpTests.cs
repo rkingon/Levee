@@ -61,6 +61,17 @@ public sealed class HttpTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task The_catalog_shows_each_numbers_unit_in_its_input_and_result()
+    {
+        using var response = await _http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);
+        var operations = JsonDocument.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).RootElement;
+        var quote = operations.EnumerateArray().Single(o => o.GetProperty("name").GetString() == "probe.price_quote");
+
+        Assert.Equal("USD", quote.GetProperty("input").GetProperty("properties").GetProperty("amount").GetProperty(LeveeJson.UnitKeyword).GetString());
+        Assert.Equal("cent", quote.GetProperty("result").GetProperty("properties").GetProperty("fee").GetProperty(LeveeJson.UnitKeyword).GetString());
+    }
+
+    [Fact]
     public async Task A_result_its_contract_lets_be_null_is_shown_as_one()
     {
         using var response = await _http.GetAsync(new Uri("/ops", UriKind.Relative), TestContext.Current.CancellationToken);

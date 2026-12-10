@@ -460,6 +460,7 @@ public static class LeveeJson
                             {
                                 filled["description"] = describedBy;
                             }
+                            Counted(filled, UnitOf(memberType) ?? UnitOf(member.AttributeProvider));
                             foreach (var (key, value) in written.ToList())
                             {
                                 filled[key] = value?.DeepClone();
@@ -472,6 +473,25 @@ public static class LeveeJson
                 {
                     described["description"] = description;
                 }
+                // The exporter writes nothing of a list's or a map's value objects (their converter is theirs): each is its wire's scalar.
+                if (node is JsonObject collection && context.TypeInfo is { Kind: JsonTypeInfoKind.Enumerable or JsonTypeInfoKind.Dictionary, ElementType: { } element }
+                    && (context.TypeInfo.Kind == JsonTypeInfoKind.Enumerable ? "items" : "additionalProperties") is var place && collection[place] is null
+                    && (Nullable.GetUnderlyingType(element) ?? element) is var held
+                    && held.GetCustomAttributes(typeof(ValueObjectAttribute), inherit: false) is [ValueObjectAttribute each])
+                {
+                    collection[place] = Counted(WireSchema(held, each, nullable: held != element), UnitOf(held));
+                }
+                // A list's unit is its items'. A value object's own unit is what it's counted in, whatever a member says of it: the
+                // build refuses the two disagreeing, but a type only a route reads (a LeveeBody's) isn't the build's to read.
+                if (node is JsonObject counted && context.PropertyInfo is { } measured)
+                {
+                    var listed = context.TypeInfo is { Kind: JsonTypeInfoKind.Enumerable, ElementType: { } item } ? Nullable.GetUnderlyingType(item) ?? item : null;
+                    Counted(listed is null ? counted : counted["items"], UnitOf(listed ?? underlying ?? context.TypeInfo.Type) ?? UnitOf(measured.AttributeProvider));
+                }
+                else if (node is JsonObject value)
+                {
+                    Counted(value, UnitOf(underlying ?? context.TypeInfo.Type));
+                }
                 if (!answer && Marked(context.PropertyInfo?.AttributeProvider, context.PropertyInfo?.DeclaringType, typeof(SecretAttribute)) && node is JsonObject obj)
                 {
                     obj["writeOnly"] = true;
@@ -481,6 +501,24 @@ public static class LeveeJson
         };
         return (options ?? Options).GetJsonSchemaAsNode(type, exporter);
     }
+
+    /// <summary>Where a number's <see cref="UnitAttribute"/> is published in a schema: Levee's own annotation, as the OpenAPI document's <c>x-levee-*</c> are.</summary>
+    internal const string UnitKeyword = "x-levee-unit";
+
+    /// <summary><paramref name="schema"/> with <paramref name="unit"/> on it when it's a number's; anything else counts nothing.</summary>
+    private static JsonNode? Counted(JsonNode? schema, string? unit)
+    {
+        static bool Numeric(JsonNode? type) => type?.GetValue<string>() is "integer" or "number";
+        if (unit is not null && schema is JsonObject { } number && (number["type"] is JsonArray types ? types.Any(Numeric) : Numeric(number["type"])))
+        {
+            number[UnitKeyword] = unit;
+        }
+        return schema;
+    }
+
+    /// <summary>A member's own <c>[Unit]</c>, or a value object's type's; one that names nothing says nothing.</summary>
+    private static string? UnitOf(System.Reflection.ICustomAttributeProvider? provider) =>
+        provider?.GetCustomAttributes(typeof(UnitAttribute), inherit: false) is [UnitAttribute { Name: var name }, ..] && !string.IsNullOrWhiteSpace(name) ? name : null;
 
     /// <summary>A member's own <c>[Description]</c>, or else its wire name's term in its record's assembly's <see cref="VocabularyAttribute"/>.</summary>
     private static string? Described(JsonPropertyInfo member) =>

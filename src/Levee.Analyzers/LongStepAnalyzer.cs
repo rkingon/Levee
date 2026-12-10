@@ -8,11 +8,14 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE142: a port marked to run long (<c>[Port(RunsLong = true)]</c>) is called only from a process's long step
 /// (<c>ProcessContext.LongStepAsync</c>), which resolves its adapter for the step alone, and with the step's token. Its value
-/// travels only as a parameter, by value: the step's lambda's, or a helper's it's handed to. Nothing holds it, or anything made
-/// of it, or its adapter (a member, a local, a lambda's or local function's capture, what a method answers, a locator's resolution); its members are never made a
-/// delegate, nor is its adapter made by hand; each takes a token, and is passed the one it was handed, as is a helper it's handed to. LEVEE143: a long step
-/// calls such a port, one adapter of its own (no set, no repository, no singleton, nothing else served, nothing registered by
-/// hand), directly, from a process no other project derives from, so the catalog finds it. LEVEE144: a long step's result declares no secret, sealed or not.
+/// travels only as a parameter, by value, as itself: the step's lambda's, or a helper's it's handed to, never as an interface it
+/// extends, <c>object</c> or a type parameter. Nothing holds it, or anything made of it, or its adapter (a member, a local, a
+/// pattern's local, a lambda's or local function's capture, what a method answers, a locator's resolution); its members are never
+/// made a delegate, nor is its adapter made by hand; each takes a token, and is passed the one it was handed, as is a helper it's
+/// handed to; its task is awaited where it's called or returned as a function's own completion, and a helper it's handed to is
+/// neither async void nor an iterator. LEVEE143: a long step calls such a port, named, one adapter of its own (no set, no
+/// repository, no singleton, nothing else served, nothing registered by hand), directly, from a process no other project
+/// derives from, so the catalog finds it. LEVEE144: a long step's result declares no secret, sealed or not.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LongStepAnalyzer : DiagnosticAnalyzer
@@ -21,7 +24,8 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         ImmutableArray.Create(Descriptors.LongPortHeld, Descriptors.LongPortCalled, Descriptors.LongPortConverted, Descriptors.LongPortUntimed,
             Descriptors.LongPortUncancelled, Descriptors.LongStepUnmarked, Descriptors.LongStepRepository, Descriptors.LongRepositoryMarked,
             Descriptors.LongPortMany, Descriptors.LongAdapterShared, Descriptors.LongAdapterSingleton, Descriptors.LongAdapterRegistered,
-            Descriptors.LongStepConverted, Descriptors.LongStepOutsideProcess, Descriptors.LongStepSecret);
+            Descriptors.LongStepConverted, Descriptors.LongStepOutsideProcess, Descriptors.LongStepSecret, Descriptors.LongPortWidened,
+            Descriptors.LongPortUnawaited, Descriptors.LongPortUnwaitable, Descriptors.LongStepOpen);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -37,14 +41,31 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             }
             start.RegisterSymbolAction(OnType, SymbolKind.NamedType);
             start.RegisterSymbolAction(OnMethod, SymbolKind.Method);
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnInvocation(c)), OperationKind.Invocation);
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnCreation(c)), OperationKind.ObjectCreation);
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnMethodReference(c)), OperationKind.MethodReference);
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnLocal(c)), OperationKind.VariableDeclarator);
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnLocalMethod(c)), OperationKind.AnonymousFunction, OperationKind.LocalFunction);
-            start.RegisterOperationAction(c => Known.Unless(c, () => OnCapture(c)), OperationKind.ParameterReference);
+            start.RegisterOperationAction(c => Evaluated(c, OnInvocation), OperationKind.Invocation);
+            start.RegisterOperationAction(c => Evaluated(c, OnCreation), OperationKind.ObjectCreation);
+            start.RegisterOperationAction(c => Evaluated(c, OnMethodReference), OperationKind.MethodReference);
+            start.RegisterOperationAction(c => Evaluated(c, OnLocal), OperationKind.VariableDeclarator);
+            start.RegisterOperationAction(c => Evaluated(c, OnLocalMethod), OperationKind.AnonymousFunction, OperationKind.LocalFunction);
+            start.RegisterOperationAction(c => Evaluated(c, OnCapture), OperationKind.ParameterReference);
+            start.RegisterOperationAction(c => Evaluated(c, OnConversion), OperationKind.Conversion);
+            start.RegisterOperationAction(c => Evaluated(c, OnArgument), OperationKind.Argument);
+            start.RegisterOperationAction(c => Evaluated(c, OnPattern), OperationKind.DeclarationPattern, OperationKind.RecursivePattern);
         });
     }
+
+    /// <summary>An operation's check, unless it's generated or in a <c>nameof</c>, which runs nothing it names.</summary>
+    private static void Evaluated(OperationAnalysisContext context, Action<OperationAnalysisContext> check) =>
+        Known.Unless(context, () =>
+        {
+            for (var at = context.Operation.Parent; at is not null; at = at.Parent)
+            {
+                if (at is INameOfOperation)
+                {
+                    return;
+                }
+            }
+            check(context);
+        });
 
     /// <summary>A port marked to run long.</summary>
     internal static bool RunsLong(ITypeSymbol? type) =>
@@ -80,6 +101,8 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         }
         return type switch
         {
+            // A type parameter is whatever its constraints let it be.
+            ITypeParameterSymbol parameter => parameter.ConstraintTypes.Select(c => LongPortIn(c, depth + 1)).FirstOrDefault(p => p is not null),
             IArrayTypeSymbol array => LongPortIn(array.ElementType, depth + 1),
             INamedTypeSymbol named => named.TypeArguments.Select(a => LongPortIn(a, depth + 1)).FirstOrDefault(p => p is not null),
             _ => null,
@@ -183,6 +206,19 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
 
     private static void Judge(Action<Diagnostic> report, IMethodSymbol method, string owner, Location at)
     {
+        // The step waits for what its helper answers: an async void helper answers nothing, an iterator runs only as it's enumerated.
+        var unwaitable = method switch
+        {
+            { IsAsync: true, ReturnsVoid: true } => "is async void",
+            { IsIterator: true } => "is an iterator, run only as it's enumerated",
+            _ => null,
+        };
+        if (unwaitable is not null && method.MethodKind is MethodKind.Ordinary or MethodKind.LocalFunction
+            && method.Parameters.Select(p => LongPortIn(p.Type)).FirstOrDefault(p => p is not null) is { } waitedFor)
+        {
+            report(Diagnostic.Create(Descriptors.LongPortUnwaitable, at, method.Name, waitedFor.Name, unwaitable));
+            return;
+        }
         if (!method.ReturnsVoid && LongPortIn(method.ReturnType) is { } answered)
         {
             report(Diagnostic.Create(Descriptors.LongPortHeld, at, owner, answered.Name, $"what {method.Name} answers"));
@@ -297,6 +333,150 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
                     argument.ArgumentKind == ArgumentKind.DefaultValue ? "nothing" : argument.Value.Syntax.ToString(), callee, shape));
             }
         }
+        if (Awaitable(method.ReturnType, invocation) && !Awaited(invocation))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUnawaited, invocation.Syntax.GetLocation(), caller, callee, shape));
+        }
+    }
+
+    /// <summary>
+    /// Whether a call's task is the step's to wait for: awaited where it's called, or what a function that isn't async returns,
+    /// which is that function's own completion. Anything else (a local, a discard, <c>Task.WhenAll</c>, a task returned as
+    /// another's result) can outlive the step: whatever runs between it and its await may end the step first.
+    /// </summary>
+    private static bool Awaited(IInvocationOperation invocation)
+    {
+        IOperation at = invocation;
+        while (true)
+        {
+            switch (at.Parent)
+            {
+                case IConversionOperation { Conversion: { IsUserDefined: false } conversion, Type: { } type } converted
+                    when (conversion.IsIdentity || conversion is { IsImplicit: true, IsReference: true }) && Awaitable(type, invocation):
+                    at = converted;
+                    continue;
+                // Its argument a constant: nothing evaluated between the call and its await can throw.
+                case IInvocationOperation { TargetMethod: { Name: "ConfigureAwait", ContainingType: { } task } } configured
+                    when configured.Instance == at && task.ContainingNamespace?.ToDisplayString() == "System.Threading.Tasks"
+                        && configured.Arguments.All(a => a.Value.ConstantValue.HasValue):
+                    at = configured;
+                    continue;
+                case IAwaitOperation:
+                    return true;
+                // Returned, it's the completion of a function that isn't async, unless cleanup runs, and may throw, before it's handed back.
+                case IReturnOperation { Kind: OperationKind.Return } returned
+                    when invocation.SemanticModel?.GetEnclosingSymbol(at.Syntax.SpanStart) is IMethodSymbol { IsAsync: false } && !Cleaned(returned):
+                    return true;
+                default:
+                    return false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Whether leaving its own function from <paramref name="returned"/> runs cleanup first: a <c>finally</c> (from its <c>try</c>
+    /// or a <c>catch</c>), a <c>using</c>'s disposal, or a <c>using</c> declaration's earlier in a block it leaves.
+    /// </summary>
+    private static bool Cleaned(IOperation returned)
+    {
+        for (var at = returned; at.Parent is { } parent && parent is not (IAnonymousFunctionOperation or ILocalFunctionOperation); at = parent)
+        {
+            var cleaned = parent switch
+            {
+                ITryOperation { Finally: not null } guarded => guarded.Body == at || guarded.Catches.Contains(at),
+                IUsingOperation disposing => disposing.Body == at,
+                IBlockOperation block => block.Operations.TakeWhile(o => o != at).Any(o => o is IUsingDeclarationOperation),
+                _ => false,
+            };
+            if (cleaned)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Whether C# can await a <paramref name="type"/> where <paramref name="at"/> is: a <c>GetAwaiter()</c> it reaches, its own or an extension, that answers an awaiter.</summary>
+    private static bool Awaitable(ITypeSymbol type, IOperation at) =>
+        type.SpecialType != SpecialType.System_Void && at.SemanticModel is { } model
+        && model.LookupSymbols(at.Syntax.SpanStart, type, "GetAwaiter", includeReducedExtensionMethods: true).OfType<IMethodSymbol>()
+            .Any(m => m is { IsStatic: false, Parameters.IsEmpty: true } && IsAwaiter(m.ReturnType));
+
+    /// <summary>An awaiter as C# reads one: <c>INotifyCompletion</c>, and a public <c>IsCompleted</c> and <c>GetResult()</c>, its own or inherited.</summary>
+    private static bool IsAwaiter(ITypeSymbol awaiter)
+    {
+        IEnumerable<ISymbol> Public(string name)
+        {
+            for (var type = awaiter; type is not null; type = type.BaseType)
+            {
+                foreach (var member in type.GetMembers(name).Where(m => m is { IsStatic: false, DeclaredAccessibility: Accessibility.Public }))
+                {
+                    yield return member;
+                }
+            }
+        }
+        return awaiter.AllInterfaces.Any(i => i.ToDisplayString() == "System.Runtime.CompilerServices.INotifyCompletion")
+            && Public("IsCompleted").OfType<IPropertySymbol>().Any(p => p.Type.SpecialType == SpecialType.System_Boolean)
+            && Public("GetResult").OfType<IMethodSymbol>().Any(m => m.Parameters.IsEmpty);
+    }
+
+    /// <summary>
+    /// The port converted to what isn't it (a base interface, <c>object</c>): nothing follows it there. Called on at once through an
+    /// interface it extends, what's called is followed; compared, it's handed to nothing; an argument is judged by its parameter;
+    /// an adapter's own <c>this</c> is no port a step handed (it names itself to Levee, as a handover does).
+    /// </summary>
+    private static void OnConversion(OperationAnalysisContext context)
+    {
+        var conversion = (IConversionOperation)context.Operation;
+        if (conversion.Conversion.IsIdentity || conversion.Operand is IInstanceReferenceOperation || conversion.Operand.Type is not { } from || LongPortIn(from) is not { } port
+            || conversion.Type is not { } to || LongPortIn(to) is not null || conversion.Parent is IArgumentOperation
+            || conversion.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals })
+        {
+            return;
+        }
+        var receiver = conversion.Parent switch
+        {
+            IInvocationOperation called => called.Instance,
+            IMemberReferenceOperation member => member.Instance,
+            _ => null,
+        };
+        if (receiver == conversion && from.AllInterfaces.Contains(to, SymbolEqualityComparer.Default))
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortWidened, conversion.Syntax.GetLocation(), NameOf(context.ContainingSymbol), port.Name,
+            to.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+    }
+
+    /// <summary>The port handed to a parameter that isn't it: what the callee declares is all it's followed as. An adapter's own <c>this</c> is no step's port.</summary>
+    private static void OnArgument(OperationAnalysisContext context)
+    {
+        var argument = (IArgumentOperation)context.Operation;
+        if (argument.Parameter is not { } parameter || Unconverted(argument.Value) is not { Type: { } handed } value
+            || value is IDelegateCreationOperation or IAnonymousFunctionOperation or IInstanceReferenceOperation || LongPortIn(handed) is not { } port
+            || LongPortIn(parameter.OriginalDefinition.Type) is not null)
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortWidened, argument.Syntax.GetLocation(), NameOf(context.ContainingSymbol), port.Name,
+            parameter.OriginalDefinition.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+    }
+
+    /// <summary>A pattern that names the port (<c>port is { } alias</c>) keeps it in a local, as a declaration does.</summary>
+    private static void OnPattern(OperationAnalysisContext context)
+    {
+        var pattern = (IPatternOperation)context.Operation;
+        var declared = pattern switch
+        {
+            IDeclarationPatternOperation declaration => declaration.DeclaredSymbol,
+            IRecursivePatternOperation recursive => recursive.DeclaredSymbol,
+            _ => null,
+        };
+        if (declared is ILocalSymbol local && (LongPortIn(local.Type) ?? LongPortIn(pattern.InputType)) is { } port)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortHeld, pattern.Syntax.GetLocation(), NameOf(context.ContainingSymbol), port.Name,
+                $"a local, {local.Name}"));
+        }
     }
 
     /// <summary>The port marked to run long a member is called through (its receiver's type, or its declaring interface's), or null.</summary>
@@ -381,7 +561,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
     private static void OnLongStep(OperationAnalysisContext context, IInvocationOperation invocation, string caller)
     {
         var method = invocation.TargetMethod;
-        var named = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Ordinal == 0)?.Value;
+        var named = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "name")?.Value;
         var name = named?.ConstantValue is { HasValue: true, Value: string constant } ? constant : named?.Syntax.ToString() ?? "";
         var port = method.TypeArguments[0];
         // The generator finds a process's steps in its own lineage's source: a type no process is, or one another project's may
@@ -398,9 +578,26 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongStepRepository, invocation.Syntax.GetLocation(), name, port.Name));
         }
-        else if (!RunsLong(port) && port is not ITypeParameterSymbol)
+        else if (port is ITypeParameterSymbol)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongStepOpen, invocation.Syntax.GetLocation(), name, port.Name));
+        }
+        else if (!RunsLong(port))
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongStepUnmarked, invocation.Syntax.GetLocation(), name, port.Name));
+        }
+        // What receives the port: a lambda's parameter is the port as the step names it; a method's or another delegate's, as it declares it.
+        var receives = invocation.Arguments.FirstOrDefault(a => a.Parameter?.Name == "run")?.Value is not { } run ? null : Unconverted(run) switch
+        {
+            IDelegateCreationOperation { Target: IAnonymousFunctionOperation } => null,
+            IDelegateCreationOperation { Target: IMethodReferenceOperation reference } => reference.Method.OriginalDefinition.Parameters.FirstOrDefault()?.Type,
+            { Type: INamedTypeSymbol { DelegateInvokeMethod: { } invoke } } => invoke.Parameters.FirstOrDefault()?.Type,
+            _ => null,
+        };
+        if (receives is not null && LongPortIn(receives) is null && port is not ITypeParameterSymbol)
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortWidened, invocation.Syntax.GetLocation(), caller, port.Name,
+                receives.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
         }
         var result = method.TypeArguments[1];
         if (result is not ITypeParameterSymbol
