@@ -158,7 +158,7 @@ each made as [the Tool, whole](postgres.md#the-tool-whole) shows:
 ```csharp
 // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
 // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
-// platform's back office, limited to the access words it's registered for.
+// platform's back office, limited to the access words it's registered for (PlatformAccess).
 await LeveeIdentitySetup.MigrateAsync(owner, ct);
 await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
 {
@@ -170,8 +170,20 @@ if (web is not null)
 }
 if (platform is not null)
 {
-    await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, ["platform-admin"], ct);
+    await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, PlatformAccess, ct);
 }
+```
+<!-- end-snippet -->
+
+The back office's words, where it administers organizations ([The platform administers an
+organization](security.md#the-platform-administers-an-organization)):
+
+<!-- snippet: tool-platform-access -->
+```csharp
+// The back office's access words: its own operations' (platform-admin), and every word the top role grants (owner's:
+// owner, member). A client grants and invites no role beyond its words (access.beyond_issuer), so without them it
+// couldn't make an organization's first owner. The access policy still lets it send only what it grants the back office.
+public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-admin", "owner", "member"];
 ```
 <!-- end-snippet -->
 
@@ -454,8 +466,8 @@ internal sealed class GrantStaffDomainHandler(IStaff staff) : IOperationHandler<
 <!-- end-snippet -->
 
 The first grant comes before there's any staff to send it, so it's sent by the platform's own server: a client the Tool
-registers, `LeveeIdentitySetup.PlatformClientAsync(owner, "backoffice", secret, ["platform-admin"], ct)`
-([Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant` with
+registers, `LeveeIdentitySetup.PlatformClientAsync(owner, "backoffice", secret, PlatformAccess, ct)`
+([above](#you-write), [Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant` with
 `{"address": "kim@corp.example"}`, or `POST /ops/staff.grant_domain` with `{"domain": "corp.example"}`
 ([Over HTTP](clients.md#over-http)), with its token, made the app's `[SignedIn(Caller.Platform)]` record, which the
 policy grants `platform-admin` at the platform's scope. Staff it matched send the next grants where the policy grants
@@ -571,7 +583,10 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
 - **A tenant's server the tenant registers:** not the Tool's, but a scope's write's, `IRegisteredClients`
   ([below](#registered-clients)).
 - **The platform's own server:** `PlatformClientAsync(owner, id, secret, access, ct)`, its token the
-  `[SignedIn(Caller.Platform)]` record, granted what the access policy grants it among its access words.
+  `[SignedIn(Caller.Platform)]` record, granted what the access policy grants it among its access words. Its words are
+  also the most it hands on: a role it grants or invites (an organization's member, its first owner) grants no word the
+  client wasn't registered for, or it's refused `access.beyond_issuer`, so a back office that makes owners holds every
+  word the top role grants ([above](#you-write)).
 - **A resource server:** `ResourceServerAsync(owner, id, secret, ct)`, which checks the tokens presented to it
   ([below](#resource-servers)) and gets none of its own.
 - **A device:** `DeviceClientAsync(owner, id, displayName, ct)`, a public client with no secret, signed in as the person
@@ -1258,7 +1273,9 @@ as the Host's launch profile names) `dev` serves the Host on, which a
 web's `AddLeveeSignIn` takes in Development alone: `dev` sets it as each web's `Identity:Authority`
 (`http://localhost:<port>`, the host name the provider issues its tokens as). Development's stand-in
 (`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
-whose people sign in with an external provider.
+whose people sign in with an external provider. So does `dotnet levee token`, whose token only `AddLeveeDevelopment`
+reads: a command line signs a person in to a Host on Levee.Identity as a device does ([A device](#a-device), its client
+registered by the Tool), and the platform's own work calls as its client, by client credentials ([Clients](#clients)).
 
 ## From the scaffold
 
@@ -1482,3 +1499,5 @@ first token, as any client is, and read only by this release's Hosts.
   decision's operation sent with `Staff` true and false.
 - [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; a
   development adapter of the app's own mail port.
+- [A command-line sign-in as a person in development, on Levee.Identity](decisions/a-command-line-person-in-development-on-levee-identity.md):
+  held; the device grant, as any command line signs a person in.

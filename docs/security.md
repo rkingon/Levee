@@ -1000,8 +1000,14 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 - **One rule, two ways in.** The calls are a member's at the organization's level, with the organization named: the same
   turn per organization, the same `scope.last_owner` (a grant or revoke never leaves members and no owner; an organization with
   none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
-  inviter the platform's caller. A credential limited to access words grants and invites no role beyond them
-  (`access.beyond_issuer`), as a member's invitation can't.
+  inviter the platform's caller.
+- **A client grants no more than it holds.** A caller limited to access words (the back office's client, an
+  `IAccessLimitedPrincipal`) grants and invites only a role whose every word it holds, or it's refused
+  `access.beyond_issuer` ("The caller doesn't hold 'owner', so it can't invite as owner, which does."), as a member's
+  invitation is. Its words are those it was registered for, not what the policy grants it: a back office that makes an
+  organization's first owner is registered for every word the top role grants beside its own
+  ([Sign-in](sign-in.md#you-write) shows it), and the policy still lets it send only its own operations. Staff and the
+  system carry no such limit, and are held by the policy alone.
 - **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
   with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
   founding of one whose owner has a subject already.

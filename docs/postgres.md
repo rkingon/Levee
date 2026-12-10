@@ -289,17 +289,134 @@ secret store (`Postgres__Logins__owner__Password`, `Identity__Web__Secret`).
 
 `OwnerWork.RunAsync` runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
 the roles and the grants above, sign-in's store and its clients ([Sign-in](sign-in.md#you-write)), and a verb the run is
-given (`first-operator`, [Outside an operation](#outside-an-operation)):
+given (`first-operator`, [Outside an operation](#outside-an-operation); `backfill-claims`,
+[Security](security.md#switching-routing-to-claims); `adopt-clients`,
+[Sign-in](sign-in.md#adopting-an-existing-installation)). Whole, with the access words its back office is registered for:
 
-<!-- snippet: tool-migrate -->
+<!-- snippet: tool-owner-work -->
 ```csharp
-// The app's migrations first, as the owner, then every step after on one connection of the owner's.
-using (LeveeOwner.Run())
+// The back office's access words: its own operations' (platform-admin), and every word the top role grants (owner's:
+// owner, member). A client grants and invites no role beyond its words (access.beyond_issuer), so without them it
+// couldn't make an organization's first owner. The access policy still lets it send only what it grants the back office.
+public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-admin", "owner", "member"];
+
+/// <param name="owner">The schema owner's data source: the Tool runs as the owner, never the app's role.</param>
+/// <param name="app">The app's runtime role.</param>
+/// <param name="jobs">The role that works the queue.</param>
+/// <param name="identity">Sign-in's store's role.</param>
+/// <param name="web">The web the identity provider signs people in for, registered as its client; null where none is set.</param>
+/// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
+public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
+    string[] args, CancellationToken ct)
 {
-    await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
-    await db.Database.MigrateAsync(ct);
+    // The app's migrations first, as the owner, then every step after on one connection of the owner's.
+    using (LeveeOwner.Run())
+    {
+        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+        await db.Database.MigrateAsync(ct);
+    }
+    await using var connection = await owner.OpenConnectionAsync(ct);
+
+    // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
+    // time, and after that Oxbow's migrations past the version installed, with Levee's guard brought up to this release.
+    await using (var jobsSchema = new NpgsqlCommand(LeveeJobsSchema.Create(), connection))
+    {
+        await jobsSchema.ExecuteNonQueryAsync(ct);
+    }
+
+    // The app's logins, made the first time and held every deploy to what the grants accept: no superuser, no bypassing
+    // row-level security, no making roles or databases. Their passwords are the Tool's to set from its secrets.
+    await using (var roles = new NpgsqlCommand(LeveeSchema.Roles(app, jobs, identity), connection))
+    {
+        await roles.ExecuteNonQueryAsync(ct);
+    }
+
+    // Levee's grants reset the app's role to its allow-list, so Oxbow's follow them, in the same transaction: both hold, or
+    // neither. Each is the Levee release's own definition, refreshed by upgrading the package, never a copy of what the tool
+    // once printed.
+    await using (var grant = await connection.BeginTransactionAsync(ct))
+    {
+        await using var grants = new NpgsqlCommand($"{LeveeSchema.Grants(app)}\n{LeveeJobsSchema.Grants(app, jobs)}", connection, grant);
+        await grants.ExecuteNonQueryAsync(ct);
+        await grant.CommitAsync(ct);
+    }
+
+    // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
+    // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
+    // platform's back office, limited to the access words it's registered for (PlatformAccess).
+    await LeveeIdentitySetup.MigrateAsync(owner, ct);
+    await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
+    {
+        await identityGrants.ExecuteNonQueryAsync(ct);
+    }
+    if (web is not null)
+    {
+        await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+    }
+    if (platform is not null)
+    {
+        await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, PlatformAccess, ct);
+    }
+
+    // The first operator, before any exists to add one through the platform: the owner's own write, in its own transaction.
+    // Row-level security binds the owner too (Levee forces it), and only the platform writes the operators every scope
+    // reads, so the transaction is held across scopes first. Only into an empty table, two runs at once taking turns:
+    // every later operator is added through an operation, by an operator.
+    if (args is ["first-operator", var subject])
+    {
+        await using var seed = await connection.BeginTransactionAsync(ct);
+        await LeveeOwner.AcrossScopesAsync(seed, ct);
+        await using (var turn = new NpgsqlCommand($"lock table {AppDbContext.OperatorsTable} in share row exclusive mode", connection, seed))
+        {
+            await turn.ExecuteNonQueryAsync(ct);
+        }
+        await using var insert = new NpgsqlCommand($"""
+            insert into {AppDbContext.OperatorsTable} ("Id", "Subject", "AddedAt")
+              select gen_random_uuid(), $1, now() where not exists (select 1 from {AppDbContext.OperatorsTable})
+            """, connection, seed) { Parameters = { new() { Value = subject } } };
+        await insert.ExecuteNonQueryAsync(ct);
+        await seed.CommitAsync(ct);
+    }
+
+    // Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
+    // route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the
+    // backfill stays where it began.
+    if (args is ["backfill-claims"])
+    {
+        await using var backfill = await connection.BeginTransactionAsync(ct);
+        await LeveeOwner.AcrossScopesAsync(backfill, ct);
+        await using var texts = new NpgsqlCommand("select project, connection, event_id, line, phone from inbound_texts order by id", connection, backfill);
+        List<(string Project, string Connection, string EventId, string Line, string Phone)> written = [];
+        await using (var read = await texts.ExecuteReaderAsync(ct))
+        {
+            while (await read.ReadAsync(ct))
+            {
+                written.Add((read.GetString(0), read.GetString(1), read.GetString(2), read.GetString(3), read.GetString(4)));
+            }
+        }
+        foreach (var text in written)
+        {
+            await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Dedup, $"event:{text.Connection}:{text.EventId}", text.Project, ct);
+            await LeveeOwner.BackfillClaimAsync(backfill, ClaimKind.Route, $"conversation:{text.Line}:{text.Phone}", text.Project, ct);
+        }
+        await backfill.CommitAsync(ct);
+    }
+
+    // Moving from another provider: each tenant's server keeps the client id and secret it already sends. Its secret's SHA-256
+    // is all Levee keeps, so a rerun keeps each as it is, and a client its tenant revoked since stays revoked.
+    if (args is ["adopt-clients", var exported])
+    {
+        await using var adopt = await connection.BeginTransactionAsync(ct);
+        foreach (var line in await File.ReadAllLinesAsync(exported, ct))
+        {
+            // <row id>,<tenant's scope key>,<client id>,<hex SHA-256 of its secret>
+            var (id, scope, clientId, hash) = line.Split(',') is [var i, var s, var c, var h] ? (Guid.Parse(i), s, c, Convert.FromHexString(h))
+                : throw new FormatException($"Not a client: {line}");
+            await LeveeOwner.AdoptClientAsync(adopt, scope, id, clientId, hash, ["member"], ct);
+        }
+        await adopt.CommitAsync(ct);
+    }
 }
-await using var connection = await owner.OpenConnectionAsync(ct);
 ```
 <!-- end-snippet -->
 

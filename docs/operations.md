@@ -412,3 +412,5 @@ and whether a read whose count can't be taken runs, are the app's. Everything el
 - [Helpers and constants public from Composition](decisions/composition-exposes-only-registration.md): only registration.
 - [A `--joins` flag on `generate operation`](decisions/generate-operation-joins.md): held; `Joins = Join.Found` or
   `Join.Invited` on the generated write.
+- [A `Guid` scope key from `generate operation`](decisions/generate-operation-a-guid-scope-key.md): held; change the
+  generated `string` to `Guid` and its key to `.ToString()`.
