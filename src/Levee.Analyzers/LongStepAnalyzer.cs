@@ -25,7 +25,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             Descriptors.LongPortUncancelled, Descriptors.LongStepUnmarked, Descriptors.LongStepRepository, Descriptors.LongRepositoryMarked,
             Descriptors.LongPortMany, Descriptors.LongAdapterShared, Descriptors.LongAdapterSingleton, Descriptors.LongAdapterRegistered,
             Descriptors.LongStepConverted, Descriptors.LongStepOutsideProcess, Descriptors.LongStepSecret, Descriptors.LongPortWidened,
-            Descriptors.LongPortUnawaited, Descriptors.LongPortUnwaitable, Descriptors.LongStepOpen);
+            Descriptors.LongPortUnawaited, Descriptors.LongPortUnwaitable, Descriptors.LongStepOpen, Descriptors.LongPortIndexerUntimed);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -42,6 +42,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             start.RegisterSymbolAction(OnType, SymbolKind.NamedType);
             start.RegisterSymbolAction(OnMethod, SymbolKind.Method);
             start.RegisterOperationAction(c => Evaluated(c, OnInvocation), OperationKind.Invocation);
+            start.RegisterOperationAction(c => Evaluated(c, OnPropertyReference), OperationKind.PropertyReference);
             start.RegisterOperationAction(c => Evaluated(c, OnCreation), OperationKind.ObjectCreation);
             start.RegisterOperationAction(c => Evaluated(c, OnMethodReference), OperationKind.MethodReference);
             start.RegisterOperationAction(c => Evaluated(c, OnLocal), OperationKind.VariableDeclarator);
@@ -138,13 +139,20 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongRepositoryMarked, at, type.Name));
             }
-            // Its whole surface, what it inherits too: every member is called through it.
-            foreach (var member in type.AllInterfaces.Prepend(type).SelectMany(i => i.GetMembers()).OfType<IMethodSymbol>()
-                .Where(m => m.MethodKind == MethodKind.Ordinary && !m.IsStatic))
+            // Its whole surface, what it inherits too: every member is called through it, a property's and an indexer's accessors
+            // as a method is. A property takes no token, so what it does is a method's.
+            foreach (var member in type.AllInterfaces.Prepend(type).SelectMany(i => i.GetMembers()).Where(m => !m.IsStatic))
             {
-                if (!member.Parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken"))
+                var (parameters, untimed) = member switch
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUntimed, InSource(member, out var where) ? where : at, type.Name, member.Name));
+                    IMethodSymbol { MethodKind: MethodKind.Ordinary } method => (method.Parameters, Descriptors.LongPortUntimed),
+                    IPropertySymbol { IsIndexer: true } indexer => (indexer.Parameters, Descriptors.LongPortIndexerUntimed),
+                    IPropertySymbol property => (property.Parameters, Descriptors.LongPortUntimed),
+                    _ => (ImmutableArray<IParameterSymbol>.Empty, null),
+                };
+                if (untimed is not null && !parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken"))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(untimed, InSource(member, out var where) ? where : at, type.Name, member.Name));
                 }
             }
         }
@@ -305,37 +313,61 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortHeld, invocation.Syntax.GetLocation(), caller, resolved.Name, $"what {method.Name} resolves"));
             return;
         }
-        // Judged by what it's called through: a member a marked port inherits from an unmarked one is the port's all the same.
-        string callee, shape;
-        if (Through(invocation.Instance, method) is { } called)
+        OnCall(context, invocation, invocation.Instance, method, method.Name, $"port.{method.Name}(<YourArguments>, ct)", invocation.Arguments, method.ReturnType);
+    }
+
+    /// <summary>A property or an indexer, read or written: its accessor is called, as a method is.</summary>
+    private static void OnPropertyReference(OperationAnalysisContext context)
+    {
+        var reference = (IPropertyReferenceOperation)context.Operation;
+        var property = reference.Property;
+        var written = reference.Parent is IAssignmentOperation assignment && assignment.Target == reference;
+        if ((written ? property.SetMethod : property.GetMethod) is not { } accessor)
         {
-            if (!InLongStep(invocation) && !HandedIn(invocation.Instance, context.ContainingSymbol))
+            return;
+        }
+        var (name, onPort) = property.IsIndexer ? ("this[]", "port[<YourArguments>, ct]") : (property.Name, $"port.{property.Name}");
+        OnCall(context, reference, reference.Instance, accessor, name, onPort, reference.Arguments, written ? null : property.Type);
+    }
+
+    /// <summary>
+    /// A member called, <paramref name="onPort"/> as it's called on the port: judged by what it's called through, a member a
+    /// marked port inherits from an unmarked one the port's all the same. <paramref name="answered"/> is what the call gives back.
+    /// </summary>
+    private static void OnCall(OperationAnalysisContext context, IOperation call, IOperation? instance, IMethodSymbol method, string name, string onPort,
+        ImmutableArray<IArgumentOperation> arguments, ITypeSymbol? answered)
+    {
+        var caller = NameOf(context.ContainingSymbol);
+        string callee, shape;
+        if (Through(instance, method) is { } called)
+        {
+            if (!InLongStep(call) && !HandedIn(instance, context.ContainingSymbol))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortCalled, invocation.Syntax.GetLocation(), caller, called.Name, method.Name));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortCalled, call.Syntax.GetLocation(), caller, called.Name, name));
                 return;
             }
-            (callee, shape) = ($"{called.Name}.{method.Name}", $"port.{method.Name}(<YourArguments>, ct)");
+            (callee, shape) = ($"{called.Name}.{name}", onPort);
         }
         // A helper handed the port calls it with the token it's handed beside it: the step's token goes wherever the port goes.
-        else if (invocation.Arguments.Any(a => a.Value.Type is { } handed && LongPortIn(handed) is not null))
+        else if (arguments.Any(a => a.Value.Type is { } handed && LongPortIn(handed) is not null))
         {
-            (callee, shape) = (method.Name, $"{method.Name}(port, <YourArguments>, ct)");
+            (callee, shape) = (name, $"{name}(port, <YourArguments>, ct)");
         }
         else
         {
             return;
         }
-        foreach (var argument in invocation.Arguments.Where(a => a.Parameter?.Type.ToDisplayString() == "System.Threading.CancellationToken"))
+        foreach (var argument in arguments.Where(a => a.Parameter?.Type.ToDisplayString() == "System.Threading.CancellationToken"))
         {
-            if (!AsHanded(argument, invocation))
+            if (!AsHanded(argument, call))
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUncancelled, argument.Syntax.GetLocation(), caller,
                     argument.ArgumentKind == ArgumentKind.DefaultValue ? "nothing" : argument.Value.Syntax.ToString(), callee, shape));
             }
         }
-        if (Awaitable(method.ReturnType, invocation) && !Awaited(invocation))
+        if (answered is not null && Awaitable(answered, call) && !Awaited(call))
         {
-            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUnawaited, invocation.Syntax.GetLocation(), caller, callee, shape));
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortUnawaited, call.Syntax.GetLocation(), caller, callee, shape));
         }
     }
 
@@ -344,9 +376,9 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
     /// which is that function's own completion. Anything else (a local, a discard, <c>Task.WhenAll</c>, a task returned as
     /// another's result) can outlive the step: whatever runs between it and its await may end the step first.
     /// </summary>
-    private static bool Awaited(IInvocationOperation invocation)
+    private static bool Awaited(IOperation invocation)
     {
-        IOperation at = invocation;
+        var at = invocation;
         while (true)
         {
             switch (at.Parent)
@@ -498,7 +530,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
     /// written there. One made in place (<c>CancellationToken.None</c>, a source of its own), captured from outside the step,
     /// or rewritten may never fire when the run is cancelled.
     /// </summary>
-    private static bool AsHanded(IArgumentOperation argument, IInvocationOperation invocation)
+    private static bool AsHanded(IArgumentOperation argument, IOperation invocation)
     {
         if (argument.ArgumentKind == ArgumentKind.DefaultValue || Unconverted(argument.Value) is not IParameterReferenceOperation { Parameter: var token })
         {

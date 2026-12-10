@@ -4,7 +4,8 @@ bump: minor
 
 ## Levee
 - **`o.Staff()` and `IStaff`:** the platform's staff, granted by address or email domain in the platform's write
-  (`GrantAsync`, `GrantDomainAsync`), revoked (`RevokeAsync`) and listed (`ListAsync`).
+  (`GrantAsync`, `GrantDomainAsync`), revoked (`RevokeAsync`) and listed (`ListAsync`), a list no read that reaches it,
+  however many sends up, keeps (`[Cached]`), since a sign-in changes whom a grant matched outside any operation.
 
 ## Levee.EntityFrameworkCore
 - **Staff kept in Levee's schema:** `levee_staff` and its links, reached through Levee's functions alone; a Host declaring

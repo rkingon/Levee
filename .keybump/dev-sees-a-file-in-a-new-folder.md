@@ -8,5 +8,6 @@ bump: patch
   ([its decision](docs/decisions/dev-sees-a-file-in-a-new-folder.md)).
 
 ## Levee.Cli
-- **`generate` writes a project it wrote into a new folder of again, as it was,** so a running watch on Linux, which
-  misses a file written into a folder the instant it's made, evaluates the project again and finds it.
+- **`generate` touches a project it wrote into a new folder of,** its time of last write and nothing else, so a running
+  watch on Linux, which misses a file written into a folder the instant it's made, evaluates the project again and finds
+  it, and an edit of the project file saved meanwhile isn't lost.

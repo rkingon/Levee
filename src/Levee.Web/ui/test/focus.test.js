@@ -65,6 +65,14 @@ describe('whereFocusGoes', () => {
     assert.equal(focus.whereFocusGoes(answered.form, answered.field, new WeakSet()), null);
   });
 
+  it('leaves focus on a refused field though the form it answered brought a heading of its own', () => {
+    const field = new Node('textarea', { 'aria-invalid': 'true' });
+    const heading = new Node('h2', { 'data-focus': '' });
+    const answered = new Node('form', {}, [heading, field, new Node('button')]);
+
+    assert.equal(focus.whereFocusGoes(answered, field, new WeakSet()), null);
+  });
+
   it('takes focus from the submit button htmx gave it back to, by its id, to the refused field', () => {
     const answered = form(true);
     const button = answered.form.children[2];
