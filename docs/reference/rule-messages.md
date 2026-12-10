@@ -830,6 +830,10 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
+….… returns …, and … runs for minutes outside the platform: the long step waits only for a task, so an adapter's … that answers anything else, an async void above all, may still run when the step ends and disposes it. Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
 …'s indexer takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] { get; }
 ```
 

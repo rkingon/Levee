@@ -11,9 +11,9 @@ namespace Levee.Analyzers;
 /// travels only as a parameter, by value, as itself: the step's lambda's, or a helper's it's handed to, never as an interface it
 /// extends, <c>object</c> or a type parameter. Nothing holds it, or anything made of it, or its adapter (a member, a local, a
 /// pattern's local, a lambda's or local function's capture, what a method answers, a locator's resolution); its members are never
-/// made a delegate, nor is its adapter made by hand; it declares only methods and indexers, each takes a token, and is passed the
-/// one it was handed, as is a helper it's handed to; its task is awaited where it's called or returned as a function's own
-/// completion, and a helper it's handed to is neither async void nor an iterator. LEVEE143: a long step calls such a port, named, one adapter of its own (no set, no
+/// made a delegate, nor is its adapter made by hand; its instance members are only methods and indexers, each takes a token, and is
+/// passed the one it was handed, as is a helper it's handed to, and each method answers a task; its task is awaited where it's
+/// called or returned as a function's own completion, and a helper it's handed to is neither async void nor an iterator. LEVEE143: a long step calls such a port, named, one adapter of its own (no set, no
 /// repository, no singleton, nothing else served, nothing registered by hand), directly, from a process no other project
 /// derives from, so the catalog finds it. LEVEE144: a long step's result declares no secret, sealed or not.
 /// </summary>
@@ -26,7 +26,7 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             Descriptors.LongPortMany, Descriptors.LongAdapterShared, Descriptors.LongAdapterSingleton, Descriptors.LongAdapterRegistered,
             Descriptors.LongStepConverted, Descriptors.LongStepOutsideProcess, Descriptors.LongStepSecret, Descriptors.LongPortWidened,
             Descriptors.LongPortUnawaited, Descriptors.LongPortUnwaitable, Descriptors.LongStepOpen, Descriptors.LongPortIndexerUntimed,
-            Descriptors.LongPortNotMethod);
+            Descriptors.LongPortNotMethod, Descriptors.LongPortNotTask);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -115,6 +115,10 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
     private static bool Handed(IParameterSymbol parameter) =>
         parameter.RefKind == RefKind.None && parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Interface } named && Served(named) is not null;
 
+    /// <summary><c>Task</c>, <c>Task&lt;T&gt;</c>, <c>ValueTask</c> or <c>ValueTask&lt;T&gt;</c>.</summary>
+    private static bool IsTask(ITypeSymbol type) =>
+        type is INamedTypeSymbol { Name: "Task" or "ValueTask", Arity: <= 1, ContainingNamespace: { Name: "Tasks", ContainingNamespace: { Name: "Threading", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } } } };
+
     private static bool Timed(ImmutableArray<IParameterSymbol> parameters) =>
         parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken");
 
@@ -159,6 +163,12 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
                 if (diagnostic is not null)
                 {
                     context.ReportDiagnostic(diagnostic);
+                }
+                // A method answering what isn't a task has an implementation the step can't wait for: async void, or work it starts and leaves.
+                if (member is IMethodSymbol { MethodKind: MethodKind.Ordinary } answering && !IsTask(answering.ReturnType))
+                {
+                    context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongPortNotTask, where, type.Name, member.Name,
+                        answering.ReturnType.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
                 }
             }
         }
@@ -517,10 +527,14 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>The port marked to run long a member is called through (its receiver's type, or its declaring interface's), or null.</summary>
+    /// <summary>
+    /// The port marked to run long a member is called through (its receiver's type, or its declaring interface's), or null. A
+    /// static member runs no adapter, so it's no port's.
+    /// </summary>
     private static INamedTypeSymbol? Through(IOperation? instance, IMethodSymbol method) =>
-        (instance is not null && Unconverted(instance).Type is INamedTypeSymbol { TypeKind: TypeKind.Interface } receiver ? Served(receiver) : null)
-        ?? (method.ContainingType is { TypeKind: TypeKind.Interface } owner ? Served(owner) : null);
+        method.IsStatic ? null
+        : (instance is not null && Unconverted(instance).Type is INamedTypeSymbol { TypeKind: TypeKind.Interface } receiver ? Served(receiver) : null)
+            ?? (method.ContainingType is { TypeKind: TypeKind.Interface } owner ? Served(owner) : null);
 
     private static IOperation Unconverted(IOperation value)
     {

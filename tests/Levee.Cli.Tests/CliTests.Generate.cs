@@ -167,6 +167,7 @@ public sealed partial class CliTests
         Assert.Contains("IOperationHandler<CountInvoices, int>", Read("Acme", "src", "Acme.Application", "Invoices", "CountInvoicesHandler.cs"), StringComparison.Ordinal);
     }
 
+    /// <summary>Levee's types are told by name and arity, as C# tells them: <c>FeedPage</c> is the app's, <c>FeedPage&lt;T&gt;</c> Levee's.</summary>
     [Fact]
     public async Task Generate_answers_with_Levees_own_type_declaring_none_of_the_apps_beside_it()
     {
@@ -175,11 +176,22 @@ public sealed partial class CliTests
 
         var (code, _, error) = await Run(app, "generate", "operation", "sign_in.decide", "DecideSignIn", "--access", "sign-in", "--summary", "Decides who signs in.",
             "--unscoped", "--result", "SignInAs");
+        var (page, _, pageError) = await Run(app, "generate", "operation", "feeds.page", "PageFeed", "--access", "member", "--summary", "A page of the feed.",
+            "--unscoped", "--result", "FeedPage");
+        var (rows, _, rowsError) = await Run(app, "generate", "operation", "notes.feed", "FeedNotes", "--access", "member", "--summary", "A page of notes.",
+            "--unscoped", "--result", "FeedPage<NoteRow>");
 
-        Assert.Equal((0, ""), (code, error));
+        Assert.Equal((0, "", 0, "", 0, ""), (code, error, page, pageError, rows, rowsError));
         var contract = Read("Acme", "src", "Acme.Contracts", "SignIn", "DecideSignIn.cs");
         Assert.Contains(": IOperation<SignInAs>", contract, StringComparison.Ordinal);
         Assert.DoesNotContain("record SignInAs", contract, StringComparison.Ordinal);
+        var own = Read("Acme", "src", "Acme.Contracts", "Feeds", "PageFeed.cs");
+        Assert.Contains(": IOperation<FeedPage>", own, StringComparison.Ordinal);
+        Assert.Contains("public sealed record FeedPage();", own, StringComparison.Ordinal);
+        var levees = Read("Acme", "src", "Acme.Contracts", "Notes", "FeedNotes.cs");
+        Assert.Contains(": IOperation<FeedPage<NoteRow>>", levees, StringComparison.Ordinal);
+        Assert.Contains("public sealed record NoteRow();", levees, StringComparison.Ordinal);
+        Assert.DoesNotContain("record FeedPage", levees, StringComparison.Ordinal);
     }
 
     [Fact]

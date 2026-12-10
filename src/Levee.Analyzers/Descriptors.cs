@@ -762,6 +762,11 @@ internal static class Descriptors
         "{0}.{1} takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
         + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
 
+    public static readonly DiagnosticDescriptor LongPortNotTask = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}.{1} returns {2}, and {0} runs for minutes outside the platform: the long step waits only for a task, so an adapter's {1} that answers anything else, an async void above all, may still run when the step ends and disposes it. "
+        + "Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+
     public static readonly DiagnosticDescriptor LongPortIndexerUntimed = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0}'s indexer takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "

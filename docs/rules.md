@@ -3132,9 +3132,12 @@ constructor's parameter, local, `ref` or `out` parameter, nor what a method answ
 function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. It's handed on only as itself: not as an interface it
 extends, `object` or a type parameter (a member it inherits is still called on it, `((IRuns)builds).RunAsync(t)`), since
 nothing follows it there; a method or delegate handed as the step's run takes it as the port, and a pattern that names
-it (`builds is { } alias`) keeps it in a local. It declares only methods and indexers, those it inherits included, each taking a
-`CancellationToken`: a property's or an event's accessors can't take one, and run the adapter all the same, so what a property
-would answer, or an event tell the step, is a method's (`Task<Result<string>> StartedAsync(CancellationToken ct)`). Each
+it (`builds is { } alias`) keeps it in a local. Its instance members, those it inherits included, are only methods and
+indexers, each taking a `CancellationToken`: a property's or an event's accessors can't take one, and run the adapter all
+the same, so what a property would answer, or an event tell the step, is a method's (`Task<Result<string>> StartedAsync(CancellationToken ct)`).
+Each method answers `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`, never `void` or anything else, so no adapter's is
+`async void`, which the step couldn't wait for (an indexer's accessor is never async). A static member runs no adapter, so
+it's none of this rule's: it's declared and called as any static member is. Each
 is passed the token it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.

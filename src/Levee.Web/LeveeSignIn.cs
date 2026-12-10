@@ -252,8 +252,8 @@ public static partial class LeveeSignIn
     /// <summary>A session's own items as it begins: refreshed now, and ending a <see cref="LeveeSignInOptions.SessionLifetime"/> on.</summary>
     internal static void Begin(AuthenticationProperties properties, DateTimeOffset now, LeveeSignInOptions options)
     {
-        properties.Items[Refreshed] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
-        properties.Items[Ends] = (now + options.SessionLifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        properties.Items[Refreshed] = Stamp(now);
+        properties.Items[Ends] = Stamp(now + options.SessionLifetime);
     }
 
     private static async Task<IResult> SignOutAsync(HttpContext http, IAntiforgery antiforgery)
@@ -368,7 +368,7 @@ public static partial class LeveeSignIn
             tokens["expires_at"] = now.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture);
         }
         properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
-        properties.Items[Refreshed] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        properties.Items[Refreshed] = Stamp(now);
         // Renewed from now to the session's end, not for its whole lifetime again.
         (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
         context.ShouldRenew = true;
@@ -411,9 +411,19 @@ public static partial class LeveeSignIn
     private static (DateTimeOffset Expires, DateTimeOffset Refreshed, DateTimeOffset Ends) Times(AuthenticationProperties properties) =>
     (
         properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue,
-        properties.Items.TryGetValue(Refreshed, out var r) && long.TryParse(r, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue,
-        properties.Items.TryGetValue(Ends, out var d) && long.TryParse(d, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue
+        Instant(properties.Items.TryGetValue(Refreshed, out var r) ? r : null),
+        Instant(properties.Items.TryGetValue(Ends, out var d) ? d : null)
     );
+
+    // The instant whole, as the shared refresh's expiry and the push's deadline count it: truncated, a session would be due
+    // again while the cache still hands it the answer it has, which leaves its stream nothing to push.
+    private static string Stamp(DateTimeOffset at) => at.ToString("o", CultureInfo.InvariantCulture);
+
+    /// <summary>An instant as <see cref="Stamp"/> writes it, or in Unix seconds as a cookie from an earlier version holds it.</summary>
+    private static DateTimeOffset Instant(string? stamped) =>
+        long.TryParse(stamped, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+        : DateTimeOffset.TryParse(stamped, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at
+        : DateTimeOffset.MinValue;
 
     /// <summary>How near its expiry a token is refreshed: the last quarter of its lifetime, at most its last minute.</summary>
     internal static TimeSpan NearExpiry(TimeSpan lifetime) =>

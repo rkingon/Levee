@@ -1024,6 +1024,13 @@ public sealed class MessageTests
             message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_long_ports_method_that_answers_no_task_is_told_to_answer_one()
+    {
+        Assert.StartsWith("Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);",
+            Fix("LEVEE142", "the long step waits only for a task"), StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

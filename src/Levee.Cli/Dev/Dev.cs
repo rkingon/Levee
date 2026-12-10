@@ -22,13 +22,15 @@ internal static partial class Dev
     /// <summary>A project dev runs: a Host, or a web (a Web project that's a process, not the shared library).</summary>
     /// <param name="Listens">It serves HTTP, so it's given a port and is up once it listens: a web, or a Host on
     /// Microsoft.NET.Sdk.Web whose <c>LeveeDevListens</c> isn't false.</param>
-    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true);
+    /// <param name="SignsIn">A Host that signs people in with Levee.Identity, as <see cref="DevDatabase.SigningAsync"/> reads it:
+    /// its stores connect as a role of their own, and a web's authority is its URL.</param>
+    internal sealed record Runnable(string Name, string Project, bool Web, bool Listens = true, bool SignsIn = false);
 
     public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         // Its real path, as check's: Razor names a component by its path from the project, and the two disagree through a link (macOS's /tmp and /var).
         var root = DevDatabase.Root(workingDirectory);
-        var all = Find(root);
+        var all = await DevDatabase.SigningAsync(Find(root), ct);
         OneKeyPerName(all);
         var chosen = Choose(all, args.Positionals(0));
         var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
@@ -116,7 +118,7 @@ internal static partial class Dev
             foreach (var (host, settings) in unset)
             {
                 connections[host.Project] = DevDatabase.Variables(settings, roles, names, database.Port);
-                if (DevDatabase.Others(host.Project, Environment.GetEnvironmentVariable, app.Drains) is { Count: > 0 } others)
+                if (DevDatabase.Others(host, Environment.GetEnvironmentVariable, app.Drains) is { Count: > 0 } others)
                 {
                     output.WriteLine($"  {host.Name}'s {string.Join(" and ", others.Select(o => $"Postgres:Logins:{o}"))} {(others.Count == 1 ? "is" : "are")} unset, and dev "
                         + "makes only the roles of the app, its jobs, sign-in and drains. Fix: set each login's Username and Password to the role it names, in the Host's "
@@ -222,7 +224,7 @@ internal static partial class Dev
                 {
                     set[PlatformVariable] = hosts[0].Url;
                     // The provider's issuer is the URL it's reached at, so the web's authority is the Host's as dev serves it.
-                    if (DevDatabase.SignsIn(hosts[0].Runnable.Project))
+                    if (hosts[0].Runnable.SignsIn)
                     {
                         set[AuthorityVariable] = hosts[0].Url;
                     }

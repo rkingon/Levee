@@ -137,7 +137,7 @@ internal static partial class GenerateOperation
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Select(File.ReadAllText)
             .ToList();
-        var own = named.Where(n => char.IsUpper(n[0]) && !Known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
+        var own = TypeShape(result)!.Where(n => char.IsUpper(n.Name[0]) && !Known.Contains(n)).Select(n => n.Name).Distinct(StringComparer.Ordinal).ToList();
         var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Regex.IsMatch(text, $@"\b(record|class|struct|interface|enum)\s+{Regex.Escape(n)}\b")),
             StringComparer.Ordinal);
         if (Keyword(name, area, contractsNamespace, type, [.. own.Where(n => declaredIn[n] is null)]) is { } keyword)
@@ -385,16 +385,24 @@ internal static partial class GenerateOperation
             .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
 
     /// <summary>
-    /// The BCL's and Levee's types a result may name, which the app never declares: every file it writes opens with
-    /// <c>using Levee;</c>, so a record of the app's named as one of Levee's (<c>SignInAs</c>) would be ambiguous wherever both are.
+    /// The BCL's and Levee's types a result may name, which the app never declares, by name and arity, as C# tells them apart:
+    /// every file it writes opens with <c>using Levee;</c>, so a record of the app's named as one of Levee's (<c>SignInAs</c>)
+    /// would be ambiguous wherever both are, while one named as a generic of Levee's (<c>FeedPage</c>, beside
+    /// <c>FeedPage&lt;T&gt;</c>) is the app's to declare.
     /// </summary>
-    private static readonly HashSet<string> Known = new(
+    private static readonly HashSet<(string Name, int Arity)> Known =
     [
-        "Guid", "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Uri", "Nullable", "KeyValuePair",
-        "IReadOnlyList", "IReadOnlyCollection", "IReadOnlyDictionary", "IReadOnlySet", "IEnumerable", "IList", "ICollection", "List",
-        "IDictionary", "Dictionary", "ISet", "HashSet", "ImmutableArray", "ImmutableList",
-        .. typeof(Unit).Assembly.GetExportedTypes().Where(t => t.Namespace == nameof(Levee)).Select(t => t.Name.Split('`')[0]),
-    ], StringComparer.Ordinal);
+        .. new[]
+        {
+            typeof(Guid), typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly), typeof(TimeOnly), typeof(TimeSpan), typeof(Uri),
+            typeof(Nullable<>), typeof(KeyValuePair<,>), typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>), typeof(IReadOnlyDictionary<,>),
+            typeof(IReadOnlySet<>), typeof(IEnumerable<>), typeof(IList<>), typeof(ICollection<>), typeof(List<>), typeof(IDictionary<,>),
+            typeof(Dictionary<,>), typeof(ISet<>), typeof(HashSet<>), typeof(System.Collections.Immutable.ImmutableArray<>),
+            typeof(System.Collections.Immutable.ImmutableList<>),
+        }
+        .Concat(typeof(Unit).Assembly.GetExportedTypes().Where(t => t.Namespace == nameof(Levee) && !t.IsNested))
+        .Select(t => (t.Name.Split('`')[0], t.IsGenericTypeDefinition ? t.GetGenericArguments().Length : 0)),
+    ];
 
     /// <summary>The contract language's scalars C# names by a keyword (<c>int</c>, <c>string</c>): the only lowercase names a result holds.</summary>
     private static readonly HashSet<string> Keyworded = new(ContractLanguage.ScalarNames.Values.Where(n => char.IsLower(n[0])), StringComparer.Ordinal);
@@ -410,29 +418,35 @@ internal static partial class GenerateOperation
     /// The names a type is made of, outermost first (<c>IReadOnlyList&lt;NoteView&gt;</c> is IReadOnlyList and NoteView), or
     /// null when it isn't a name or a generic of names, each nullable at most once; a scalar's keyword takes no arguments.
     /// </summary>
-    internal static IReadOnlyList<string>? TypeNames(string type)
+    internal static IReadOnlyList<string>? TypeNames(string type) => TypeShape(type)?.Select(n => n.Name).ToList();
+
+    /// <summary>The names <see cref="TypeNames"/> reads, each with the number of type arguments it's given there.</summary>
+    private static List<(string Name, int Arity)>? TypeShape(string type)
     {
         // Spaces only beside a bracket or a comma: between two names they're no type.
         type = Regex.Replace(type.Trim(), @"\s*([<>,?])\s*", "$1");
-        var names = new List<string>();
-        var depth = 0;
+        var names = new List<(string Name, int Arity)>();
+        var open = new Stack<int>();
         var expectName = true;
+        var afterName = false;
         var nullable = false;
         foreach (Match token in TypeToken().Matches(type))
         {
             var text = token.Value;
             switch (text)
             {
-                case "<" when !expectName && !nullable && !Keyworded.Contains(names[^1]):
-                    depth++;
+                case "<" when afterName && !Keyworded.Contains(names[^1].Name):
+                    open.Push(names.Count - 1);
+                    names[^1] = (names[^1].Name, 1);
                     expectName = true;
                     break;
-                case "," when !expectName && depth > 0:
+                case "," when !expectName && open.Count > 0:
+                    names[open.Peek()] = (names[open.Peek()].Name, names[open.Peek()].Arity + 1);
                     expectName = true;
                     nullable = false;
                     break;
-                case ">" when !expectName && depth > 0:
-                    depth--;
+                case ">" when !expectName && open.Count > 0:
+                    open.Pop();
                     nullable = false;
                     break;
                 case "?" when !expectName && !nullable:
@@ -443,13 +457,15 @@ internal static partial class GenerateOperation
                     {
                         return null;
                     }
-                    names.Add(text);
+                    names.Add((text, 0));
                     expectName = false;
-                    break;
+                    afterName = true;
+                    continue;
             }
+            afterName = false;
         }
         var whole = string.Concat(TypeToken().Matches(type).Select(m => m.Value));
-        return names.Count > 0 && depth == 0 && !expectName && whole == type ? names : null;
+        return names.Count > 0 && open.Count == 0 && !expectName && whole == type ? names : null;
     }
 
     [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*|[<>,?]")]
