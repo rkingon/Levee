@@ -16,7 +16,8 @@ bump: patch
   `Recheck`, so a stream opened a recheck after it is refreshed anew rather than ended at once. The session's cookie keeps
   its last refresh, and its end, to the tick, as the shared answer and the push deadline count them: kept in whole
   seconds, a stream opened short of a recheck after a refresh between seconds was due, handed the answer still shared,
-  and ended without its push. A cookie that holds them in seconds, as an earlier version wrote it, is read as it says.
+  and ended without its push. The tick rides beside the Unix seconds 0.11.0 reads and writes, so in a rolling deploy a
+  session holds on either version whichever refreshes it: a cookie 0.11.0 wrote or renewed is read in its seconds.
 
 ## Docs
 - **[Web](docs/web.md#live-pages):** which recheck governs what a live page's stream sends.
