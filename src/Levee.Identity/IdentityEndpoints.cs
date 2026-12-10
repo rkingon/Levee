@@ -555,12 +555,9 @@ public static class IdentityEndpoints
             // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
             var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
             // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
-            if (named is not var (hinted, hintedSession) || hinted != who || hintedSession is not null && hintedSession != session)
+            var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session);
+            if (!matched && cookie.Principal is not null)
             {
-                if (cookie.Principal is null)
-                {
-                    return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
-                }
                 if (!methods.Any)
                 {
                     return Refused(Errors.InvalidRequest, "Signing out here names who's signing out.");
@@ -569,11 +566,11 @@ public static class IdentityEndpoints
                     ? QueryString.Create(http.Request.Form.AsEnumerable()) : http.Request.QueryString);
                 return Results.Redirect(SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
             }
-            if (session is { Length: > 0 })
+            if (matched && session is { Length: > 0 })
             {
                 await sessions.SignedOutAsync(who, session, http.RequestAborted);
             }
-            if (cookie.Principal is not null)
+            if (matched && cookie.Principal is not null)
             {
                 await http.SignOutAsync(IdentityConstants.ApplicationScheme);
                 PendingLogin.End(http);

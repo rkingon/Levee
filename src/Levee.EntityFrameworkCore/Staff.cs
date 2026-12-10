@@ -31,15 +31,12 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
     private async Task<Result<StaffGrant>> GrantedAsync(OperationContext context, string? address, string? domain, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<GrantedRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", granted_by as \"GrantedBy\", granted_at as \"GrantedAt\" from {Schema}.levee_staff_grant({{0}}, {{1}}, {{2}})",
+            $"select id as \"Id\", granted_by as \"GrantedBy\", granted_at as \"GrantedAt\", subjects as \"Subjects\" from {Schema}.levee_staff_grant({{0}}, {{1}}, {{2}})",
             context.NewId(), address, domain)).ToListAsync(ct);
         return rows is [var row]
-            ? new StaffGrant(row.Id, address, domain, row.GrantedBy, row.GrantedAt, null, await SubjectsAsync(row.Id, ct))
+            ? new StaffGrant(row.Id, address, domain, row.GrantedBy, row.GrantedAt, null, row.Subjects)
             : Error.Conflict(LeveeErrors.Taken, "The grant's id is already a grant's.");
     }
-
-    private async Task<IReadOnlyList<string>> SubjectsAsync(Guid id, CancellationToken ct) =>
-        (await ListedAsync(ct)).FirstOrDefault(g => g.Id == id)?.Subjects ?? [];
 
     public async Task<bool> RevokeAsync(Guid id, CancellationToken ct)
     {
@@ -55,14 +52,11 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
         {
             throw new InvalidOperationException(StaffChecks.ListCached.Format(context.Descriptor.Name));
         }
-        return await ListedAsync(ct);
-    }
-
-    private async Task<IReadOnlyList<StaffGrant>> ListedAsync(CancellationToken ct) =>
-        [.. (await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
+        return [.. (await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
                 $"select id as \"Id\", address as \"Address\", domain as \"Domain\", granted_by as \"GrantedBy\", granted_at as \"GrantedAt\", "
                 + $"revoked_at as \"RevokedAt\", subjects as \"Subjects\" from {Schema}.levee_staff_list()")).ToListAsync(ct))
             .Select(r => new StaffGrant(r.Id, r.Address, r.Domain, r.GrantedBy, r.GrantedAt, r.RevokedAt, r.Subjects))];
+    }
 
     private OperationContext OfPlatform(string what, bool write)
     {
@@ -87,6 +81,7 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
         public Guid Id { get; init; }
         public string GrantedBy { get; init; } = "";
         public DateTimeOffset GrantedAt { get; init; }
+        public string[] Subjects { get; init; } = [];
     }
 
     private sealed class ListedRow

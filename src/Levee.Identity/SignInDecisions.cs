@@ -108,7 +108,7 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
     [LoggerMessage(LogLevel.Error, "o.SignIn.Decides made {Made}, not the declared {Declared}, so the sign-in is refused.")]
     private static partial void LogMisplaced(ILogger logger, string made, string declared);
 
-    [LoggerMessage(LogLevel.Warning, "The memberships and invitations {Operation} is asked with couldn't be read, so it isn't asked.")]
+    [LoggerMessage(LogLevel.Warning, "The memberships, invitations and staff grant {Operation} is asked with couldn't be read, so it isn't asked.")]
     private static partial void LogUnread(ILogger logger, Exception exception, string operation);
 
     [LoggerMessage(LogLevel.Warning, "The sign-in decision {Operation} answered {Code}: {Message}")]

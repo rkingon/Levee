@@ -53,9 +53,14 @@ public static partial class LeveeSchema
                 end if;
                 return v_subject;
               end $$;
+            -- Whom a grant matched: an address's one person, or each a domain's linked.
+            create or replace function {{schema}}.levee_staff_subjects(p_id uuid, p_subject text) returns text[] language sql stable
+              set search_path = {{schema}}, pg_temp
+              as $$ select case when p_subject is not null then array[p_subject]
+                         else coalesce((select array_agg(l.subject order by l.linked_at, l.subject) from {{schema}}.{{StaffLinkTable}} l where l.staff = p_id), '{}') end $$;
             -- A grant of p_address (canonical) or p_domain (upper-cased): the live one already there for it, else a new one as p_id.
             create or replace function {{schema}}.levee_staff_grant(p_id uuid, p_address text, p_domain text)
-              returns table (id uuid, granted_by text, granted_at timestamptz) language plpgsql volatile security definer
+              returns table (id uuid, granted_by text, granted_at timestamptz, subjects text[]) language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
               #variable_conflict use_column
@@ -63,7 +68,7 @@ public static partial class LeveeSchema
               begin
                 insert into {{schema}}.{{StaffTable}} (id, address, domain, granted_by) values (p_id, p_address, p_domain, v_subject)
                   on conflict do nothing;
-                return query select s.id, s.granted_by, s.granted_at from {{schema}}.{{StaffTable}} s
+                return query select s.id, s.granted_by, s.granted_at, {{schema}}.levee_staff_subjects(s.id, s.subject) from {{schema}}.{{StaffTable}} s
                   where s.revoked_at is null and (s.address = p_address or s.domain = p_domain);
               end $$;
             -- A live grant revoked, its row locked against a match in flight: false when there's none live by that id.
@@ -84,9 +89,7 @@ public static partial class LeveeSchema
               #variable_conflict use_column
               begin
                 perform {{schema}}.levee_staff_platform(false);
-                return query select s.id, s.address, s.domain, s.granted_by, s.granted_at, s.revoked_at,
-                    case when s.subject is not null then array[s.subject]
-                         else coalesce((select array_agg(l.subject order by l.linked_at, l.subject) from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id), '{}') end
+                return query select s.id, s.address, s.domain, s.granted_by, s.granted_at, s.revoked_at, {{schema}}.levee_staff_subjects(s.id, s.subject)
                   from {{schema}}.{{StaffTable}} s order by s.granted_at, s.id;
               end $$;
             -- Whether the transaction is Levee's own staff unit: the platform's, as the system subject that matches staff.
@@ -139,6 +142,7 @@ public static partial class LeveeSchema
                         and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))) $$;
             revoke all on function {{schema}}.levee_staff_platform(boolean) from public;
             revoke all on function {{schema}}.levee_staff_reader() from public;
+            revoke all on function {{schema}}.levee_staff_subjects(uuid, text) from public;
             revoke all on function {{schema}}.levee_staff_grant(uuid, text, text) from public;
             revoke all on function {{schema}}.levee_staff_revoke(uuid) from public;
             revoke all on function {{schema}}.levee_staff_list() from public;

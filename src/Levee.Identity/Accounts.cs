@@ -376,7 +376,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>A new guest's cookie on this browser, lasting as long as an unused guest does.</summary>
-    public Task<string> GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime, string? session = null) =>
+    public Task GuestCookieAsync(HttpContext http, IdentityUser guest, TimeSpan lifetime, string? session = null) =>
         CookieAsync(http, guest, GuestMethod, lifetime, session: session);
 
     /// <summary>When the cookie stops, whatever renews it: a native app's guest is this browser's only for its sign-in.</summary>
