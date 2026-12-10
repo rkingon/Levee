@@ -3131,9 +3131,10 @@ constructor's parameter, local, `ref` or `out` parameter, nor what a method answ
 function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. It's handed on only as itself: not as an interface it
 extends, `object` or a type parameter (a member it inherits is still called on it, `((IRuns)builds).RunAsync(t)`), since
 nothing follows it there; a method or delegate handed as the step's run takes it as the port, and a pattern that names
-it (`builds is { } alias`) keeps it in a local. Each of its methods and indexers takes a `CancellationToken`
-(a property can't, so what it would answer is a method's), those it inherits included,
-and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
+it (`builds is { } alias`) keeps it in a local. It declares only methods and indexers, those it inherits included, each taking a
+`CancellationToken`: a property's or an event's accessors can't take one, and run the adapter all the same, so what a property
+would answer, or an event tell the step, is a method's (`Task<Result<string>> StartedAsync(CancellationToken ct)`). Each
+is passed the token it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
 

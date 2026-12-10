@@ -834,6 +834,10 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
+….… is …, whose accessors take no CancellationToken, and … runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> …Async(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
 … passes … as …'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed wherever the port goes: (port, ct) => …
 ```
 

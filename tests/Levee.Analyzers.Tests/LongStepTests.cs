@@ -271,9 +271,20 @@ public sealed class LongStepTests
         { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Hide(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
             null, null },
 
-        // A property or an indexer is called as a method is: its accessor takes the token, and its task is awaited where it's read.
-        { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> Started { get; } }", "LEVEE142", "IStarts.Started takes no CancellationToken" },
-        { "public interface IRuns { Task<Result<string>> Started { get; } }\n[Port(RunsLong = true)] public interface IStarts : IRuns;", "LEVEE142", "IStarts.Started takes no CancellationToken" },
+        // It declares methods and indexers, which take the token: a property's or an event's accessors can't, declared or inherited.
+        { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> Started { get; } }", "LEVEE142",
+            "IStarts.Started is a property, whose accessors take no CancellationToken" },
+        { "public interface IRuns { Task<Result<string>> Started { get; } }\n[Port(RunsLong = true)] public interface IStarts : IRuns;", "LEVEE142",
+            "IStarts.Started is a property, whose accessors take no CancellationToken" },
+        { "[Port(RunsLong = true)] public interface IStarts { event EventHandler Started; }", "LEVEE142",
+            "IStarts.Started is an event, whose accessors take no CancellationToken" },
+        { "public interface IRuns { event EventHandler Started; }\n[Port(RunsLong = true)] public interface IStarts : IRuns;", "LEVEE142",
+            "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> StartedAsync(<YourArguments>, CancellationToken ct);" },
+        { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> StartAsync(CancellationToken ct); event EventHandler Started; }\npublic sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { starts.Started += (_, _) => { }; return starts.StartAsync(t); }, ct);"""),
+            "LEVEE142", "IStarts.Started is an event" },
+        { "[Port] public interface IQuotes { event EventHandler Quoted; Task<Result<string>> QuoteAsync(); }", null, null },
+        // An indexer is called as a method is: its accessor takes the token, and its task is awaited where it's read.
         { "[Port(RunsLong = true)] public interface IBuilds { Task<Result<string>> this[string repository] { get; } }", "LEVEE142", "IBuilds's indexer takes no CancellationToken" },
         { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> Started { get; } }\npublic sealed record Due(string Repository);\n"
             + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Started; return Task.FromResult(Result<string>.Success("")); }, ct);"""),

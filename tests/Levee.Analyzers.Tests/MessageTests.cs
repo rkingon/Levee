@@ -1013,6 +1013,17 @@ public sealed class MessageTests
         Assert.Contains("Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, \"<YourCode>\");", Fix("LEVEE128", "isn't a constant"), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_long_ports_property_or_event_is_told_to_be_a_method_taking_the_steps_token()
+    {
+        var message = Rules.Where(r => r.Id == "LEVEE142").Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
+            .Single(m => m.Contains("whose accessors take no CancellationToken", StringComparison.Ordinal));
+
+        Assert.Contains("a port that runs long declares only methods and indexers, each taking the step's token", message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);",
+            message, StringComparison.Ordinal);
+    }
+
     private static string Fix(string id, string? saying = null)
     {
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))

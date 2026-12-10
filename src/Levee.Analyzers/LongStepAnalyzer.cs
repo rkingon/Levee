@@ -11,9 +11,9 @@ namespace Levee.Analyzers;
 /// travels only as a parameter, by value, as itself: the step's lambda's, or a helper's it's handed to, never as an interface it
 /// extends, <c>object</c> or a type parameter. Nothing holds it, or anything made of it, or its adapter (a member, a local, a
 /// pattern's local, a lambda's or local function's capture, what a method answers, a locator's resolution); its members are never
-/// made a delegate, nor is its adapter made by hand; each takes a token, and is passed the one it was handed, as is a helper it's
-/// handed to; its task is awaited where it's called or returned as a function's own completion, and a helper it's handed to is
-/// neither async void nor an iterator. LEVEE143: a long step calls such a port, named, one adapter of its own (no set, no
+/// made a delegate, nor is its adapter made by hand; it declares only methods and indexers, each takes a token, and is passed the
+/// one it was handed, as is a helper it's handed to; its task is awaited where it's called or returned as a function's own
+/// completion, and a helper it's handed to is neither async void nor an iterator. LEVEE143: a long step calls such a port, named, one adapter of its own (no set, no
 /// repository, no singleton, nothing else served, nothing registered by hand), directly, from a process no other project
 /// derives from, so the catalog finds it. LEVEE144: a long step's result declares no secret, sealed or not.
 /// </summary>
@@ -25,7 +25,8 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             Descriptors.LongPortUncancelled, Descriptors.LongStepUnmarked, Descriptors.LongStepRepository, Descriptors.LongRepositoryMarked,
             Descriptors.LongPortMany, Descriptors.LongAdapterShared, Descriptors.LongAdapterSingleton, Descriptors.LongAdapterRegistered,
             Descriptors.LongStepConverted, Descriptors.LongStepOutsideProcess, Descriptors.LongStepSecret, Descriptors.LongPortWidened,
-            Descriptors.LongPortUnawaited, Descriptors.LongPortUnwaitable, Descriptors.LongStepOpen, Descriptors.LongPortIndexerUntimed);
+            Descriptors.LongPortUnawaited, Descriptors.LongPortUnwaitable, Descriptors.LongStepOpen, Descriptors.LongPortIndexerUntimed,
+            Descriptors.LongPortNotMethod);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -114,6 +115,9 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
     private static bool Handed(IParameterSymbol parameter) =>
         parameter.RefKind == RefKind.None && parameter.Type is INamedTypeSymbol { TypeKind: TypeKind.Interface } named && Served(named) is not null;
 
+    private static bool Timed(ImmutableArray<IParameterSymbol> parameters) =>
+        parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken");
+
     private static bool InSource(ISymbol symbol, out Location location)
     {
         location = symbol.Locations.FirstOrDefault() ?? Location.None;
@@ -139,20 +143,22 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.LongRepositoryMarked, at, type.Name));
             }
-            // Its whole surface, what it inherits too: every member is called through it, a property's and an indexer's accessors
-            // as a method is. A property takes no token, so what it does is a method's.
+            // Its whole surface, what it inherits too, is called through it, so it's only what can take the step's token: methods
+            // and indexers. A property's or an event's accessors can't, and run the adapter all the same.
             foreach (var member in type.AllInterfaces.Prepend(type).SelectMany(i => i.GetMembers()).Where(m => !m.IsStatic))
             {
-                var (parameters, untimed) = member switch
+                var where = InSource(member, out var declared) ? declared : at;
+                var diagnostic = member switch
                 {
-                    IMethodSymbol { MethodKind: MethodKind.Ordinary } method => (method.Parameters, Descriptors.LongPortUntimed),
-                    IPropertySymbol { IsIndexer: true } indexer => (indexer.Parameters, Descriptors.LongPortIndexerUntimed),
-                    IPropertySymbol property => (property.Parameters, Descriptors.LongPortUntimed),
-                    _ => (ImmutableArray<IParameterSymbol>.Empty, null),
+                    IEventSymbol => Diagnostic.Create(Descriptors.LongPortNotMethod, where, type.Name, member.Name, "an event"),
+                    IPropertySymbol { IsIndexer: false } => Diagnostic.Create(Descriptors.LongPortNotMethod, where, type.Name, member.Name, "a property"),
+                    IPropertySymbol indexer when !Timed(indexer.Parameters) => Diagnostic.Create(Descriptors.LongPortIndexerUntimed, where, type.Name),
+                    IMethodSymbol { MethodKind: MethodKind.Ordinary } method when !Timed(method.Parameters) => Diagnostic.Create(Descriptors.LongPortUntimed, where, type.Name, member.Name),
+                    _ => null,
                 };
-                if (untimed is not null && !parameters.Any(p => p.Type.ToDisplayString() == "System.Threading.CancellationToken"))
+                if (diagnostic is not null)
                 {
-                    context.ReportDiagnostic(Diagnostic.Create(untimed, InSource(member, out var where) ? where : at, type.Name, member.Name));
+                    context.ReportDiagnostic(diagnostic);
                 }
             }
         }
