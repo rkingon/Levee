@@ -33,6 +33,8 @@ public sealed class SignInMethods
 
     internal SignOutTeller? SignOut { get; private set; }
 
+    internal ParentClientAdmitter? ParentClientAdmission { get; private set; }
+
     private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
 
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
@@ -182,6 +184,20 @@ public sealed class SignInMethods
         return this;
     }
 
+    /// <summary>
+    /// Whether a parent's client (one registered at an organization's level) is issued a token now (its organization suspended):
+    /// <paramref name="admit"/> makes the app's internal read at that parent's level, declared <c>Level = ScopeLevel.Parent</c>,
+    /// which Levee sends as a <see cref="ParentClientAdmitter"/> held to that parent (the access policy grants it by type), and
+    /// which answers whether to issue it. Asked for every client-credentials token of
+    /// such a client: false refuses that token, and the next request asks again. Undeclared, every parent's client is issued its token.
+    /// </summary>
+    public SignInMethods AdmitsParentClients<TOperation>(Func<ParentClientAttempt, TOperation> admit) where TOperation : IOperation<bool>, IParentScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(admit);
+        ParentClientAdmission = new(typeof(TOperation), attempt => admit(attempt));
+        return this;
+    }
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
 
     internal sealed record SignOutTeller(Type Operation, Func<SessionEnded, IOperation<Unit>> Make);
@@ -189,6 +205,8 @@ public sealed class SignInMethods
     internal sealed record SignInDecider(Type Operation, Func<SignInAttempt, IOperation<SignInAs>> Make);
 
     internal sealed record ClientAdmitter(Type Operation, Func<ClientAttempt, IOperation<bool>> Make);
+
+    internal sealed record ParentClientAdmitter(Type Operation, Func<ParentClientAttempt, IOperation<bool>> Make);
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
@@ -260,3 +278,9 @@ public sealed record ExternalSignIn(string Provider, IReadOnlyList<System.Securi
 /// it: its <c>client_id</c>, the full scope key it's bound to (mode and all), and the access words it was issued.
 /// </summary>
 public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<string> Access);
+
+/// <summary>
+/// A parent's client asking for a token, as the app's admission (<see cref="SignInMethods.AdmitsParentClients{TOperation}"/>) is
+/// asked it: its <c>client_id</c>, the parent it's bound to (an organization's id), and the access words its token would carry.
+/// </summary>
+public sealed record ParentClientAttempt(string Client, string Parent, IReadOnlySet<string> Access);

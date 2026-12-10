@@ -152,6 +152,12 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, admission.Operation, "AdmitsClients", "an internal read in the client's scope, an IScopedOperation, never [Cached]",
                 d => !d.Unscoped && !d.Platform && !d.CallerScoped && d.ReadOnly && d.Cached is null, typeof(bool));
         }
+        if (methods.ParentClientAdmission is { } parents)
+        {
+            // Asked for every token, at the client's own parent, so it reads that organization's standing as it is now.
+            Held(catalog, known, parents.Operation, "AdmitsParentClients", "an internal read at the parent's level, an IParentScopedOperation with Level = ScopeLevel.Parent, never [Cached]",
+                d => d.Level == ScopeLevel.Parent && d.ReadOnly && d.Cached is null, typeof(bool));
+        }
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

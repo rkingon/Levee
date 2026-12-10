@@ -33,7 +33,7 @@ builder.Services.AddLeveeOpenApi("public");
 // (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
 // they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
-// decide; and the third-party clients a member lets act for them (Connectors.cs).
+// decide, an organization's too; and the third-party clients a member lets act for them (Connectors.cs).
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
@@ -42,7 +42,8 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty, attempt.Staff,
             Belongs: attempt.Memberships.Count > 0 || attempt.Invitations.Count > 0))
         .SignsOut(ended => new SignedOut(ended.Subject, ended.Session))
-        .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey)))
+        .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey))
+        .AdmitsParentClients(attempt => new AdmitOrganizationClient(attempt.Parent)))
     .AddLeveeApiKeys();
 // end-snippet
 

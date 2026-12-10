@@ -148,14 +148,24 @@ public sealed partial class IdentityHostTests
         Assert.All(both, answer => Assert.Equal(HttpStatusCode.OK, answer.Status));
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictApplications\" where \"ClientId\" = '{raced.ClientId}'"));
 
-        // A copy that isn't this row's (a Tool's application under the same id) is never taken as its own.
+        // The Tool never makes a scope's client its own, before its first token or after.
         var taken = await RegisterAsync(app, ada, "acme:live", "integration");
         await using (var source = NpgsqlDataSource.Create(db.Owner))
         {
-            await LeveeIdentitySetup.ScopedClientAsync(source, taken.ClientId, taken.Secret, "acme:live", ["integration"], Ct);
-            // And the Tool never makes a scope's client its own.
-            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeIdentitySetup.ScopedClientAsync(source, raced.ClientId, "other", "acme:live", ["anywhere"], Ct));
-            Assert.Equal(IdentitySetupChecks.ClientRegistered.Format(raced.ClientId), refused.Message);
+            foreach (var id in new[] { taken.ClientId, raced.ClientId })
+            {
+                var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeIdentitySetup.ScopedClientAsync(source, id, "other", "acme:live", ["anywhere"], Ct));
+                Assert.Equal(IdentitySetupChecks.ClientRegistered.Format(id), refused.Message);
+            }
+        }
+        // A copy that isn't this row's (an application made under the same id some other way) is never taken as its own.
+        await using (var provider = app.Services.CreateAsyncScope())
+        {
+            await provider.ServiceProvider.GetRequiredService<OpenIddict.Abstractions.IOpenIddictApplicationManager>().CreateAsync(new OpenIddict.Abstractions.OpenIddictApplicationDescriptor
+            {
+                ClientId = taken.ClientId, ClientSecret = taken.Secret, ClientType = "confidential",
+                Permissions = { "ept:token", "gt:client_credentials" },
+            }, Ct);
         }
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, taken.ClientId, taken.Secret)));
         Assert.Equal(ProbeClientState.Pending, (await ListedAsync(app, ada, "acme:live", taken.ClientId)).State);
@@ -233,9 +243,9 @@ public sealed partial class IdentityHostTests
             scope.ServiceProvider.GetRequiredService<IRegisteredClients>().IssueAsync(Guid.CreateVersion7(), ["keys"], Ct));
 
         Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_from_read", "register a client", "in a read, which commits nothing",
-            "register and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), fromRead.Value);
+            "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), fromRead.Value);
         Assert.Equal(RegisteredClientChecks.OutsideScope.Format("identity.clients_issue_unscoped", "register a client", "in no scope",
-            "register and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write)"), unscoped.Value);
+            "register, hand over and revoke clients in a scope's write (IScopedOperation or CallerScoped, Effects.Write), or an organization's in its member's write at its level (Level = ScopeLevel.Parent, IParentScopedOperation)"), unscoped.Value);
         Assert.Equal(RegisteredClientChecks.ListCached.Format("identity.clients_list_cached"), cached.Value);
         Assert.Equal(RegisteredClientChecks.OutsideHandler.Format("register a client"), outside.Message);
     }

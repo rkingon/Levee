@@ -116,6 +116,23 @@ public static class OwnerWork
             await backfill.CommitAsync(ct);
         }
         // end-snippet
+
+        // begin-snippet: tool-adopt-clients
+        // Moving from another provider: each tenant's server keeps the client id and secret it already sends. Its secret's SHA-256
+        // is all Levee keeps, so a rerun keeps each as it is, and a client its tenant revoked since stays revoked.
+        if (args is ["adopt-clients", var exported])
+        {
+            await using var adopt = await connection.BeginTransactionAsync(ct);
+            foreach (var line in await File.ReadAllLinesAsync(exported, ct))
+            {
+                // <row id>,<tenant's scope key>,<client id>,<hex SHA-256 of its secret>
+                var (id, scope, clientId, hash) = line.Split(',') is [var i, var s, var c, var h] ? (Guid.Parse(i), s, c, Convert.FromHexString(h))
+                    : throw new FormatException($"Not a client: {line}");
+                await LeveeOwner.AdoptClientAsync(adopt, scope, id, clientId, hash, ["member"], ct);
+            }
+            await adopt.CommitAsync(ct);
+        }
+        // end-snippet
     }
 }
 

@@ -467,8 +467,9 @@ public static class IdentityEndpoints
         return new ClaimsPrincipal(claims);
     }
 
-    // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, the platform's) is its token. A
-    // client a scope registered is its row's: read, admitted, then activated, and only what the activation answers is its token.
+    // A server's client: OpenIddict verified its secret; what it was registered as (a scope's, a parent's, the platform's) is its
+    // token, narrowed to the access words its request's scope= names. A client a scope or a parent registered is its row's: read,
+    // admitted, then activated, and only what the activation answers is its token.
     private static async Task<IResult> ClientAsync(IOpenIddictApplicationManager applications, RegisteredClientUnit registered, ClientAdmissions admissions,
         OpenIddictRequest request, CancellationToken ct)
     {
@@ -479,17 +480,21 @@ public static class IdentityEndpoints
         var properties = await applications.GetPropertiesAsync(application, ct);
         if (RegisteredClientUnit.CopyOf(properties) is { } row)
         {
-            if (await registered.ResolveAsync(id, ct) is not { } live || live.Id != row)
+            if (await registered.ResolveAsync(id, ct) is not { Live: true } live || live.Id != row)
             {
                 return Refused(Errors.InvalidClient, "The client isn't registered.");
             }
+            if (Narrowed(live.Access, request) is not { } asked)
+            {
+                return Refused(Errors.InvalidScope, "The client asked for an access word it wasn't registered for.");
+            }
             // Admitted before it's activated, so a client refused stays pending.
-            if (Refusal(await admissions.AdmitAsync(new(id, live.ScopeKey, live.Access.ToHashSet(StringComparer.Ordinal)), ct)) is { } refusal)
+            if (Refusal(await admissions.AdmitAsync(live, id, asked, ct)) is { } refusal)
             {
                 return refusal;
             }
-            return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row
-                ? ClientToken(id, Caller.Client, bound.ScopeKey, bound.Access, bound.Id, request)
+            return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row && Narrowed(bound.Access, request) is { } granted
+                ? ClientToken(StoredClient.Subject(id), bound.Parent is null ? Caller.Client : Caller.ParentClient, bound.ScopeKey, bound.Parent, granted, bound.Id, request)
                 : Refused(Errors.InvalidClient, "The client isn't registered.");
         }
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
@@ -501,11 +506,28 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.UnauthorizedClient, "The client is registered for neither one scope nor the platform, or for no access.");
         }
-        if (!platform && Refusal(await admissions.AdmitAsync(new(id, scope!, access.ToHashSet(StringComparer.Ordinal)), ct)) is { } refused)
+        if (Narrowed(access, request) is not { } narrowed)
+        {
+            return Refused(Errors.InvalidScope, "The client asked for an access word it wasn't registered for.");
+        }
+        if (!platform && Refusal(await admissions.AdmitAsync(new(id, scope!, narrowed.ToHashSet(StringComparer.Ordinal)), ct)) is { } refused)
         {
             return refused;
         }
-        return ClientToken(id, platform ? Caller.Platform : Caller.Client, platform ? null : scope, access, null, request);
+        return ClientToken(id, platform ? Caller.Platform : Caller.Client, platform ? null : scope, null, narrowed, null, request);
+    }
+
+    // What a client-credentials token carries: every word the client was registered for when its request names no scope, or the
+    // ones it names, each its own and an OAuth scope token (never openid or offline_access, which would mint another token); null
+    // when it names one that isn't.
+    private static string[]? Narrowed(IReadOnlyCollection<string> access, OpenIddictRequest request)
+    {
+        var asked = request.GetScopes();
+        if (asked.IsDefaultOrEmpty)
+        {
+            return [.. access];
+        }
+        return asked.All(w => ThirdParty.ScopeToken(w) && access.Contains(w)) ? [.. asked.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] : null;
     }
 
     private static IResult? Refusal(ClientAdmissions.Admitted admitted) => admitted switch
@@ -515,14 +537,18 @@ public static class IdentityEndpoints
         _ => null,
     };
 
-    private static IResult ClientToken(string id, Caller kind, string? scope, IEnumerable<string> access, Guid? row, OpenIddictRequest request)
+    private static IResult ClientToken(string subject, Caller kind, string? scope, string? parent, IReadOnlyCollection<string> access, Guid? row, OpenIddictRequest request)
     {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
-            .SetClaim(Claims.Subject, id)
+            .SetClaim(Claims.Subject, subject)
             .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(kind));
         if (scope is not null)
         {
             claims.SetClaim(LeveeClaims.Scope, scope);
+        }
+        if (parent is not null)
+        {
+            claims.SetClaim(LeveeClaims.Parent, parent);
         }
         foreach (var word in access)
         {
@@ -533,9 +559,10 @@ public static class IdentityEndpoints
             // What the Host and introspection read the row by as the token is used.
             claims.SetClaim(RegisteredClientUnit.RegisteredProperty, registered.ToString());
         }
-        claims.SetScopes(request.GetScopes()).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
-        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Access or RegisteredClientUnit.RegisteredProperty
-            ? [Destinations.AccessToken] : []);
+        // The scopes granted are the words the token carries, so a resource server reading `scope` sees what the dispatcher holds it to.
+        claims.SetScopes(request.GetScopes().IsDefaultOrEmpty ? [] : access).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
+        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Parent or LeveeClaims.Access
+            or RegisteredClientUnit.RegisteredProperty ? [Destinations.AccessToken] : []);
         return Results.SignIn(new ClaimsPrincipal(claims), authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
