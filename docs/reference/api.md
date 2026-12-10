@@ -1765,8 +1765,8 @@ there to write it with.
 
 - `AuthorizationCodeClient(System.Uri! tokenEndpoint, string! clientId, string! clientSecret, System.Uri! redirectUri) -> void`
 - `ClientId { get; } -> string!`: The app's client id at the vendor.
-- `RedirectUri { get; } -> System.Uri!`: Where the vendor sends the user back with a code, as the authorization request named it: absolute.
-- `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https: `https://auth.acme.example/oauth/token`.
+- `RedirectUri { get; } -> System.Uri!`: Where the vendor sends the user back with a code, as the authorization request named it: absolute, and named again in the code's exchange exactly as written here, since a vendor compares it byte for byte.
+- `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https, its path and query written into the token request as given: `https://auth.acme.example/oauth/token`.
 
 **`Levee.Http.AuthorizationCodeOptions`**: How a provider's users' grants are exchanged, as the app's code decides it.
 
@@ -1783,7 +1783,7 @@ there to write it with.
 
 - `ClientCredentials(System.Uri! tokenEndpoint, string! clientId, string! clientSecret) -> void`
 - `ClientId { get; } -> string!`: The app's client id at the vendor.
-- `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https: `https://auth.acme.example/oauth/token`.
+- `TokenEndpoint { get; } -> System.Uri!`: The vendor's token endpoint, absolute and https, its path and query written into the token request as given: `https://auth.acme.example/oauth/token`.
 
 **`Levee.Http.ClientCredentialsOptions`**: How a provider's OAuth 2.0 client-credentials tokens are asked for, as the app's code decides it: the scope, how the client authenticates at the token endpoint, and how long before a token expires it's had again.
 
