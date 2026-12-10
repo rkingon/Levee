@@ -23,8 +23,9 @@ The integration suite shares one Postgres server per run, a database of its own 
 server's roles, settings or backends, or reads past the transactions every database shares (a feed, a drain), keeps its
 own. A run's servers take slots of the machine's (a file lock each), so runs in several worktrees queue for Docker rather
 than starve it. CI's CLI suite, 13 minutes of scaffolds built on a runner's few cores, runs in three shards split by
-measured time. No wall-clock gate in CI: a loaded runner would fail it. On CI, integration's step went from 415 to 264 seconds
-per Postgres version, and the CLI suite's from 782 seconds to 320 for its slowest shard.
+measured time. No wall-clock gate in CI: a loaded runner would fail it. On CI, over this change's two runs, integration's step took 264 to 398
+seconds per Postgres version against 415 before, as noisy as the runners are, and the CLI suite's slowest shard 320 to 414
+seconds against 782 for the suite whole.
 
 **Why:** all but one of the flakes 0.11.0 found were bugs in the test, not in Levee, and each cost a re-run and a
 diagnosis; a suite that fails for its own reasons teaches whoever runs it to re-run rather than read.
