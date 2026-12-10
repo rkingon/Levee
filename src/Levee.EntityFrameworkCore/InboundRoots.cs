@@ -162,9 +162,11 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
             isolated.Roots.TryAdd((type, sealing.Target), isolation);
         }
-        string ColumnOf(string property) => Column(type, type.FindProperty(property)
-            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property)));
+        IProperty PropertyOf(string property) => type.FindProperty(property)
+            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property));
+        string ColumnOf(string property) => Column(type, PropertyOf(property));
         var key = type.FindPrimaryKey()!.Properties[0];
+        var readAge = children.Age is { } aged ? ChildAge.Reader(PropertyOf(aged)) : null;
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
         command.CommandText = $"select {Identifiers.Quote(Column(type, key))}, {Identifiers.Quote(ColumnOf(children.RootKey))}, {Identifiers.Quote(ColumnOf(children.Name))}::text, "
@@ -184,7 +186,7 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             while (await reader.ReadAsync(ct))
             {
                 rows.Add((reader.GetValue(0), reader.GetGuid(1), await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2),
-                    await reader.IsDBNullAsync(3, ct) ? null : reader.GetFieldValue<DateTimeOffset>(3), await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
+                    readAge is null || await reader.IsDBNullAsync(3, ct) ? null : readAge(reader, 3), await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
             }
         }
         if (children.Where is { } where && rows.Count > 0)
@@ -438,7 +440,8 @@ internal sealed class ChildQuery<TChild> : ChildQuery
             .MakeGenericMethod(key.ClrType);
         var taken = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
         var converter = key.GetTypeMapping().Converter;
-        return [.. taken.Select(k => converter is null ? k! : converter.ConvertToProvider(k)!)];
+        // Compared as the key's mapping compares what the store holds: a bytea key read twice is two arrays, equal by content.
+        return new HashSet<object>(taken.Select(k => converter is null ? k! : converter.ConvertToProvider(k)!), key.GetProviderValueComparer());
     }
 
     // Names the model holds, quoted; the keys are a parameter.
@@ -446,6 +449,21 @@ internal sealed class ChildQuery<TChild> : ChildQuery
 
     private static async Task<List<object?>> Keys<TKey>(IQueryable<TChild> rows, string name, CancellationToken ct) =>
         [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
+}
+
+/// <summary>
+/// A child's age read as its mapping reads it, through its converter where it has one (an age kept as Unix seconds), so it's
+/// the moment the app's model holds.
+/// </summary>
+internal static class ChildAge
+{
+    public static Func<DbDataReader, int, DateTimeOffset> Reader(IProperty age) => age.GetTypeMapping().Converter is { } converter
+        ? (Func<DbDataReader, int, DateTimeOffset>)typeof(ChildAge).GetMethod(nameof(Converted), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(converter.ProviderClrType).Invoke(null, [converter])!
+        : (reader, ordinal) => reader.GetFieldValue<DateTimeOffset>(ordinal);
+
+    private static Func<DbDataReader, int, DateTimeOffset> Converted<TStored>(Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter converter) =>
+        (reader, ordinal) => (DateTimeOffset)converter.ConvertFromProvider(reader.GetFieldValue<TStored>(ordinal))!;
 }
 
 /// <summary>

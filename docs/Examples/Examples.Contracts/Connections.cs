@@ -47,6 +47,13 @@ public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>
 [Operation("acme.message_status", "acme-events", Summary = "Tracks a sent message's status as Acme reports it.", Internal = true, CallerScoped = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["acme.unknown_message"])]
 public sealed record TrackAcmeMessage(string AcmeId, string Status) : IOperation<Unit>;
+
+// A sent message's statuses at Acme since the one last seen, oldest first: the read its status poll sends as the connection.
+[Operation("acme.message_statuses", "acme-events", Summary = "A sent message's statuses at Acme since the one last seen.", Internal = true, CallerScoped = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record ReadAcmeStatuses(Guid Connection, string AcmeId, string? Since) : IOperation<AcmeStatuses>;
+
+public sealed record AcmeStatuses(IReadOnlyList<string> Changes);
 // end-snippet
 
 // begin-snippet: connection-partition-contract

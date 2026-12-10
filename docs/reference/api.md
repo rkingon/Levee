@@ -2118,7 +2118,7 @@ there to write it with.
 
 - `Failed = 4 -> Levee.Testing.InboundPollEnd`: A failure that may pass: nothing kept, polled again from the same cursor.
 - `Gone = 1 -> Levee.Testing.InboundPollEnd`: No root, or one the source's `where` leaves out: nothing to poll.
-- `Held = 2 -> Levee.Testing.InboundPollEnd`: Another poll holds the connection, or it's backing off after a refusal.
+- `Held = 2 -> Levee.Testing.InboundPollEnd`: Another poll holds the connection, it's backing off after a refusal, or, for a child polled by its age, its age's step since its last kept poll hasn't passed, on the database's clock.
 - `Kept = 0 -> Levee.Testing.InboundPollEnd`: Its page kept and its cursor advanced; what it kept is processed on the Host's worker.
 - `Lapsed = 3 -> Levee.Testing.InboundPollEnd`: Its lease ran out while it read: nothing kept.
 - `Lost = 6 -> Levee.Testing.InboundPollEnd`: Its lease, cursor or root changed while it read: nothing kept.
@@ -2262,6 +2262,7 @@ there to write it with.
 - `PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` by `source`, now: its lease, the vendor's read as the connection (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
 - `PollAsync(string! source, System.Guid connection, string? root, string? child, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` of the root named `root` (null: the source's only root), whole or its `child` (null: whole), now, as the source's poll job runs it: `InboundPollEnd.Gone`, with no vendor read, for a root, connection or child that isn't one now.
 - `PollsInBackground() -> Levee.Testing.VendorWire!`: This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its own whose tests share the poll's answers (`EveryTime()` on its page). Told during composition, where the schedule is made.
+- `Reset() -> void`: Drops every answer still queued, an `VendorWire.EveryTime` included, and what the wire was sent: called first by a test of a Host its collection shares, so an answer an earlier test queued and never had taken (it failed before its send) answers none of this test's sends, and `VendorWire.Sent` is this test's.
 - `Sent { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!`: Every send it was handed, oldest first: each attempt of each call, as it reached the wire.
 - `Streams(System.Net.HttpStatusCode status, System.Action<Levee.Testing.VendorEvents!>! events) -> Levee.Testing.VendorWire!`: The next send is answered `status` with a stream of server-sent events (`text/event-stream`), as `events` writes them: each record as the provider's wire writes it, in the order written, then the stream's end, its break or its silence.
 - `TimesOut() -> Levee.Testing.VendorWire!`: The next send is never answered: it waits until the attempt's timeout (`Calls:AttemptTimeout`, set short in the test's configuration) or its caller gives up.

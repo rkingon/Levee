@@ -841,7 +841,9 @@ public sealed class ShortCodeInbound : IInboundSource<ShortCodeText>
 - **Processed:** the hook succeeded. Its payload and what it decided are dropped.
 - **Refused:** the hook answered a refusal (`Error.Transient` false), kept with its code.
 - **Failed:** a failure that may pass, every time, until the source's `MaxAttempts` are spent (`inbound.attempts_spent`,
-  the last failure's code beside it). A failure's own wait (`RetryAfter`) is honoured, and spends an attempt.
+  the last failure's code beside it). A failure's own wait (`RetryAfter`) is honoured, and spends an attempt. A write
+  another delivery won the race to (`store.stale`, or `conflict`, a duplicate of a key it created first) is retried the
+  same way, since deliveries run at once and a fresh run reads what won ([A status by its age](#a-status-by-its-age)).
 - **Rejected:** a payload that doesn't read as the record, or names no event. One that doesn't read is logged at
   `Warning`, with the source, its event id and what didn't read (a member it lacks, a member whose value isn't its type,
   never a value). Its hook never ran, so a later copy of the same event (the vendor's retry, a poll's), verified as it
@@ -1110,22 +1112,45 @@ public static IServiceCollection AddAcmeStatusInbox(this IServiceCollection serv
 ```
 <!-- end-snippet -->
 
-The poll stays a read: it answers the item's status as an event, named by the item and the status, with the status as its
-cursor, so a status read again is its duplicate. The status is written by the hook, `send.WriteAsync("status", ...)`,
-held to the connection's binding, kept once per step and retried with the delivery's attempts; the item's aggregate keeps a
-later status over an earlier one's retry, since each status is a delivery of its own.
+The poll stays a read, of the vendor's statuses for the item since the one its cursor names: it answers each as an event,
+named by the item and the status, with the last as its cursor, so a status read again is its duplicate. The status is
+written by the hook, `send.WriteAsync("status", ...)`, held to the connection's binding, kept once per step and retried with
+the delivery's attempts.
+
+Each status is a delivery of its own, and a page's deliveries run at once, on the Host's workers: three statuses of one item
+on a page are three writes to its aggregate together. The one that saves first wins; each other is refused `store.stale` (the
+aggregate changed since it read it) and retried with the delivery's attempts, as a failure that may pass is, so its fresh run
+reads what won. So the item's aggregate decides what a status does to it (a later status kept over an earlier one, whichever
+lands last), never the order its deliveries ran in.
+
+<!-- snippet: inbound-status-contract -->
+```csharp
+// A sent message's status, as Acme reports it: written in its caller's scope, the tenant's connection, by the status hook.
+[Operation("acme.message_status", "acme-events", Summary = "Tracks a sent message's status as Acme reports it.", Internal = true, CallerScoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["acme.unknown_message"])]
+public sealed record TrackAcmeMessage(string AcmeId, string Status) : IOperation<Unit>;
+
+// A sent message's statuses at Acme since the one last seen, oldest first: the read its status poll sends as the connection.
+[Operation("acme.message_statuses", "acme-events", Summary = "A sent message's statuses at Acme since the one last seen.", Internal = true, CallerScoped = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record ReadAcmeStatuses(Guid Connection, string AcmeId, string? Since) : IOperation<AcmeStatuses>;
+
+public sealed record AcmeStatuses(IReadOnlyList<string> Changes);
+```
+<!-- end-snippet -->
 
 <!-- snippet: inbound-status-source -->
 ```csharp
 // Each sent message's status, read from Acme's statuses for it since the last one seen, as the connection: an event per change,
-// named by the message and the status, so a status read twice is one delivery. The hook's write is the status's, held to the
-// tenant's scope and kept once per step; the aggregate keeps a later status over an earlier one's retry.
+// named by the message and the status, so a status read twice is one delivery, and the last its cursor. The hook's write is
+// the status's, held to the tenant's scope and kept once per step; a page's statuses are delivered at once, and the one whose
+// write loses the race to the message is retried, reading what won.
 public sealed class AcmeStatusesInbound : IInboundHook<AcmeStatus>, IInboundPoll<AcmeStatus>
 {
     public async Task<Result<InboundPage<AcmeStatus>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"messages/{poll.Child}/statuses", poll.Cursor), ct))
-            .Map(page => new InboundPage<AcmeStatus>([.. page.Items.Select(i => new InboundPolled<AcmeStatus>(
-                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Message)}", new AcmeStatus(poll.Child!, i.Message)))], page.Next));
+        (await poll.ReadAsync(new ReadAcmeStatuses(poll.Connection, poll.Child!, poll.Cursor), ct))
+            .Map(read => new InboundPage<AcmeStatus>([.. read.Changes.Select(status => new InboundPolled<AcmeStatus>(
+                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(status)}", new AcmeStatus(poll.Child!, status)))], read.Changes is [.., var last] ? last : poll.Cursor));
 
     public async Task<Result<Unit>> DeliverAsync(AcmeStatus status, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
@@ -1184,6 +1209,18 @@ public sealed class SentMessage : IAggregateRoot
 ```
 <!-- end-snippet -->
 
+A hook's write that finds a row or creates it (the conversation a sender's first text starts) races the same way: two first
+texts on one page both find none and both create it, and the store refuses the second as a duplicate of its unique key
+(`conflict`). That delivery is retried too, and its fresh run finds the first's row and writes to it. So the write is
+find-or-create in the handler, over a unique key the store holds, never a create the hook assumes is the first. A
+`conflict` the app declares under a code of its own, and `store.constraint`, stay refusals: a fresh read doesn't change
+them.
+
+A test polls an item with every status it means to deliver on one page: once a poll of it is kept, its next isn't due until
+its age's step has passed (a minute, for a young one, on the database's clock, which a test's `TimeProvider` doesn't move),
+so a test's poll of it before then answers `InboundPollEnd.Held`. A later status is a later poll's in production; in a
+test it's another item's.
+
 ### How a poll runs
 
 - **A fan-out per source**, every `every` (its cadence's most frequent, by age), as the platform, on the source's `Queue`: it
@@ -1193,8 +1230,9 @@ public sealed class SentMessage : IAggregateRoot
   none, as its webhook's deliveries start a new namespace. A fan-out or a poll left running by a node that died holds back
   the next only for its `every` or its lease, not until Oxbow rescues it.
 - **A lease, then the vendor, then the page.** A poll reads nothing when its root, connection or child isn't one now, or its
-  connection's namespace isn't the one its fan-out listed. It takes its connection's (or its child's) lease in a short
-  transaction of its own, reads the vendor in none, and is cancelled before the lease ends. Then one transaction holds the
+  connection's namespace isn't the one its fan-out listed; it answers `Held` while another poll holds it, while it backs off,
+  or, for a child polled by age, until its age's step has passed since its last kept poll. It takes its connection's (or its
+  child's) lease in a short transaction of its own, reads the vendor in none, and is cancelled before the lease ends. Then one transaction holds the
   root, and its child, for share, checks it's still the connection the poll read for (its row, its owner, `where`; the child
   still its own, taken by its `where`, its owner fitting, within its ages), that the lease is still this poll's and the cursor
   the one it read from, keeps the page's events and advances the cursor. If any of it fails, none of the page is kept and

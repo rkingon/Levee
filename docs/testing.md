@@ -361,6 +361,12 @@ A vendor a job or a process calls is faked in the fixture's own Host, the one th
 (`ConfigureTestServices(services => Mail = services.AddLeveeVendorWire("acme_mail"))`): a Host a test makes for itself
 works the same queue beside it, so the fixture's would take the job and send it to the real vendor.
 
+That wire is every test's of the collection, its answers taken in turn: an answer a test queued and never had taken (it
+failed before its send) would answer the next test's send, and one failure would fail every test after it. So a test that
+queues on it starts with `pipeline.Mail.Reset()` (in its class's constructor), which drops what's left queued, an
+`EveryTime()` included, and what the wire was sent. A test waits for what its jobs send before it ends, so none of its jobs
+is left to take the next test's answer.
+
 A process's test that never interrupts it proves only that it runs, not that it resumes. Interrupt it on purpose,
 where it matters (a vendor down for one step, answering with the wait it names, so the run stops there and is run again
 after it), then assert what resuming promises: the run completes, what the earlier steps did isn't done again, and the
@@ -413,9 +419,11 @@ a collection shares, and take the next answer on the wire it reads through: one 
 Host with any vendor's wire faked (`AddLeveeVendorWire`) schedules no poll and runs none already queued. A test polls a
 connection when it means to, through the wire: it queues the poll's page as the vendor's answer, then
 `await pipeline.Acme.PollAsync("<source>", connection, ct)`, which takes the connection's lease, reads the vendor as the
-connection and keeps the page with its cursor (`InboundPollEnd.Kept`), or says why not (`Held` while another poll holds it or
-it backs off after a refusal, `Refused`, `Gone`). What it kept is processed on the Host's worker, so the test then waits for
-what that commits, as a job's test does.
+connection and keeps the page with its cursor (`InboundPollEnd.Kept`), or says why not (`Refused`, `Gone`, or `Held`: another
+poll holds it, it backs off after a refusal, or, for a child polled by its age, its age's step since its last kept poll hasn't
+passed, on the database's clock). What it kept is processed on the Host's worker, its deliveries at once, so the test then
+waits for what that commits, as a job's test does. A child polled by its age is polled once in a test, every status the test
+means to deliver on that page ([A status by its age](inbound.md#a-status-by-its-age)).
 
 A suite that wants the schedule itself (a poll every second, its page answered `EveryTime()`) tells the wire during
 composition, `services.AddLeveeVendorWire("acme").PollsInBackground()`, in a fixture of its own ([Several fixtures, one
@@ -495,3 +503,5 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   clone holds none of what's granted on the database it was cloned from.
 - [LEVEE110 following a handler's helpers](decisions/levee110-follows-no-helpers.md): `RefuseUndeclaredErrors` in
   tests.
+- [A `Sealed<TCredential>` for an adapter's test of its own](decisions/a-sealed-credential-in-a-standalone-adapter-test.md):
+  held; an adapter whose port takes one is tested through the pipeline, its credential sealed under its row.

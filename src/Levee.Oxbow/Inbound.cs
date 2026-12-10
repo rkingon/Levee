@@ -168,7 +168,7 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
             await Settle("processed", null);
             return;
         }
-        var error = delivered.Error;
+        var error = Raced(delivered.Error);
         if (!error.Transient)
         {
             await Settle("refused", error.Code);
@@ -181,6 +181,16 @@ internal sealed partial class InboundJobWorker(IServiceScopeFactory scopes, Disp
         }
         throw Run.Ending(error);
     }
+
+    /// <summary>
+    /// A write another delivery won the race to, as a failure that may pass: deliveries run at once (a page's, a webhook's),
+    /// so two of one aggregate meet. <c>store.stale</c> is a row changed under the write, <c>conflict</c> a duplicate of a key the
+    /// other created first (Levee's own code for a unique violation); a fresh run reads what won. A conflict the app declares
+    /// under a code of its own, and <c>store.constraint</c>, stay refusals: no fresh read changes them.
+    /// </summary>
+    private static Error Raced(Error error) => error.Code is LeveeErrors.Stale or LeveeErrors.Conflict && error.Kind == ErrorKind.Conflict
+        ? Error.Unavailable(error.Code, error.Message) with { Trace = error.Trace }
+        : error;
 
     /// <summary><paramref name="run"/> in a transaction of Levee's own bookkeeping of deliveries, as the platform, committed once it returns.</summary>
     private Task<T> OwnAsync<T>(Func<IInbox, CancellationToken, Task<T>> run, CancellationToken ct) =>

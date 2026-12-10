@@ -47,14 +47,15 @@ public sealed record AcmeStatus(string Message, string Status);
 
 // begin-snippet: inbound-status-source
 // Each sent message's status, read from Acme's statuses for it since the last one seen, as the connection: an event per change,
-// named by the message and the status, so a status read twice is one delivery. The hook's write is the status's, held to the
-// tenant's scope and kept once per step; the aggregate keeps a later status over an earlier one's retry.
+// named by the message and the status, so a status read twice is one delivery, and the last its cursor. The hook's write is
+// the status's, held to the tenant's scope and kept once per step; a page's statuses are delivered at once, and the one whose
+// write loses the race to the message is retried, reading what won.
 public sealed class AcmeStatusesInbound : IInboundHook<AcmeStatus>, IInboundPoll<AcmeStatus>
 {
     public async Task<Result<InboundPage<AcmeStatus>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"messages/{poll.Child}/statuses", poll.Cursor), ct))
-            .Map(page => new InboundPage<AcmeStatus>([.. page.Items.Select(i => new InboundPolled<AcmeStatus>(
-                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Message)}", new AcmeStatus(poll.Child!, i.Message)))], page.Next));
+        (await poll.ReadAsync(new ReadAcmeStatuses(poll.Connection, poll.Child!, poll.Cursor), ct))
+            .Map(read => new InboundPage<AcmeStatus>([.. read.Changes.Select(status => new InboundPolled<AcmeStatus>(
+                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(status)}", new AcmeStatus(poll.Child!, status)))], read.Changes is [.., var last] ? last : poll.Cursor));
 
     public async Task<Result<Unit>> DeliverAsync(AcmeStatus status, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
