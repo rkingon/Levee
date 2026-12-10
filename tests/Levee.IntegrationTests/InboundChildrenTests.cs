@@ -174,6 +174,12 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             o.PolledPer<ProjectLine, LineExtension>(x => x.Line, x => x.Name, where: x => x.Name != "");
             o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
         });
+        builder.Services.AddLeveeInbound<VersionedNumberHooks, HookBody>("versioned", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineNumber>(n => n.Line, n => n.Number, where: n => n.Active && n.Version != 0);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
         builder.Services.AddLeveeInbound<InboxHooks, HookBody>("inbox", o =>
         {
             o.PollFrom<ProjectLine>(where: l => l.Enabled);
@@ -259,6 +265,24 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal("processed", await SettledAsync(db, "%2B15550002/42"));
         Assert.Equal($"{line:D}@scope:acme#+15550001=1,{line:D}@scope:acme#+15550002=1", await CursorsAsync(db, "lines"));
         Assert.Equal(1, (long)(await OwnerAsync(db.Owner, "select count(distinct namespace) from levee_inbound where source = 'lines'"))!);
+    }
+
+    /// <summary>A where reading the row's version (xmin, which a table's * leaves out) lists, polls by name and keeps a page.</summary>
+    [Fact]
+    public async Task A_where_reading_a_childs_version_lists_and_polls_it()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await NumberAsync(db, line, "+15550031");
+        NumberFeed.Of(line, "+15550031").Add("1");
+
+        var due = await host.Poller.DueAsync(host.Source("versioned"), Ct);
+
+        Assert.Equal(["+15550031"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("versioned", line, child: "+15550031"));
+        Assert.Equal($"{line:D}@scope:acme#+15550031=1", await CursorsAsync(db, "versioned"));
     }
 
     [Fact]
@@ -958,6 +982,8 @@ internal sealed class LabelHooks() : RecordedHooks("labels");
 internal sealed class CodeHooks() : RecordedHooks("codes");
 
 internal sealed class ExtensionHooks() : RecordedHooks("extensions");
+
+internal sealed class VersionedNumberHooks() : RecordedHooks("versioned");
 
 internal sealed class WhereExtensionHooks() : RecordedHooks("extensions-where");
 

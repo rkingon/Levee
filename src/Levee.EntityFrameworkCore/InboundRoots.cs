@@ -475,8 +475,9 @@ internal sealed class ChildQuery<TChild> : ChildQuery
             .MakeGenericMethod(key.ClrType).Invoke(null, [rows, key.Name])!;
     }
 
-    // Names the model holds, quoted; the roots are a parameter.
-    private static string Sql(string relation, string rootKeyColumn) => "select * from " + relation + " where " + rootKeyColumn + " = any(@levee_roots)";
+    // Names the model holds, quoted; the roots are a parameter. xmin too, which * leaves out: an aggregate's Version maps it, so
+    // a where reading the version reads it.
+    private static string Sql(string relation, string rootKeyColumn) => "select *, xmin from " + relation + " where " + rootKeyColumn + " = any(@levee_roots)";
 
     private static DbCommand Keys<TKey>(IQueryable<TChild> rows, string name) => rows.Select(r => EF.Property<TKey>(r, name)).CreateDbCommand();
 }

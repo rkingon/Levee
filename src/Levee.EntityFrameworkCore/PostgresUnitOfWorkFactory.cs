@@ -257,7 +257,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 unheld.Add($"{hold.Relation.Replace("\"", "", StringComparison.Ordinal)} ({hold.Trigger})");
             }
         }
-        return unheld.Count == 0 ? [] : [AggregateChecks.AggregateUnheld.Format(string.Join(", ", unheld), db.GetType().Name)];
+        var named = Schema != "public";
+        return unheld.Count == 0 ? [] : [AggregateChecks.AggregateUnheld.Format(string.Join(", ", unheld), db.GetType().Name,
+            named ? $"\"{Schema}\"" : "", named ? $" --schema {Schema}" : "")];
     }
 
     private sealed record HeldTrigger(string Enabled, bool Levees, int Type, string? Old, string? New, byte[] Arguments, bool Plain);

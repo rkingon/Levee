@@ -234,7 +234,8 @@ the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write))
 
 A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
 `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
-so a rerun never demotes anyone. As a verb of the Tool's, `dotnet levee dev tool -- first-member acme ada` in development:
+so a rerun never demotes anyone. As a verb of the Tool's, `dotnet levee dev tool -- first-member acme ada` in development,
+into a tenant with no member yet:
 
 <!-- snippet: tool-first-member -->
 ```csharp

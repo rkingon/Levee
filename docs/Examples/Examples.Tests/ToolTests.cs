@@ -91,7 +91,7 @@ public sealed class ToolTests
     }
 
     [Fact]
-    public async Task The_tool_seeds_a_tenants_first_member_and_keeps_a_membership_already_there()
+    public async Task The_tool_seeds_an_empty_tenants_first_member_and_keeps_a_membership_already_there()
     {
         await using var container = new Testcontainers.PostgreSql.PostgreSqlBuilder(Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? "postgres:17-alpine").Build();
         await container.StartAsync(Ct);
@@ -115,6 +115,9 @@ public sealed class ToolTests
             }
             // Already a member there, so the verb makes no owner of them.
             await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-member", "globex", "bo"], Ct);
+            // A tenant with a member gets no second owner from the Tool, and a verb short of its subject runs nothing.
+            await Assert.ThrowsAsync<InvalidOperationException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-member", "acme", "cy"], Ct));
+            await Assert.ThrowsAsync<ArgumentException>(() => OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-member", "initech"], Ct));
         }
 
         await using var check = new NpgsqlConnection(owner);
