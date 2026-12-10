@@ -12,8 +12,8 @@ bump: patch
   makes its pushes (`Live(subscription, each)`) is held to the deadline from its first push as a stream of named pushes
   is, so it ends when due though it's idle, rather than at its next push.
   `LeveeWebOptions.LiveRecheck` asks only who the browser is signed in as: its answer never extends the push deadline.
-  A refresh's answer that left the refresh token as it was is shared no longer than `Recheck`, so a stream opened a
-  recheck after it is refreshed anew rather than ended at once.
+  A refresh's answer that left the refresh token as it was, naming none or the same one back, is shared no longer than
+  `Recheck`, so a stream opened a recheck after it is refreshed anew rather than ended at once.
 
 ## Docs
 - **[Web](docs/web.md#live-pages):** which recheck governs what a live page's stream sends.

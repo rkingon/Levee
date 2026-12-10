@@ -486,13 +486,16 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A recheck shorter than the time a refresh's answer is shared, and a provider that keeps the refresh token: the stream
-    /// opened past it is refreshed anew, not handed the answer from a recheck ago, which would leave it nothing to push.
+    /// A recheck shorter than the time a refresh's answer is shared, and a provider that keeps the refresh token, saying none
+    /// or the same one back: the stream opened past it is refreshed anew, not handed the answer from a recheck ago, which
+    /// would leave it nothing to push.
     /// </summary>
-    [Fact]
-    public async Task A_stream_opened_a_recheck_after_the_last_refresh_is_refreshed_anew_and_pushes()
+    [Theory]
+    [InlineData("""{"access_token":"next-access","expires_in":900}""")]
+    [InlineData("""{"access_token":"next-access","refresh_token":"first-refresh","expires_in":900}""")]
+    public async Task A_stream_opened_a_recheck_after_the_last_refresh_is_refreshed_anew_and_pushes(string answer)
     {
-        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","expires_in":900}""", Encoding.UTF8, "application/json") };
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
         await WebAsync(recheck: TimeSpan.FromSeconds(5));
         var cookie = await RefreshableAsync();
         _time.Advance(TimeSpan.FromSeconds(5));

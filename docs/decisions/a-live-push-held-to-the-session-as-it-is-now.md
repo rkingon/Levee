@@ -13,7 +13,9 @@ refreshes the session, or is sent to sign in again. A burst whose render crosses
 the render answered, and a push rendered in time isn't written once its turn comes past it. A stream is held to it from
 the first push it has to send, whether its events are named or its callback makes them, so one that goes idle still ends
 when due. A stream opened while the provider couldn't be asked holds while its token does, as any request
-does: until that token's expiry.
+does: until that token's expiry. A refresh's answer that leaves the session presenting the refresh token it was asked
+with, naming none or the same one back, is shared no longer than `Recheck`: the session asks again with that token once
+it's due, and is answered anew rather than handed the answer from a recheck ago, which would end its stream as it opens.
 
 **Which recheck governs:** `LeveeSignInOptions.Recheck` governs the token a push is rendered with. `LeveeWebOptions.LiveRecheck`
 asks only who the browser is signed in as now. Its answer comes from the browser's own request, which may carry a cookie

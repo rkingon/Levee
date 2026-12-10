@@ -349,10 +349,7 @@ public static partial class LeveeSignIn
         }
         var tokens = properties.GetTokens().ToDictionary(t => t.Name, t => t.Value, StringComparer.Ordinal);
         tokens["access_token"] = access.GetString()!;
-        if (answer.TryGetProperty("refresh_token", out var next) && next.GetString() is { } rolled)
-        {
-            tokens["refresh_token"] = rolled;
-        }
+        tokens["refresh_token"] = SessionRefreshes.Next(refresh, answer);
         if (answer.TryGetProperty("id_token", out var id) && id.GetString() is { } idToken)
         {
             tokens["id_token"] = idToken;
@@ -585,7 +582,7 @@ internal sealed class SessionRefreshes(TimeProvider time, LeveeSignInOptions opt
             }
             else
             {
-                flight.Keep(at + KeptFor(answer.Value, options.Recheck));
+                flight.Keep(at + KeptFor(refresh, answer.Value, options.Recheck));
             }
             return new(answer, at);
         }
@@ -597,13 +594,14 @@ internal sealed class SessionRefreshes(TimeProvider time, LeveeSignInOptions opt
     }
 
     // As long as the provider's leeway, but never past where its token is near its expiry, so the cache hands out none expired.
-    // Tokens that left the refresh token as it was are kept no longer than the recheck: asking again with it redeems nothing
-    // already redeemed, and an answer a recheck old would end a live page's stream as it opens.
-    private static TimeSpan KeptFor(JsonElement answer, TimeSpan recheck)
+    // Tokens that leave the session presenting the refresh token it was asked with, omitted or echoed back, are kept no longer
+    // than the recheck: the session they make asks again with that token once it's due, and must be answered anew, not handed
+    // this answer as of a recheck ago, which would end a live page's stream as it opens.
+    private static TimeSpan KeptFor(string asked, JsonElement answer, TimeSpan recheck)
     {
         var kept = Shared;
-        if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("access_token", out _) && !answer.TryGetProperty("refresh_token", out _)
-            && recheck < kept)
+        if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("access_token", out _)
+            && string.Equals(Next(asked, answer), asked, StringComparison.Ordinal) && recheck < kept)
         {
             kept = recheck;
         }
@@ -615,6 +613,10 @@ internal sealed class SessionRefreshes(TimeProvider time, LeveeSignInOptions opt
         var usable = lifetime - LeveeSignIn.NearExpiry(lifetime);
         return usable < kept ? usable : kept;
     }
+
+    /// <summary>The refresh token a session refreshed with <paramref name="asked"/> presents next: the answer's, or the one it asked with.</summary>
+    internal static string Next(string asked, JsonElement answer) =>
+        answer.TryGetProperty("refresh_token", out var next) && next.ValueKind == JsonValueKind.String ? next.GetString()! : asked;
 
     private static bool Refused(JsonElement? answer) =>
         answer is { ValueKind: JsonValueKind.Object } refused && refused.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
