@@ -18,6 +18,23 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
     /// the app composes (<c>AddLeveeInbound&lt;TSource, TRecord&gt;</c>).
     /// </summary>
     public static IEndpointConventionBuilder MapLeveeWebhook<TSource>(this IEndpointRouteBuilder endpoints, string pattern)
+        where TSource : class =>
+        Map<TSource>(endpoints, pattern, null);
+
+    /// <summary>
+    /// A vendor's deliveries for the connections of one of its source's several roots, the one named <paramref name="root"/>
+    /// where the app composes (<c>o.ConnectFrom&lt;TRoot, TKey&gt;(root, ...)</c>): its <c>{connection}</c> is a row of that root
+    /// alone, so a Guid another root's table holds too is never read from it. An existing route kept for the root it served is
+    /// mapped again here, as it was, with that root's name.
+    /// </summary>
+    public static IEndpointConventionBuilder MapLeveeWebhook<TSource>(this IEndpointRouteBuilder endpoints, string pattern, string root)
+        where TSource : class
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(root);
+        return Map<TSource>(endpoints, pattern, root);
+    }
+
+    private static RouteHandlerBuilder Map<TSource>(IEndpointRouteBuilder endpoints, string pattern, string? root)
         where TSource : class
     {
         ArgumentNullException.ThrowIfNull(endpoints);
@@ -33,6 +50,13 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
         {
             throw new InvalidOperationException(InboundChecks.NotAWebhook.Format(typeof(TSource).Name));
         }
+        var keyed = source.Options.Roots.Where(r => !r.Keyless).ToList();
+        if ((keyed.Count > 0 || root is not null) && source.WebhookRoot(root) is null)
+        {
+            throw new InvalidOperationException(root is null
+                ? WebhookChecks.RootUnnamed.Format(pattern, typeof(TSource).Name, string.Join(", ", keyed.Select(r => r.Name)))
+                : WebhookChecks.RootUnknown.Format(pattern, typeof(TSource).Name, root, string.Join(", ", keyed.Select(r => r.Name))));
+        }
         return endpoints.MapPost(pattern, async (string connection, HttpContext http) =>
         {
             ReadOnlyMemory<byte> body;
@@ -47,7 +71,7 @@ public static class LeveeWebhookEndpointRouteBuilderExtensions
             var envelope = new InboundEnvelope(body, http.Request.Method, new Uri(http.Request.GetEncodedUrl()),
                 name => http.Request.Headers.TryGetValue(name, out var values) ? values.ToString() : null);
             // Nothing of why: a vendor's retry is told only whether to retry.
-            return await acceptor.AcceptAsync(source, connection, envelope, http.RequestAborted) switch
+            return await acceptor.AcceptAsync(source, connection, envelope, http.RequestAborted, root) switch
             {
                 InboundAnswer.Accepted or InboundAnswer.Duplicate => Results.Ok(),
                 InboundAnswer.Unknown or InboundAnswer.Unverified => Results.StatusCode(StatusCodes.Status401Unauthorized),
@@ -62,4 +86,12 @@ internal static class WebhookChecks
     public static readonly RunTimeCheck NoConnection = new("Inbound",
         "The webhook {0} for {1} names no {{connection}}: a delivery is verified and kept as the connection its route names. "
         + "Fix: name it in the route, /webhooks/<vendor>/{{connection}}.");
+
+    public static readonly RunTimeCheck RootUnnamed = new("Inbound",
+        "The webhook {0} for {1} names no root, and its source takes webhooks for several ({2}): a connection's Guid may be a row of more than one. "
+        + "Fix: map one route per root, app.MapLeveeWebhook<{1}>(\"/webhooks/<vendor>/<your-root>/{{connection}}\", \"<your-root>\"), keeping an existing route as it was for the root it served.");
+
+    public static readonly RunTimeCheck RootUnknown = new("Inbound",
+        "The webhook {0} for {1} names the root {2}, which isn't one its source takes webhooks for ({3}). "
+        + "Fix: name a root the source connects from with a key, o.ConnectFrom<<YourRoot>, <YourWebhookKey>>(\"{2}\", [r => r.<YourKeySlot>], k => k.<YourSecret>), or map the route to one of {3}.");
 }

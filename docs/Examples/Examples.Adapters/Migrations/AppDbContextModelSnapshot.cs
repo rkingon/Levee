@@ -290,6 +290,44 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("restore_attempts", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.SentMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AcmeId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Connection")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("SentAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("Settled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("sent_messages", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.Subscription", b =>
                 {
                     b.Property<Guid>("Id")

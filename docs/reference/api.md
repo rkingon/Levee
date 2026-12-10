@@ -511,6 +511,11 @@ there to write it with.
 - `Scope { get; } -> string?`: The scope its writes run in; null when they run in partitions of `InboundBinding.Parent`, in a partition's scopes, or at the platform's level.
 - `static UnderParent(string! namespace, string! parent) -> Levee.InboundBinding!`: Processed in partitions of `parent`, as a caller held to it (`IParentScopedPrincipal`).
 
+**`Levee.InboundCadence`**: How often a source's connections are polled: every so often, or by a child's age (a sent item's status, often while it's young and less as it ages, then not at all).
+
+- `static ByAge(params System.Collections.Generic.IReadOnlyList<(System.TimeSpan Until, System.TimeSpan Every)>! steps) -> Levee.InboundCadence!`: By the child's age (`InboundOptions.PolledPer`'s `age`): each step polls every `Every` until the child is `Until` old, the steps in order of age; past the last, it isn't polled.
+- `static Every(System.TimeSpan every) -> Levee.InboundCadence!`: Every `every`, whatever the age.
+
 **`Levee.InboundConnection`**: A connection as the app keeps it, from one lookup: who its deliveries run as, where, and what verifies them. Made where the app composes (`InboundOptions.Connect`), which alone makes a principal.
 
 - `Binding { get; init; } -> Levee.InboundBinding!`
@@ -527,6 +532,7 @@ there to write it with.
 - `InboundDelivery(System.Guid Id, string! Source, string! Connection, string! EventId, int Attempt, System.DateTimeOffset ReceivedAt) -> void`
 - `Partition { get; init; } -> string?`: The partition its connection's root is bound to (a table `EnableScopePartitionIsolation` isolates): the hook sends into whichever of its scopes it means, `WorkScope.Partitioned(delivery.Partition, "live")`, and no other partition. Null for a connection bound otherwise.
 - `ReceivedAt { get; init; } -> System.DateTimeOffset`
+- `Root { get; init; } -> string?`: The name of the root its connection is, where the source connects from several (`root:`); null for a source's only root.
 - `Source { get; init; } -> string!`
 
 **`Levee.InboundDeliveryView`**: A delivery, as the inbox keeps it, without its payload: `InboundDeliveryView.Replayable` when `IInboundDeliveries.ReplayAsync` would process it again (it didn't process, and its payload is still kept).
@@ -570,6 +576,7 @@ there to write it with.
 
 - `Connect { get; set; } -> System.Func<System.IServiceProvider!, string!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<Levee.InboundConnection?>>?`: The connection a delivery names in its route, read once from where the app keeps it: null when there's none (the vendor is answered 401, or the delivery isn't processed); a throw when it can't be read now (503, or tried again).
 - `ConnectFrom<TRoot, TKey>(System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
+- `ConnectFrom<TRoot, TKey>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void`
 - `HeldBy<TPort>(System.TimeSpan term, string! queue) -> void`
 - `HoldFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
 - `IdentifyByBody { get; set; } -> bool`: Deliveries are told apart by their body's hash, for a vendor that names no event: two identical events are one delivery, and the same event encoded twice is two.
@@ -578,7 +585,10 @@ there to write it with.
 - `MaxBytes { get; set; } -> int`: The largest body taken: over it, 413 as it's read.
 - `Naming { get; set; } -> System.Text.Json.Serialization.JsonKnownNamingPolicy`: How the vendor names members on the wire, where its record's `[JsonPropertyName]` doesn't say; camelCase when unset.
 - `PollFrom<TRoot>(System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null) -> void`
+- `PollFrom<TRoot>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where) -> void`
+- `PolledBy<TPoll>(Levee.InboundCadence! cadence) -> void`
 - `PolledBy<TPoll>(System.TimeSpan every) -> void`
+- `PolledPer<TRoot, TChild>(System.Linq.Expressions.Expression<System.Func<TChild!, object?>!>! rootKey, System.Linq.Expressions.Expression<System.Func<TChild!, string?>!>! name, System.Linq.Expressions.Expression<System.Func<TChild!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TChild!, System.DateTimeOffset>!>? age = null) -> void`
 - `Queue { get; set; } -> string!`: The queue its processing runs on; some process works it.
 - `ReplayFor { get; set; } -> System.TimeSpan`: How long a delivery that didn't process keeps its payload, to be replayed.
 - `Retain { get; set; } -> System.TimeSpan`: How long a delivery's key is kept after it was last received, so the vendor's retries are its duplicates: the app's choice, at least the vendor's retry window.
@@ -591,12 +601,14 @@ there to write it with.
 
 **`Levee.InboundPoll`**: One poll of one connection: which, where the last page ended, and its one way to the vendor, a read as the connection.
 
+- `Child { get; } -> string?`: The child of the connection being polled (`PolledPer`): the vendor's name for it (a number, a mailbox, a channel, a sent item), its cursor its own; null for a connection polled whole.
 - `Connection { get; } -> System.Guid`: The root's key: the connection being polled.
 - `Cursor { get; } -> string?`: Where the last page accepted ended, as its `InboundPage.Cursor` named it; null before the first.
 - `Partition { get; } -> string?`: The partition the connection's root is bound to, as `InboundDelivery.Partition`: a read names whichever of its scopes it's billed in. Null for a connection bound otherwise.
 - `ReadAsync<TResult>(Levee.IOperation<TResult>! read, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
+- `Root { get; } -> string?`: The name of the root the connection is, where the source connects from several (`root:`); null for a source's only root.
 
-**`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record.
+**`Levee.InboundPolled<TRecord>`**: An event a poll found: the vendor's id for it, the one its webhook's delivery of it is named by, and its record. The id is the connection's across its children (`PolledPer`): a vendor that numbers each child's events apart is named by the child and its id, each escaped, on the poll and the webhook alike.
 
 - `EventId { get; } -> string!`
 - `InboundPolled(string! EventId, TRecord! Record) -> void`
@@ -1638,6 +1650,7 @@ there to write it with.
 **`Levee.AspNetCore.LeveeWebhookEndpointRouteBuilderExtensions`**
 
 - `static MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`
+- `static MapLeveeWebhook<TSource>(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! pattern, string! root) -> Microsoft.AspNetCore.Builder.IEndpointConventionBuilder!`
 
 ## Levee.Identity
 
@@ -2247,6 +2260,7 @@ there to write it with.
 - `AnswersJson(System.Net.HttpStatusCode status, string! json, System.TimeSpan? retryAfter = null, System.Collections.Generic.IReadOnlyDictionary<string!, string!>? headers = null) -> Levee.Testing.VendorWire!`: The next send is answered `status` with `json` as it's written: the vendor's answer as its documentation shows it, for an adapter whose records the test can't name, or one its records wouldn't read.
 - `EveryTime() -> Levee.Testing.VendorWire!`: The answer queued last answers every send after it too, however many attempts the provider's retries make: a vendor down for the whole call (`Answers(HttpStatusCode.ServiceUnavailable).EveryTime()`) without the test counting them. It's the last answer the wire gives, so nothing is queued after it.
 - `PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` by `source`, now: its lease, the vendor's read as the connection (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
+- `PollAsync(string! source, System.Guid connection, string? root, string? child, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` of the root named `root` (null: the source's only root), whole or its `child` (null: whole), now, as the source's poll job runs it: `InboundPollEnd.Gone`, with no vendor read, for a root, connection or child that isn't one now.
 - `PollsInBackground() -> Levee.Testing.VendorWire!`: This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its own whose tests share the poll's answers (`EveryTime()` on its page). Told during composition, where the schedule is made.
 - `Sent { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!`: Every send it was handed, oldest first: each attempt of each call, as it reached the wire.
 - `Streams(System.Net.HttpStatusCode status, System.Action<Levee.Testing.VendorEvents!>! events) -> Levee.Testing.VendorWire!`: The next send is answered `status` with a stream of server-sent events (`text/event-stream`), as `events` writes them: each record as the provider's wire writes it, in the order written, then the stream's end, its break or its silence.

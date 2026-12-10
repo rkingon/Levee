@@ -283,6 +283,23 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task An_organizations_delivery_writes_into_a_subscope_of_its_project_and_none_of_another_organizations()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var (text, bytes) = Key(standard: false);
+        var line = Guid.CreateVersion7();
+        await ChangeAsync(host, new ChangeHookLine("org", line, "connect", "org-a", text, Account: "profile-a"));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "s1", new HookBody("rocket:live", "profile-a", "live")));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, "orgs", line, bytes, "s2", new HookBody("comet:live", "profile-a", "another organization's")));
+
+        Assert.Equal("processed", await SettledAsync(db, "s1"));
+        Assert.Equal($"refused|{LeveeErrors.ParentElsewhere}", await SettledAsync(db, "s2"));
+        Assert.Equal("rocket:live:orgs:s1", await HooksAsync(db));
+    }
+
+    [Fact]
     public async Task One_vendor_accounts_key_on_two_lines_verifies_only_the_profile_its_route_names()
     {
         var db = await DatabaseAsync();

@@ -51,14 +51,21 @@ public sealed class VendorWire
     /// (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a
     /// webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
     /// </summary>
-    public async Task<InboundPollEnd> PollAsync(string source, Guid connection, CancellationToken ct)
+    public Task<InboundPollEnd> PollAsync(string source, Guid connection, CancellationToken ct) => PollAsync(source, connection, null, null, ct);
+
+    /// <summary>
+    /// One poll of <paramref name="connection"/> of the root named <paramref name="root"/> (null: the source's only root), whole or
+    /// its <paramref name="child"/> (null: whole), now, as the source's poll job runs it: <see cref="InboundPollEnd.Gone"/>, with no
+    /// vendor read, for a root, connection or child that isn't one now.
+    /// </summary>
+    public async Task<InboundPollEnd> PollAsync(string source, Guid connection, string? root, string? child, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(source);
         var host = _host ?? throw new InvalidOperationException(TestingChecks.WirePollUnstarted.Format(Provider, source));
         var polled = host.GetServices<InboundSource>().FirstOrDefault(s => s.Name == source && s.Options.Poll is not null)
             ?? throw new InvalidOperationException(TestingChecks.WirePollUnknown.Format(source,
                 string.Join(", ", host.GetServices<InboundSource>().Where(s => s.Options.Poll is not null).Select(s => s.Name)) is { Length: > 0 } named ? named : "none"));
-        return await host.GetRequiredService<InboundPoller>().PollAsync(polled, connection, ct) switch
+        return await host.GetRequiredService<InboundPoller>().PollAsync(polled, connection, root, null, child, ct) switch
         {
             PollEnd.Accepted => InboundPollEnd.Kept,
             PollEnd.Gone => InboundPollEnd.Gone,

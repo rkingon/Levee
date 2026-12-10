@@ -1,0 +1,569 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Security.Cryptography;
+using Levee.AspNetCore;
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+using Oxbow;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A source's identity past one root and one cursor, as the app's role: a line polled per number under it, a source over two
+/// tables whose Guids may match, and each sent text's status polled by its age, each kept in its connection's namespace.
+/// </summary>
+public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly SystemPrincipal Setup = new("setup");
+
+    private readonly DirectoryInfo _keys = Directory.CreateTempSubdirectory("levee-inbound-children-keys");
+
+    public void Dispose() => _keys.Delete(recursive: true);
+
+    private sealed record Database(string Owner, string App, string Jobs);
+
+    private sealed record Host(WebApplication App, HttpClient Http, Dispatcher Dispatcher, InboundPoller Poller) : IAsyncDisposable
+    {
+        public InboundSource Source(string name) => App.Services.GetServices<InboundSource>().Single(s => s.Name == name);
+
+        public Task<PollEnd> PollAsync(string source, Guid line, string? root = null, string? child = null, string? listed = null) =>
+            Poller.PollAsync(Source(source), line, root, listed, child, Ct);
+
+        public async ValueTask DisposeAsync()
+        {
+            Http.Dispose();
+            await App.DisposeAsync();
+        }
+    }
+
+    private async Task<Database> DatabaseAsync()
+    {
+        var name = $"inbound_children_{Guid.CreateVersion7():N}";
+        var app = await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerAsync(owner, $"""
+            {OxbowSql.Sql}
+            {LeveeSchema.ProcessJobTable()}
+            {InboundRootsDb.Sql}
+            {PostgresFixture.Held<InboundRootsDb>()}
+            {PostgresFixture.Grants}
+            select set_config('levee.platform', 'on', true);
+            insert into projects values ('acme', 'org-a'), ('rocket', 'org-a');
+            """);
+        return new(owner, app, new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = name }.ConnectionString);
+    }
+
+    private static async Task<object?> OwnerAsync(string owner, string sql, bool across = false)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        if (across)
+        {
+            await using var platform = new NpgsqlCommand("select set_config('levee.platform', 'on', true)", connection, transaction);
+            await platform.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        var value = await command.ExecuteScalarAsync(Ct);
+        await transaction.CommitAsync(Ct);
+        return value;
+    }
+
+    private static Task<object?> AcrossAsync(Database db, string sql) => OwnerAsync(db.Owner, sql, across: true);
+
+    /// <param name="sites">The two-root source with its sites' root; without, as a Host whose configuration hasn't it yet.</param>
+    private async Task<Host> StartAsync(Database db, bool works = true, bool sites = true)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddDbContext<InboundRootsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<InboundRootsDb>();
+        builder.Services.RemoveAll<Microsoft.Extensions.Options.IValidateOptions<VersionedOperations>>();
+        builder.Services.AddDataProtection().PersistKeysToFileSystem(_keys).SetApplicationName("levee-inbound-children-tests");
+        builder.Services.AddLeveeOxbow(_ => NpgsqlDataSource.Create(db.Jobs), o =>
+            {
+                if (works)
+                {
+                    o.Queues["default"] = new QueueOptions { MaxWorkers = 4 };
+                }
+            })
+            .AddLeveeJobs().AddArgsEncryption(_ => { });
+        builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
+        builder.Services.AddSingleton<IAccessPolicy, HookLineAccess>();
+        builder.Services.AddScoped<IHookLines, EfHookLines>();
+        builder.Services.AddLeveeInbound<NumberHooks, HookBody>("lines", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineNumber>(n => n.Line, n => n.Number, where: n => n.Active);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<KeptNumberHooks, HookBody>("kept", o =>
+        {
+            o.PollFrom<KeptLine>(where: l => l.Enabled);
+            o.PolledPer<KeptLine, LineNumber>(n => n.Line, n => n.Number, where: n => n.Active);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<MultiHooks, HookBody>("multi", o =>
+        {
+            o.ConnectFrom<ProjectLine, HookKey>("projects", [l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: l => l.Enabled);
+            if (sites)
+            {
+                o.ConnectFrom<SiteLine, HookKey>("sites", [l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: l => l.Enabled);
+            }
+            o.PolledBy<MultiPoll>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<StatusHooks, HookBody>("statuses", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, SentText>(t => t.Line, t => t.VendorId, where: t => !t.Settled, age: t => t.SentAt);
+            o.PolledBy<StatusPoll>(InboundCadence.ByAge((TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(1)), (TimeSpan.FromHours(6), TimeSpan.FromMinutes(15))));
+        });
+        var app = builder.Build();
+        app.MapLeveeWebhook<MultiHooks>("/webhooks/multi/{connection}", "projects");
+        if (sites)
+        {
+            app.MapLeveeWebhook<MultiHooks>("/webhooks/multi/sites/{connection}", "sites");
+        }
+        await app.StartAsync(Ct);
+        return new(app, app.GetTestClient(), app.Services.GetRequiredService<Dispatcher>(), app.Services.GetRequiredService<InboundPoller>());
+    }
+
+    private static (string Text, byte[] Bytes) Key()
+    {
+        var bytes = RandomNumberGenerator.GetBytes(24);
+        return ("whsec_" + Convert.ToBase64String(bytes), bytes);
+    }
+
+    private static async Task<byte[]> ConnectAsync(Host host, string kind, Guid line, string project = "acme")
+    {
+        var (text, bytes) = Key();
+        Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine(kind, line, "connect", project, text), Setup, Ct)).IsSuccess);
+        return bytes;
+    }
+
+    private static Task<object?> NumberAsync(Database db, Guid line, string number, string project = "acme", bool active = true) =>
+        AcrossAsync(db, $"insert into line_numbers values (gen_random_uuid(), '{line}', '{project}', '{number}', {(active ? "true" : "false")})");
+
+    private static async Task<HttpStatusCode> PostAsync(Host host, string route, byte[] key, string eventId, string text) =>
+        (await host.Http.SendAsync(Levee.Testing.LeveeStandardWebhook.Delivery(route, key,
+            System.Text.Json.JsonSerializer.Serialize(new HookBody("acme", null, text), System.Text.Json.JsonSerializerOptions.Web), eventId), Ct)).StatusCode;
+
+    private static async Task<string> SettledAsync(Database db, string eventId, int seconds = 30)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(seconds);
+        while (true)
+        {
+            var state = (string)(await OwnerAsync(db.Owner,
+                $"select coalesce(max(case when state <> 'pending' then state || coalesce('|' || code, '') end), '') from levee_inbound where event_key = '{eventId}'"))!;
+            if (state != "" || DateTime.UtcNow > deadline)
+            {
+                return state;
+            }
+            await Task.Delay(100, Ct);
+        }
+    }
+
+    private static async Task<string> CursorsAsync(Database db, string source) =>
+        (string)(await OwnerAsync(db.Owner,
+            $"select coalesce(string_agg(split_part(namespace, '/', 2) || '#' || child || '=' || coalesce(cursor, '-'), ',' order by namespace, child), '') from levee_inbound_cursor where source = '{source}'"))!;
+
+    private static async Task<string> HooksAsync(Database db) =>
+        (string)(await AcrossAsync(db, "select coalesce(string_agg(source || ':' || event_id || ':' || body, ',' order by event_id), '') from hooks"))!;
+
+    [Fact]
+    public async Task A_line_is_polled_per_number_each_its_own_cursor_and_kept_in_the_lines_namespace()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await NumberAsync(db, line, "+15550001");
+        await NumberAsync(db, line, "+15550002");
+        // Each number's own feed names its events by a local id: qualified by the number, both are kept.
+        NumberFeed.Of(line, "+15550001").Add("42");
+        NumberFeed.Of(line, "+15550002").Add("42");
+
+        var due = await host.Poller.DueAsync(host.Source("lines"), Ct);
+
+        Assert.Equal(["+15550001", "+15550002"], due.Select(t => t.Child).Order());
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("lines", line));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("lines", line, child: "+15550001"));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("lines", line, child: "+15550002"));
+        Assert.Equal("processed", await SettledAsync(db, "%2B15550001/42"));
+        Assert.Equal("processed", await SettledAsync(db, "%2B15550002/42"));
+        Assert.Equal($"{line:D}@scope:acme#+15550001=1,{line:D}@scope:acme#+15550002=1", await CursorsAsync(db, "lines"));
+        Assert.Equal(1, (long)(await OwnerAsync(db.Owner, "select count(distinct namespace) from levee_inbound where source = 'lines'"))!);
+    }
+
+    [Fact]
+    public async Task A_number_gone_or_left_out_is_no_longer_polled_and_its_cursor_is_swept_and_a_stale_listing_sweeps_none_claimed_since()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await NumberAsync(db, line, "+15550001");
+        await NumberAsync(db, line, "+15550002");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("lines", line, child: "+15550001"));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("lines", line, child: "+15550002"));
+
+        await AcrossAsync(db, "update line_numbers set active = false where number = '+15550002'");
+        var listed = await host.Poller.ListAsync(host.Source("lines"), Ct);
+        await AcrossAsync(db, "update line_numbers set active = true where number = '+15550002'");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("lines", line, child: "+15550002"));
+        await host.Poller.DueAsync(host.Source("lines"), listed, Ct);
+
+        Assert.Equal($"{line:D}@scope:acme#+15550001=0,{line:D}@scope:acme#+15550002=0", await CursorsAsync(db, "lines"));
+
+        await AcrossAsync(db, "delete from line_numbers where number = '+15550002'");
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("lines", line, child: "+15550002"));
+        await host.Poller.DueAsync(host.Source("lines"), Ct);
+
+        Assert.Equal($"{line:D}@scope:acme#+15550001=0", await CursorsAsync(db, "lines"));
+    }
+
+    [Fact]
+    public async Task Two_numbers_of_one_line_are_polled_at_once_each_under_its_own_lease()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await NumberAsync(db, line, "+15550001");
+        await NumberAsync(db, line, "+15550002");
+        var held = NumberFeed.Of(line, "+15550001");
+        held.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        held.Add("a");
+        NumberFeed.Of(line, "+15550002").Add("b");
+
+        var reading = host.PollAsync("lines", line, child: "+15550001");
+        await held.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        Assert.Equal(PollEnd.Held, await host.PollAsync("lines", line, child: "+15550001"));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("lines", line, child: "+15550002"));
+        held.Gate.SetResult();
+        Assert.Equal(PollEnd.Accepted, await reading);
+        Assert.Equal($"{line:D}@scope:acme#+15550001=1,{line:D}@scope:acme#+15550002=1", await CursorsAsync(db, "lines"));
+    }
+
+    /// <summary>A number another project's row names under this line: no tenant's row names another's connection to be polled for it.</summary>
+    [Fact]
+    public async Task A_number_whose_owner_isnt_its_lines_is_neither_listed_nor_polled()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await NumberAsync(db, line, "+15550001");
+        await NumberAsync(db, line, "+15559999", project: "rocket");
+        NumberFeed.Of(line, "+15559999").Add("stolen");
+
+        var due = await host.Poller.DueAsync(host.Source("lines"), Ct);
+
+        Assert.Equal(["+15550001"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("lines", line, child: "+15559999"));
+        Assert.Equal(0, NumberFeed.Of(line, "+15559999").Reads);
+    }
+
+    /// <summary>
+    /// A line the platform keeps for a tenant (its table read-only to the tenant) binds the tenant's partition: a number in one of
+    /// its scopes is its child, one in another tenant's isn't.
+    /// </summary>
+    [Fact]
+    public async Task A_kept_lines_numbers_are_its_partitions_and_no_other_tenants()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        Assert.True((await host.Dispatcher.SendAsync(new ChangeHookLine("kept", line, "connect", "t1"), Setup, Ct)).IsSuccess);
+        await NumberAsync(db, line, "+15550001", project: "t1:live");
+        await NumberAsync(db, line, "+15550002", project: "t2:live");
+
+        var listed = await host.Poller.ListAsync(host.Source("kept"), Ct);
+
+        Assert.Equal([("+15550001", $"public.kept_lines/{line:D}@scope:t1")], listed.Targets.Select(t => (t.Child, t.Namespace)));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("kept", line, child: "+15550001"));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("kept", line, child: "+15550002"));
+    }
+
+    /// <summary>
+    /// One Guid in both tables, each its own key: each route verifies with its own root's key alone, keeps under its own namespace,
+    /// and is processed against its own row; a poll job names its root, and one naming none, or a namespace that's no longer the
+    /// row's, reads nothing.
+    /// </summary>
+    [Fact]
+    public async Task One_guid_in_two_roots_tables_is_two_connections_each_resolved_by_its_route_its_receipt_and_its_job()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var shared = Guid.CreateVersion7();
+        var projectKey = await ConnectAsync(host, "project", shared);
+        var siteKey = await ConnectAsync(host, "site", shared);
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, $"/webhooks/multi/{shared:D}", projectKey, "m1", "a line's"));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, $"/webhooks/multi/sites/{shared:D}", siteKey, "m2", "a site's"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, $"/webhooks/multi/sites/{shared:D}", projectKey, "m3", "the line's key on the site's route"));
+        Assert.Equal("processed", await SettledAsync(db, "m1"));
+        Assert.Equal("processed", await SettledAsync(db, "m2"));
+        Assert.Equal($"m1:public.project_lines/{shared:D}@scope:acme,m2:public.site_lines/{shared:D}@scope:acme", (string?)await OwnerAsync(db.Owner,
+            "select string_agg(event_key || ':' || namespace, ',' order by event_key) from levee_inbound where source = 'multi'"));
+
+        var listed = await host.Poller.ListAsync(host.Source("multi"), Ct);
+        Assert.Equal([("projects", $"public.project_lines/{shared:D}@scope:acme"), ("sites", $"public.site_lines/{shared:D}@scope:acme")],
+            listed.Targets.Select(t => (t.Root!, t.Namespace)).Order());
+        MultiFeed.Of("sites", shared).Add("s1");
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("multi", shared));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("multi", shared, root: "sites", listed: $"public.project_lines/{shared:D}@scope:acme"));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("multi", shared, root: "sites", listed: $"public.site_lines/{shared:D}@scope:acme"));
+        Assert.Equal("processed", await SettledAsync(db, "s1"));
+        Assert.Equal(0, MultiFeed.Of("projects", shared).Reads);
+        Assert.Equal($"public.site_lines/{shared:D}@scope:acme", (string?)await OwnerAsync(db.Owner, "select namespace from levee_inbound where event_key = 's1'"));
+
+        await AcrossAsync(db, $"delete from site_lines where id = '{shared}'");
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, $"/webhooks/multi/{shared:D}", projectKey, "m4", "still the line's"));
+        Assert.Equal("processed", await SettledAsync(db, "m4"));
+    }
+
+    [Fact]
+    public async Task A_source_over_several_roots_mapped_by_one_route_naming_none_is_refused_as_its_route_is_mapped()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => host.App.MapLeveeWebhook<MultiHooks>("/webhooks/unnamed/{connection}"));
+
+        Assert.Contains("names no root, and its source takes webhooks for several (projects, sites)", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Host whose configuration hasn't the root a delivery was kept for leaves it, its attempts counting, for one that has.</summary>
+    [Fact]
+    public async Task A_delivery_for_a_root_this_host_hasnt_is_left_for_a_host_that_has()
+    {
+        var db = await DatabaseAsync();
+        var shared = Guid.CreateVersion7();
+        await using (var accepting = await StartAsync(db, works: false))
+        {
+            var siteKey = await ConnectAsync(accepting, "site", shared);
+            Assert.Equal(HttpStatusCode.OK, await PostAsync(accepting, $"/webhooks/multi/sites/{shared:D}", siteKey, "k1", "a site's"));
+        }
+        await using (var older = await StartAsync(db, sites: false))
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while ((int)(await OwnerAsync(db.Owner, "select attempts from levee_inbound where event_key = 'k1'"))! < 1 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100, Ct);
+            }
+            Assert.Equal("pending", (string?)await OwnerAsync(db.Owner, "select state from levee_inbound where event_key = 'k1'"));
+        }
+        // A run the older Host left as it stopped, rescued as Oxbow would once its heartbeat lapsed.
+        await OwnerAsync(db.Owner, "update oxbow_job set state = 'available', scheduled_at = clock_timestamp() where kind = 'levee_inbound' and state = 'running'");
+
+        await using var host = await StartAsync(db);
+
+        Assert.Equal("processed", await SettledAsync(db, "k1"));
+    }
+
+    /// <summary>
+    /// Each sent text's status polled by its age: due again at its age's step, unpolled past the last; a status already kept read
+    /// again keeps nothing; and an earlier status's write retried after a later one committed leaves the later.
+    /// </summary>
+    [Fact]
+    public async Task A_sent_texts_status_is_polled_by_its_age_and_written_once_never_back()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"""
+            insert into sent_texts values (gen_random_uuid(), '{line}', 'acme', 'tx-young', now() - interval '1 hour', 'queued', false),
+              (gen_random_uuid(), '{line}', 'acme', 'tx-old', now() - interval '7 hours', 'queued', false)
+            """);
+
+        var due = await host.Poller.DueAsync(host.Source("statuses"), Ct);
+        Assert.Equal(["tx-young"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("statuses", line, child: "tx-old"));
+
+        StatusHooks.Failing.TryAdd("tx-young/sent", 0);
+        StatusFeed.Set("tx-young", "sent");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("statuses", line, child: "tx-young"));
+        Assert.Equal(900, (int)(decimal)(await OwnerAsync(db.Owner,
+            "select round(extract(epoch from next_at - at)) from levee_inbound_cursor where source = 'statuses' and child = 'tx-young'"))!);
+        await OwnerAsync(db.Owner, "update levee_inbound_cursor set next_at = null where source = 'statuses'");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("statuses", line, child: "tx-young"));
+        StatusFeed.Set("tx-young", "delivered");
+        await OwnerAsync(db.Owner, "update levee_inbound_cursor set next_at = null where source = 'statuses'");
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("statuses", line, child: "tx-young"));
+        Assert.Equal("processed", await SettledAsync(db, "tx-young/delivered"));
+        StatusHooks.Failing.TryRemove("tx-young/sent", out _);
+
+        Assert.Equal("processed", await SettledAsync(db, "tx-young/sent"));
+        Assert.Equal("delivered|true", (string?)await AcrossAsync(db, "select status || '|' || settled from sent_texts where vendor_id = 'tx-young'"));
+        Assert.Equal(2, (long)(await OwnerAsync(db.Owner, "select count(*) from levee_inbound where source = 'statuses'"))!);
+        Assert.Empty(await host.Poller.DueAsync(host.Source("statuses"), Ct));
+    }
+}
+
+/// <summary>A number's own feed under a line, each event a local id: what a test extends, holds open, and counts reads of.</summary>
+internal sealed class NumberFeed
+{
+    private static readonly ConcurrentDictionary<string, NumberFeed> Feeds = new();
+
+    public static NumberFeed Of(Guid line, string number) => Feeds.GetOrAdd($"{line:D}/{number}", _ => new NumberFeed());
+
+    private readonly List<string> _events = [];
+    private int _reads;
+
+    public int Reads => Volatile.Read(ref _reads);
+
+    public TaskCompletionSource? Gate { get; set; }
+
+    public TaskCompletionSource Waiting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void Add(string id)
+    {
+        lock (_events)
+        {
+            _events.Add(id);
+        }
+    }
+
+    public async Task<VendorEvents> ReadAsync(string? cursor, CancellationToken ct)
+    {
+        Interlocked.Increment(ref _reads);
+        if (Gate is { } gate)
+        {
+            Waiting.TrySetResult();
+            await gate.Task.WaitAsync(ct);
+        }
+        var from = cursor is null ? 0 : int.Parse(cursor, System.Globalization.CultureInfo.InvariantCulture);
+        List<string> page;
+        lock (_events)
+        {
+            page = [.. _events.Skip(from)];
+        }
+        return new VendorEvents([.. page.Select(id => new VendorEvent(id, "acme", $"polled {id}"))], (from + page.Count).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+}
+
+/// <summary>A feed per root and connection, for a source over two tables whose Guids may match.</summary>
+internal static class MultiFeed
+{
+    private static readonly ConcurrentDictionary<string, NumberFeed> Feeds = new();
+
+    public static NumberFeed Of(string root, Guid connection) => Feeds.GetOrAdd($"{root}/{connection:D}", _ => new NumberFeed());
+}
+
+/// <summary>Each sent text's status at its vendor.</summary>
+internal static class StatusFeed
+{
+    private static readonly ConcurrentDictionary<string, string> Statuses = new();
+
+    public static void Set(string vendorId, string status) => Statuses[vendorId] = status;
+
+    public static string? Of(string vendorId) => Statuses.TryGetValue(vendorId, out var status) ? status : null;
+}
+
+/// <summary>A number's events since its cursor, read as its line: a read, in its caller's scope.</summary>
+[Operation("probe.number_events", "root.hook", CallerScoped = true)]
+public sealed record ReadNumberEvents(Guid Line, string Feed, string? Cursor) : IOperation<VendorEvents>;
+
+internal sealed class ReadNumberEventsHandler : IOperationHandler<ReadNumberEvents, VendorEvents>
+{
+    public async Task<Result<VendorEvents>> HandleAsync(ReadNumberEvents operation, OperationContext context, CancellationToken ct) =>
+        await (operation.Feed.StartsWith("root:", StringComparison.Ordinal)
+            ? MultiFeed.Of(operation.Feed["root:".Length..], operation.Line)
+            : NumberFeed.Of(operation.Line, operation.Feed)).ReadAsync(operation.Cursor, ct);
+}
+
+/// <summary>A sent text's status at its vendor, read as its line.</summary>
+[Operation("probe.sent_status_read", "root.hook", CallerScoped = true)]
+public sealed record ReadSentStatus(Guid Line, string VendorId) : IOperation<SentStatus>;
+
+public sealed record SentStatus(string? Status);
+
+internal sealed class ReadSentStatusHandler : IOperationHandler<ReadSentStatus, SentStatus>
+{
+    public Task<Result<SentStatus>> HandleAsync(ReadSentStatus operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<SentStatus>>(new SentStatus(StatusFeed.Of(operation.VendorId)));
+}
+
+/// <summary>A number's events, each named by the number and its local id, escaped apart, as its webhook would name them.</summary>
+internal sealed class NumberPoll : IInboundPoll<HookBody>
+{
+    public async Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadNumberEvents(poll.Connection, poll.Child!, poll.Cursor), ct))
+            .Map(page => new InboundPage<HookBody>(
+                [.. page.Events.Select(e => new InboundPolled<HookBody>($"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(e.Id)}", new HookBody(e.Project, null, e.Text)))],
+                page.Next));
+}
+
+internal sealed class NumberHooks : IInboundHook<HookBody>
+{
+    public async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var written = await send.WriteAsync("record", new RecordHook(record.Project!, "lines", delivery.EventId, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}
+
+/// <summary>The numbers of a line the platform keeps for a tenant.</summary>
+internal sealed class KeptNumberHooks : IInboundHook<HookBody>
+{
+    public async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var written = await send.WriteAsync("record", new RecordHook(record.Project!, "kept", delivery.EventId, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}
+
+/// <summary>A source over a project's lines and its sites: each root's feed read apart.</summary>
+internal sealed class MultiPoll : IInboundPoll<HookBody>
+{
+    public async Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadNumberEvents(poll.Connection, $"root:{poll.Root}", poll.Cursor), ct))
+            .Map(page => new InboundPage<HookBody>([.. page.Events.Select(e => new InboundPolled<HookBody>(e.Id, new HookBody(e.Project, null, e.Text)))], page.Next));
+}
+
+internal sealed class MultiHooks() : HookSource("multi");
+
+/// <summary>A sent text's status, an event only when it changed since the cursor, named by the text and the status, escaped apart.</summary>
+internal sealed class StatusPoll : IInboundPoll<HookBody>
+{
+    public async Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        (await poll.ReadAsync(new ReadSentStatus(poll.Connection, poll.Child!), ct))
+            .Map(read => read.Status is { } status && status != poll.Cursor
+                ? new InboundPage<HookBody>([new InboundPolled<HookBody>($"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(status)}",
+                    new HookBody("acme", poll.Child, status))], status)
+                : new InboundPage<HookBody>([], poll.Cursor));
+}
+
+/// <summary>A status written as its text's project's, its transition the app's: a status never moves back.</summary>
+internal sealed class StatusHooks : IInboundHook<HookBody>
+{
+    /// <summary>The deliveries that fail as a failure that may pass, while a test holds them.</summary>
+    public static readonly ConcurrentDictionary<string, byte> Failing = new();
+
+    public async Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        if (Failing.ContainsKey(delivery.EventId))
+        {
+            return Error.Unavailable("probe.later", "Not yet.");
+        }
+        var written = await send.WriteAsync("status", new TrackSentText(record.Project!, record.Account!, record.Text), ct);
+        return written.IsSuccess ? Unit.Value : written.Error;
+    }
+}

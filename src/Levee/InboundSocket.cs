@@ -99,14 +99,14 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
         }
         var named = connection.ToString("D");
         await using var services = OwnedScope.Of(scopes, log, source.Name);
-        if (await source.ConnectAsync(services.ServiceProvider, dispatcher, named, accepting: false, keyed: false, ct) is not { } held)
+        if (await source.ConnectAsync(services.ServiceProvider, dispatcher, named, source.Options.Root, accepting: false, keyed: false, ct) is not { } held)
         {
             return null;
         }
         InboundAcceptor.Fits(source, held.Caller, held.Binding);
         var claim = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's socket", async (unit, token) =>
         {
-            if (!await InboundPoller.HeldAsync(unit, source, connection, held, token))
+            if (!await InboundPoller.HeldAsync(unit, source, held, token))
             {
                 return null;
             }
@@ -183,7 +183,7 @@ internal sealed partial class InboundSocketHolder(IServiceScopeFactory scopes, D
             var payload = InboxEntry.Payload(seal, body.Span);
             var (answer, reopened) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Inbox, "a vendor's socket", async (unit, token) =>
             {
-                if (!await InboundPoller.HeldAsync(unit, source, hold.Connection, hold.Connected, token))
+                if (!await InboundPoller.HeldAsync(unit, source, hold.Connected, token))
                 {
                     return (SocketAnswer.Changed, false);
                 }

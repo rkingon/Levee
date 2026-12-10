@@ -1,4 +1,15 @@
 #nullable enable
+Levee.InboundCadence
+Levee.InboundDelivery.Root.get -> string?
+Levee.InboundDelivery.Root.init -> void
+Levee.InboundOptions.ConnectFrom<TRoot, TKey>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void
+Levee.InboundOptions.PollFrom<TRoot>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where) -> void
+Levee.InboundOptions.PolledBy<TPoll>(Levee.InboundCadence! cadence) -> void
+Levee.InboundOptions.PolledPer<TRoot, TChild>(System.Linq.Expressions.Expression<System.Func<TChild!, object?>!>! rootKey, System.Linq.Expressions.Expression<System.Func<TChild!, string?>!>! name, System.Linq.Expressions.Expression<System.Func<TChild!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TChild!, System.DateTimeOffset>!>? age = null) -> void
+Levee.InboundPoll.Child.get -> string?
+Levee.InboundPoll.Root.get -> string?
+static Levee.InboundCadence.ByAge(params System.Collections.Generic.IReadOnlyList<(System.TimeSpan Until, System.TimeSpan Every)>! steps) -> Levee.InboundCadence!
+static Levee.InboundCadence.Every(System.TimeSpan every) -> Levee.InboundCadence!
 Levee.IInvitations.InviteAsync(string! parent, string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!
 Levee.IInvitations.ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!
 Levee.IInvitations.RevokeAsync(string! parent, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!

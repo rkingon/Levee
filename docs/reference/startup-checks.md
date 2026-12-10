@@ -365,6 +365,30 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 
 ## Inbound
 
+### Child key not uuid
+
+```text wrap
+The inbound source … polls … per child of … by …, which isn't a Uuid as the database holds it: a child is listed by its root's key. Fix: hold …'s key in ….… as its own Guid (or the typed id … is keyed by), public Guid … { get; private set; }.
+```
+
+### Child not its roots
+
+```text wrap
+The inbound source … polls … per child of … by …, but … is a part of …'s aggregate, held to it by its own key: a child named by another key would be polled as a connection it isn't under. Fix: o.PolledPer<…, …>(c => c.…, c => c.<YourVendorName>), its root's own key.
+```
+
+### Child unisolated
+
+```text wrap
+The inbound source … polls per child of …, but its table … isn't isolated as Levee's own policies isolate a table: …. A child is polled only where its owner is its connection's, so it's proven before any is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") (or EnableScopePartitionIsolation, EnableScopeParentIsolation, ShareAcrossScopes) as its root's table is, and no policy of its own beside it.
+```
+
+### Child unmapped
+
+```text wrap
+The inbound source … polls per child of …, which … doesn't map. Fix: map … in …, its own table, keyed by one column, with its root's key a column of it.
+```
+
 ### Held port unbound
 
 ```text wrap
@@ -389,6 +413,12 @@ The inbound sources … keep what they accept in Levee's inbox, and …, so the 
 The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
 ```
 
+### Root key not uuid
+
+```text wrap
+The inbound source … connects from …, whose key isn't one Uuid as the database holds it: a connection is named, sealed and polled by its Guid. Fix: key … by one Guid (or a typed id converted to one), public Guid Id { get; private set; }.
+```
+
 ### Root unisolated
 
 ```text wrap
@@ -405,6 +435,12 @@ The inbound source … connects from …, which … doesn't map. Fix: map … in
 
 ```text wrap
 The inbound sources … connect from an aggregate root, but no store of Levee's reads it here, so none of their deliveries would be accepted. Fix: AddLeveePostgres<<YourDbContext>>() in every Host that accepts or processes their deliveries, its context mapping each root.
+```
+
+### Roots one table
+
+```text wrap
+The inbound source … connects from …, which share one table (…): a delivery is resolved to its root by the table its connection is a row of. Fix: connect from each table's root once.
 ```
 
 ### Unsealed at start
