@@ -57,7 +57,7 @@ internal static partial class NewApp
 
             {name} is ready{(choices.Build == false ? ", not yet restored or built (--no-build)" : ", built, its tool pinned at " + Cli.Version)}. Next:
               cd {cd}{(choices.Build == false ? "\n  dotnet tool restore && dotnet build" : "")}
-              dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule's fix
+              dotnet levee brief                 # read before designing anything: each need, Levee's shape for it, every rule
               dotnet test                        # the pipeline test, on Postgres in Docker
               {(webs.Count > 0
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
@@ -481,7 +481,7 @@ internal static partial class NewApp
 
                 **Before designing anything, run `dotnet levee brief`.** It prints each need an app meets (an edit two people
                 make, work after a commit, a nightly run, a live screen, ...) with the shape Levee has for it, how every app
-                holds together, and every rule's fix. Before writing a need, read the section its entry names with
+                holds together, and every rule the build holds, whose fix its message says. Before writing a need, read the section its entry names with
                 `dotnet levee docs <page>#<heading>`. Both are read from the pinned tool, so they're Levee {{version}}'s.
 
                 {{Brief.Unlisted}}

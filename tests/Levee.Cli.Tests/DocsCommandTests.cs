@@ -92,7 +92,8 @@ public sealed class DocsCommandTests
         }
         Assert.Contains("| `internal` | Internal | 500 | unless it repeats |", brief, StringComparison.Ordinal);
         // An agent's whole context is the budget: llms-full.txt, every page in one file, was too large to read, so the brief
-        // stays a read that leaves room to work, its depth a docs section away. About 4 characters a token.
-        Assert.InRange(brief.Length, 0, 140_000);
+        // stays a read that leaves room to work, its depth a docs section away. About 4 characters a token; a release's new
+        // shapes take their room from the headroom, not from what the brief already says.
+        Assert.InRange(brief.Length, 0, 100_000);
     }
 }

@@ -150,7 +150,7 @@ public interface IScopedPrincipal
 /// subscription.
 /// </summary>
 [Brief("A parent's caller (an organization's webhook) handing work to one of its partitions",
-    Shape = "An IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: its operations are held to partitions under that parent (else scope.parent), its routing read [Operation(..., Level = ScopeLevel.Parent)], IPartitionClaims deduping and routing across them.",
+    Shape = "An IParentScopedPrincipal (ParentKey from authentication, never the input), made where the app authenticates: held to partitions under that parent, its routing read an [Operation(..., Level = ScopeLevel.Parent)], IPartitionClaims deduping and routing across them.",
     Index = "an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`",
     Doc = "docs/security.md#Work handed from a parent to one of its partitions")]
 public interface IParentScopedPrincipal
@@ -166,7 +166,7 @@ public interface IParentScopedPrincipal
 /// opens; the scope is the input's (<see cref="IScopedOperation"/>), as for any caller.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")): the database admits to a partition's operations only members whose role grants the access; no IAdmission of the app's.",
+    Shape = "An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")): the database admits only members whose role grants the access. No IAdmission of the app's.",
     Index = "an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`",
     Doc = "docs/security.md#A subject in many scopes")]
 public interface IMemberPrincipal;
@@ -192,7 +192,7 @@ internal readonly record struct Enqueuer(string Subject, bool System, string? Sc
 /// (<see cref="LeveeErrors.GuestElsewhere"/>), whatever the access policy grants; verifying moves what it made to a member.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write in the guest's partition granting the member (IMemberships.GrantAsync); a web links /_levee/guest?returnUrl=.",
+    Shape = "A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new <YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write granting the member (IMemberships.GrantAsync); a web links /_levee/guest?returnUrl=.",
     Index = "a guest: `o.SignIn.Guests(...)`",
     Doc = "docs/sign-in.md#Guests")]
 public interface IGuestPrincipal : IScopedPrincipal;

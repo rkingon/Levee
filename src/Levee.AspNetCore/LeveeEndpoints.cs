@@ -21,7 +21,7 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "No Levee.Identity: each web signs in with AddCookie and AddOpenIdConnect (SaveTokens = true, MapInboundClaims = false), forwarding the access token as a bearer, which the Host validates with AddJwtBearer (MapInboundClaims = false), MapLeveeOperations' delegate making the app's Principal of its claims (a person: an IMemberPrincipal from sub). Never an app credential table, hand-hashed token, credential-checking operation, or cookie a web writes.",
+    Shape = "No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token, credential-checking operation or web-written cookie.",
     Index = "an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host",
     Doc = "docs/sign-in.md#An external provider")]
 public static class LeveeEndpointRouteBuilderExtensions
@@ -360,7 +360,7 @@ public static class LeveeEndpointRouteBuilderExtensions
 /// and an app's own (typed REST routes, a webhook) alike.
 /// </summary>
 [Brief("A page reached by a link carrying its own token (a share link, an emailed receipt)",
-    Shape = "A Projection route whose caller is a delegate the Host or Composition supplies (MapSharedNote(http => ...)), verifying the token, making a principal scoped to what it opens (an IScopedPrincipal naming that record), which the policy grants that one thing. Never an operation sent as a SystemPrincipal or AnonymousPrincipal, the token in its input (LEVEE045 in a Host): only sign-in, [Operation(..., SignsIn = true)], takes a credential.",
+    Shape = "A Projection route whose caller delegate (MapSharedNote(http => ...)) verifies the token, making an IScopedPrincipal naming that record, which the policy grants. Never an operation sent as a SystemPrincipal or AnonymousPrincipal, or the token in its input (LEVEE045).",
     Index = "a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input",
     Doc = "LEVEE021")]
 public static class LeveeProblems

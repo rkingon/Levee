@@ -130,7 +130,7 @@ public sealed class BriefTests
     }
 
     [Fact]
-    public async Task The_brief_names_each_need_with_its_shape_and_doc_then_every_rules_fix()
+    public async Task The_brief_names_each_need_with_its_shape_and_doc_then_every_rule_on_a_line()
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
@@ -165,21 +165,18 @@ public sealed class BriefTests
         // A need two shapes meet is one entry.
         Assert.Single(brief.Split('\n'), l => l == "### A live screen");
         Assert.Contains("- `IChangeSignals`: ", brief[brief.IndexOf("### A live screen", StringComparison.Ordinal)..], StringComparison.Ordinal);
+        // A rule is one line, its number and what it holds: its fix is the build's message and explain's, where the code is refused.
         foreach (var rule in Explain.Rules().Keys)
         {
-            Assert.Contains($"\n### {rule}: ", brief, StringComparison.Ordinal);
+            Assert.Contains($"\n- {rule}: ", brief, StringComparison.Ordinal);
         }
-        Assert.Contains("- Fix: change tracked state and return; take IFlush", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n### LEVEE", brief, StringComparison.Ordinal);
+        Assert.DoesNotContain("- Fix: ", brief, StringComparison.Ordinal);
+        Assert.Contains("`dotnet levee explain LEVEEnnn` has", brief, StringComparison.Ordinal);
         Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
-        // A brace the descriptor escapes for formatting is one brace, as the build prints it: this is C# to paste.
-        Assert.Contains("\n- Fix: write the request, its key on it, as the request SendAsync is passed: ….SendAsync(ProviderRequest.Post(\"<your-path>\", <yourBody>).WithIdempotencyKey(…), ct)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("\n- Fix: take the key as a parameter of the action, a send id naming the one send it's for ([SendId] string sendId, then WithIdempotencyKey(sendId), or SendAsync(<yourSdkCall>, sendId, ct) for an SDK's call): give each intended send its own stable key, made of what durably names it (an entity and its period, the event that calls for it) and kept in the input of the job that sends, so its every run sends the same one and the next send gets its own; the entity's id alone only for an action meant once per entity, ever;", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
         Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
-        // What the build found is the finding's, never a placeholder in the brief.
         Assert.DoesNotContain("{0}", brief, StringComparison.Ordinal);
-        Assert.Contains("a method on … that enforces its invariants", brief, StringComparison.Ordinal);
-        Assert.DoesNotContain("(dotnet levee explain LEVEE", brief, StringComparison.Ordinal);
     }
 
     [Fact]

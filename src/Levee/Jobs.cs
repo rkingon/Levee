@@ -12,7 +12,7 @@ namespace Levee;
     Index = "`IJobs.EnqueueAsync(operation, ...)` from the handler",
     Doc = "docs/jobs.md#Committed together")]
 [Brief("A rule across rows concurrent changes mustn't break (a team keeps a lead), or work split across workers: where a row lock looks like the answer",
-    Shape = "One job per item, enqueued by the run's operation, its result checked (var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;), each a transaction on one aggregate, held to its version, which Oxbow spreads across workers and retries alone. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted (the bill already issued) first. Not a worker claiming a batch with `for update skip locked`.",
+    Shape = "One job per item: var enqueued = await jobs.EnqueueAsync(new IssueBill(tenant, id), new JobOptions(Unique: true), ct); if (!enqueued.IsSuccess) return enqueued.Error;. Unique skips only a job equal to one still to run, so the job's handler checks what's persisted. Not `for update skip locked`.",
     Index = "one job per item through `IJobs.EnqueueAsync(..., new JobOptions(Unique: true))`, its handler checking what's persisted, not a row lock",
     Doc = "docs/aggregates.md#A rule across rows, without a row lock")]
 [Brief("A job a later write makes pointless (a newer request, an undo, a stop)",
@@ -76,7 +76,7 @@ internal interface IPlatformJobs
 /// enqueued by the same caller in the same scope, since who it runs as is part of what's stored.
 /// </summary>
 [Brief("A vendor send worthless after a time (a reminder after the appointment)",
-    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job doesn't run and Levee.Http hands the transport nothing that changes the vendor (job.deadline_passed), checked before the billed record and each attempt. Never the handler's own time check, which a backoff or slow record outlasts.",
+    Shape = "new JobOptions(...) { Deadline = <when> } on IJobs.EnqueueAsync: past it the job doesn't run and Levee.Http sends the vendor nothing (job.deadline_passed). Never the handler's own time check.",
     Index = "`new JobOptions(...) { Deadline = ... }` on `IJobs.EnqueueAsync`",
     Doc = "docs/jobs.md#A job's deadline")]
 [Brief("Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)",

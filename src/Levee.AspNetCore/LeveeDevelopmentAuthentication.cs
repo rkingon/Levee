@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 [Brief("Signing in while developing (a web, curl, an MCP client, a test over HTTP)",
-    Shape = "Each web's AddAuthentication().AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\"), new(\"tenant\", \"Tenant\")) and app.MapLeveeDevelopmentSignIn(), the fields the identity provider's token claims: /_levee/sign-in asks for them (no password), the cookie keeps the token, ForwardCredentials sends it as a bearer. The Host's AddAuthentication().AddLeveeDevelopment() makes each a claim, so one MapLeveeOperations delegate serves Development and production. Both refuse to start outside Development.",
+    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new(\"sub\", \"Subject\"), new(\"tenant\", \"Tenant\")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only.",
     Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only",
     Doc = "docs/web.md#Signing in")]
 public static class LeveeDevelopmentAuthentication

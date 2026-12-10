@@ -44,7 +44,7 @@ public sealed class LeveeMcpOptions
 }
 
 [Brief("Agents calling the platform's operations as tools",
-    Shape = "WithLeveeOperations on the app's MCP server: a tool per callable operation, through the dispatcher, as the principal it resolves; tools/list shows what IAccessPolicy.ListsAsync and each IAdmission.ListsAsync list the caller; a hidden tool called anyway is judged as before.",
+    Shape = "WithLeveeOperations() on the app's MCP server builder: a tool per callable operation, sent through the dispatcher as the principal it resolves, listed as IAccessPolicy.ListsAsync and each IAdmission.ListsAsync list the caller.",
     Index = "`.WithLeveeOperations()` on the app's MCP server builder",
     Doc = "docs/clients.md#MCP")]
 public static class LeveeMcpBuilderExtensions

@@ -95,7 +95,7 @@ public sealed class AdapterSetupAttribute : Attribute;
 /// them takes (a launcher per workbench, by configuration), instead of locating services.
 /// </summary>
 [Brief("Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name",
-    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort>, asked for one by name, never a service locator. A deployment offering only some lists them, [Port(Many = true, OfferedBy = \"<Your:Setting>\")]; never a dummy key or nullable setting.",
+    Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name, never a service locator; only some offered: [Port(Many = true, OfferedBy = \"<Your:Setting>\")], never a dummy key or nullable setting.",
     Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>` (a launcher per workbench)",
     Doc = "docs/shape.md#Ports and adapters")]
 public interface IAdapters<TPort>

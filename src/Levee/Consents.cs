@@ -6,7 +6,7 @@ namespace Levee;
 /// consent's tokens are refused at once, its refresh tokens with them.
 /// </summary>
 [Brief("Third-party apps (an MCP connector) acting for a member, with their consent",
-    Shape = "AddLeveeIdentity(..., o => o.ThirdPartyClients()) with LeveeIdentityOptions.Issuer set; app.MapMcp(\"/mcp\").LeveeResource(\"<YourName>\", \"<your.access>\"); a [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal. A person's unscoped read lists IConsents.MineAsync(); their write, RevokeAsync(id).",
+    Shape = "o.ThirdPartyClients() on AddLeveeIdentity; MapMcp(...).LeveeResource(\"<YourName>\", \"<your.access>\"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id).",
     Index = "`o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`",
     Doc = "docs/sign-in.md#Third-party clients")]
 public interface IConsents

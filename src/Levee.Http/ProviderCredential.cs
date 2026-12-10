@@ -12,7 +12,7 @@ namespace Levee.Http;
 /// record that writes it holds the credential; a billed send's record names the connection.
 /// </summary>
 [Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
-    Shape = "The action takes a ProviderCredential the adapter makes of the chosen connection, ProviderCredential.Bearer(<yourConnectionId>, <yourToken>), .Basic(<yourConnectionId>, <yourUsername>, <yourPassword>), .Header(...), .Query(...), or .Path(<yourConnectionId>, <yourKey>) for ProviderCredential.InPath (ProviderRequest.Get($\"{ProviderCredential.InPath}/<your-path>\")), sent WithCredential(credential): to the wire alone (escaped in a path), never a log, span, exception or VendorSend; a billed record names the connection. Refused: reply.CredentialRefused() in the read. Never a key by hand in the path, WithHeader or WithQuery.",
+    Shape = "The action takes a ProviderCredential, sent WithCredential(credential): .Bearer(<yourConnectionId>, <yourToken>), .Basic, .Header, .Query or .Path ($\"{ProviderCredential.InPath}/<your-path>\" as the path); refused, reply.CredentialRefused(). Never a key by hand in the path, WithHeader or WithQuery.",
     Index = "`WithCredential(ProviderCredential.Bearer(connection, token))`, `.Header`, `.Query`, or `.Path`",
     Doc = "docs/providers.md#Which connection it was made with")]
 [Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
@@ -20,7 +20,7 @@ namespace Levee.Http;
     Index = "`.Headers(connection, (name, value), ...)`",
     Doc = "docs/providers.md#A credential in several headers")]
 [Brief("A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused",
-    Shape = "The action takes a ProviderCredentialExchange, sends WithCredential(exchange), its read answering reply.CredentialRefused() on a 401: Levee gets the credential before the send and again on that refusal (the refused one handed in, never back), resending once, a retry (BilledSend.RetryOf) of the first, whose Failure is provider.credential_refused. The adapter passes (refused, ct) => <yourTokens>.TokenAsync(<yourConnectionId>, refused, ct), answering ProviderCredential.Bearer(<yourConnectionId>, <yourToken>). No 401 loop, resend or retry link of the app's.",
+    Shape = "The action takes a ProviderCredentialExchange, sent WithCredential(exchange), its read answering reply.CredentialRefused() on a 401; the adapter passes (refused, ct) => <yourTokens>.TokenAsync(<yourConnectionId>, refused, ct), a ProviderCredential.Bearer. No 401 loop or resend of the app's.",
     Index = "`WithCredential(exchange)`, `reply.CredentialRefused()`: Levee refetches and resends once",
     Doc = "docs/providers.md#A token the app exchanges itself")]
 public sealed class ProviderCredential
