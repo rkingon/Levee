@@ -101,7 +101,9 @@ public sealed partial class IdentityHostTests
         Assert.Equal(Sid(web), Sid(other));
         Assert.NotEqual(Sid(web), Sid(second));
         Assert.Equal((HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized), (await WhoStatusAsync(browser, web), await WhoStatusAsync(browser, other)));
-        Assert.Equal("invalid_grant", Error(await RefreshedAsync(browser, other, Other)));
+        var refused = await RefreshedAsync(browser, other, Other);
+        Assert.Equal(("invalid_grant", "The sign-in this token carries no longer holds."), (Error(refused), refused.GetProperty("error_description").GetString()));
+        Assert.False(refused.TryGetProperty("error_uri", out _));
         Inactive(await IntrospectAsync(browser, resource, "rs-secret", other.GetProperty("access_token").GetString()!));
         // Its cookie signs no one in: the browser is asked to sign in again.
         using (var again = await browser.GetAsync("connect/authorize?client_id=web&response_type=code&scope=openid&redirect_uri="

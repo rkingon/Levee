@@ -151,6 +151,7 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
                 o.AddEventHandler(HeldTokens.Introspected);
                 o.AddEventHandler(ClientScopesUnlisted.Descriptor);
+                o.AddEventHandler(LeveesOwnRefusal.Descriptor);
                 composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)

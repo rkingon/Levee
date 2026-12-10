@@ -41,9 +41,9 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Redirect, answered.StatusCode);
         Assert.StartsWith(Web, answered.Headers.Location!.ToString(), StringComparison.Ordinal);
         var query = System.Web.HttpUtility.ParseQueryString(answered.Headers.Location.Query);
-        if (query["error"] is { } error)
+        if (query["error"] is not null)
         {
-            return JsonSerializer.SerializeToElement(new { error });
+            return JsonSerializer.SerializeToElement(new[] { "error", "error_description", "error_uri" }.Where(k => query[k] is not null).ToDictionary(k => k, k => query[k]));
         }
         return await TokenAsync(http, ("grant_type", "authorization_code"), ("code", query["code"]!), ("redirect_uri", Web), ("client_id", client),
             ("client_secret", client + "-secret"), ("code_verifier", verifier));

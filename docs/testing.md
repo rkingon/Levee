@@ -92,6 +92,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             host.ConfigureLogging(logs => logs.AddProvider(new TestOutputLogs(line => TestContext.Current.TestOutputHelper?.WriteLine(line))));
             host.ConfigureTestServices(services =>
             {
+                // This project's own operations, on top of the Host's catalog: what a test proves and the app never sends.
+                services.AddLeveeTestOperations();
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
@@ -184,6 +186,46 @@ public sealed class CreateNoteTests(PipelineFixture pipeline)
 ```
 <!-- end-snippet -->
 
+A test's own operation (a write the app never makes, declared to prove what refuses it) is declared in the Test project,
+its `[Operation]` and handler as the app's are. The fixture adds it on top of the Host's catalog with the generated
+`services.AddLeveeTestOperations()` (`using Levee.Generated;`) in `ConfigureTestServices`, as above: it's generated for a
+Test project over an app with a Composition project, once the Test project declares operations of its own. The Host's
+catalog (`dotnet levee catalog`) is the Host's alone and never lists one:
+
+<!-- snippet: test-operation -->
+```csharp
+// A write the app never makes, declared by this Test project alone so the database's refusal of it is proved through the
+// pipeline.
+[Operation("test.notes.write_elsewhere", "member", Effects = Effects.Write, Idempotency = Idempotency.None)]
+public sealed record WriteNoteElsewhere(string Tenant, string Elsewhere) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class WriteNoteElsewhereHandler(AppDbContext db) : IOperationHandler<WriteNoteElsewhere, int>
+{
+    public async Task<Result<int>> HandleAsync(WriteNoteElsewhere operation, OperationContext context, CancellationToken ct) =>
+        await db.Database.ExecuteSqlAsync(
+            $"insert into notes (\"Id\", \"Tenant\", \"Text\", \"CreatedAt\") values ({Guid.CreateVersion7()}, {operation.Elsewhere}, 'x', now())", ct);
+}
+
+[Collection(PipelineFixture.Name)]
+public sealed class WriteElsewhereTests(PipelineFixture pipeline)
+{
+    [Fact]
+    public async Task The_database_refuses_a_row_written_into_another_tenant()
+    {
+        var ada = new Member("ada", $"acme-{Guid.NewGuid():N}");
+
+        var written = await pipeline.Host.Services.GetRequiredService<Dispatcher>()
+            .SendAsync(new WriteNoteElsewhere(ada.Tenant, $"globex-{Guid.NewGuid():N}"), ada, TestContext.Current.CancellationToken);
+
+        Outcomes.Failed(written, ErrorKind.Forbidden, LeveeErrors.ScopeViolation);
+    }
+}
+```
+<!-- end-snippet -->
+
 ## One Host, a tenant per test
 
 The fixture is a collection fixture: a run starts one container and one Host, not one per class. Tests don't clean up
@@ -210,6 +252,15 @@ var addresses = services.AddLeveeVerifiedAddressBook(); // in place of the provi
 addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation sent as them is matched against it
 ```
 <!-- end-snippet -->
+
+The book stands in for every `IVerifiedAddresses` the Host composes, the provider's removed, so on a Host on Levee.Identity
+it's also what sign-in matches the platform's staff grants and invitations against: a person signed in through the
+provider matches only what the book holds for them. A fixture whose tests sign people in through the provider, to prove a
+staff grant matches someone as they sign in, leaves the book out, as the fixture above does, and each person is matched by
+what the provider confirmed. A suite that needs both composes two fixtures, each `Shared`
+([Several fixtures, one server](#several-fixtures-one-server)). The app's own part of staff, its sign-in decision, is
+tested as any operation is: sent as sign-in sends it, with `Staff` true and false
+([the decision](decisions/a-staff-match-proved-in-a-pipeline-test.md)).
 
 A failure is asserted by its kind and code, the contract a client branches on, never by its message:
 `Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long")`, from Levee.Testing, on the send's own result (inline,
@@ -512,5 +563,8 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   tests.
 - [A `Sealed<TCredential>` for an adapter's test of its own](decisions/a-sealed-credential-in-a-standalone-adapter-test.md):
   held; an adapter whose port takes one is tested through the pipeline, its credential sealed under its row.
+- [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md):
+  held; the sign-in decision's operation sent with `Staff` true and false, and a fixture without the verified-address book
+  for a test that signs in through the provider.
 - [Helpers for an organization's member and a client's token over HTTP](decisions/testing-a-parent-member-and-a-client-token.md):
   held; `LeveeOwner.GrantParentMembershipAsync` beside `MemberAsync`, and the Host's own `connect/token`.

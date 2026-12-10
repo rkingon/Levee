@@ -76,6 +76,33 @@ public sealed class PartitionReadOnlyTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task EFs_writes_of_a_row_the_partition_reads_change_nothing_a_tracked_one_answering_stale()
+    {
+        using var host = await StartedAsync();
+        var factory = host.Services.GetRequiredService<IUnitOfWorkFactory>();
+        var acme = new WorkScope(WorkScope.Partitioned("acme", "live"), ReadOnly: false);
+        var id = Guid.Parse("00000000-0000-0000-0000-0000000000a1");
+
+        var updated = await InAsync(host, acme, db => db.Set<Plan>().ExecuteUpdateAsync(p => p.SetProperty(x => x.Seats, 50), Ct));
+        var deleted = await InAsync(host, acme, db => db.Set<Plan>().ExecuteDeleteAsync(Ct));
+        var tracked = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => InAsync(host, acme, async db =>
+        {
+            (await db.Set<Plan>().SingleAsync(p => p.Id == id, Ct)).Seats = 50;
+            return 0;
+        }));
+        var removed = await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => InAsync(host, acme, async db =>
+        {
+            db.Remove(await db.Set<Plan>().SingleAsync(p => p.Id == id, Ct));
+            return 0;
+        }));
+
+        Assert.Equal((0, 0), (updated, deleted));
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.Stale), (factory.Classify(tracked)?.Kind, factory.Classify(tracked)?.Code));
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.Stale), (factory.Classify(removed)?.Kind, factory.Classify(removed)?.Code));
+        Assert.Equal(5, await SeatsAsync(host, "acme"));
+    }
+
+    [Fact]
     public async Task A_partitions_writable_table_made_read_only_keeps_its_rows_and_one_with_a_policy_of_its_own_is_refused()
     {
         await postgres.ExecuteAsync($"""
@@ -124,5 +151,12 @@ public sealed class PartitionReadOnlyTests(PostgresFixture postgres) : IClassFix
         });
     }
 
-    private sealed record Plan(Guid Id, string Tenant, int Seats);
+    private sealed class Plan
+    {
+        public Guid Id { get; init; }
+
+        public string Tenant { get; init; } = "";
+
+        public int Seats { get; set; }
+    }
 }
