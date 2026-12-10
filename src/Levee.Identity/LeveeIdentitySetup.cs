@@ -204,7 +204,7 @@ public static class LeveeIdentitySetup
         }
     }
 
-    private static LeveeUsersDb Users(NpgsqlDataSource owner)
+    internal static LeveeUsersDb Users(NpgsqlDataSource owner)
     {
         var options = new DbContextOptionsBuilder<LeveeUsersDb>();
         Stores.Users(options, owner);
