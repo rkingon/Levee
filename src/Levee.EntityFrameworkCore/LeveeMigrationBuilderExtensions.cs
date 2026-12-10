@@ -52,6 +52,18 @@ public static class LeveeMigrationBuilderExtensions
     }
 
     /// <summary>
+    /// <see cref="LeveeSchema.PartitionReadOnly"/>: <paramref name="table"/> read by every subscope of the partition its
+    /// <paramref name="column"/> names (a project's own row, its plan), written by the platform alone.
+    /// </summary>
+    public static MigrationBuilder EnableScopePartitionReadOnly(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
+        string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        migrationBuilder.Sql(LeveeSchema.PartitionReadOnly(table, column, columnType, schema));
+        return migrationBuilder;
+    }
+
+    /// <summary>
     /// <see cref="LeveeSchema.ParentIsolation"/>: <paramref name="table"/> a parent's own rows (an organization's members),
     /// read by every partition whose parent <paramref name="column"/> names, written by the platform alone.
     /// </summary>

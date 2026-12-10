@@ -5,10 +5,10 @@ public sealed partial class SealedCredentialTests
 {
     private static readonly SystemPrincipal Platform = new("rates");
 
-    private async Task<Guid> ConnectPlatformAsync(Dispatcher dispatcher, PlatformTable table, string key)
+    private async Task<Guid> ConnectPlatformAsync(Dispatcher dispatcher, PlatformTable table, string key, string? tenant = null)
     {
         var id = Guid.CreateVersion7();
-        var connected = await dispatcher.SendAsync(new ConnectPlatformMeter(id, table, "platform-acct", key), Platform, Ct);
+        var connected = await dispatcher.SendAsync(new ConnectPlatformMeter(id, table, "platform-acct", key, tenant), Platform, Ct);
         Assert.True(connected.IsSuccess, connected.Error?.Message);
         return id;
     }
@@ -46,6 +46,7 @@ public sealed partial class SealedCredentialTests
     [Theory]
     [InlineData(SharedRateVia.NestedTenant)]
     [InlineData(SharedRateVia.NestedPlatformOnly)]
+    [InlineData(SharedRateVia.NestedPartitionReadOnly)]
     [InlineData(SharedRateVia.NestedTenantClient)]
     [InlineData(SharedRateVia.Exchanged)]
     [InlineData(SharedRateVia.NestedExchangedTenant)]
@@ -66,9 +67,16 @@ public sealed partial class SealedCredentialTests
         }
         else
         {
-            connection = await ConnectPlatformAsync(dispatcher, via == SharedRateVia.NestedPlatformOnly ? PlatformTable.PlatformOnly : PlatformTable.Shared, "platform-key");
+            var table = via switch
+            {
+                SharedRateVia.NestedPlatformOnly => PlatformTable.PlatformOnly,
+                SharedRateVia.NestedPartitionReadOnly => PlatformTable.PartitionReadOnly,
+                _ => PlatformTable.Shared,
+            };
+            connection = await ConnectPlatformAsync(dispatcher, table, "platform-key", tenant);
         }
         var exchanged = ReadSharedRateHandler.Exchanged;
+        var opened = Keys.Opens;
         var point = $"zip-{Guid.CreateVersion7():N}";
 
         var refused = await dispatcher.SendAsync(new ReadSharedRate(point, connection, via), Platform, Ct);
@@ -78,6 +86,7 @@ public sealed partial class SealedCredentialTests
         Assert.Empty(_wire.Sent);
         Assert.Empty(_ledger.Sent);
         Assert.Equal(exchanged, ReadSharedRateHandler.Exchanged);
+        Assert.Equal(opened, Keys.Opens);
         Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where connection like $1", $"%/{connection:D}"));
         // Nothing was kept: the same read is refused again, never answered from what a refused fill left.
         Assert.Equal(LeveeErrors.Internal, (await dispatcher.SendAsync(new ReadSharedRate(point, connection, via), Platform, Ct)).Error!.Code);

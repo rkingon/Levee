@@ -100,6 +100,16 @@ public sealed class ModeLine : HookLine
     public static ModeLine Of(Guid id, string tenant) => new() { Id = id, Tenant = tenant };
 }
 
+/// <summary>A tenant's line the platform keeps: read by its modes, written by the platform alone (EnableScopePartitionReadOnly).</summary>
+public sealed class KeptLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public static KeptLine Of(Guid id, string tenant) => new() { Id = id, Tenant = tenant };
+}
+
 /// <summary>A line on a table with a policy of its own beside Levee's: no isolation a delivery can be bound to.</summary>
 public sealed class RogueLine : HookLine
 {
@@ -128,6 +138,8 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         {LeveeSchema.Shared("platform_accounts")}
         create table mode_lines (id uuid primary key, tenant text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
         {LeveeSchema.PartitionIsolation("mode_lines", "tenant")}
+        create table kept_lines (id uuid primary key, tenant text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.PartitionReadOnly("kept_lines", "tenant")}
         create table rogue_lines (id uuid primary key, tenant text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
         {LeveeSchema.Isolation("rogue_lines", "tenant")}
         create policy rogue_reads on rogue_lines for select using (true);
@@ -167,6 +179,13 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         modelBuilder.Entity<ModeLine>(e =>
         {
             Line(e, "mode_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Tenant).HasColumnName("tenant");
+        });
+        modelBuilder.Entity<KeptLine>(e =>
+        {
+            Line(e, "kept_lines");
             e.HasKey(l => l.Id);
             e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
             e.Property(l => l.Tenant).HasColumnName("tenant");
@@ -215,6 +234,7 @@ internal sealed class EfHookLines(InboundRootsDb db) : IHookLines
         "org" => await db.Set<OrgLine>().SingleOrDefaultAsync(l => l.Id == new OrgLineId(id), ct),
         "platform" => await db.Set<PlatformAccount>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "mode" => await db.Set<ModeLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        "kept" => await db.Set<KeptLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         _ => null,
     };
 
@@ -241,6 +261,7 @@ internal sealed class ChangeHookLineHandler(IHookLines lines) : IOperationHandle
                 "project" => ProjectLine.Of(operation.Id, operation.Owner!),
                 "org" => OrgLine.Of(operation.Id, operation.Owner!, operation.Account!),
                 "platform" => PlatformAccount.Of(operation.Id, operation.Owner!),
+                "kept" => KeptLine.Of(operation.Id, operation.Owner!),
                 _ => ModeLine.Of(operation.Id, operation.Owner!),
             };
             if (operation.Secret is { } first)
@@ -326,7 +347,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "sockets" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
@@ -358,11 +379,14 @@ internal abstract class HookSource(string name) : IInboundSource<HookBody>
 internal sealed class ProjectHooks() : HookSource("projects");
 
 /// <summary>A partition's line: written where the body names, or, naming none, in the partition's live scope.</summary>
-internal sealed class ModeHooks() : HookSource("modes")
+internal class ModeHooks(string name = "modes") : HookSource(name)
 {
     public override Task<Result<Unit>> DeliverAsync(HookBody record, InboundDelivery delivery, InboundSender send, CancellationToken ct) =>
         base.DeliverAsync(record.Project is null ? record with { Project = WorkScope.Partitioned(delivery.Partition!, "live") } : record, delivery, send, ct);
 }
+
+/// <summary>A line the platform keeps for a partition: bound as a partition's own line is.</summary>
+internal sealed class KeptHooks() : ModeHooks("kept");
 
 /// <summary>One vendor account's key signs every organization's profile: the profile the signed body names is the line's, or it isn't verified.</summary>
 internal sealed class OrgHooks() : HookSource("orgs")

@@ -146,6 +146,72 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
     private static string Written(string scope) =>
         $"select set_config('levee.scope', '{scope}', true); select levee_audit_write('{Guid.CreateVersion7()}', '{scope}', 'ada@{scope}', 'probe.fast', '{{}}'::jsonb);";
 
+    /// <summary>
+    /// 0.12.0 counts a quota across a parent or the platform with a function its upgrade adds, and reads a partition's
+    /// read-only rows when it founds one: a 0.11.0 installation with counts spent and rows kept doesn't start a Host counting
+    /// across until the owner upgrades it, then counts as it counted, and a populated partition's table made read-only keeps its rows.
+    /// </summary>
+    [Fact]
+    public async Task A_0_11_0_installation_counts_across_once_upgraded_and_keeps_what_it_counted_and_held()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.11.0");
+        var owner = await InstalledAsync("across",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        await OwnerAsync(owner, """
+            insert into levee_quota (name, key, window_start, expires_at, count)
+            select 'probe.kept', 'c:acme', w, w + interval '3600 seconds', 2
+            from (select to_timestamp(floor(extract(epoch from clock_timestamp()) / 3600) * 3600) as w) s;
+            create table kept_plans (id uuid primary key, tenant text not null);
+            alter table kept_plans enable row level security;
+            alter table kept_plans force row level security;
+            create policy levee_scope on kept_plans using (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 1), '')::text)
+              with check (levee_platform() or tenant = nullif(split_part(levee_scope(), ':', 1), '')::text);
+            grant select, insert, update, delete on kept_plans to app;
+            select set_config('levee.platform', 'on', false);
+            insert into kept_plans values (gen_random_uuid(), 'acme');
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null);
+        using var host = builder.Build();
+        async Task<IReadOnlyList<string>> ProblemsAsync()
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            return await new IsolationAtStart<SampleDbContext>().ProblemsAsync(scope.ServiceProvider, Ct);
+        }
+
+        var before = await ProblemsAsync();
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, LeveeSchema.PartitionReadOnly("kept_plans", "tenant") + PostgresFixture.Grants);
+        var after = await ProblemsAsync();
+
+        Assert.Contains(before, p => p.Contains("are counted across a parent or the platform", StringComparison.Ordinal));
+        Assert.DoesNotContain(after, p => p.Contains("levee_quota_take_across", StringComparison.Ordinal));
+        await using var connection = new NpgsqlConnection(app);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using var read = new NpgsqlCommand("""
+            select set_config('levee.scope', 'acme', true), set_config('levee.platform', 'off', true);
+            select levee_quota_take('probe.kept', 'scope', 'ada', 2, 3600) is not null;
+            select count(*) from kept_plans;
+            """, connection, tx);
+        await using var reader = await read.ExecuteReaderAsync(Ct);
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        Assert.True(reader.GetBoolean(0));
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        Assert.Equal(1, reader.GetInt64(0));
+    }
+
     private async Task<string> InstalledAsync(string kind, string schema, string grants)
     {
         var name = $"release_{kind}_{Guid.CreateVersion7():N}";

@@ -339,7 +339,7 @@ public static partial class LeveeSchema
               select string_agg(u, '; ') into v_problems from {{schema}}.levee_scope_parents_unheld(v_table) u;
               if v_problems is not null then
                 raise exception '%', v_problems
-                  using hint = 'Fix: EnableScopeParentIsolation (or ShareAcrossScopes) on ' || v_table::text || ' first, in the same migration, and no policy of its own that lets a partition write.';
+                  using hint = 'Fix: EnableScopeParentIsolation (or ShareAcrossScopes, or EnableScopePartitionReadOnly) on ' || v_table::text || ' first, in the same migration, and no policy of its own that lets a partition write.';
               end if;
               select string_agg(m, '; ') into v_problems from {{schema}}.levee_scope_parents_mistyped(v_table, '{{parentColumn}}') m;
               if v_problems is not null then
@@ -412,6 +412,8 @@ public static partial class LeveeSchema
               execute format('drop policy if exists levee_shared_write on %s', v_table);
               execute format('drop policy if exists levee_parent_read on %s', v_table);
               execute format('drop policy if exists levee_parent_write on %s', v_table);
+              execute format('drop policy if exists levee_partition_read on %s', v_table);
+              execute format('drop policy if exists levee_partition_write on %s', v_table);
               select string_agg(p.polname, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
               if v_other is not null then
                 raise exception '% has policies of its own (%), and Postgres admits a row any one of them admits', v_table, v_other

@@ -1,1 +1,3 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableScopePartitionReadOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!
+static Levee.EntityFrameworkCore.LeveeSchema.PartitionReadOnly(string! table, string! column, string! columnType = "text", string! schema = "public") -> string!

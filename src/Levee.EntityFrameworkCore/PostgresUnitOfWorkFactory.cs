@@ -760,6 +760,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.QuotaByMemberNotInstalled.Format(string.Join(", ", byMember), byMember.Count == 1 ? "is" : "are", Schema));
                 }
+                if (catalog?.All.Where(o => o.Quota?.By is QuotaBy.Parent or QuotaBy.Platform).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } across
+                    && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
+                        select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_quota_take_across(text, text, integer, integer)'), 'execute'), false) as "Value"
+                        """)).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.QuotaAcrossNotInstalled.Format(string.Join(", ", across), across.Count == 1 ? "is" : "are", Schema));
+                }
                 return problems;
             }
             finally
@@ -816,7 +823,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// Each operation of a scope's held to a root it read whose table Levee's own policies leave to platform operations to write
-    /// (shared, a parent's, the platform's alone): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
+    /// (shared, a parent's, a partition's read-only rows, the platform's alone): its commit's lock could never be taken. A policy of the app's own that does the same is refused as
     /// such a call commits.
     /// </summary>
     private async Task<List<string>> ReadHeldUnwritableAsync(CancellationToken ct)
@@ -830,12 +837,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             }
             var policy = await db.Database.SqlQuery<string>($"""
                 select p.polname::text as "Value" from pg_catalog.pg_policy p
-                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only')
+                where p.polrelid = to_regclass({AuditedAggregate.RelationOf(root)}) and p.polname in ('levee_shared_read', 'levee_parent_read', 'levee_platform_only', 'levee_partition_read')
                 """).FirstOrDefaultAsync(ct);
             if (policy is not null)
             {
                 problems.Add(AggregateChecks.ReadHoldShared.Format(operation.InputType.Name, root.ClrType.Name, TableOf(root).Name,
-                    policy switch { "levee_shared_read" => "shared across scopes", "levee_parent_read" => "a parent's rows", _ => "the platform's alone" }));
+                    policy switch
+                    {
+                        "levee_shared_read" => "shared across scopes",
+                        "levee_parent_read" => "a parent's rows",
+                        "levee_partition_read" => "read-only to its partition",
+                        _ => "the platform's alone",
+                    }));
             }
         }
         return problems;

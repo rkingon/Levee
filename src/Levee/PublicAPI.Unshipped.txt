@@ -1,1 +1,3 @@
 #nullable enable
+Levee.QuotaBy.Parent = 3 -> Levee.QuotaBy
+Levee.QuotaBy.Platform = 4 -> Levee.QuotaBy

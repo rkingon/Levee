@@ -3,22 +3,28 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Levee.IntegrationTests;
 
-/// <summary>Where a meter account the platform's write connects is kept: shared across scopes, or the platform's alone.</summary>
+/// <summary>Where a meter account the platform's write connects is kept: shared across scopes, the platform's alone, or a partition's to read.</summary>
 public enum PlatformTable
 {
     Shared,
     PlatformOnly,
+    PartitionReadOnly,
 }
 
 [Operation("probe.platform_meter_connect", "system", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Platform = true)]
-public sealed record ConnectPlatformMeter(Guid Id, PlatformTable Table, string Account, [property: Secret] string Key) : IOperation<Unit>;
+public sealed record ConnectPlatformMeter(Guid Id, PlatformTable Table, string Account, [property: Secret] string Key, string? Tenant = null) : IOperation<Unit>;
 
 internal sealed class ConnectPlatformMeterHandler(IConnections db) : IOperationHandler<ConnectPlatformMeter, Unit>
 {
     public Task<Result<Unit>> HandleAsync(ConnectPlatformMeter operation, OperationContext context, CancellationToken ct)
     {
         var key = new MeterKey(operation.Account, operation.Key);
-        db.Add(operation.Table == PlatformTable.Shared ? PlatformMeterConnection.Connect(operation.Id, key) : LockedMeterConnection.Connect(operation.Id, key));
+        db.Add(operation.Table switch
+        {
+            PlatformTable.Shared => PlatformMeterConnection.Connect(operation.Id, key),
+            PlatformTable.PlatformOnly => LockedMeterConnection.Connect(operation.Id, key),
+            _ => KeptMeterConnection.Connect(operation.Id, operation.Tenant!, key),
+        });
         return Task.FromResult(Result<Unit>.Success(Unit.Value));
     }
 }
@@ -37,6 +43,9 @@ public enum SharedRateVia
 
     /// <summary>One on a table only the platform reaches, loaded and sent by a platform read the fill sends.</summary>
     NestedPlatformOnly,
+
+    /// <summary>One the platform writes for a partition to read, loaded and sent by a platform read the fill sends.</summary>
+    NestedPartitionReadOnly,
 
     /// <summary>A tenant's own OAuth client, loaded by a platform read the fill sends, which would have its token.</summary>
     NestedTenantClient,
@@ -107,6 +116,7 @@ internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi met
         {
             SharedRateVia.NestedTenant => (await db.Meters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
             SharedRateVia.NestedPlatformOnly => (await db.LockedMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
+            SharedRateVia.NestedPartitionReadOnly => (await db.KeptMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
             _ => (await db.PlatformMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key,
         };
         return (await meter.ReadAsync(operation.Point, MeteredCredential.Of(key), ct)).Map(r => r.Value);

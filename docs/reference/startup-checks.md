@@ -392,7 +392,7 @@ The inbound source … reads ….…, which isn't a column the model maps: Levee
 ### Root unisolated
 
 ```text wrap
-The inbound source … connects from …, but its table … isn't isolated as Levee's own policies isolate a table: …. A delivery is bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") for a scope's connection, EnableScopeParentIsolation for a parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.
+The inbound source … connects from …, but its table … isn't isolated as Levee's own policies isolate a table: …. A delivery is bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, migrationBuilder.EnableScopeIsolation("<your_table>", "<YourOwnerColumn>") for a scope's connection, EnableScopePartitionIsolation or EnableScopePartitionReadOnly for a partition's, EnableScopeParentIsolation for a parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.
 ```
 
 ### Root unmapped
@@ -534,7 +534,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Unfit
 
 ```text wrap
-… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
+… is counted against the quota …, but …. Fix: [Quota("<your.quota>", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Parent only where it runs in a partition's scope or at its parent's level, By = QuotaBy.Member with Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, and WhenUncounted = Uncounted.Allow only on a read.
 ```
 
 ## Postgres
@@ -603,6 +603,12 @@ Oxbow's tables are installed but the app doesn't register Oxbow, which is what a
 
 ```text wrap
 The table that names each partition's parent isn't held as Levee holds it, so a partition could be read as another parent's: …. Fix: in a migration, EnableScopeParentIsolation(table, parentColumn) (or ShareAcrossScopes(table)) on it, then EnableScopeParents(table, partitionColumn, parentColumn) again, which makes its triggers.
+```
+
+### Quota across not installed
+
+```text wrap
+… … counted across a parent or the platform (By = QuotaBy.Parent or QuotaBy.Platform), and …'s Levee schema can't count one (an installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### Quota by member not installed

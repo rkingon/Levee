@@ -173,6 +173,20 @@ public sealed class ReadHoldScopeTests(PostgresFixture postgres) : IClassFixture
         Assert.DoesNotContain("HoldCataloguePlatform", message, StringComparison.Ordinal);
         Assert.DoesNotContain("HoldCharterPlatform", message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_tenants_write_held_to_a_root_its_partition_only_reads_is_refused_at_start()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, LeveeSchema.PartitionReadOnly("held_catalogues", "name"));
+        using var host = Build(db);
+
+        var failure = await Record.ExceptionAsync(() => host.StartAsync(Ct));
+
+        var message = failure?.ToString() ?? "";
+        Assert.Contains(AggregateChecks.ReadHoldShared.Format("HoldCatalogue", "HeldCatalogue", "held_catalogues", "read-only to its partition"), message, StringComparison.Ordinal);
+        Assert.DoesNotContain("HoldCataloguePlatform", message, StringComparison.Ordinal);
+    }
 }
 
 // Keyed as the sample's roots are (a Guid, a TeamId), so the shared catalog's operations each find one root by their id in
