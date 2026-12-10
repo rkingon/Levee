@@ -152,7 +152,7 @@ public sealed class HeldAggregateTests(PostgresFixture postgres) : IClassFixture
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(BeginAsync);
         Assert.Contains("Fix: migrationBuilder.UpgradeLeveeSchema(\"held_named\") then migrationBuilder.HoldAggregates<NamedQuietRootsDb>(\"held_named\")",
             refused.Message, StringComparison.Ordinal);
-        Assert.Contains("dotnet levee db grants --schema held_named", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee db grants <app-role> --schema held_named", refused.Message, StringComparison.Ordinal);
 
         await using (var db = new NamedQuietRootsDb(new DbContextOptionsBuilder<NamedQuietRootsDb>().UseNpgsql(login).Options))
         {

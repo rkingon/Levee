@@ -1066,9 +1066,10 @@ so a child the vendor refuses holds back no other, and `InboundPoll.Child` names
 isn't polled whole. Which rows are children is the model's own query's answer (its query filters, then `where`), run by
 the database and matched to the table by the key as it's stored; only a row it takes, whose owner fits, has its name and
 age read as the model maps them, through a converter where one is configured, so `InboundPoll.Child` is the name the
-app's model holds, never the text it's stored as. A named poll finds its child by that name converted back, so a name's
-converter reads back what it writes. As a page is kept, the root's and the child's rows are held and the query judged
-again; a query filter reading another table sees that table as it is then, not held until the page commits.
+app's model holds, never the text it's stored as. A named poll finds its child by that name written back through the
+converter, so the converter writes back the value it read. As a page is kept, the root's and the child's rows are held
+and the query judged again; a query filter reading another table sees that table as it is then, not held until the page
+commits.
 
 A source polls a root per one kind of child. A connection read for two (a texting account's numbers, polled for inbound
 texts, and the messages it sent, polled by age for their statuses) is two sources over the one root, each

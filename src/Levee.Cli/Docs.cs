@@ -51,7 +51,9 @@ internal static partial class Docs
     /// <c>../web.md#failures-and-422</c>), as the site serves it, or by a reference page's last segment (<c>api</c>); the
     /// heading by its anchor or as written. A rule's section is <c>explain</c>'s.
     /// </summary>
-    public static string Read(string target)
+    public static string Read(string target) => Read(target, []);
+
+    private static string Read(string target, HashSet<string> followed)
     {
         var (slug, heading) = Parse(target);
         try
@@ -61,9 +63,13 @@ internal static partial class Docs
         catch (CliException) when (Moved(slug, heading) is { } moved)
         {
             // Where the site sends a link a release published to what has since moved, so an older version's link still opens.
+            if (!followed.Add($"{slug}#{heading}"))
+            {
+                throw new CliException($"{target} moves in a cycle: docs/sidebar.json's moved leads back to it.");
+            }
             return moved.Contains("://", StringComparison.Ordinal) && !SiteUrl().IsMatch(moved)
                 ? throw new CliException($"{slug}{(heading is null ? "" : "#" + heading)} moved outside the docs, to {moved}.")
-                : Read(moved);
+                : Read(moved, followed);
         }
     }
 
@@ -179,8 +185,10 @@ internal static partial class Docs
         {
             return found.Markdown;
         }
-        // A status's heading on the page, as a link to the built ones names it: those decisions, listed.
-        var status = heading is null ? null : Statuses.FirstOrDefault(s => Brief.Anchor(Labels[s]) == heading);
+        // A status's heading on the page, as a link to the built ones names it: those decisions, listed. Only one the page
+        // writes, which is a status some decision has.
+        var status = heading is null ? null : (whyNot ? ["declined", "held"] : Statuses)
+            .Where(s => Decisions.Any(d => d.Status == s)).FirstOrDefault(s => Brief.Anchor(Labels[s]) == heading);
         if (file is not null || (heading is not null && status is null))
         {
             throw new CliException($"There's no decision {file ?? heading}. dotnet levee docs decisions lists them.");
@@ -245,7 +253,10 @@ internal static partial class Docs
         {
             return fragment.GetString();
         }
-        return moved.TryGetProperty("to", out var to) && to.GetString() is { Length: > 0 } page ? page : null;
+        // A page moved whole keeps the fragment it was linked at, as the site's redirect does.
+        return moved.TryGetProperty("to", out var to) && to.GetString() is { Length: > 0 } page
+            ? heading is null || page.Contains('#', StringComparison.Ordinal) ? page : $"{page}#{heading}"
+            : null;
     }
 
     private static (string Slug, string? Heading) Parse(string target)

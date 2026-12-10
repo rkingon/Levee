@@ -179,7 +179,7 @@ internal static class AggregateChecks
         + "the root for share, which Postgres holds to the row's update policy, so every call would fail. " + ReadHoldFix);
 
     /// <summary>{0} is each table and the trigger it lacks; {1} the context; {2} Levee's schema as both calls take it, none for
-    /// public; {3} the grants' <c>--schema</c>, none for public.</summary>
+    /// public; {3} the grants' role and <c>--schema</c>, none for public.</summary>
     public static readonly StartupCheck AggregateUnheld = new(Area,
         "An aggregate's tables aren't held by Levee's triggers as the model maps them ({0}), so a write past the unit of work (raw SQL, a "
         + "set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: "

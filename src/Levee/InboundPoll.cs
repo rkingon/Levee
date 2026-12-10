@@ -457,7 +457,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s polled page couldn't be kept; none of it is, and the connection is polled again from the same cursor")]
     private static partial void LogAcceptFailed(ILogger logger, Exception exception, string source);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s refused poll couldn't back off; its connection is polled again at the next tick")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s refused poll couldn't back off; its claim is given up, or ends with its lease")]
     private static partial void LogBackOffFailed(ILogger logger, Exception exception, string source);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s poll couldn't release its connection; it's polled again once its lease ends")]

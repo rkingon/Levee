@@ -240,20 +240,21 @@ into a tenant with no member yet:
 <!-- snippet: tool-first-member -->
 ```csharp
 // A tenant the platform seeds, its first member, before anyone is there to grant one through an operation: the owner's
-// own transaction. A membership already there is kept, so a rerun never demotes anyone; a tenant with a member already
-// gets no second owner here, counted under the partition's turn the grant takes: every later one is an operation's.
+// own transaction. A membership already there is kept, so a rerun never demotes anyone; a tenant with a member already,
+// or under a parent whose members it inherits, gets no owner here, judged under the partition's turn the grant takes:
+// every later member is an operation's.
 if (args is ["first-member", var tenant, var member])
 {
     await using var seed = await connection.BeginTransactionAsync(ct);
     if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct))
     {
-        await using var members = new NpgsqlCommand("select count(*) from levee_membership where partition = $1", connection, seed)
+        await using var held = new NpgsqlCommand("""
+            select (select count(*) from public.levee_membership where partition = $1) > 1
+              or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+            """, connection, seed) { Parameters = { new() { Value = tenant } } };
+        if ((bool)(await held.ExecuteScalarAsync(ct))!)
         {
-            Parameters = { new() { Value = tenant } },
-        };
-        if ((long)(await members.ExecuteScalarAsync(ct))! > 1)
-        {
-            throw new InvalidOperationException($"{tenant} has a member already: its next is granted through an operation, by its owner.");
+            throw new InvalidOperationException($"{tenant} has a member already, or its parent's: its next is granted through an operation.");
         }
     }
     await seed.CommitAsync(ct);
@@ -428,20 +429,21 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
     }
 
     // A tenant the platform seeds, its first member, before anyone is there to grant one through an operation: the owner's
-    // own transaction. A membership already there is kept, so a rerun never demotes anyone; a tenant with a member already
-    // gets no second owner here, counted under the partition's turn the grant takes: every later one is an operation's.
+    // own transaction. A membership already there is kept, so a rerun never demotes anyone; a tenant with a member already,
+    // or under a parent whose members it inherits, gets no owner here, judged under the partition's turn the grant takes:
+    // every later member is an operation's.
     if (args is ["first-member", var tenant, var member])
     {
         await using var seed = await connection.BeginTransactionAsync(ct);
         if (await LeveeOwner.GrantMembershipAsync(seed, tenant, member, "owner", ct))
         {
-            await using var members = new NpgsqlCommand("select count(*) from levee_membership where partition = $1", connection, seed)
+            await using var held = new NpgsqlCommand("""
+                select (select count(*) from public.levee_membership where partition = $1) > 1
+                  or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+                """, connection, seed) { Parameters = { new() { Value = tenant } } };
+            if ((bool)(await held.ExecuteScalarAsync(ct))!)
             {
-                Parameters = { new() { Value = tenant } },
-            };
-            if ((long)(await members.ExecuteScalarAsync(ct))! > 1)
-            {
-                throw new InvalidOperationException($"{tenant} has a member already: its next is granted through an operation, by its owner.");
+                throw new InvalidOperationException($"{tenant} has a member already, or its parent's: its next is granted through an operation.");
             }
         }
         await seed.CommitAsync(ct);

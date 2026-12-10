@@ -259,7 +259,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         }
         var named = Schema != "public";
         return unheld.Count == 0 ? [] : [AggregateChecks.AggregateUnheld.Format(string.Join(", ", unheld), db.GetType().Name,
-            named ? $"\"{Schema}\"" : "", named ? $" --schema {Schema}" : "")];
+            named ? $"\"{Schema}\"" : "", named ? $" <app-role> --schema {Schema}" : "")];
     }
 
     private sealed record HeldTrigger(string Enabled, bool Levees, int Type, string? Old, string? New, byte[] Arguments, bool Plain);
