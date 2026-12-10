@@ -1638,3 +1638,76 @@ Levee.InboundSocket
 Levee.InboundSocket.AcceptAsync(string! eventId, System.ReadOnlyMemory<byte> body, string? cursor, System.Func<System.Threading.CancellationToken, System.Threading.Tasks.Task!>? acknowledge, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.InboundSocket.Connection.get -> System.Guid
 Levee.InboundSocket.Cursor.get -> string?
+Levee.InboundCadence
+Levee.InboundDelivery.Root.get -> string?
+Levee.InboundDelivery.Root.init -> void
+Levee.InboundOptions.ConnectFrom<TRoot, TKey>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TKey!>?>!>![]! keys, System.Linq.Expressions.Expression<System.Func<TKey!, string?>!>! secret, Levee.InboundKeyText text = Levee.InboundKeyText.Utf8, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TRoot!, string?>!>? account = null) -> void
+Levee.InboundOptions.PollFrom<TRoot>(string! root, System.Linq.Expressions.Expression<System.Func<TRoot!, bool>!>? where) -> void
+Levee.InboundOptions.PolledBy<TPoll>(Levee.InboundCadence! cadence) -> void
+Levee.InboundOptions.PolledPer<TRoot, TChild>(System.Linq.Expressions.Expression<System.Func<TChild!, object?>!>! rootKey, System.Linq.Expressions.Expression<System.Func<TChild!, string?>!>! name, System.Linq.Expressions.Expression<System.Func<TChild!, bool>!>? where = null, System.Linq.Expressions.Expression<System.Func<TChild!, System.DateTimeOffset>!>? age = null) -> void
+Levee.InboundPoll.Child.get -> string?
+Levee.InboundPoll.Root.get -> string?
+static Levee.InboundCadence.ByAge(params System.Collections.Generic.IReadOnlyList<(System.TimeSpan Until, System.TimeSpan Every)>! steps) -> Levee.InboundCadence!
+static Levee.InboundCadence.Every(System.TimeSpan every) -> Levee.InboundCadence!
+Levee.IInvitations.InviteAsync(string! parent, string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!
+Levee.IInvitations.ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!
+Levee.IInvitations.RevokeAsync(string! parent, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IMemberships.GrantAsync(string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IMemberships.ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!
+Levee.IMemberships.RevokeAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.VerifiedAddressRequest.Principal.get -> Levee.Principal!
+Levee.VerifiedAddressesServiceCollectionExtensions
+static Levee.VerifiedAddressesServiceCollectionExtensions.AddLeveeVerifiedAddresses<TPrincipal>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TPrincipal!, System.Collections.Generic.IEnumerable<string?>!>! addresses) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Levee.IStaff
+Levee.IStaff.GrantAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!
+Levee.IStaff.GrantDomainAsync(string! domain, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!
+Levee.IStaff.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StaffGrant!>!>!
+Levee.IStaff.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.LeveeOptions.Staff() -> Levee.LeveeOptions!
+Levee.StaffGrant
+Levee.StaffGrant.<Clone>$() -> Levee.StaffGrant!
+Levee.StaffGrant.Deconstruct(out System.Guid Id, out Levee.StaffTarget Target, out string! To, out string! GrantedBy, out System.DateTimeOffset GrantedAt, out System.DateTimeOffset? RevokedAt, out System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
+Levee.StaffGrant.Equals(Levee.StaffGrant? other) -> bool
+Levee.StaffGrant.GrantedAt.get -> System.DateTimeOffset
+Levee.StaffGrant.GrantedAt.init -> void
+Levee.StaffGrant.GrantedBy.get -> string!
+Levee.StaffGrant.GrantedBy.init -> void
+Levee.StaffGrant.Id.get -> System.Guid
+Levee.StaffGrant.Id.init -> void
+Levee.StaffGrant.RevokedAt.get -> System.DateTimeOffset?
+Levee.StaffGrant.RevokedAt.init -> void
+Levee.StaffGrant.StaffGrant(System.Guid Id, Levee.StaffTarget Target, string! To, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
+Levee.StaffGrant.Subjects.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.StaffGrant.Subjects.init -> void
+Levee.StaffGrant.Target.get -> Levee.StaffTarget
+Levee.StaffGrant.Target.init -> void
+Levee.StaffGrant.To.get -> string!
+Levee.StaffGrant.To.init -> void
+Levee.StaffTarget
+Levee.StaffTarget.Address = 0 -> Levee.StaffTarget
+Levee.StaffTarget.Domain = 1 -> Levee.StaffTarget
+override Levee.StaffGrant.Equals(object? obj) -> bool
+override Levee.StaffGrant.GetHashCode() -> int
+override Levee.StaffGrant.ToString() -> string!
+static Levee.StaffGrant.operator !=(Levee.StaffGrant? left, Levee.StaffGrant? right) -> bool
+static Levee.StaffGrant.operator ==(Levee.StaffGrant? left, Levee.StaffGrant? right) -> bool
+Levee.QuotaBy.Parent = 3 -> Levee.QuotaBy
+Levee.QuotaBy.Platform = 4 -> Levee.QuotaBy
+Levee.Caller.ParentClient = 6 -> Levee.Caller
+Levee.IRegisteredClients.HandOverAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IRegisteredClients.IssueForHandOverAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!
+Levee.ParentClientAdmitter
+Levee.ParentClientAdmitter.Equals(Levee.ParentClientAdmitter? other) -> bool
+Levee.ParentClientAdmitter.Parent.get -> string!
+Levee.RegisteredClient.HandedOverAt.get -> System.DateTimeOffset?
+Levee.RegisteredClient.HandedOverAt.init -> void
+Levee.RegisteredClientState.AwaitingHandOver = 3 -> Levee.RegisteredClientState
+const Levee.LeveeClaims.Parent = "levee_parent" -> string!
+override Levee.ParentClientAdmitter.<Clone>$() -> Levee.ParentClientAdmitter!
+override Levee.ParentClientAdmitter.Equals(object? obj) -> bool
+override Levee.ParentClientAdmitter.GetHashCode() -> int
+override Levee.ParentClientAdmitter.Kind.get -> Levee.SubjectKind
+override Levee.ParentClientAdmitter.ToString() -> string!
+override sealed Levee.ParentClientAdmitter.Equals(Levee.Principal? other) -> bool
+static Levee.ParentClientAdmitter.operator !=(Levee.ParentClientAdmitter? left, Levee.ParentClientAdmitter? right) -> bool
+static Levee.ParentClientAdmitter.operator ==(Levee.ParentClientAdmitter? left, Levee.ParentClientAdmitter? right) -> bool
