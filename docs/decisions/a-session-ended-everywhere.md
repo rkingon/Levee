@@ -1,0 +1,20 @@
+---
+status: built
+release: next
+from: a consumer
+---
+
+# A person's session ended everywhere
+
+Built: a provider sign-in (`sid`) ends for every client it reached when a web revokes its refresh token or its person
+signs out at `connect/endsession` (at once for the web naming it, or confirmed on the sign-out page); every token
+carrying it is then refused as it's used (a request, a stream's recheck, introspection, a refresh or a code), as a
+registered client's is, and its cookie signs no one in. `SignInAttempt.Session` is the `sid` the decision's tokens carry.
+`o.SignIn.SignsOut(ended => ...)` names the app's operation, sent once per confirmed sign-out, retried by the provider's
+sweep within the dispatcher's replay window. One rule (`TokenHolds`) holds every token to its guest, its registered
+client, its sign-in and its staff grant, wherever it's used. Ended sign-ins are kept, not swept.
+
+**Why:** revoking a web's refresh token ended that client's session alone: the other webs one sign-in reached, and the
+access tokens of all of them, lived on. Holding each token to its sign-in where it's used, by one rule beside the others
+it's held to, means no handler overwrites another's recheck, and a stream, introspection and a refresh agree. What bounds
+every credential that could carry an ended `sid` isn't recorded, so a row is kept rather than swept on a guess.

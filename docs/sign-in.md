@@ -29,7 +29,9 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
-        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty))
+        .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty, attempt.Staff,
+            Belongs: attempt.Memberships.Count > 0 || attempt.Invitations.Count > 0))
+        .SignsOut(ended => new SignedOut(ended.Subject, ended.Session))
         .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey)))
     .AddLeveeApiKeys();
 ```
@@ -200,7 +202,8 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
   credentials for a server, the device authorization grant for a CLI or a TV, a guest grant for a native app's guest, ending a session, revoking a token and introspecting one.
   `connect/authorize`, `connect/token`, `connect/endsession`, `connect/revoke`, `connect/device` and `connect/introspect`
   are mapped by `MapLeveeIdentity`, with the sign-in pages and the device's approval page. Its certificates are the deployment's
-  (`Identity:Signing:Path` and `Identity:Encryption:Path`, each with its `Password`); in Development, with none set, a
+  (`Identity:Signing:Path` and `Identity:Encryption:Path`, each with its `Password`, and more beside them while one replaces
+  another, [below](#certificates)); in Development, with none set, a
   pair is made once for the app and kept in the user's own application data, so a restart signs no one out.
 - **Who a request is:** an operation's caller is the bearer token OpenIddict validates, never a cookie; Identity's cookie
   is its own pages' alone (`/Identity/...` and the authorization endpoint), so no operation can be sent by a page another
@@ -309,9 +312,10 @@ decides it, `o.SignIn.Decides(...)` where sign-in composes ([You write](#you-wri
 <!-- snippet: sign-in-decision -->
 ```csharp
 // Who signs into which web, as what: asked by Levee as the system as someone signs into a client, and again for every token
-// it issues, so what it reads is read each time, never kept.
+// it issues, so what it reads is read each time, never kept. Granted: the platform's staff grant holds them; Belongs: a
+// membership, or an invitation to one.
 [Operation("sign_in.decide", "sign-in", Summary = "Decides who signs into which web, and as what.", Internal = true, Unscoped = true)]
-public sealed record DecideSignIn(string Subject, string Client, bool Guest, bool ThirdParty) : IOperation<SignInAs>;
+public sealed record DecideSignIn(string Subject, string Client, bool Guest, bool ThirdParty, bool Granted = false, bool Belongs = false) : IOperation<SignInAs>;
 ```
 <!-- end-snippet -->
 
@@ -319,16 +323,17 @@ public sealed record DecideSignIn(string Subject, string Client, bool Guest, boo
 ```csharp
 internal sealed class DecideSignInHandler(IOperatorAccounts operators) : IOperationHandler<DecideSignIn, SignInAs>
 {
-    // Admin is the platform's operators' alone, the portal its members' and guests', and a connector a member consents to
-    // acts for them as a member. The operators table is read at every token, so taking someone off it ends their Admin session
-    // at its next refresh.
+    // Admin is the platform's staff's alone (its grant, or the operators table), the portal its people's and guests', the
+    // partners' console only someone who belongs to a tenant or is invited to one, and a connector a member consents to acts
+    // for them as a member. What it reads is read at every token, so standing taken away ends a session at its next refresh.
     public async Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct) =>
-        (operation.Client, operation.Guest, await operators.HoldsAsync(operation.Subject, ct)) switch
+        (operation.Client, operation.Guest, operation.Granted || await operators.HoldsAsync(operation.Subject, ct)) switch
         {
             (_, false, _) when operation.ThirdParty => SignInAs.Person,
             ("admin", false, true) => SignInAs.Staff,
             ("portal", false, false) => SignInAs.Person,
             ("portal", true, _) => SignInAs.Guest,
+            ("partners", false, false) when operation.Belongs => SignInAs.Person,
             _ => SignInAs.Refused,
         };
 }
@@ -339,7 +344,18 @@ Levee sends it as the system (`levee.identity`, which the access policy grants i
 subject, the client (a web's or a device's client id), how the provider's sign-in was proved (`pwd`, `pwd+otp`, `otp`,
 `passkey`, `external`, `guest`) and, when it was an external login, that login's scheme and the claims its handler made
 (`attempt.Login?.Claims`, each its type and value, as of that sign-in), so a staff domain or group the provider names can
-decide it. It's asked:
+decide it. It carries what Levee reads as it's asked, as the person is now:
+
+- **`attempt.Memberships`:** their partitions and organizations, each with its role and `Level`, as
+  `IMemberships.MineAsync` answers them.
+- **`attempt.Invitations`:** the invitations pending to their verified addresses, as `IInvitations.MineAsync` answers
+  them, so a web that admits only members lets in someone invited before their first membership, to accept it.
+- **`attempt.Staff`:** whether the platform's grant holds them ([below](#staff-granted-by-the-platform)).
+- **`attempt.Session`:** the provider's sign-in the tokens it issues carry (`sid`); null for a third-party client's.
+
+A guest's memberships and invitations are empty: it's held to its own partition. The app's `Decides` carries what its
+decision needs into its operation, `Belongs: attempt.Memberships.Count > 0 || attempt.Invitations.Count > 0`
+([You write](#you-write)), since the operation is what the audit keeps. It's asked:
 
 - **As someone signs into a client:** at `connect/authorize` (a guest's start and return included), on a device's
   approval page, at a native app's guest grant, and as a member reaches a third-party client's consent. A refusal is the
@@ -368,6 +384,7 @@ Staff are their own kind, `[SignedIn(Caller.Staff)]`, never a member: no `IMembe
 
 `sid` is the provider's sign-in: a new one each time anyone signs in (a guest started, a guest promoted, a person signing
 in again), the same across a session's refreshes, and shared by the webs one sign-in reaches, as OpenID Connect means it.
+Ending it ends it for every one of them ([Signing out](#signing-out)).
 A device's approval is a session of its own, and so is each native app's guest grant. A delegate's token carries none: its
 session is the member's consent. A person's, staff's or guest's record takes it as a positional
 `string SessionId` beside the others, and is then made only from a token carrying one; a record without it is made as
@@ -375,6 +392,48 @@ before. A session issued before Levee kept `sid` takes its authorization's id at
 replica, and keeps it; its access tokens until then carry none, so a record that takes it answers them 401 until that
 refresh. Signing out at once with an identity token's hint also needs its `sid` to be this browser's sign-in: an earlier
 sign-in's hint asks first.
+
+## Staff granted by the platform
+
+An app whose staff are its own people declares that Levee keeps them, `o.Staff()` beside its membership
+([Operations](operations.md#you-write)), and grants staff in the platform's write, by an address or by every verified
+email at a domain:
+
+<!-- snippet: staff-grant -->
+```csharp
+// The platform's grant of staff: to one address, or to every verified email at a domain. Whoever it matches as they sign in
+// is staff where the sign-in decision admits them, held to the grant from then on.
+[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address, or to every address at a domain.", Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaff([property: Personal] string? Address, string? Domain) : IOperation<StaffGranted>;
+
+public sealed record StaffGranted(Guid Grant);
+```
+<!-- end-snippet -->
+
+<!-- snippet: staff-grant-handler -->
+```csharp
+internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantStaff, StaffGranted>
+{
+    public async Task<Result<StaffGranted>> HandleAsync(GrantStaff operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = operation.Address is { } address ? await staff.GrantAsync(address, ct) : await staff.GrantDomainAsync(operation.Domain ?? "", ct);
+        return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
+    }
+}
+```
+<!-- end-snippet -->
+
+A grant matches a person as they sign in, by the same verified addresses an invitation is matched against (a confirmed
+email or phone, an email a trusted provider vouches for): an address's grant the first person to sign in with it, and no
+one else after; a domain's each person with a verified email there. Once matched, a person is staff by their subject,
+whatever becomes of the address. The sign-in decision is told (`attempt.Staff`) and still says which web admits staff
+([above](#staff-and-who-signs-into-which-web)): admitted as `SignInAs.Staff`, the session is held to that grant, so
+revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
+under it included, whatever grant matches them later; their next sign-in is decided afresh. `IStaff.ListAsync` lists
+every grant with whom it matched. Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
+where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
+Staff the app decides from a table of its own are held as before, to its decision at each refresh.
 
 ## An invitation's first sign-in
 
@@ -431,8 +490,8 @@ names one provider for good (Identity's logins are keyed by it), so a different 
 can each be vouched for the same address (one by a code and one by a provider, or two providers): trusting a provider is
 letting it say who an invitation is for.
 
-An app on [an external provider](#an-external-provider) registers its own `IVerifiedAddresses`, answering only the
-addresses that provider confirmed.
+An app on [an external provider](#an-external-provider) reads them from its own caller instead
+([Security](security.md#verified-addresses)).
 
 ## The pages
 
@@ -960,20 +1019,66 @@ hold; **an API key revoked or expired stops at once**, since every request with 
 a scope registered** (`IRegisteredClients`), every token of which is read against its row as it's used. A client the Tool
 registered, removed or its secret rotated, gets no new token from then on.
 
-What a token carries lives out its lifetime at the Host, which validates it locally, with no store read per request:
+What a token carries lives out its lifetime at the Host, which validates it locally, but for what it's held to as it's
+used (below):
 
 - **A refresh token** is spent by its refresh, and honored again for thirty seconds after its first use, so two of a web's
   replicas refreshing one session at the same instant both keep it; presented later, it's a replay, and the session it
   kept going is revoked. One (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is
-  refused at its next use, and so is the session or the device it kept going, every refresh token of that session with it; so is
+  refused at its next use, and so is the session or the device it kept going, every refresh token of that session with it,
+  and the provider's sign-in it came from for every client it reached ([Signing out](#signing-out)); so is
   every refresh once the person's security stamp moves (a password changed, signed out everywhere, a guest promoted) or
   they're locked out.
-- **An access token** revoked is `active: false` at introspection at once, and accepted by the Host until it expires
-  (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime. Client credentials
+- **An access token** revoked on its own is `active: false` at introspection at once, and accepted by the Host until it
+  expires (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime, or ending
+  its sign-in. Client credentials
   issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
 - **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once.
-- **A guest's token** is the exception, read against its guest as it's used: once the guest is promoted or merged away, a
-  token still claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
+- **A guest's token** is read against its guest as it's used: once the guest is promoted or merged away, a token still
+  claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
+- **A sign-in ended** (its web revoked it, or its person signed out) is read as each token carrying its `sid` is used, so
+  every client it reached stops at once ([Signing out](#signing-out)); so is **a staff grant revoked**, for the staff
+  tokens it issued ([Staff granted by the platform](#staff-granted-by-the-platform)).
+
+## Signing out
+
+A provider sign-in (`sid`) ends for every client it reached: when a web revokes its refresh token, as `LeveeSignIn` does
+as it signs out, and when its person signs out at `connect/endsession` (at once for the web whose ID token names this
+browser's sign-in, or on the provider's sign-out page they confirm). From then, every token carrying it is refused as
+it's used, as a registered client's is: an access token at the Host's next request and at introspection, a stream at
+its next recheck, a refresh token or a code at the token endpoint; and the browser's cookie signs no one in, so it
+approves no device and signs into no web until its person signs in again. Another sign-in of the same person (another
+browser, a device's approval) goes on. A sign-out revokes no other sign-in; signing out everywhere moves the security
+stamp ([Revoking](#revoking-and-whats-immediate)).
+
+An app that keeps something per sign-in (what's open, a draft) is told once as its person signs out:
+`o.SignIn.SignsOut(...)` names its internal, unscoped, idempotent write, sent as the system with the session that ended:
+
+<!-- snippet: sign-out -->
+```csharp
+// A person signed out: what the app keeps for that sign-in (its sid) ends with it. Sent once by Levee, as the system.
+[Operation("sign_in.signed_out", "sign-in", Summary = "Ends what the app keeps for a sign-in that signed out.", Internal = true, Unscoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record SignedOut(string Subject, string Session) : IOperation<Unit>;
+```
+<!-- end-snippet -->
+
+declared where sign-in composes, `.SignsOut(ended => new SignedOut(ended.Subject, ended.Session))` ([You write](#you-write)).
+It's sent once per sign-in, under a key of its session, after a confirmed sign-out alone: a sign-in a web's revocation
+ended, its cookie gone and no hint naming it, isn't one its person confirmed. A send that fails is sent again by the
+provider's sweep while the dispatcher still answers a repeat from its first (`IdempotencyKeyLifetime`), and logged at
+Error once past it. An ended sign-in is kept, not swept: what bounds every credential that could still carry it isn't
+recorded.
+
+## Certificates
+
+The provider signs its tokens with one certificate and encrypts its access tokens with another, each the deployment's
+(`Identity:Signing:Path`, `Identity:Encryption:Path`). A new one goes beside the old, each its own entry
+(`Identity:Signing:0:Path`, `Identity:Signing:1:Path`, with their `Password`s): the newest signs and encrypts from then on,
+and every one configured still validates and decrypts what it issued. The old one comes out once nothing it issued is
+still honored (an access token's lifetime after the new one went in; a refresh token is its session's, re-issued under
+the new one at its next refresh). The newest is the one issued last, which must also expire last: a configuration where an
+older certificate outlives it, so OpenIddict would keep using the older one, refuses to start, naming both.
 
 ## In development
 
@@ -1070,8 +1175,8 @@ internal static class Authentication
 <!-- end-snippet -->
 
 A person who belongs to several tenants is still a membership, not a claim: the delegate makes an `IMemberPrincipal`
-from `sub`, and the scope's membership decides. Invitations by address are matched against the addresses the provider confirmed: the app registers
-`IVerifiedAddresses` answering them for a subject, `services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>()`.
+from `sub`, and the scope's membership decides. Invitations by address are matched against the addresses the provider verified,
+which the delegate puts on the person's record and Levee reads from the caller ([Security](security.md#verified-addresses)).
 
 ## Adopting an existing installation
 
@@ -1093,11 +1198,12 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 - **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
-  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development; a second factor with no
+  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, or a newer one an older
+  outlives; staff declared where the database doesn't keep them; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
-  scoped or is `[Cached]`; a client's admission that writes, isn't in the client's scope or is `[Cached]`
+  scoped or is `[Cached]`; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
   none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
@@ -1106,10 +1212,11 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
 - **At run time:** a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
   than its own, is no one's (401); a token is issued only as the kind the app's decision answers for its client, every
   time; a credential presented that doesn't hold (a key unknown, revoked or expired, a token
-  that doesn't verify, a guest's no longer one, a registered client's revoked) is 401 on every route; a registered client
+  that doesn't verify, a guest's no longer one, a registered client's revoked, a sign-in ended, a staff grant revoked) is
+  401 on every route, refused at introspection and ends a stream at its recheck, one rule for all of them; a registered client
   is issued a token only while its row is live, bound to what its activation answers; a guest and its jobs reach no
-  partition but its own (`scope.guest`); a password set where none is declared, and keys or clients asked for outside a
-  scope's write, throw ([run-time checks](reference/run-time-checks.md#security)).
+  partition but its own (`scope.guest`); a password set where none is declared, keys or clients asked for outside a
+  scope's write, and staff granted outside the platform's write or undeclared, throw ([run-time checks](reference/run-time-checks.md#security)).
 - **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
@@ -1126,8 +1233,11 @@ Identity's roles and a tenant claim become memberships, granted once by the Tool
   guest's work, and their vendor.
 - **Which providers vouch for an email an invitation matches:** none unless the app says, and how each one's answer
   vouches (`EmailVouchedBy`).
-- **Who signs into which web, as what:** `o.SignIn.Decides(...)`, the app's read of its own data (who's staff) and of the
-  provider's claims, per client.
+- **Who signs into which web, as what:** `o.SignIn.Decides(...)`, the app's read of its own data, the platform's staff
+  grants, the person's memberships and invitations, and the provider's claims, per client.
+- **Who's staff:** grants by address or domain (`o.Staff()`, `IStaff`), or the app's own table read by its decision.
+- **What a sign-out ends of the app's:** `o.SignIn.SignsOut(...)`, or nothing.
+- **The certificates:** the deployment's, several while one replaces another.
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.

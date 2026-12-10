@@ -752,7 +752,7 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
   since a membership reaches every mode of the partition and the credential only its own key. Levee never looks up who holds the address, so inviting one no one holds answers
   the same.
 - **Accepted by its address's owner.** Accepting is the invitee's own write in the tenant, `Joins = Join.Invited`: as it
-  opens, after the partition's turn, the pending invitation to one of the caller's verified addresses (`IVerifiedAddresses`,
+  opens, after the partition's turn, the pending invitation to one of the caller's verified addresses ([below](#verified-addresses):
   Levee.Identity's confirmed email and phone, and an email a provider the app trusts vouches for, never one given and not
   proved) becomes their membership, the highest role
   first. None pending (never sent, expired, revoked, declined) is `scope.uninvited`; a member already keeps their role, the
@@ -800,6 +800,35 @@ internal sealed class SendInvitationEmailHandler(IMailer mailer) : IOperationHan
 A new person's first sign-in through an invitation is its email's link: they sign in with a code sent to that address,
 which makes their account with it confirmed, or a guest verifies with one, and the invitations page lists theirs and
 accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
+
+### Verified addresses
+
+What an invitation is matched against is the provider's word, never an address given and not proved. Levee.Identity
+registers its own (`AddLeveeIdentity`): each person's confirmed email and phone, and an email a provider the app trusts
+vouches for ([Sign-in](sign-in.md#an-invitations-first-sign-in)). An app whose people sign in with another provider reads
+them from the caller its Host makes from that provider's token, never the request: the record carries the email only
+where the token says the provider verified it (`email_verified`), and Levee reads it from the caller as it holds it, so a
+send through the dispatcher (a test's, a job's) is matched as a request is.
+
+<!-- snippet: verified-person -->
+```csharp
+// A person as the Host's delegate makes them from another provider's token: their email where the token says the provider
+// verified it (email_verified), null where it doesn't.
+internal sealed record ProvidedPerson(string Subject, [property: Personal] string? VerifiedEmail) : Principal(Subject), IMemberPrincipal;
+```
+<!-- end-snippet -->
+
+<!-- snippet: verified-addresses -->
+```csharp
+// Read from the caller as Levee holds it, never the request, so a send through the dispatcher (a test's, a job's) is
+// matched as a request is; a caller of another record has none.
+builder.Services.AddLeveeVerifiedAddresses<ProvidedPerson>(person => [person.VerifiedEmail]);
+```
+<!-- end-snippet -->
+
+A caller of any other record has no verified address. A job that accepts an invitation runs as the caller its
+`IJobPrincipals` restores, so the address goes on that record too. A pipeline test gives each person theirs with
+Levee.Testing's book, in place of the provider's ([Testing](testing.md#through-the-dispatcher-as-a-principal)).
 
 ### Who the caller is
 
@@ -966,7 +995,7 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Who belongs where:** the roles and the access words each grants (`LeveeOptions.Membership`), the operations that
   change memberships (`IMemberships`), the writes a person founds a tenant and accepts an invitation with (`Joins`), and
   how an invitation is delivered (`Invitations(...)`, the app's own operation) and whose addresses are verified
-  (`IVerifiedAddresses`, the provider's).
+  (Levee.Identity's, or another provider's read from the caller, `AddLeveeVerifiedAddresses`).
 - **Who the caller is:** the Host's authentication and the principals it makes (an `IScopedPrincipal` for credentials
   bound to one tenant, its operations `CallerScoped = true`, and an `IAccessLimitedPrincipal` too for a key or a client
   Levee issues, held to its access words; an `AnonymousPrincipal` for what anyone may do). Before
