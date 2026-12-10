@@ -510,8 +510,8 @@ internal sealed class ProviderGrants
     private static ProviderRequest Request<TForm>(AuthorizationCodeClient client, TForm form)
         where TForm : notnull
     {
-        // Client() refused an endpoint that can't be sent as written before anything was spent.
-        var request = ProviderRequest.PostFormTo(TokenEndpointPath.Written(client.TokenEndpoint)!, form);
+        var request = ProviderRequest.PostFormTo(TokenEndpointPath.Written(client.TokenEndpoint)
+            ?? throw new System.Diagnostics.UnreachableException("Client() refuses an endpoint that can't be sent as written, before anything is spent."), form);
         return form switch
         {
             AuthorizationCodeForm { ClientId: null } or RefreshTokenForm { ClientId: null } => request.WithHeader("Authorization",

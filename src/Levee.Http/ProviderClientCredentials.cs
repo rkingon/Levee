@@ -20,6 +20,7 @@ internal sealed class ProviderClientCredentials
     private readonly ClientCredentialsOptions _options;
     private readonly ProviderRegistration _endpoint;
     private readonly Uri _origin;
+    private readonly string _path;
     private readonly IHttpClientFactory _http;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
@@ -42,10 +43,8 @@ internal sealed class ProviderClientCredentials
         {
             throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(tokenEndpoint)));
         }
-        if (TokenEndpointPath.Written(address) is null)
-        {
-            throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointUnwritten.Format(provider.Name, ClientCredentials.Shown(address)));
-        }
+        _path = TokenEndpointPath.Written(address)
+            ?? throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointUnwritten.Format(provider.Name, ClientCredentials.Shown(address)));
         // The token is the vendor's its provider was registered for: an address only a later configuration sets isn't that.
         Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
             ? registered
@@ -157,8 +156,8 @@ internal sealed class ProviderClientCredentials
         var form = _options.Authentication == TokenEndpointAuthentication.Body
             ? new ClientCredentialsForm("client_credentials", credentials.ClientId, credentials.Secret, _options.Scope)
             : new ClientCredentialsForm("client_credentials", null, null, _options.Scope);
-        // The constructor refused an endpoint that can't be sent as written.
-        var request = ProviderRequest.PostFormTo(TokenEndpointPath.Written(credentials.TokenEndpoint)!, form);
+        // Every client's endpoint is the one this was made for: a connection's is made from it.
+        var request = ProviderRequest.PostFormTo(_path, form);
         if (_options.Authentication == TokenEndpointAuthentication.Basic)
         {
             // RFC 6749 §2.3.1: each form-encoded before they're joined, so a colon in either is the client's own.
