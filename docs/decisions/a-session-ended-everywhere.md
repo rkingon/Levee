@@ -25,4 +25,4 @@ which is `ended_at` plus the longest lifetime any such credential was issued wit
 `GuestLifetime`, or the app's own cookie lifetime, sliding where it slides). Each is a setting an app changes between
 deploys, and the one a credential was issued under isn't kept with it, so today's setting can't prove yesterday's
 token gone. A sweep needs each credential's expiry recorded against its `sid` as it's issued (the latest per `sid`), then
-removes a row past it. Until then a row is a `sid`, a subject and three instants: one per sign-out, not per request.
+removes a row past it. Until then a row is a `sid`, a subject and its instants: one per ended sign-in, not per request.
