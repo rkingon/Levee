@@ -232,7 +232,9 @@ the `identity` schema and nothing of the app's ([Sign-in](sign-in.md#you-write))
 A tenant the platform seeds gets its first member from the Tool too, in the owner's own transaction:
 `LeveeOwner.GrantMembershipAsync(transaction, partition, subject, "owner", ct)`, which keeps a membership already there,
 so a rerun never demotes anyone. A person founds a tenant of their own with a founding write
-([Security](security.md#a-tenant-founded-by-a-person)).
+([Security](security.md#a-tenant-founded-by-a-person)). An app adopting Levee imports each organization's members the same
+way, `LeveeOwner.GrantParentMembershipAsync(transaction, organization, subject, role, ct)`, its owner among them: a member
+already there keeps their role, and every kept read is dropped as it commits.
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).

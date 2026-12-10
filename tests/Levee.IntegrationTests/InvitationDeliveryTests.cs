@@ -46,7 +46,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
             ValueTask.FromResult(request.Operation.Access == "member.deliver"
                 ? sender && request.Principal is { Subject: InvitationSender.Subject, Kind: SubjectKind.System } ? null : Error.Forbidden("access.denied", "No.")
-                : request.Principal is Person ? null : Error.Forbidden("access.denied", "No."));
+                : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff) ? null : Error.Forbidden("access.denied", "No."));
     }
 
     private static IHost Build(Database db, bool jobs = true, bool sender = true)
@@ -57,7 +57,8 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
             .Role("owner", "member.read", "member.write", "member.admin")
             .Role("reader", "member.read")
-            .Invitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy))));
+            .Invitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy))
+            .ParentInvitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy))));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<SampleDbContext>();
         if (jobs)
@@ -107,6 +108,30 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         // The audit keeps neither the invitation's address nor its delivery's.
         Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_audit where input::text like '%{address}%' or coalesce(result::text, '') like '%{address}%'"));
         Assert.Equal(4L, await CountAsync(db, $"select count(*) from levee_audit where operation in ('joining.invite', 'joining.send_invitation') and (scope = '{acme}' or scope is null and input::text like '%{invited.Value.Id}%')"));
+    }
+
+    [Fact]
+    public async Task An_invitation_the_platform_makes_naming_an_organization_is_delivered_as_the_organizations_its_inviter_the_staff()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db);
+        await host.StartAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (organization, address) = ($"org-{Guid.NewGuid():N}", $"{Guid.NewGuid():N}@example.test");
+
+        var invited = await dispatcher.SendAsync(new PlatformInvite(organization, address, "owner"), new OrgStaff("sam"), Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!SendInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        var sent = Assert.Single(SendInvitationHandler.Sent, s => s.Sent.To == address);
+        Assert.Equal(new SendInvitation(invited.Value, address, organization, "owner", "sam"), sent.Sent);
+        Assert.Equal((InvitationSender.Subject, SubjectKind.System), (sent.By, sent.Kind));
     }
 
     [Fact]

@@ -74,9 +74,10 @@ What fresh agents building one app from the brief, before and after its restruct
 ### Membership at the parent level
 
 - **The platform administers an organization's membership.** Platform or staff operations that invite by email (a first
-  owner with no account yet included), grant, revoke and list an organization's members and invitations.
+  owner with no account yet included), grant, revoke and list an organization's members and invitations
+  ([its decision](decisions/the-platform-administers-an-organizations-membership.md)).
 - **An organization's members imported by the Tool,** as `GrantMembershipAsync` does for partitions, for an app adopting
-  Levee from an existing installation.
+  Levee from an existing installation ([its decision](decisions/an-organizations-members-imported-by-the-tool.md)).
 - **The sign-in decision sees the subject's memberships and invitations,** for an app that admits a web only to members
   ([its decision](decisions/the-sign-in-decision-sees-memberships-and-invitations.md)).
 - **Staff granted by the platform.** A staff registry Levee keeps, matched at first sign-in by a vouched address or a

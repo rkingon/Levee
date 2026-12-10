@@ -209,6 +209,30 @@ public sealed class MembersTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task The_platforms_staff_invite_a_new_organizations_first_owner_who_accepts_at_its_level()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var staff = new Operator($"ops-{Guid.NewGuid():N}");
+        await Owner.RunAsync(pipeline, $"""
+            select set_config('levee.platform', 'on', true);
+            insert into operators ("Id", "Subject", "AddedAt") values (gen_random_uuid(), '{staff.Subject}', now());
+            """, Ct);
+        var email = $"gia-{Guid.NewGuid():N}@example.test";
+        var gia = await SignedUpAsync(email);
+
+        var invited = await Dispatcher.SendAsync(new AdminInviteToOrganization(organization, email, MemberRole.Owner), staff, Ct);
+        var accepted = await Dispatcher.SendAsync(new AcceptOrganizationInvitation(organization), gia, Ct);
+        var members = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), staff, Ct);
+        // A member's reach is their own organizations: the platform's read is never theirs.
+        var byMember = await Dispatcher.SendAsync(new AdminOrganizationMembers(organization), gia, Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal(new MyTenant(organization, "owner"), accepted.Value);
+        Assert.Equal([new OrganizationMember(gia.Subject, "owner")], members.Value);
+        Assert.False(byMember.IsSuccess);
+    }
+
+    [Fact]
     public async Task The_last_owner_stays()
     {
         var tenant = $"acme-{Guid.NewGuid():N}";

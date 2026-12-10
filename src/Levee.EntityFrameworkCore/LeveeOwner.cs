@@ -167,6 +167,63 @@ public static class LeveeOwner
     }
 
     /// <summary>
+    /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> (an organization) as <paramref name="role"/>, in the
+    /// owner's own transaction: a Tool's import of an existing installation's members into Levee's, as
+    /// <see cref="GrantMembershipAsync(System.Data.Common.DbTransaction, string, string, string, CancellationToken)"/> is a
+    /// partition's. A membership there already is kept as it is, so a rerun never demotes anyone; the parent's key is the one its
+    /// column spells. The memberships it leaves at commit must include a holder of the top role, which nothing here checks (the
+    /// Tool knows no roles): import the owner too, and a subject already a member keeps their role. Every kept read is dropped as
+    /// it commits, since the role reaches every partition under the parent. A Tool's alone (LEVEE018).
+    /// </summary>
+    /// <returns>Whether it made the membership.</returns>
+    public static Task<bool> GrantParentMembershipAsync(System.Data.Common.DbTransaction transaction, string parent, string subject, string role, CancellationToken ct) =>
+        GrantParentMembershipAsync(transaction, parent, subject, role, "public", ct);
+
+    /// <summary>As <see cref="GrantParentMembershipAsync(System.Data.Common.DbTransaction, string, string, string, CancellationToken)"/>, where Levee's objects are in <paramref name="schema"/>.</summary>
+    public static async Task<bool> GrantParentMembershipAsync(System.Data.Common.DbTransaction transaction, string parent, string subject, string role, string schema,
+        CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(transaction);
+        ArgumentException.ThrowIfNullOrWhiteSpace(parent);
+        ArgumentException.ThrowIfNullOrWhiteSpace(subject);
+        ArgumentException.ThrowIfNullOrWhiteSpace(role);
+        ArgumentNullException.ThrowIfNull(schema);
+        LeveeSchema.Identifier(schema, nameof(schema));
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: grant in an open one.");
+        // The parent's turn first, under the key its column spells, as every change of an operation's takes it.
+        string spelled;
+        await using (var turn = connection.CreateCommand())
+        {
+            turn.Transaction = transaction;
+            turn.CommandText = $"select k.parent, {schema}.levee_parent_membership_turn(k.parent)::text from (select {schema}.levee_parent_key($1) as parent) k";
+            var parameter = turn.CreateParameter();
+            parameter.Value = parent;
+            turn.Parameters.Add(parameter);
+            await using var read = await turn.ExecuteReaderAsync(ct);
+            await read.ReadAsync(ct);
+            spelled = read.GetString(0);
+        }
+        await using var grant = connection.CreateCommand();
+        grant.Transaction = transaction;
+        // A parent's role reaches every partition under it, so the generation every kept read holds moves, not one partition's.
+        grant.CommandText = $"""
+            with made as (
+              insert into {schema}.{LeveeSchema.ParentMembershipTable} (parent, subject, role) values ($1, $2, $3)
+              on conflict do nothing returning parent
+            )
+            select {schema}.levee_read_generation_count(null)::text from made
+            """;
+        foreach (var value in new object[] { spelled, subject, role })
+        {
+            var parameter = grant.CreateParameter();
+            parameter.Value = value;
+            grant.Parameters.Add(parameter);
+        }
+        return await grant.ExecuteScalarAsync(ct) is not null;
+    }
+
+    /// <summary>
     /// Adopts a client an app already has (from the provider it moves from) as a registered client of <paramref name="scopeKey"/>,
     /// in the owner's own transaction: <paramref name="clientId"/> is the app's own, held by the row for good, and
     /// <paramref name="secretSha256"/> the SHA-256 of its secret's UTF-8 bytes, the one hash Levee keeps, so a secret that's
