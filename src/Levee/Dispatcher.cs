@@ -14,7 +14,7 @@ namespace Levee;
 /// methods, which refuse them.
 /// </summary>
 [Brief("A record that outlives the operation's rollback (an attempt kept when it fails)",
-    Shape = "An internal operation, sent through the Dispatcher by a Composition class implementing an Application interface the handler takes, as a SystemPrincipal made there, who caused it (context.Principal.Subject) in its input: it commits in its own unit of work, whatever its caller does. A billed send's record is Levee's (Billed = true), never this.",
+    Shape = "An internal operation, sent through the Dispatcher as a SystemPrincipal by a Composition class implementing an Application interface the handler takes, who caused it (context.Principal.Subject) in its input: it commits in its own unit of work. Never for a billed send's record (Billed = true).",
     Index = "an internal operation a Composition class sends through the `Dispatcher`, behind an interface the handler takes",
     Doc = "docs/operations.md#A record that outlives its operation's rollback")]
 public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCatalog catalog, IAccessPolicy access, LeveeOptions options,

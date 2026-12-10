@@ -20,7 +20,7 @@ namespace Levee.Web;
 /// the page a link goes to before it's followed (<see cref="LeveeWebOptions.Prefetch"/>).
 /// </summary>
 [Brief("Script a page runs in the browser (a picker, a relative time, a menu)",
-    Shape = "A light-DOM element around server-rendered markup: ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement, working in connected(signal) through this.on, this.every and this.later, which end with the connection; the loader defines it when a page first shows <x-name>. It renders no HTML, fetches nothing (htmx does); what it or a hosted library builds that a morph must keep, its class declares: static override readonly owns = 'children' (or the attributes it sets).",
+    Shape = "ui/src/elements/x-name.ts default-exporting class XName extends LeveeElement: light DOM around server-rendered markup, working in connected(signal) through this.on, this.every and this.later. Renders no HTML, fetches nothing; what a morph must keep: static override readonly owns = 'children'.",
     Index = "`ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`",
     Doc = "docs/web.md#Scripts as elements")]
 public sealed class ViteAssets : IComponent

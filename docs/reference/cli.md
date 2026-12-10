@@ -22,7 +22,7 @@ they run until it's stopped; so is the Tool `dev tool` runs, until it exits.
 dotnet levee brief
 ```
 
-What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule's fix. This version's, from the tool itself.
+What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself.
 
 ## docs
 

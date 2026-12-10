@@ -16,7 +16,7 @@ namespace Levee;
 /// can't reach <c>provider.credential_unavailable</c>, the call never made.
 /// </summary>
 [Brief("A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)",
-    Shape = "An adapter marked [Adapter(TakesCredentials = true)] taking ICredentialHandover: in a long step, handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => ..., ct), credential.Of(c => c.<YourMember>) used inside; in an External handler, the Sealed<TCredential> it loaded. Never kept, returned or answered.",
+    Shape = "An [Adapter(TakesCredentials = true)] taking ICredentialHandover: in a long step, handover.OpenAsync(this, <yourConnectionId>, (<YourRoot> r) => r.<YourColumn>, [c => c.<YourMember>], (credential, ct) => ..., ct), credential.Of(c => c.<YourMember>) used inside. Never kept, returned or answered.",
     Index = "`ICredentialHandover` in an `[Adapter(TakesCredentials = true)]`",
     Doc = "docs/connections.md#Handed to what isn't HTTP")]
 public interface ICredentialHandover

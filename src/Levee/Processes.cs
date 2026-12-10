@@ -16,7 +16,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TInput">What it's started with, stored with the job: renaming it strands runs still queued.</typeparam>
 [Brief("Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)",
-    Shape = "An IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes; a step's write commits alone under a key of the process, step and write, a rerun getting back what it committed (the same write twice in one run is refused). A vendor's send: an Effects.External operation the step sends, keyed from the process's input.",
+    Shape = "An IProcess<TInput> in Application, started by IJobs.StartAsync, each step a ProcessContext.StepAsync recorded on success, so a rerun resumes. A vendor's send: an Effects.External operation the step sends, keyed from the process's input.",
     Index = "an `IProcess<TInput>`, started with `IJobs.StartAsync`",
     Doc = "docs/jobs.md#Long-running work")]
 [Brief("A nightly run over thousands of rows, or every row recomputed without flooding the queue",
@@ -31,7 +31,7 @@ public interface IProcess<in TInput>
 
 /// <summary>Who a process runs as and where, and its one way into the app.</summary>
 [Brief("Work outside the platform that runs for minutes (a CLI, a build, a model's loop)",
-    Shape = "A port marked [Port(RunsLong = true)], each method taking a CancellationToken, its adapter scoped; called only from a process: await context.LongStepAsync<<YourPort>, <YourResult>>(\"<your-step>\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct). Never from a handler.",
+    Shape = "A port marked [Port(RunsLong = true)], each method taking a CancellationToken; called only from a process: await context.LongStepAsync<<YourPort>, <YourResult>>(\"<your-step>\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct). Never from a handler.",
     Index = "`[Port(RunsLong = true)]`, called from `context.LongStepAsync`",
     Doc = "docs/jobs.md#A step that runs for minutes")]
 public sealed class ProcessContext
@@ -496,7 +496,7 @@ internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, ob
 /// it with its own members (<c>record EstimatesQueued(int Queued, Guid Next, bool Done) : IPageQueued&lt;Guid&gt;</c>).
 /// </summary>
 [Brief("A nightly run over thousands of rows, or every row recomputed without flooding the queue",
-    Shape = "A process paging the rows: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an operation reading roots past the cursor (keyset, its own order), enqueuing a job per root (new JobOptions(Queue: \"<your-queue>\", Unique: true)) in one transaction, answering an IPageQueued<TCursor> (Queued, Next, Done); the queue's MaxWorkers caps a node, Oxbow's QueueOptions.RateLimit the whole. Never one operation reading every row, or enqueuing in a loop outside a step.",
+    Shape = "A process paging the rows: context.EachPageAsync(\"<your-walk>\", <start>, after => new <YourPage>(after), ct), each page an operation enqueuing a job per root past the cursor (Unique: true), answering an IPageQueued<TCursor>. Never one operation reading every row, or enqueuing outside a step.",
     Index = "`context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`",
     Doc = "docs/jobs.md#A backfill, a page at a time")]
 public interface IPageQueued<out TCursor>

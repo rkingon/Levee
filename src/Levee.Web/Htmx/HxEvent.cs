@@ -28,7 +28,7 @@ public sealed class HxEvent
 /// anything else, the build refuses (LEVEE035).
 /// </summary>
 [Brief("A browser event a response raises, for an element to hear",
-    Shape = "In the web or shared Web project, public static readonly HxEvent<NoteSaved> Saved = new(\"note-saved\") (its detail a record of text, numbers, booleans, lists, records), raised with Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...)); the build writes ui/.levee/events.d.ts, so this.on(document, 'note-saved', e => e.detail.text) type-checks. A toast: Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail(\"Saved.\")).",
+    Shape = "In the web or shared Web project, public static readonly HxEvent<NoteSaved> Saved = new(\"note-saved\"), its detail a record, raised with Http.Response.Trigger(NoteEvents.Saved, new NoteSaved(...)). A toast: Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail(\"Saved.\")).",
     Index = "`HxEvent<TDetail>` declared once, raised with `Response.Trigger(...)`",
     Doc = "docs/web.md#Events a response raises")]
 public sealed class HxEvent<TDetail>

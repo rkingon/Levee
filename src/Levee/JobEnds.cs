@@ -10,7 +10,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TDiscard">The write that records the end: a message marked failed, a hold released.</typeparam>
 [Brief("A job's failure recorded (a message marked failed, a hold released)",
-    Shape = "IDiscardedAs<TDiscard> on the job's operation (Effects.Write), Discarded(JobDiscarded discarded) making an internal Effects.Write operation of its scope kind from the input and end codes (discarded.End, discarded.ErrorCode, discarded.MayHaveReached): Levee records the end and sends it once, as the job's caller in its scope. Never a catch in the handler or a sweep over stuck rows.",
+    Shape = "IDiscardedAs<TDiscard> on the job's operation (Effects.Write), Discarded(JobDiscarded discarded) making an internal Effects.Write operation of its scope kind from the input and discarded.End, .ErrorCode, .MayHaveReached. Never a catch in the handler or a sweep over stuck rows.",
     Index = "`IDiscardedAs<TDiscard>` on the job's operation",
     Doc = "docs/jobs.md#A job that ends unfinished")]
 public interface IDiscardedAs<TDiscard>

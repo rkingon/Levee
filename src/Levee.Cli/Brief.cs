@@ -10,7 +10,7 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee brief</c>: what an agent reads before it designs anything, read from the code it describes, never
 /// written beside it. Each shape from the <c>[Brief]</c> on its type, in the package assemblies the tool ships, and each
-/// rule's fix from its descriptor, so the brief is the pinned version's own.
+/// rule from its descriptor, so the brief is the pinned version's own.
 /// </summary>
 internal static partial class Brief
 {
@@ -77,7 +77,7 @@ internal static partial class Brief
 
     internal sealed record Shape(string Need, string Type, string Text, string Doc, string Index);
 
-    internal sealed record Rule(string Id, string Title, IReadOnlyList<string> Fixes);
+    internal sealed record Rule(string Id, string Title);
 
     public static IReadOnlyList<PublicType> Types()
     {
@@ -114,28 +114,8 @@ internal static partial class Brief
             .Select(f => f.GetValue(null)).OfType<DiagnosticDescriptor>()
             .GroupBy(d => d.Id, StringComparer.Ordinal)
             .OrderBy(g => g.Key, StringComparer.Ordinal)
-            .Select(g => new Rule(g.Key, g.First().Title.ToString(CultureInfo.InvariantCulture),
-                [.. g.Select(d => Fix(d.MessageFormat.ToString(CultureInfo.InvariantCulture))).OfType<string>().Distinct(StringComparer.Ordinal)])),
+            .Select(g => new Rule(g.Key, g.First().Title.ToString(CultureInfo.InvariantCulture))),
     ];
-
-    /// <summary>
-    /// A message's fix, formatted as the build formats it, with "…" for what the build found, so a brace it escapes reads as
-    /// the one brace the build prints. None when the finding supplies it.
-    /// </summary>
-    private static string? Fix(string format)
-    {
-        var message = string.Format(CultureInfo.InvariantCulture, format, [.. Enumerable.Repeat<object>("…", Arguments(format))]);
-        var start = message.IndexOf("Fix: ", StringComparison.Ordinal);
-        if (start < 0)
-        {
-            return null;
-        }
-        var end = message.LastIndexOf(" (dotnet levee explain ", StringComparison.Ordinal);
-        return message[start..(end > start ? end : message.Length)];
-    }
-
-    private static int Arguments(string format) =>
-        Placeholder().Matches(format.Replace("{{", "", StringComparison.Ordinal)).Select(m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) + 1).DefaultIfEmpty(0).Max();
 
     public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules, string model)
     {
@@ -143,7 +123,7 @@ internal static partial class Brief
         text.Append(CultureInfo.InvariantCulture, $"# Levee {Cli.Version}: an agent's brief\n\n");
         text.Append(OneLine($"""
             Read this before designing anything: every need with Levee's shape for it, how an app holds together, each need's
-            entry and its section, then every rule the build holds and its fix, as of this version.
+            entry and its section, then every rule the build holds, as of this version.
 
             Before writing a need, read what each of its shapes points to, as this version has it: a section, `<page>#<heading>`,
             with `dotnet levee docs <page>#<heading>`, and a page's link (`jobs.md#steps`) the same way; a rule, `LEVEEnnn`, with
@@ -171,25 +151,19 @@ internal static partial class Brief
                 text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`: {shape.Text} ({Pointer(shape.Doc)})\n");
             }
         }
+        // One line a rule: its fix is read where the build refuses the code, in its message and `explain`.
         text.Append("""
 
             ## Rules
 
-            Each fails the build saying what's wrong, then its fix; `dotnet levee explain LEVEEnnn` has why, the shape it
-            refuses and the one to write. Where a fix says "…", the build names what it found.
+            Each fails the build saying what's wrong, then `Fix:` and the shape to write; `dotnet levee explain LEVEEnnn` has
+            why, the shape it refuses and the one to write.
+
 
             """);
         foreach (var rule in rules)
         {
-            text.Append(CultureInfo.InvariantCulture, $"\n### {rule.Id}: {rule.Title}\n\n");
-            if (rule.Fixes.Count == 0)
-            {
-                text.Append(CultureInfo.InvariantCulture, $"- Its fix depends on what the build found, which names it: `dotnet levee explain {rule.Id}`.\n");
-            }
-            foreach (var fix in rule.Fixes)
-            {
-                text.Append(CultureInfo.InvariantCulture, $"- {fix}\n");
-            }
+            text.Append(CultureInfo.InvariantCulture, $"- {rule.Id}: {rule.Title}\n");
         }
         return Files.Lf(text.ToString());
     }
@@ -285,9 +259,6 @@ internal static partial class Brief
         var own = type.GetGenericArguments().Skip(type.DeclaringType?.GetGenericArguments().Length ?? 0);
         return $"{type.Name[..tick]}<{string.Join(", ", own.Select(a => a.Name))}>";
     }
-
-    [GeneratedRegex(@"\{(\d+)[,:}]")]
-    private static partial Regex Placeholder();
 
     [GeneratedRegex(@"^LEVEE\d{3}$")]
     private static partial Regex RuleId();

@@ -11,7 +11,7 @@ namespace Levee;
 /// until its token ends. Levee runs it as a long step, its credential through <see cref="ICredentialHandover"/>.
 /// </summary>
 [Brief("A vendor that pushes over a socket held open (Slack's Socket Mode, Discord's gateway)",
-    Shape = "[Port(RunsLong = true)] public interface <YourSocket> : IInboundSocket; in Application, its [Adapter(TakesCredentials = true)] opening the credential with handover.OpenAsync(this, socket.Connection, ...) and, in it, connecting, framing each envelope into await socket.AcceptAsync(<eventId>, <body>, <cursor>, t => <YourAck>(t), ct) and reconnecting until ct ends; o.HoldFrom<TRoot>(where) and o.HeldBy<<YourSocket>>(term, \"<your-socket-queue>\") on AddLeveeInbound. Never a hosted service holding it, or an ack sent before AcceptAsync.",
+    Shape = "[Port(RunsLong = true)] IYourSocket : IInboundSocket; an [Adapter(TakesCredentials = true)] connects in handover.OpenAsync, each envelope to socket.AcceptAsync(eventId, body, cursor, ack, ct); o.HoldFrom<TRoot>(), o.HeldBy<IYourSocket>(term, queue). No hosted service; no ack before AcceptAsync.",
     Index = "`IInboundSocket`, held by `o.HeldBy<TPort>(term, queue)`",
     Doc = "docs/inbound.md#A held socket")]
 public interface IInboundSocket

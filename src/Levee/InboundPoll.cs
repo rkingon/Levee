@@ -10,7 +10,7 @@ namespace Levee;
 /// </summary>
 /// <typeparam name="TRecord">The source's record: what its hook processes, a webhook's or a poll's alike.</typeparam>
 [Brief("A vendor's deliveries kept, processed as the connection with each write once, polled, replayed",
-    Shape = "An IInboundPoll<TRecord> in a Projection, o.PolledBy<TPoll>(every) beside ConnectFrom, or o.PollFrom<TRoot>(where) for a vendor with no webhook (an IInboundHook<TRecord> source): PollAsync reads past poll.Cursor through poll.ReadAsync, answering an InboundPage of InboundPolled(event id, record) and the next cursor. No cursor or poll job of the app's.",
+    Shape = "An IInboundPoll<TRecord> in a Projection, o.PolledBy<TPoll>(every), or o.PollFrom<TRoot>(where) with no webhook (an IInboundHook<TRecord> source): PollAsync reads past poll.Cursor via poll.ReadAsync, answering an InboundPage of InboundPolled(eventId, record). No cursor or poll job of the app's.",
     Index = "`o.PolledBy<TPoll>(every)`",
     Doc = "docs/inbound.md#Polled")]
 public interface IInboundPoll<TRecord>
