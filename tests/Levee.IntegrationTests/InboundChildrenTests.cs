@@ -606,14 +606,16 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
     }
 
     /// <summary>
-    /// A number retired, moved to another line or to another project by a change still holding its row as the page comes to be
-    /// kept: the accept waits for it, reads the number as it's left, and keeps nothing; the cursor stays where it was.
+    /// A number changed by a change still holding its row as the page comes to be kept: the accept waits for it and reads the
+    /// number as it's left. Retired, or moved to another line or project, nothing is kept and the cursor stays where it was;
+    /// still the line's own (a new version of its row), the page is kept.
     /// </summary>
     [Theory]
-    [InlineData("active = false")]
-    [InlineData("line = gen_random_uuid()")]
-    [InlineData("project = 'rocket'")]
-    public async Task A_number_changed_while_its_page_is_kept_is_waited_for_and_nothing_is_kept_nor_the_cursor_moved(string change)
+    [InlineData("active = false", false)]
+    [InlineData("line = gen_random_uuid()", false)]
+    [InlineData("project = 'rocket'", false)]
+    [InlineData("active = true", true)]
+    public async Task A_number_changed_while_its_page_is_kept_is_waited_for_and_its_page_kept_only_while_its_still_the_lines(string change, bool kept)
     {
         var db = await DatabaseAsync();
         await using var host = await StartAsync(db, works: false);
@@ -650,9 +652,9 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             await changing.CommitAsync(Ct);
         }
 
-        Assert.Equal(PollEnd.Lost, await polling);
-        Assert.Equal(0L, (long)(await OwnerAsync(db.Owner, "select count(*) from levee_inbound where source = 'lines'"))!);
-        Assert.Equal($"{line:D}@scope:acme#+15550001=-", await CursorsAsync(db, "lines"));
+        Assert.Equal(kept ? PollEnd.Accepted : PollEnd.Lost, await polling);
+        Assert.Equal(kept ? 1L : 0L, (long)(await OwnerAsync(db.Owner, "select count(*) from levee_inbound where source = 'lines'"))!);
+        Assert.Equal($"{line:D}@scope:acme#+15550001={(kept ? "1" : "-")}", await CursorsAsync(db, "lines"));
     }
 
     /// <summary>
