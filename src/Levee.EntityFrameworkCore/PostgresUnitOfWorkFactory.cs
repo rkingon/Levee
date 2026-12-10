@@ -753,12 +753,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
                 }
-                // Every Host reads and registers clients through 0.12.0's functions (IRegisteredClients, the identity provider's
-                // token endpoint), so one against a schema without them doesn't start rather than fail its first client.
-                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
-                        select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_registered_client_take(text)'), 'execute')
-                          and has_function_privilege(to_regprocedure('{Schema}.levee_registered_client_hand_over(uuid)'), 'execute'), false) as "Value"
-                        """)).SingleAsync(ct))
+                // Every Host reads and registers clients through these functions (IRegisteredClients, the identity provider's
+                // token endpoint), so one whose role can't run each doesn't start rather than fail its first client.
+                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {string.Join(" and ", LeveeSchema.ClientFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
+                    .SingleAsync(ct))
                 {
                     problems.Add(PostgresChecks.HandedOverClientsNotInstalled.Format(Schema));
                 }
