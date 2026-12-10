@@ -248,6 +248,31 @@ public sealed class LineExtension : IAggregateRoot
     public uint Version { get; private set; }
 }
 
+/// <summary>
+/// A code under a project's line, polled on its own, keyed by a number kept as text: a key kept before the converter ("007") reads
+/// as the number it is and is written back otherwise, and one past what the number holds doesn't read.
+/// </summary>
+public sealed class LineCode : IAggregateRoot
+{
+    public int Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A converter that refuses a name kept before it, marked <c>!</c>: what a retired row may still hold.</summary>
+public static class LegacyName
+{
+    public static string Read(string stored) => stored.StartsWith('!') ? throw new FormatException("A name from before the converter.") : stored;
+}
+
 /// <summary>A project's conversation with one sender, started by the first text the sender sends: one per sender.</summary>
 public sealed class Conversation : IAggregateRoot
 {
@@ -328,6 +353,8 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         {LeveeSchema.Isolation("line_labels", "project")}
         create table line_extensions (id uuid primary key, line uuid not null, project text not null, name text not null, active boolean not null);
         {LeveeSchema.Isolation("line_extensions", "project")}
+        create table line_codes (id text primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_codes", "project")}
         create table conversations (id uuid primary key, project text not null, sender text not null, received integer not null, unique (project, sender));
         {LeveeSchema.Isolation("conversations", "project")}
         create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
@@ -446,9 +473,20 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
             e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
             e.Property(x => x.Line).HasColumnName("line");
             e.Property(x => x.Project).HasColumnName("project");
-            e.Property(x => x.Name).HasColumnName("name");
+            e.Property(x => x.Name).HasColumnName("name").HasConversion(name => name, stored => LegacyName.Read(stored));
             e.Property(x => x.Active).HasColumnName("active");
             e.HasQueryFilter(x => x.Active);
+        });
+        modelBuilder.Entity<LineCode>(e =>
+        {
+            e.ToTable("line_codes");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever()
+                .HasConversion(id => id.ToString(System.Globalization.CultureInfo.InvariantCulture), stored => int.Parse(stored, System.Globalization.CultureInfo.InvariantCulture));
+            e.Property(c => c.Line).HasColumnName("line");
+            e.Property(c => c.Project).HasColumnName("project");
+            e.Property(c => c.Name).HasColumnName("name").HasConversion(name => name, stored => LegacyName.Read(stored));
+            e.Property(c => c.Active).HasColumnName("active");
         });
         modelBuilder.Entity<Conversation>(e =>
         {
@@ -713,7 +751,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "labels" or "extensions" or "extensions-where" or "filtered" or "filtered-where" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "aged" or "labels" or "codes" or "extensions" or "extensions-where" or "filtered" or "filtered-where" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" or "telnyx-now" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)

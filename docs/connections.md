@@ -661,6 +661,41 @@ A sealed credential opens only as it's sent: before the billed send's record, an
 - **to its provider's origin:** the https base address the provider was registered with; a later configuration of its
   named client that moves it is refused.
 
+A stand-in for the vendor on a developer's machine is https too, so a credential sent to it takes the path production's
+does: its certificate issued by a development CA that the provider's own `SocketsHttpHandler` trusts, named in
+`appsettings.Development.json` alone, and the provider registered at the stand-in's https address there. A faked wire
+(`AddLeveeVendorWire`) replaces the transport, so a test needs no stand-in.
+
+<!-- snippet: connection-stand-in -->
+```csharp
+// Acme's API, sent each tenant's sealed account. On a developer's machine it may be a stand-in: https all the same, its
+// certificate issued by a development CA this client alone trusts, named in appsettings.Development.json and nowhere else.
+// Without it, the system's roots are trusted as ever.
+internal static class AcmeLookupsSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeLookups(IServiceCollection services, IConfiguration configuration)
+    {
+        var standIn = configuration["AcmeLookups:DevelopmentCa"];
+        services.AddLeveeProvider<AcmeLookupsApi>(http => http.BaseAddress = new Uri(configuration["AcmeLookups:Url"] ?? "https://api.acme.example/"))
+            .ConfigurePrimaryHttpMessageHandler((primary, _) =>
+            {
+                if (standIn is { Length: > 0 } && primary is SocketsHttpHandler sockets)
+                {
+                    // A development CA publishes no revocation list to check.
+                    sockets.SslOptions.CertificateChainPolicy = new X509ChainPolicy
+                    {
+                        TrustMode = X509ChainTrustMode.CustomRootTrust,
+                        CustomTrustStore = { X509CertificateLoader.LoadCertificateFromFile(standIn) },
+                        RevocationMode = X509RevocationMode.NoCheck,
+                    };
+                }
+            });
+    }
+}
+```
+<!-- end-snippet -->
+
 A sealed credential an app's own exchange (`ProviderCredentialExchange`) hands back is opened the same way; one that goes
 to what isn't an HTTP send is handed to an adapter marked for it ([Handed to what isn't HTTP](#handed-to-what-isnt-http)).
 
