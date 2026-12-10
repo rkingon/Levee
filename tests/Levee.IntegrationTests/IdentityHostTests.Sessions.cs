@@ -3,6 +3,7 @@ using System.Text.Json;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -150,19 +151,34 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_confirmed_sign_out_tells_the_app_under_an_idempotency_key_lifetime_shorter_than_the_sweeps_margin()
+    public async Task A_sign_out_the_app_failed_to_hear_is_told_by_the_last_sweep_that_could_come_under_the_shortest_lifetime_and_one_shorter_refuses_the_start()
     {
         var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
-        app.Services.GetRequiredService<LeveeOptions>().IdempotencyKeyLifetime = TimeSpan.FromMinutes(1);
+        var shorter = SignInCaller.ShortestLifetime - TimeSpan.FromSeconds(1);
+        var signsOut = (Action<SignInMethods>)(m => Decided(m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session))));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, signsOut, levee: o => o.IdempotencyKeyLifetime = shorter));
+        var guests = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, Guests, levee: o => o.IdempotencyKeyLifetime = shorter));
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await HostAsync(db, signsOut, services: s => s.AddSingleton<TimeProvider>(clock),
+            levee: o => o.IdempotencyKeyLifetime = SignInCaller.ShortestLifetime);
         var pia = await UserAsync(app, "pia.sessions@example.test", "Correct-horse-66");
         using var a = Client(app);
         var atA = await SignInAsync(a, "pia.sessions@example.test", "Correct-horse-66");
+        SignedOut.FailingOnce[Sid(atA)] = true;
 
         using (await EndSessionAsync(a, atA.GetProperty("id_token").GetString(), WebSignedOut))
         {
         }
+        // A sweep just before it settles leaves it to the request, so the next, a whole interval on, is the last that could come.
+        clock.Advance(SignInCaller.Settle - TimeSpan.FromSeconds(1));
+        await SweepAsync(app);
+        var settling = SignedOut.Told.Count(t => t.Session == Sid(atA));
+        clock.Advance(IdentitySweep.Every);
+        await SweepAsync(app);
 
+        Assert.Equal(SignInChecks.LifetimeTooShort.Format(shorter, "o.SignIn.SignsOut", SignInCaller.ShortestLifetime), refused.Message);
+        Assert.Equal(SignInChecks.LifetimeTooShort.Format(shorter, "o.SignIn.Guests", SignInCaller.ShortestLifetime), guests.Message);
+        Assert.Equal(0, settling);
         Assert.Single(SignedOut.Told, t => t == (pia, Sid(atA)));
     }
 
@@ -186,7 +202,7 @@ public sealed partial class IdentityHostTests
         var untold = SignedOut.Told.Count(t => t.Subject == ola);
         await using (var source = NpgsqlDataSource.Create(db.Owner))
         await using (var aged = source.CreateCommand($"""
-            update identity.levee_ended_sessions set signed_out_at = now() - interval '2 minutes' where session = '{Sid(atA)}';
+            update identity.levee_ended_sessions set signed_out_at = now() - interval '6 minutes' where session = '{Sid(atA)}';
             update identity.levee_ended_sessions set signed_out_at = now() - interval '25 hours' where session = '{Sid(atB)}';
             """))
         {

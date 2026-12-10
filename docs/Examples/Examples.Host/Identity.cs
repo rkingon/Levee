@@ -38,7 +38,7 @@ internal static class Identity
     {
         // begin-snippet: vouched-email
         // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
-        // matches an invitation and nothing else: never an account's address, which only a code confirms.
+        // matches an invitation and a staff grant, nothing else: never an account's address, which only a code confirms.
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
                 .ExternalLogins()
                 .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"

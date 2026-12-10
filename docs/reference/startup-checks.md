@@ -808,7 +808,7 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 ### Certificate outlived
 
 ```text wrap
-AddLeveeIdentity's … certificate … expires no sooner than …, which was issued later, so … could still be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+AddLeveeIdentity's … certificate … expires no sooner than …, which is valid from later, so while both are valid … would be the one in use. Fix: replace … with one that expires after every other it overlaps, or take … out of Identity:… once nothing it issued is still honored.
 ```
 
 ### Certificate unreadable
@@ -869,6 +869,12 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 
 ```text wrap
 AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+```
+
+### Lifetime too short
+
+```text wrap
+IdempotencyKeyLifetime is …, and … sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, while the dispatcher still answers it as its first: under …, a send that failed could pass that before a sweep comes, and never be sent. Fix: keep the lifetime at … or more (24 hours by default), builder.Services.AddLeveeOperations(builder.Configuration, o => o.IdempotencyKeyLifetime = TimeSpan.FromHours(24)).
 ```
 
 ### Localhost outside development

@@ -1,20 +1,33 @@
 namespace Levee.IntegrationTests;
 
 /// <summary>A grant of staff, as the platform's operations answer it.</summary>
-public sealed record StaffSeen(Guid Id, [property: Personal] string? Address, string? Domain, IReadOnlyList<string> Subjects)
+public sealed record StaffSeen(Guid Id, StaffTarget Target, [property: Personal] string To, IReadOnlyList<string> Subjects)
 {
-    public static StaffSeen Of(StaffGrant grant) => new(grant.Id, grant.Address, grant.Domain, grant.Subjects);
+    public static StaffSeen Of(StaffGrant grant) => new(grant.Id, grant.Target, grant.To, grant.Subjects);
 }
 
-/// <summary>The platform's grant of staff, by address or by email domain.</summary>
+/// <summary>The platform's grant of staff to an address.</summary>
 [Operation("staff.grant", "staff-admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantStaff([property: Personal] string? Address, string? Domain) : IOperation<StaffSeen>;
+public sealed record GrantStaff([property: Personal] string Address) : IOperation<StaffSeen>;
 
 internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantStaff, StaffSeen>
 {
     public async Task<Result<StaffSeen>> HandleAsync(GrantStaff operation, OperationContext context, CancellationToken ct)
     {
-        var granted = operation.Address is { } address ? await staff.GrantAsync(address, ct) : await staff.GrantDomainAsync(operation.Domain ?? "", ct);
+        var granted = await staff.GrantAsync(operation.Address, ct);
+        return granted.IsSuccess ? StaffSeen.Of(granted.Value) : granted.Error;
+    }
+}
+
+/// <summary>The platform's grant of staff to every verified email at a domain.</summary>
+[Operation("staff.grant_domain", "staff-admin", Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaffDomain(string Domain) : IOperation<StaffSeen>;
+
+internal sealed class GrantStaffDomainHandler(IStaff staff) : IOperationHandler<GrantStaffDomain, StaffSeen>
+{
+    public async Task<Result<StaffSeen>> HandleAsync(GrantStaffDomain operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = await staff.GrantDomainAsync(operation.Domain, ct);
         return granted.IsSuccess ? StaffSeen.Of(granted.Value) : granted.Error;
     }
 }

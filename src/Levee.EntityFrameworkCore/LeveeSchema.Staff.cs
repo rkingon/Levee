@@ -95,9 +95,10 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$ select {{schema}}.levee_platform() and coalesce(current_setting('levee.system', true), '') = 'on'
                       and coalesce(current_setting('levee.subject', true), '') = '{{StaffText.Matcher}}' $$;
-            -- The live grant p_subject is staff by: one that already matched them, else the oldest address grant to one of
-            -- p_addresses (canonical) no one has taken, taken now, else the oldest grant of an email's domain, linked now.
-            -- Null when none. Each grant row is locked as it's read, so a revocation commits before or after, never between.
+            -- Every live grant the sign-in matches recorded first, whatever else p_subject holds: each address grant to one of
+            -- p_addresses (canonical) no one has taken, taken now, and each grant of an email's domain, linked now. Then the
+            -- oldest live grant that matched them, null when none, locked as it's read, so a revocation commits before or
+            -- after, never between.
             create or replace function {{schema}}.levee_staff_match(p_subject text, p_addresses text[]) returns uuid
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
@@ -107,36 +108,18 @@ public static partial class LeveeSchema
                 if not {{schema}}.levee_staff_reader() or coalesce(p_subject, '') = '' then
                   raise exception 'Staff are matched by Levee''s staff unit' using errcode = '42501';
                 end if;
+                update {{schema}}.{{StaffTable}} s set subject = p_subject
+                  where s.revoked_at is null and s.subject is null and s.address = any (coalesce(p_addresses, '{}'));
+                insert into {{schema}}.{{StaffLinkTable}} (staff, subject)
+                  select s.id, p_subject from {{schema}}.{{StaffTable}} s
+                    where s.revoked_at is null
+                      -- The mailbox's host is after its last @: a quoted local part may hold one too.
+                      and s.domain = any (array(select substring(a from '@([^@]+)$') from unnest(coalesce(p_addresses, '{}')) a where position('@' in a) > 0))
+                  on conflict do nothing;
                 select s.id into v_id from {{schema}}.{{StaffTable}} s
                   where s.revoked_at is null
                     and (s.subject = p_subject or exists (select from {{schema}}.{{StaffLinkTable}} l where l.staff = s.id and l.subject = p_subject))
                   order by s.granted_at, s.id limit 1 for share;
-                if v_id is not null then
-                  return v_id;
-                end if;
-                update {{schema}}.{{StaffTable}} s set subject = p_subject
-                  where s.id = (select c.id from {{schema}}.{{StaffTable}} c
-                                where c.revoked_at is null and c.subject is null and c.address = any (coalesce(p_addresses, '{}'))
-                                order by c.granted_at, c.id limit 1)
-                    and s.subject is null and s.revoked_at is null
-                  returning s.id into v_id;
-                if v_id is not null then
-                  return v_id;
-                end if;
-                -- Another sign-in of the same person may have just taken it.
-                select s.id into v_id from {{schema}}.{{StaffTable}} s
-                  where s.revoked_at is null and s.subject = p_subject order by s.granted_at, s.id limit 1 for share;
-                if v_id is not null then
-                  return v_id;
-                end if;
-                select s.id into v_id from {{schema}}.{{StaffTable}} s
-                  where s.revoked_at is null
-                    -- The mailbox's host is after its last @: a quoted local part may hold one too.
-                    and s.domain = any (array(select substring(a from '@([^@]+)$') from unnest(coalesce(p_addresses, '{}')) a where position('@' in a) > 0))
-                  order by s.granted_at, s.id limit 1 for share;
-                if v_id is not null then
-                  insert into {{schema}}.{{StaffLinkTable}} (staff, subject) values (v_id, p_subject) on conflict do nothing;
-                end if;
                 return v_id;
               end $$;
             -- Whether grant p_id is live and matched p_subject: what a staff token is held to as it's used.

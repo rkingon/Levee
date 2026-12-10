@@ -11,7 +11,8 @@ signs out at `connect/endsession` (at once for the web naming it, or confirmed o
 carrying it is then refused as it's used (a request, a stream's recheck, introspection, a refresh or a code), as a
 registered client's is, and its cookie signs no one in. `SignInAttempt.Session` is the `sid` the decision's tokens carry.
 `o.SignIn.SignsOut(ended => ...)` names the app's operation, sent once per confirmed sign-out, retried by the provider's
-sweep within the dispatcher's replay window. One rule (`TokenHolds`) holds every token to its guest, its registered
+sweep within the dispatcher's replay window (an `IdempotencyKeyLifetime` under 20 minutes, which leaves no sweep
+inside it, refuses the start). One rule (`TokenHolds`) holds every token to its guest, its registered
 client, its sign-in and its staff grant, wherever it's used. Ended sign-ins are kept, not swept.
 
 It holds from when the provider and every Host run 0.12.0: a revocation or sign-out a 0.11.0 provider handles during a

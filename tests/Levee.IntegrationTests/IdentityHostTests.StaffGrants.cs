@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,12 +15,20 @@ public sealed partial class IdentityHostTests
 {
     private static readonly SystemPrincipal PlatformAdmin = new("platform-admin");
 
-    private static async Task<StaffSeen> StaffGrantAsync(WebApplication app, string address)
+    private static readonly JsonSerializerOptions Wire = new(JsonSerializerOptions.Web) { Converters = { new JsonStringEnumConverter() } };
+
+    /// <summary>A grant sent as the platform's own server sends the first: its client's token, the operation's body as it is.</summary>
+    private static async Task<StaffSeen> StaffGrantAsync(WebApplication app, string operation, object body)
     {
-        var granted = await app.Services.GetRequiredService<Dispatcher>().SendAsync(new GrantStaff(address, null), PlatformAdmin, Ct);
-        Assert.True(granted.IsSuccess, granted.Error?.Message);
-        return granted.Value;
+        using var http = Client(app);
+        var platform = (await TokenAsync(http, ("grant_type", "client_credentials"), ("client_id", "backoffice"), ("client_secret", "backoffice-secret")))
+            .GetProperty("access_token").GetString();
+        var granted = await SendAsync(http, operation, body, platform);
+        Assert.True(granted.Status == HttpStatusCode.OK, granted.Body.ToString());
+        return granted.Body.Deserialize<StaffSeen>(Wire)!;
     }
+
+    private static Task<StaffSeen> StaffGrantAsync(WebApplication app, string address) => StaffGrantAsync(app, "staff.grant", new { address });
 
     private static async Task StaffRevokedAsync(WebApplication app, Guid grant) =>
         Assert.True((await app.Services.GetRequiredService<Dispatcher>().SendAsync(new RevokeStaff(grant), PlatformAdmin, Ct)).Value);
@@ -74,5 +83,27 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal("invalid_grant", Error(exchanged));
         Assert.Equal("StaffMember", (await WhoAsync(http, signedInAgain)).Kind);
+    }
+
+    [Fact]
+    public async Task Staff_by_their_domain_take_an_address_grant_made_for_them_since_as_they_sign_in_again()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Decided(m.Passwords()), staff: true);
+        var ada = await UserAsync(app, "ada.staff@corp.example.test", "Correct-horse-53");
+        await ConfirmedAsync(app, ada, "ada.staff@corp.example.test");
+        var byDomain = await StaffGrantAsync(app, "staff.grant_domain", new { domain = "corp.example.test" });
+        using var http = Client(app);
+        await PasswordAsync(http, "ada.staff@corp.example.test", "Correct-horse-53");
+        var first = await WhoAsync(http, await AuthorizedAsync(http, "admin"));
+
+        var byAddress = await StaffGrantAsync(app, "staff.grant", new { address = "ada.staff@corp.example.test" });
+        await AuthorizedAsync(http, "admin");
+        await StaffRevokedAsync(app, byDomain.Id);
+        var listed = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new ListStaff(), PlatformAdmin, Ct)).Value;
+
+        Assert.Equal((StaffTarget.Domain, "CORP.EXAMPLE.TEST", StaffTarget.Address), (byDomain.Target, byDomain.To, byAddress.Target));
+        Assert.Equal(("StaffMember", ada), (first.Kind, first.Subject));
+        Assert.Equal([ada], listed.Single(g => g.Id == byAddress.Id).Subjects);
     }
 }

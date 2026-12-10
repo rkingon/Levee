@@ -114,4 +114,27 @@ public sealed partial class IdentityHostTests
 
         Assert.Contains($"certificate {older} expires no sooner than {issuedLater}", refused.Message, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task A_staged_certificate_an_old_one_outlives_is_refused_at_start_and_one_outliving_it_starts()
+    {
+        var db = await DatabaseAsync();
+        var outliving = Certificate("signing", X509KeyUsageFlags.DigitalSignature, days: 30, minutesValid: 60);
+        var staged = Certificate("signing", X509KeyUsageFlags.DigitalSignature, days: 2, from: DateTimeOffset.UtcNow.AddHours(1));
+        var stagedLonger = Certificate("signing", X509KeyUsageFlags.DigitalSignature, days: 60, from: DateTimeOffset.UtcNow.AddHours(1));
+        var encryption = Certificate("encryption", X509KeyUsageFlags.KeyEncipherment);
+        var settings = Pair(outliving, encryption);
+        settings["Identity:Signing:0:Path"] = staged;
+        settings["Identity:Signing:0:Password"] = "test";
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
+        settings["Identity:Signing:0:Path"] = stagedLonger;
+        await using var rolling = await HostAsync(db, settings: settings);
+        using var http = Client(rolling);
+        await UserAsync(rolling, "ivy.keys@example.test", "Correct-horse-32");
+        var issued = await SignInAsync(http, "ivy.keys@example.test", "Correct-horse-32");
+
+        Assert.Contains($"certificate {outliving} expires no sooner than {staged}", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, issued.GetProperty("access_token").GetString())).Status);
+    }
 }
