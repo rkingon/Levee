@@ -16,7 +16,9 @@ namespace Levee.IntegrationTests;
 public sealed partial class IdentityHostTests
 {
     private static void Decided(SignInMethods m) => m.Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Method, attempt.Login?.Provider,
-        attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value, attempt.ThirdParty));
+        attempt.Login?.Claims.FirstOrDefault(c => c.Type == "hd")?.Value, attempt.ThirdParty, attempt.Session,
+        [.. attempt.Memberships.Select(m => $"{(m.Level == ScopeLevel.Parent ? "parent" : "member")}:{m.Partition}:{m.Role}"),
+            .. attempt.Invitations.Select(i => $"{(i.Level == ScopeLevel.Parent ? "parent-invited" : "invited")}:{i.Partition}:{i.Role}")], attempt.Staff));
 
     /// <summary>The browser signed in on the provider's own page, before any client asks.</summary>
     private static async Task PasswordAsync(HttpClient http, string email, string password)

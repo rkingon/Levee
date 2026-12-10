@@ -31,7 +31,8 @@ public static class ExamplesComposition
         services.AddLeveeOperations(configuration, o => o // generated: the catalog, the dispatcher, every handler and adapter, ports bound
             .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
                 .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
-                    SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}")))); // one send per invitation and expiry
+                    SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry
+            .Staff()); // the platform's staff, granted by address or domain (IStaff)
         services.AddLeveePostgres<AppDbContext>();                  // the unit of work
         services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
                 _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's

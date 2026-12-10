@@ -5,7 +5,7 @@ namespace Levee;
 public sealed partial class Dispatcher
 {
     /// <summary>A person, as Levee.Identity asks after their memberships before any operation of theirs runs.</summary>
-    private sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
+    internal sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
 
     /// <summary>
     /// The access words <paramref name="subject"/> holds in <paramref name="partition"/>, read as their own unit opens there: their
@@ -36,6 +36,14 @@ public sealed partial class Dispatcher
         InUnitAsync(new WorkScope(null, ReadOnly: true) { Unscoped = true }, new Member(subject), "a member's partitions",
             (unit, token) => unit.GetRequiredService<IMemberPartitions>().MineAsync(token), ct);
 
+    /// <summary>
+    /// <paramref name="subject"/>'s memberships, a parent's included, and the invitations pending to <paramref name="addresses"/>
+    /// (their verified ones, canonical), read as their own unscoped unit: what the sign-in decision is asked with.
+    /// </summary>
+    internal Task<MemberStanding> MemberStandingAsync(string subject, IReadOnlyList<string> addresses, CancellationToken ct) =>
+        InUnitAsync(new WorkScope(null, ReadOnly: true) { Unscoped = true }, new Member(subject), "a member's standing",
+            (unit, token) => unit.GetRequiredService<IMemberPartitions>().StandingAsync(addresses, token), ct);
+
     /// <summary>The access words some operation of the catalog declares.</summary>
     internal bool Declares(string access) => catalog.All.Any(o => o.Access == access);
 
@@ -48,4 +56,9 @@ public sealed partial class Dispatcher
 internal interface IMemberPartitions
 {
     Task<IReadOnlyList<Membership>> MineAsync(CancellationToken ct);
+
+    /// <summary>Their partitions and parents, and what's pending to <paramref name="addresses"/>, partitions' and parents'.</summary>
+    Task<MemberStanding> StandingAsync(IReadOnlyList<string> addresses, CancellationToken ct);
 }
+
+internal sealed record MemberStanding(IReadOnlyList<Membership> Memberships, IReadOnlyList<PendingInvitation> Invitations);

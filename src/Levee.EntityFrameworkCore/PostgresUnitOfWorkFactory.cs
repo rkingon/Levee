@@ -72,7 +72,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
-    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null) : IUnitOfWorkFactory
+    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -768,6 +768,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         """)).SingleAsync(ct))
                 {
                     problems.Add(PostgresChecks.QuotaByMemberNotInstalled.Format(string.Join(", ", byMember), byMember.Count == 1 ? "is" : "are", Schema));
+                }
+                if (options?.StaffDeclared == true && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {string.Join(" and ", LeveeSchema.StaffFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
+                    .SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.StaffNotInstalled.Format(Schema));
                 }
                 if (catalog?.All.Where(o => o.Quota?.By is QuotaBy.Parent or QuotaBy.Platform).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } across
                     && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""

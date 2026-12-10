@@ -1,3 +1,7 @@
 #nullable enable
+Levee.Testing.VerifiedAddressBook
+Levee.Testing.VerifiedAddressBook.Verify(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!
+Levee.Testing.VerifiedAddressBookServiceCollectionExtensions
+static Levee.Testing.VerifiedAddressBookServiceCollectionExtensions.AddLeveeVerifiedAddressBook(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VerifiedAddressBook!
 Levee.Testing.SignInCallers
 static Levee.Testing.SignInCallers.ParentClientAdmission(string! parent) -> Levee.ParentClientAdmitter!

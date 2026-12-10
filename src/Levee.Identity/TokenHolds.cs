@@ -1,0 +1,115 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore;
+using Microsoft.Extensions.DependencyInjection;
+using OpenIddict.Abstractions;
+using OpenIddict.Server;
+using OpenIddict.Validation;
+using static OpenIddict.Abstractions.OpenIddictConstants;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// What a token Levee issued is held to beyond its signature and lifetime, read as it's used: a guest's, that it's still a
+/// guest; a registered client's, that its row is live; one of a provider sign-in (<c>sid</c>), that it hasn't ended; a staff
+/// token under the platform's grant, that the grant is live. One
+/// answer for every place a token is used (a request, a stream's recheck, introspection, a code's or refresh token's
+/// redemption), so no place holds a token to less than another.
+/// </summary>
+internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registered, StaffUnit staff, SessionEnds sessions)
+{
+    /// <summary>Whether anything holds <paramref name="token"/> beyond its signature, so a long-lived response asks again.</summary>
+    public static bool Held(ClaimsPrincipal token) =>
+        token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
+        || token.GetClaim(RegisteredClientUnit.RegisteredProperty) is not null
+        || token.GetClaim(StaffUnit.Claim) is not null
+        || token.GetClaim(LeveeClaims.SessionId) is not null;
+
+    /// <summary>Why <paramref name="token"/> no longer holds, or null while it does.</summary>
+    public async Task<string?> RefusedAsync(ClaimsPrincipal token, CancellationToken ct)
+    {
+        var subject = token.GetClaim(Claims.Subject);
+        if (token.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
+            && (subject is null || await guests.FindAsync(subject, ct) is not { Live: true, Member: null }))
+        {
+            return "The guest this token was issued to isn't a guest any more.";
+        }
+        if (token.GetClaim(RegisteredClientUnit.RegisteredProperty) is { } client
+            && (!Guid.TryParse(client, out var row) || !await registered.LiveAsync(row, ct)))
+        {
+            return "The client this token was issued to is revoked.";
+        }
+        if (token.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && await sessions.EndedAsync(session, ct))
+        {
+            return "The sign-in this token was issued under has ended.";
+        }
+        if (token.GetClaim(StaffUnit.Claim) is { } held
+            && (subject is null || !Guid.TryParse(held, out var grant) || !await staff.LiveAsync(grant, subject, ct)))
+        {
+            return "The staff grant this token was issued under is revoked.";
+        }
+        return null;
+    }
+}
+
+/// <summary>
+/// Every token the Host is presented, and every one a resource server introspects, held to <see cref="TokenHolds"/>: refused
+/// once what it's held to is gone. A request's token is set as the one credential its long-lived response (a stream) asks
+/// after again, so nothing it's held to is left out of the recheck.
+/// </summary>
+internal sealed class HeldTokens(TokenHolds holds, IServiceScopeFactory scopes, TimeProvider time)
+    : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>,
+      IOpenIddictServerHandler<OpenIddictServerEvents.ValidateIntrospectionRequestContext>
+{
+    public static OpenIddictValidationHandlerDescriptor Validated { get; } = OpenIddictValidationHandlerDescriptor
+        .CreateBuilder<OpenIddictValidationEvents.ProcessAuthenticationContext>()
+        .UseScopedHandler<HeldTokens>()
+        .SetOrder(int.MaxValue - 100_000)
+        .SetType(OpenIddictValidationHandlerType.Custom)
+        .Build();
+
+    public static OpenIddictServerHandlerDescriptor Introspected { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.ValidateIntrospectionRequestContext>()
+        .UseScopedHandler<HeldTokens>()
+        .SetOrder(OpenIddictServerHandlers.Introspection.ValidateAuthorizedParty.Descriptor.Order + 500)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
+    {
+        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal)
+        {
+            return;
+        }
+        if (await holds.RefusedAsync(principal, context.CancellationToken) is { } why)
+        {
+            context.Reject(Errors.InvalidToken, why);
+            return;
+        }
+        if (TokenHolds.Held(principal) && context.Transaction.GetHttpRequest()?.HttpContext is { } http)
+        {
+            http.Features.Set<IRecheckedCredential>(new Rechecked(scopes, principal, principal.GetExpirationDate(), time));
+        }
+    }
+
+    public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateIntrospectionRequestContext context)
+    {
+        if (!context.IsRejected && context.GenericTokenPrincipal is { } principal && await holds.RefusedAsync(principal, context.CancellationToken) is { } why)
+        {
+            context.Reject(Errors.InvalidToken, why);
+        }
+    }
+
+    /// <summary>Each recheck in a scope of its own: the request's may be gone, or busy, by the time a stream asks.</summary>
+    private sealed class Rechecked(IServiceScopeFactory scopes, ClaimsPrincipal token, DateTimeOffset? expires, TimeProvider time) : IRecheckedCredential
+    {
+        public async Task<bool> HoldsAsync(CancellationToken ct)
+        {
+            if (expires is { } at && at <= time.GetUtcNow())
+            {
+                return false;
+            }
+            await using var scope = scopes.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<TokenHolds>().RefusedAsync(token, ct) is null;
+        }
+    }
+}
