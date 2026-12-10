@@ -38,11 +38,21 @@ public interface IStaff
 }
 
 /// <summary>
-/// A grant of staff: to an address (canonical: an email upper-cased, a phone its <c>+</c> and digits) or an email domain
-/// (upper-cased), who granted it and when, when it was revoked, and the subjects it matched.
+/// A grant of staff: to one target, <paramref name="To"/> an address or a domain as <paramref name="Target"/> says, who granted
+/// it and when, when it was revoked, and the subjects it matched.
 /// </summary>
-public sealed record StaffGrant(Guid Id, [property: Personal] string? Address, string? Domain, string GrantedBy, DateTimeOffset GrantedAt, DateTimeOffset? RevokedAt,
+public sealed record StaffGrant(Guid Id, StaffTarget Target, [property: Personal] string To, string GrantedBy, DateTimeOffset GrantedAt, DateTimeOffset? RevokedAt,
     IReadOnlyList<string> Subjects);
+
+/// <summary>What a staff grant is to: one, never both.</summary>
+public enum StaffTarget
+{
+    /// <summary>An address, canonical (an email upper-cased, a phone its <c>+</c> and digits): the first person to sign in with it verified.</summary>
+    Address,
+
+    /// <summary>An email domain, upper-cased: each person who signs in with a verified email there.</summary>
+    Domain,
+}
 
 /// <summary>Levee.Identity's matching of a signing-in person to a grant, and its check of a staff token's grant, in Levee's staff unit.</summary>
 internal interface IStaffStore

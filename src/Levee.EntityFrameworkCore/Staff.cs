@@ -16,7 +16,7 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
     {
         var context = OfPlatform("grant staff", write: true);
         return Addresses.Canonical(address) is { } canonical
-            ? GrantedAsync(context, canonical, null, ct)
+            ? GrantedAsync(context, StaffTarget.Address, canonical, ct)
             : Task.FromResult<Result<StaffGrant>>(Error.Validation(LeveeErrors.InvalidInput, "The address is neither an email address nor a phone number (+ and 8 to 15 digits)."));
     }
 
@@ -24,17 +24,17 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
     {
         var context = OfPlatform("grant staff", write: true);
         return StaffText.Domain(domain) is { } canonical
-            ? GrantedAsync(context, null, canonical, ct)
+            ? GrantedAsync(context, StaffTarget.Domain, canonical, ct)
             : Task.FromResult<Result<StaffGrant>>(Error.Validation(LeveeErrors.InvalidInput, "The domain isn't one an email address could be at (example.com)."));
     }
 
-    private async Task<Result<StaffGrant>> GrantedAsync(OperationContext context, string? address, string? domain, CancellationToken ct)
+    private async Task<Result<StaffGrant>> GrantedAsync(OperationContext context, StaffTarget target, string to, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<GrantedRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", granted_by as \"GrantedBy\", granted_at as \"GrantedAt\", subjects as \"Subjects\" from {Schema}.levee_staff_grant({{0}}, {{1}}, {{2}})",
-            context.NewId(), address, domain)).ToListAsync(ct);
+            context.NewId(), target == StaffTarget.Address ? to : null, target == StaffTarget.Domain ? to : null)).ToListAsync(ct);
         return rows is [var row]
-            ? new StaffGrant(row.Id, address, domain, row.GrantedBy, row.GrantedAt, null, row.Subjects)
+            ? new StaffGrant(row.Id, target, to, row.GrantedBy, row.GrantedAt, null, row.Subjects)
             : Error.Conflict(LeveeErrors.Taken, "The grant's id is already a grant's.");
     }
 
@@ -57,7 +57,8 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
         return [.. (await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
                 $"select id as \"Id\", address as \"Address\", domain as \"Domain\", granted_by as \"GrantedBy\", granted_at as \"GrantedAt\", "
                 + $"revoked_at as \"RevokedAt\", subjects as \"Subjects\" from {Schema}.levee_staff_list()")).ToListAsync(ct))
-            .Select(r => new StaffGrant(r.Id, r.Address, r.Domain, r.GrantedBy, r.GrantedAt, r.RevokedAt, r.Subjects))];
+            .Select(r => new StaffGrant(r.Id, r.Address is null ? StaffTarget.Domain : StaffTarget.Address, r.Address ?? r.Domain!, r.GrantedBy, r.GrantedAt,
+                r.RevokedAt, r.Subjects))];
     }
 
     private OperationContext OfPlatform(string what, bool write)

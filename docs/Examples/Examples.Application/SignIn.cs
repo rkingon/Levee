@@ -47,7 +47,16 @@ internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantS
 {
     public async Task<Result<StaffGranted>> HandleAsync(GrantStaff operation, OperationContext context, CancellationToken ct)
     {
-        var granted = operation.Address is { } address ? await staff.GrantAsync(address, ct) : await staff.GrantDomainAsync(operation.Domain ?? "", ct);
+        var granted = await staff.GrantAsync(operation.Address, ct);
+        return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
+    }
+}
+
+internal sealed class GrantStaffDomainHandler(IStaff staff) : IOperationHandler<GrantStaffDomain, StaffGranted>
+{
+    public async Task<Result<StaffGranted>> HandleAsync(GrantStaffDomain operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = await staff.GrantDomainAsync(operation.Domain, ct);
         return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
     }
 }

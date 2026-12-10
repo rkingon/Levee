@@ -36,18 +36,17 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
     public async Task SignedOutAsync(string subject, string session, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        var first = (await db.Database.SqlQuery<bool>($"""
-            with prior as (select from identity.levee_ended_sessions where session = {session} and signed_out_at is not null)
+        await db.Database.ExecuteSqlAsync($"""
             insert into identity.levee_ended_sessions as e (session, subject, ended_at, signed_out_at) values ({session}, {subject}, {now}, {now})
             on conflict (session) do update set signed_out_at = coalesce(e.signed_out_at, excluded.signed_out_at)
-            returning not exists (select from prior) as "Value"
-            """).ToListAsync(ct)).Single();
-        await TellAsync(subject, session, first, ct);
+            """, ct);
+        await TellAsync(subject, session, ct);
     }
 
     /// <summary>
     /// Each confirmed sign-out the app's operation wasn't told of (a failed send, a stop between), told now while the
-    /// dispatcher still answers a send again from its first; past that it's never sent, and an operator is told.
+    /// dispatcher still answers a send again from its first; past that it's never sent, and an operator is told. A lifetime
+    /// that leaves no sweep inside that window refuses the start (<see cref="SignInCaller.ShortestLifetime"/>).
     /// </summary>
     public async Task RetryAsync(CancellationToken ct)
     {
@@ -57,38 +56,34 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
         }
         var untold = await db.Database.SqlQuery<Untold>($"""
             select subject as "Subject", session as "Session" from identity.levee_ended_sessions
-            where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {time.GetUtcNow().AddMinutes(-1)}
+            where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {time.GetUtcNow() - SignInCaller.Settle}
             order by signed_out_at limit 100
             """).ToListAsync(ct);
         foreach (var row in untold)
         {
             ct.ThrowIfCancellationRequested();
-            await TellAsync(row.Subject, row.Session, first: false, ct);
+            await TellAsync(row.Subject, row.Session, ct);
         }
     }
 
-    /// <param name="first">Whether it's sent by the request that signed the session out, so nothing before it could have committed.</param>
-    private async Task TellAsync(string subject, string session, bool first, CancellationToken ct)
+    private async Task TellAsync(string subject, string session, CancellationToken ct)
     {
         if (methods.SignOut is not { } signOut)
         {
             return;
         }
-        // Every later send is held to the window as it's about to go, whichever path asks: past it, the dispatcher's key no
-        // longer answers a send that committed before as its first.
-        if (!first)
+        // Held to the window as each send is about to go, whichever path asks: past it, the dispatcher's key no longer
+        // answers a send that committed before as its first.
+        var stranded = await db.Database.SqlQuery<bool>($"""
+            update identity.levee_ended_sessions set stranded_at = {time.GetUtcNow()}
+            where session = {session} and signed_out_at is not null and told_at is null and stranded_at is null
+              and signed_out_at < {time.GetUtcNow() - SignInCaller.ReplayWindow(levee)}
+            returning true as "Value"
+            """).ToListAsync(ct);
+        if (stranded.Count > 0)
         {
-            var stranded = await db.Database.SqlQuery<bool>($"""
-                update identity.levee_ended_sessions set stranded_at = {time.GetUtcNow()}
-                where session = {session} and signed_out_at is not null and told_at is null and stranded_at is null
-                  and signed_out_at < {time.GetUtcNow() - SignInCaller.ReplayWindow(levee)}
-                returning true as "Value"
-                """).ToListAsync(ct);
-            if (stranded.Count > 0)
-            {
-                LogStranded(log, session, subject);
-                return;
-            }
+            LogStranded(log, session, subject);
+            return;
         }
         if (!await db.Database.SqlQuery<bool>($"""
                 select exists (select from identity.levee_ended_sessions

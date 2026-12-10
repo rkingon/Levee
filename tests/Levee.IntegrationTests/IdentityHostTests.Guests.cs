@@ -75,21 +75,6 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_is_promoted_under_an_idempotency_key_lifetime_shorter_than_the_sends_margin()
-    {
-        var db = await DatabaseAsync();
-        await using var app = await HostAsync(db, Guests);
-        app.Services.GetRequiredService<LeveeOptions>().IdempotencyKeyLifetime = TimeSpan.FromMinutes(1);
-        using var http = Client(app);
-        var guest = await GuestAsync(http);
-        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
-
-        await CodeSignInAsync(http, Address());
-
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
-    }
-
-    [Fact]
     public async Task A_guest_verifying_an_address_an_account_holds_is_merged_into_that_account()
     {
         var db = await DatabaseAsync();

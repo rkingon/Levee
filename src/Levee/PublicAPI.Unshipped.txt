@@ -27,11 +27,7 @@ Levee.IStaff.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) 
 Levee.LeveeOptions.Staff() -> Levee.LeveeOptions!
 Levee.StaffGrant
 Levee.StaffGrant.<Clone>$() -> Levee.StaffGrant!
-Levee.StaffGrant.Address.get -> string?
-Levee.StaffGrant.Address.init -> void
-Levee.StaffGrant.Deconstruct(out System.Guid Id, out string? Address, out string? Domain, out string! GrantedBy, out System.DateTimeOffset GrantedAt, out System.DateTimeOffset? RevokedAt, out System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
-Levee.StaffGrant.Domain.get -> string?
-Levee.StaffGrant.Domain.init -> void
+Levee.StaffGrant.Deconstruct(out System.Guid Id, out Levee.StaffTarget Target, out string! To, out string! GrantedBy, out System.DateTimeOffset GrantedAt, out System.DateTimeOffset? RevokedAt, out System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
 Levee.StaffGrant.Equals(Levee.StaffGrant? other) -> bool
 Levee.StaffGrant.GrantedAt.get -> System.DateTimeOffset
 Levee.StaffGrant.GrantedAt.init -> void
@@ -41,9 +37,16 @@ Levee.StaffGrant.Id.get -> System.Guid
 Levee.StaffGrant.Id.init -> void
 Levee.StaffGrant.RevokedAt.get -> System.DateTimeOffset?
 Levee.StaffGrant.RevokedAt.init -> void
-Levee.StaffGrant.StaffGrant(System.Guid Id, string? Address, string? Domain, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
+Levee.StaffGrant.StaffGrant(System.Guid Id, Levee.StaffTarget Target, string! To, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
 Levee.StaffGrant.Subjects.get -> System.Collections.Generic.IReadOnlyList<string!>!
 Levee.StaffGrant.Subjects.init -> void
+Levee.StaffGrant.Target.get -> Levee.StaffTarget
+Levee.StaffGrant.Target.init -> void
+Levee.StaffGrant.To.get -> string!
+Levee.StaffGrant.To.init -> void
+Levee.StaffTarget
+Levee.StaffTarget.Address = 0 -> Levee.StaffTarget
+Levee.StaffTarget.Domain = 1 -> Levee.StaffTarget
 override Levee.StaffGrant.Equals(object? obj) -> bool
 override Levee.StaffGrant.GetHashCode() -> int
 override Levee.StaffGrant.ToString() -> string!

@@ -113,10 +113,10 @@ public sealed class SignInTests(PipelineFixture pipeline)
             await seed.ExecuteNonQueryAsync(Ct);
         }
 
-        var byAddress = await Dispatcher.SendAsync(new GrantStaff($"kim-{Guid.NewGuid():N}@corp.example", null), staff, Ct);
-        var byDomain = await Dispatcher.SendAsync(new GrantStaff(null, $"{Guid.NewGuid():N}.corp.example"), staff, Ct);
-        var notADomain = await Dispatcher.SendAsync(new GrantStaff(null, "corp"), staff, Ct);
-        var byPerson = await Dispatcher.SendAsync(new GrantStaff("lee@corp.example", null), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+        var byAddress = await Dispatcher.SendAsync(new GrantStaff($"kim-{Guid.NewGuid():N}@corp.example"), staff, Ct);
+        var byDomain = await Dispatcher.SendAsync(new GrantStaffDomain($"{Guid.NewGuid():N}.corp.example"), staff, Ct);
+        var notADomain = await Dispatcher.SendAsync(new GrantStaffDomain("corp"), staff, Ct);
+        var byPerson = await Dispatcher.SendAsync(new GrantStaff("lee@corp.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
 
         Assert.True(byAddress.IsSuccess, byAddress.Error?.Message);
         Assert.NotEqual(byAddress.Value.Grant, byDomain.Value.Grant);

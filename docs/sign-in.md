@@ -417,11 +417,15 @@ email at a domain:
 
 <!-- snippet: staff-grant -->
 ```csharp
-// The platform's grant of staff: to one address, or to every verified email at a domain. Whoever it matches as they sign in
-// is staff where the sign-in decision admits them, held to the grant from then on.
-[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address, or to every address at a domain.", Platform = true,
+// The platform's grants of staff: to one address, or to every verified email at a domain. Whoever one matches as they sign
+// in is staff where the sign-in decision admits them, held to the grant from then on.
+[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address.", Platform = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantStaff([property: Personal] string? Address, string? Domain) : IOperation<StaffGranted>;
+public sealed record GrantStaff([property: Personal] string Address) : IOperation<StaffGranted>;
+
+[Operation("staff.grant_domain", "platform-admin", Summary = "Grants staff to every verified email at a domain.", Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaffDomain(string Domain) : IOperation<StaffGranted>;
 
 public sealed record StaffGranted(Guid Grant);
 ```
@@ -433,7 +437,16 @@ internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantS
 {
     public async Task<Result<StaffGranted>> HandleAsync(GrantStaff operation, OperationContext context, CancellationToken ct)
     {
-        var granted = operation.Address is { } address ? await staff.GrantAsync(address, ct) : await staff.GrantDomainAsync(operation.Domain ?? "", ct);
+        var granted = await staff.GrantAsync(operation.Address, ct);
+        return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
+    }
+}
+
+internal sealed class GrantStaffDomainHandler(IStaff staff) : IOperationHandler<GrantStaffDomain, StaffGranted>
+{
+    public async Task<Result<StaffGranted>> HandleAsync(GrantStaffDomain operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = await staff.GrantDomainAsync(operation.Domain, ct);
         return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
     }
 }
@@ -442,18 +455,21 @@ internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantS
 
 The first grant comes before there's any staff to send it, so it's sent by the platform's own server: a client the Tool
 registers, `LeveeIdentitySetup.PlatformClientAsync(owner, "backoffice", secret, ["platform-admin"], ct)`
-([Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant`
-([Over HTTP](clients.md#over-http)) with its token, made the app's `[SignedIn(Caller.Platform)]` record, which the
+([Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant` with
+`{"address": "kim@corp.example"}`, or `POST /ops/staff.grant_domain` with `{"domain": "corp.example"}`
+([Over HTTP](clients.md#over-http)), with its token, made the app's `[SignedIn(Caller.Platform)]` record, which the
 policy grants `platform-admin` at the platform's scope. Staff it matched send the next grants where the policy grants
 them `platform-admin` too. There's no grant the Tool writes as the owner: a grant is the platform's write, recorded as
-whoever sent it (`StaffGrant.GrantedBy`).
+whoever sent it (`StaffGrant.GrantedBy`). A grant is to one target, never both: `StaffGrant.Target` says which
+(`StaffTarget.Address` or `StaffTarget.Domain`) and `StaffGrant.To` holds it, canonical.
 
 A grant matches a person as they sign in, by the same verified addresses an invitation is matched against (a confirmed
 email or phone, an email a trusted provider vouches for): an address's grant the first person to sign in with it, and no
-one else after; a domain's each person with a verified email there. Once matched, a person is staff by their subject,
-whatever becomes of the address. The sign-in decision is told (`attempt.Staff`) and still says which web admits staff
-([above](#staff-and-who-signs-into-which-web)): admitted as `SignInAs.Staff`, the session is held to that grant, so
-revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
+one else after; a domain's each person with a verified email there. A sign-in records every grant it matches, whatever
+grant the person already holds, so an address's grant made for someone already staff by their domain is theirs at their
+next sign-in. Once matched, a person is staff by their subject, whatever becomes of the address. The sign-in decision is
+told (`attempt.Staff`) and still says which web admits staff ([above](#staff-and-who-signs-into-which-web)): admitted as
+`SignInAs.Staff`, the session is held to that grant, so revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
 under it included, whatever grant matches them later; their next sign-in is decided afresh. `IStaff.ListAsync` lists
 every grant with whom it matched, which a sign-in changes outside any operation, so neither it nor a read that reaches it
 through others is ever kept (`[Cached]`). Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
@@ -480,13 +496,15 @@ page, plain, and the first sign-in through it lands the person in the tenant:
   invitation is theirs.
 
 A provider vouches for an email only where the app says it may, per scheme, and how its answer vouches is the app's to
-say. The address is matched by an invitation and nothing else: it never finds an account, signs anyone in by a code or
-links a login, and it isn't the account's confirmed address, which only a code makes.
+say. The address is matched by an invitation and by the platform's staff grants ([above](#staff-granted-by-the-platform)),
+an address's or its domain's, and nothing else: it never finds an account, signs anyone in by a code or links a login,
+and it isn't the account's confirmed address, which only a code makes. So a provider trusted to vouch for a domain's
+mailboxes makes staff of whoever it vouches for there, where the platform grants staff that domain.
 
 <!-- snippet: vouched-email -->
 ```csharp
 // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
-// matches an invitation and nothing else: never an account's address, which only a code confirms.
+// matches an invitation and a staff grant, nothing else: never an account's address, which only a code confirms.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .ExternalLogins()
         .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"
@@ -1215,8 +1233,9 @@ declared where sign-in composes, `.SignsOut(ended => new SignedOut(ended.Subject
 It's sent once per sign-in, under a key of its session, after a confirmed sign-out alone: a sign-in a web's revocation
 ended, its cookie gone and no hint naming it, isn't one its person confirmed. A send that fails is sent again by the
 provider's sweep while the dispatcher still answers a repeat from its first (`IdempotencyKeyLifetime`), and logged at
-Error once past it. An ended sign-in is kept, not swept: what bounds every credential that could still carry it isn't
-recorded.
+Error once past it; a lifetime under 20 minutes, which leaves no sweep inside that window, refuses the start, with
+`SignsOut` or `Guests` declared. An ended sign-in is kept, not swept: what bounds every credential that could still
+carry it isn't recorded.
 
 ## Certificates
 
@@ -1225,9 +1244,9 @@ The provider signs its tokens with one certificate and encrypts its access token
 (`Identity:Signing:0:Path`, `Identity:Signing:1:Path`, with their `Password`s): the newest signs and encrypts from then on,
 and every one configured still validates and decrypts what it issued. The old one comes out once nothing it issued is
 still honored (an access token's lifetime after the new one went in; a refresh token is its session's, re-issued under
-the new one at its next refresh). The newest is the one issued last, which must also expire last: a configuration where an
-older certificate outlives it or expires with it, so OpenIddict could keep using the older one, refuses to start, naming
-both.
+the new one at its next refresh). A replacement can be staged ahead, valid from later. Each certificate must expire after
+every one it overlaps that's valid from earlier: a configuration where an older one outlives a newer, staged or not, or
+expires with it, so OpenIddict could keep using the older one, refuses to start, naming both.
 
 ## In development
 
@@ -1420,8 +1439,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **The provider:** Levee.Identity, or an external one with the app's own delegate.
 - **The methods:** which, declared on `o.SignIn`; a password's second factor; the operations that send a code and keep a
   guest's work, and their vendor.
-- **Which providers vouch for an email an invitation matches:** none unless the app says, and how each one's answer
-  vouches (`EmailVouchedBy`).
+- **Which providers vouch for an email an invitation or a staff grant matches:** none unless the app says, and how each
+  one's answer vouches (`EmailVouchedBy`).
 - **Who signs into which web, as what:** `o.SignIn.Decides(...)`, the app's read of its own data, the platform's staff
   grants, the person's memberships and invitations, and the provider's claims, per client.
 - **Who's staff:** grants by address or domain (`o.Staff()`, `IStaff`), or the app's own table read by its decision.

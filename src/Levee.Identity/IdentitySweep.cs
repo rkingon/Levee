@@ -96,7 +96,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         var guests = services.GetRequiredService<GuestStore>();
         var users = services.GetRequiredService<UserManager<IdentityUser>>();
         var accounts = services.GetRequiredService<Accounts>();
-        foreach (var pending in await guests.PendingAsync(now.AddMinutes(-5), ct))
+        foreach (var pending in await guests.PendingAsync(now - SignInCaller.Settle, ct))
         {
             ct.ThrowIfCancellationRequested();
             if (await users.FindByIdAsync(pending.Subject) is { } guest)

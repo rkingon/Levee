@@ -1380,16 +1380,21 @@ there to write it with.
 - `Caller { get; } -> Levee.Caller`
 - `SignedInAttribute(Levee.Caller caller) -> void`
 
-**`Levee.StaffGrant`**: A grant of staff: to an address (canonical: an email upper-cased, a phone its `+` and digits) or an email domain (upper-cased), who granted it and when, when it was revoked, and the subjects it matched.
+**`Levee.StaffGrant`**: A grant of staff: to one target, `To` an address or a domain as `Target` says, who granted it and when, when it was revoked, and the subjects it matched.
 
-- `Address { get; init; } -> string?`
-- `Domain { get; init; } -> string?`
 - `GrantedAt { get; init; } -> System.DateTimeOffset`
 - `GrantedBy { get; init; } -> string!`
 - `Id { get; init; } -> System.Guid`
 - `RevokedAt { get; init; } -> System.DateTimeOffset?`
-- `StaffGrant(System.Guid Id, string? Address, string? Domain, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void`
+- `StaffGrant(System.Guid Id, Levee.StaffTarget Target, string! To, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void`
 - `Subjects { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `Target { get; init; } -> Levee.StaffTarget`
+- `To { get; init; } -> string!`
+
+**`Levee.StaffTarget`**: What a staff grant is to: one, never both.
+
+- `Address = 0 -> Levee.StaffTarget`: An address, canonical (an email upper-cased, a phone its `+` and digits): the first person to sign in with it verified.
+- `Domain = 1 -> Levee.StaffTarget`: An email domain, upper-cased: each person who signs in with a verified email there.
 
 **`Levee.SubjectKind`**: Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's operators.
 
@@ -1776,7 +1781,7 @@ there to write it with.
 - `CodesPerClientPerHour { get; set; } -> int`: How many codes one client address may ask for in an hour, whatever addresses it names.
 - `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
-- `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email an invitation matches (`IVerifiedAddresses`), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time an invitation is matched, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
+- `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email (`IVerifiedAddresses`) that an invitation and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
 - `Guests<TOperation>(System.Func<Levee.Identity.GuestPromotion!, TOperation>! promote) -> Levee.Identity.SignInMethods!`
