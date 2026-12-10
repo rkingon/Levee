@@ -45,7 +45,8 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         {
             return null;
         }
-        if (root.Where is { } where && !await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, where, ct))
+        // The mapped query decides whether the row is a connection (its query filters, and where when given), as listing does.
+        if (!await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, root.Where, ct))
         {
             return null;
         }
@@ -373,16 +374,20 @@ internal static class Identifiers
     public static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 }
 
-/// <summary>Whether the app's <c>where</c> takes the row: its root's own query, over the row its key names.</summary>
+/// <summary>Whether a root's model takes the row: its own query, query filters and all, over the row its key names.</summary>
 internal abstract class RootQuery
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, RootQuery> Made = new();
 
     public static RootQuery Of(Type root) => Made.GetOrAdd(root, r => (RootQuery)Activator.CreateInstance(typeof(RootQuery<>).MakeGenericType(r))!);
 
-    public abstract Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct);
+    /// <summary>Whether the root's mapped query, and <paramref name="where"/> when given, takes the row <paramref name="key"/> names.</summary>
+    public abstract Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression? where, CancellationToken ct);
 
-    /// <summary>The key of every row <paramref name="where"/> takes, as the database holds it (a typed id's Guid).</summary>
+    /// <summary>
+    /// The key of every row the root's mapped query, and <paramref name="where"/> when given, takes, as the database holds it (a
+    /// typed id's Guid).
+    /// </summary>
     public abstract Task<IReadOnlyList<Guid>> KeysAsync(DbContext db, string relation, IProperty key, LambdaExpression? where, CancellationToken ct);
 }
 
@@ -394,23 +399,24 @@ internal sealed class RootQuery<TRoot> : RootQuery
 
     private static string All(string relation) => "select * from " + relation;
 
-    public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct) =>
-        db.Set<TRoot>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter<Guid>("levee_key", key))
-            .Where((Expression<Func<TRoot, bool>>)where)
-            .AnyAsync(ct);
+    public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression? where, CancellationToken ct) =>
+        Taken(db, Sql(relation, keyColumn), where, new NpgsqlParameter<Guid>("levee_key", key)).AnyAsync(ct);
 
     public override async Task<IReadOnlyList<Guid>> KeysAsync(DbContext db, string relation, IProperty key, LambdaExpression? where, CancellationToken ct)
     {
-        var rows = db.Set<TRoot>().FromSqlRaw(All(relation)).AsNoTracking();
-        if (where is not null)
-        {
-            rows = rows.Where((Expression<Func<TRoot, bool>>)where);
-        }
+        var rows = Taken(db, All(relation), where);
         var read = typeof(RootQuery<TRoot>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
             .MakeGenericMethod(key.ClrType);
         var keys = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
         var converter = key.GetTypeMapping().Converter;
         return [.. keys.Select(k => (Guid)(converter is null ? k : converter.ConvertToProvider(k))!)];
+    }
+
+    /// <summary>The rows the root's model takes, query filters and all, and <paramref name="where"/> when given: one query for a row and for all.</summary>
+    private static IQueryable<TRoot> Taken(DbContext db, string sql, LambdaExpression? where, params object[] parameters)
+    {
+        var rows = db.Set<TRoot>().FromSqlRaw(sql, parameters).AsNoTracking();
+        return where is null ? rows : rows.Where((Expression<Func<TRoot, bool>>)where);
     }
 
     private static async Task<List<object?>> Keys<TKey>(IQueryable<TRoot> rows, string name, CancellationToken ct) =>

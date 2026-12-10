@@ -110,6 +110,16 @@ public sealed class SiteLine : HookLine
     public static SiteLine Of(Guid id, string project) => new() { Id = id, Project = project };
 }
 
+/// <summary>A project's line its model's query filter hides once it's turned off.</summary>
+public sealed class FilteredLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public static FilteredLine Of(Guid id, string project) => new() { Id = id, Project = project };
+}
+
 /// <summary>A number under a project's line, polled on its own: an aggregate of its own, its owner the project's.</summary>
 public sealed class LineNumber : IAggregateRoot
 {
@@ -301,6 +311,8 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         create policy rogue_reads on rogue_lines for select using (true);
         create table site_lines (id uuid primary key, project text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
         {LeveeSchema.Isolation("site_lines", "project")}
+        create table filtered_lines (id uuid primary key, project text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.Isolation("filtered_lines", "project")}
         create table line_numbers (id uuid primary key, line uuid not null, project text not null, number text not null, active boolean not null);
         {LeveeSchema.Isolation("line_numbers", "project")}
         create table sent_texts (id uuid primary key, line uuid not null, project text not null, vendor_id text not null, sent_at timestamptz not null,
@@ -447,6 +459,14 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
             e.Property(c => c.Sender).HasColumnName("sender");
             e.Property(c => c.Received).HasColumnName("received");
         });
+        modelBuilder.Entity<FilteredLine>(e =>
+        {
+            Line(e, "filtered_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Project).HasColumnName("project");
+            e.HasQueryFilter(l => l.Enabled);
+        });
         modelBuilder.Entity<KeptLine>(e =>
         {
             Line(e, "kept_lines");
@@ -509,6 +529,7 @@ internal sealed class EfHookLines(InboundRootsDb db) : IHookLines
         "mode" => await db.Set<ModeLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "site" => await db.Set<SiteLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "kept" => await db.Set<KeptLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        "filtered" => await db.Set<FilteredLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         _ => null,
     };
 
@@ -558,6 +579,7 @@ internal sealed class ChangeHookLineHandler(IHookLines lines) : IOperationHandle
                 "platform" => PlatformAccount.Of(operation.Id, operation.Owner!),
                 "site" => SiteLine.Of(operation.Id, operation.Owner!),
                 "kept" => KeptLine.Of(operation.Id, operation.Owner!),
+                "filtered" => FilteredLine.Of(operation.Id, operation.Owner!),
                 _ => ModeLine.Of(operation.Id, operation.Owner!),
             };
             if (operation.Secret is { } first)
@@ -691,7 +713,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "labels" or "extensions" or "extensions-where" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "labels" or "extensions" or "extensions-where" or "filtered" or "filtered-where" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" or "telnyx-now" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
@@ -721,6 +743,17 @@ internal abstract class HookSource(string name) : IInboundSource<HookBody>
 }
 
 internal sealed class ProjectHooks() : HookSource("projects");
+
+internal sealed class FilteredHooks() : HookSource("filtered");
+
+internal sealed class WhereFilteredHooks() : HookSource("filtered-where");
+
+/// <summary>A connection's poll that finds nothing: whether it reads at all is what's asked of it.</summary>
+internal sealed class EmptyPoll : IInboundPoll<HookBody>
+{
+    public Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        Task.FromResult<Result<InboundPage<HookBody>>>(new InboundPage<HookBody>([], poll.Cursor));
+}
 
 /// <summary>A partition's line: written where the body names, or, naming none, in the partition's live scope.</summary>
 internal class ModeHooks(string name = "modes") : HookSource(name)

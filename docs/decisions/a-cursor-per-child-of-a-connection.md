@@ -18,7 +18,9 @@ whole, so a 0.11.0 Host polls through the schema's upgrade.
 
 **Why:** a consumer's account carries several numbers (or mailboxes, channels), each with its own feed at the vendor; one
 cursor per account mixed them, and a number the vendor refused held back the rest. Which children an account has is the
-app's (rows it provisioned), so Levee reads them as it reads roots, with `where`.
+app's (rows it provisioned), so Levee reads them as it reads roots: through the model's own query, its query filters and
+`where` alike, for the root a delivery or a poll names as for the rows a fan-out lists, so a row the model hides is no
+connection and no child, `where` given or not.
 
 Not taken:
 - **Children the poll lists from the vendor on each fan-out:** a vendor read per root per tick, and no rows to hold the set to
