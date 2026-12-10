@@ -171,7 +171,8 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         var key = type.FindPrimaryKey()!.Properties[0];
         var name = PropertyOf(children.Name);
         var age = children.Age is { } aged ? PropertyOf(aged) : null;
-        var (keyColumn, nameColumn, rootKey) = (Identifiers.Quote(Column(type, key)), ColumnOf(children.Name), ColumnOf(children.RootKey));
+        var (keyColumn, nameColumn, ageColumn, rootKey) = (Identifiers.Quote(Column(type, key)), ColumnOf(children.Name),
+            age is null ? null : Identifiers.Quote(Column(type, age)), ColumnOf(children.RootKey));
         string[]? held = null;
         if (locking)
         {
@@ -206,8 +207,9 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
         // The owner as the database holds it, what the table's policies compare; the key as text, only for a log.
         command.CommandText = $"select c.{rootKey}, {(isolation.Column is { } owner ? $"c.{Identifiers.Quote(owner)}::text" : "null::text")}, c.{keyColumn}::text, "
-            + $"c.{nameColumn}, {(age is null ? "null" : $"c.{Identifiers.Quote(Column(type, age))}")} from {relation} c "
-            + $"where c.{keyColumn} in ({command.CommandText})" + (held is null ? "" : " and c.tableoid::text || ':' || c.ctid::text = any(@levee_held)") + $" order by c.{keyColumn}";
+            + $"c.{nameColumn}, {(ageColumn is null ? "null" : $"c.{ageColumn}")} from {relation} c "
+            + $"where c.{keyColumn} in ({command.CommandText})" + (held is null ? "" : " and c.tableoid::text || ':' || c.ctid::text = any(@levee_held)")
+            + $" order by c.{keyColumn}";
         if (held is not null)
         {
             command.Parameters.Add(new NpgsqlParameter<string[]>("levee_held", held));

@@ -712,9 +712,9 @@ Never 4xx for the payload's shape: a payload that doesn't read as the source's r
 back to a vendor that would retry it or give up on the endpoint. The record is read tolerantly, so a member the vendor adds
 reaches the hook. A member the vendor may leave out has a default, `string? Phone = null`: nullable says its value may be
 null, the default says it may be absent. One with no default that a payload leaves out doesn't read (`it lacks phone`),
-and the delivery is rejected, answered 2xx as every kept delivery is. Its members are read as camelCase, unless the source says how its vendor names them, `o.Naming` on its
-`AddLeveeInbound` (`JsonKnownNamingPolicy.SnakeCaseLower` for `message_id`), or a member says it, `[JsonPropertyName]`; a
-poll's record is written the same way before it's read back.
+and the delivery is rejected, answered 2xx as every kept delivery is. Its members are read as camelCase, unless the
+source says how its vendor names them, `o.Naming` on its `AddLeveeInbound` (`JsonKnownNamingPolicy.SnakeCaseLower` for
+`message_id`), or a member says it, `[JsonPropertyName]`; a poll's record is written the same way before it's read back.
 
 A delivery's event id comes from what its signature covers (a signed header, a member of the signed body), never the
 bound record. One that names no event is kept and rejected, unless the source identifies deliveries by their body's hash
@@ -956,8 +956,8 @@ processed as in production: `LeveeStandardWebhook.Delivery(path, secret, body, e
 Webhooks source, `secret` the `whsec_` text its connection is given, sent with the Host's test client; then it waits for what processing committed, as a job's test does
 ([Testing](testing.md#jobs-and-processes)). The 2xx says the delivery was kept, not that it read: a test asserts what its
 hook wrote, through the app's own reads, or how it ended, through an operation of the app's over
-[`IInboundDeliveries.ListAsync`](#looked-at-and-replayed). A source signed another way is posted as its vendor documents, its `Verify`
-held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
+[`IInboundDeliveries.ListAsync`](#looked-at-and-replayed). A source signed another way is posted as its vendor documents,
+its `Verify` held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
 Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
 
 A kept vector's timestamp is outside the five-minute window minutes after it was signed, so it can't go through the route
