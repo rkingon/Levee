@@ -156,6 +156,12 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             o.PolledPer<ProjectLine, LineLabel>(l => l.Line, l => l.Name, where: l => l.Active);
             o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
         });
+        builder.Services.AddLeveeInbound<CodeHooks, HookBody>("codes", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineCode>(c => c.Line, c => c.Name, where: c => c.Active);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
         builder.Services.AddLeveeInbound<ExtensionHooks, HookBody>("extensions", o =>
         {
             o.PollFrom<ProjectLine>(where: l => l.Enabled);
@@ -512,6 +518,145 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal(PollEnd.Gone, await host.PollAsync(source, line, child: "retired"));
     }
 
+    /// <summary>A label its <c>where</c> leaves out, holding a name its converter can't read: its sibling is listed and polled all the same.</summary>
+    [Fact]
+    public async Task A_child_left_out_whose_name_its_converter_cant_read_holds_back_no_sibling()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"insert into line_labels values (gen_random_uuid(), '{line}', 'acme', 'stored:general', true), (gen_random_uuid(), '{line}', 'acme', 'old', false)");
+
+        var due = await host.Poller.DueAsync(host.Source("labels"), Ct);
+
+        Assert.Equal(["general"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("labels", line, child: "general"));
+    }
+
+    /// <summary>
+    /// An extension its query filter hides, holding a name its converter can't read: listed or named, it's no child and is never
+    /// read, and its sibling is polled, a <c>where</c> given or not.
+    /// </summary>
+    [Theory]
+    [InlineData("extensions")]
+    [InlineData("extensions-where")]
+    public async Task A_child_its_query_filter_hides_whose_name_its_converter_cant_read_is_never_read_and_holds_back_no_sibling(string source)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"insert into line_extensions values (gen_random_uuid(), '{line}', 'acme', 'listed', true), (gen_random_uuid(), '{line}', 'acme', '!bad', false)");
+
+        var due = await host.Poller.DueAsync(host.Source(source), Ct);
+
+        Assert.Equal(["listed"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync(source, line, child: "!bad"));
+        Assert.Equal(0, NumberFeed.Of(line, "!bad").Reads);
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(source, line, child: "listed"));
+    }
+
+    /// <summary>
+    /// A code kept under a key from before its converter ("007") is the code its row is, matched by the key as it's stored; one
+    /// left out whose key is that code written back ("7"), holding a name its converter can't read, and one whose key doesn't
+    /// read at all, are never read, and hold back nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_child_matched_by_its_stored_key_and_none_left_out_read_whatever_their_keys_hold()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"""
+            insert into line_codes values ('007', '{line}', 'acme', 'legacy', true), ('7', '{line}', 'acme', '!bad', false),
+              ('99999999999999', '{line}', 'acme', 'past', false)
+            """);
+
+        var due = await host.Poller.DueAsync(host.Source("codes"), Ct);
+
+        Assert.Equal(["legacy"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("codes", line, child: "legacy"));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("codes", line, child: "!bad"));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync("codes", line, child: "past"));
+        Assert.Equal(0, NumberFeed.Of(line, "!bad").Reads + NumberFeed.Of(line, "past").Reads);
+    }
+
+    /// <summary>
+    /// A text of another project's under the line, named as the line's own is, its age past what its converter reads: it's no
+    /// child of the line's, so it's never read, and the line's own is listed and polled.
+    /// </summary>
+    [Fact]
+    public async Task A_child_whose_owner_isnt_its_lines_and_whose_age_cant_be_read_holds_back_no_namesake()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"""
+            insert into aged_texts values (gen_random_uuid(), '{line}', 'acme', 'tx-1', extract(epoch from now() - interval '1 hour')::bigint),
+              (gen_random_uuid(), '{line}', 'rocket', 'tx-1', 1000000000000000)
+            """);
+
+        var due = await host.Poller.DueAsync(host.Source("aged"), Ct);
+
+        Assert.Equal(["tx-1"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync("aged", line, child: "tx-1"));
+    }
+
+    /// <summary>
+    /// A number changed by a change still holding its row as the page comes to be kept: the accept waits for it and reads the
+    /// number as it's left. Retired, or moved to another line or project, nothing is kept and the cursor stays where it was;
+    /// still the line's own (a new version of its row), the page is kept.
+    /// </summary>
+    [Theory]
+    [InlineData("active = false", false)]
+    [InlineData("line = gen_random_uuid()", false)]
+    [InlineData("project = 'rocket'", false)]
+    [InlineData("active = true", true)]
+    public async Task A_number_changed_while_its_page_is_kept_is_waited_for_and_its_page_kept_only_while_its_still_the_lines(string change, bool kept)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await NumberAsync(db, line, "+15550001");
+        var feed = NumberFeed.Of(line, "+15550001");
+        feed.Add("a");
+        feed.Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var polling = host.PollAsync("lines", line, child: "+15550001");
+        await feed.Waiting.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await using (var connection = new NpgsqlConnection(db.Owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var changing = await connection.BeginTransactionAsync(Ct);
+            await using (var platform = new NpgsqlCommand("select set_config('levee.platform', 'on', true)", connection, changing))
+            {
+                await platform.ExecuteNonQueryAsync(Ct);
+            }
+            await using (var update = new NpgsqlCommand($"update line_numbers set {change} where line = '{line}' and number = '+15550001'", connection, changing))
+            {
+                Assert.Equal(1, await update.ExecuteNonQueryAsync(Ct));
+            }
+            feed.Gate.SetResult();
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while ((long)(await OwnerAsync(db.Owner,
+                "select count(*) from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query like '%line_numbers%for share%'"))! == 0)
+            {
+                Assert.True(DateTime.UtcNow < deadline, "The accept never waited for the number.");
+                await Task.Delay(50, Ct);
+            }
+            Assert.False(polling.IsCompleted);
+            await changing.CommitAsync(Ct);
+        }
+
+        Assert.Equal(kept ? PollEnd.Accepted : PollEnd.Lost, await polling);
+        Assert.Equal(kept ? 1L : 0L, (long)(await OwnerAsync(db.Owner, "select count(*) from levee_inbound where source = 'lines'"))!);
+        Assert.Equal($"{line:D}@scope:acme#+15550001={(kept ? "1" : "-")}", await CursorsAsync(db, "lines"));
+    }
+
     /// <summary>
     /// Each sent text's status polled by its age: due again at its age's step, unpolled past the last; a status already kept read
     /// again keeps nothing; and an earlier status's write retried after a later one committed leaves the later.
@@ -809,6 +954,8 @@ internal sealed class AgedHooks() : RecordedHooks("aged");
 internal sealed class ThreadHooks() : RecordedHooks("threads");
 
 internal sealed class LabelHooks() : RecordedHooks("labels");
+
+internal sealed class CodeHooks() : RecordedHooks("codes");
 
 internal sealed class ExtensionHooks() : RecordedHooks("extensions");
 

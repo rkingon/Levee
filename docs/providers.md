@@ -970,7 +970,6 @@ internal sealed record AcmeToken(string AccessToken, int ExpiresIn);
 internal static void AddAcmeAuth(IServiceCollection services, IConfiguration configuration)
 {
     services.AddLeveeProvider<AcmeAuthApi>(http => http.BaseAddress = new Uri(configuration["AcmeAuth:Url"] ?? "https://auth.acme.example/"));
-    services.AddLeveeProvider<AcmeLookupsApi>(http => http.BaseAddress = new Uri(configuration["AcmeLookups:Url"] ?? "https://api.acme.example/"));
 }
 ```
 <!-- end-snippet -->
