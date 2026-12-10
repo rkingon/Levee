@@ -59,6 +59,7 @@ public enum ProbeClientState
     Pending,
     Active,
     Revoked,
+    AwaitingHandOver,
 }
 
 public sealed record ProbeClient(string ClientId, ProbeClientState State, DateTimeOffset? ActivatedAt);
