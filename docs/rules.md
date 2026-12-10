@@ -3139,13 +3139,15 @@ the same, so what a property would answer, or an event tell the step, is a metho
 Each method answers `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`, never `void` or anything else, so no adapter's is
 `async void`, which the step couldn't wait for (an indexer's accessor is never async). A static member runs no adapter, so
 it's none of this rule's: it's declared and called as any static member is. Each
-is passed the token it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
+is passed the token it was handed (the lambda's, or a helper's own parameter, never written: no assignment, deconstruction,
+`ref` or `out`, or `ref` taken to it), as is a helper the port is handed to, never
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
 
 The step disposes the port's adapter as its run completes, so the port's task is the step's to wait for: awaited where
 it's called, or what a function that isn't async returns, which is that function's own completion. Kept in a local,
-discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`), it can outlive
+discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`, a `foreach`
+disposing its enumerator, which one over an array, a string or a span doesn't), it can outlive
 the step: whatever runs between the call and its await may end the step first. A helper the port is handed to is
 waited for the same way, so it's never `async void` or an iterator. A `nameof` names the port without running anything.
 

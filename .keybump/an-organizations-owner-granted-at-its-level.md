@@ -13,7 +13,12 @@ bump: patch
   not its text, where a comment naming Levee.Identity counted as signing in.
 - **`generate operation --result SignInAs`** answers Levee's own type, declaring no record of the app's beside it that
   every file it writes would find ambiguous. Levee's types are told by name and arity, as C# tells them: `--result
-  FeedPage` declares the app's own `FeedPage`, where it declared nothing, and `FeedPage<NoteRow>` answers Levee's.
+  FeedPage` declares the app's own `FeedPage`, where it declared nothing, and `FeedPage<NoteRow>` answers Levee's. The
+  app's own types are found by name and arity too: a generic the Contracts project declares with that arity is reused
+  (`FeedPage<int,string>` beside its `FeedPage<TItem, TCursor>`), and one it doesn't is refused before anything's
+  written, with the record to declare, where it declared `record FeedPage()` and the contract failed CS0308.
+- **`generate operation reports.create Reports.CreateReport`** says the type's namespace comes from the operation
+  name's prefix and gives the command with the type named alone, where it said only that the type wasn't a type name.
 
 ## Levee.EntityFrameworkCore
 - **`scope.last_owner` says both of its cases and its fix:** a change that takes the top role from its last holder, or a

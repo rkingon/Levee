@@ -10,7 +10,7 @@ Built: LEVEE142 holds one model of a long step's port: its value goes on only as
 Handed on as anything else, an interface it extends, `object` or a type parameter, as an argument, a conversion, a
 method or delegate handed as the step's run, or named by a pattern's local, it's refused, since nothing follows it there;
 a member it inherits is still called on it. Its task is awaited where it's called, or is what a function that isn't async
-returns where no cleanup (a `finally`, a `using`) runs first; kept in a local, discarded, handed to `Task.WhenAll` or `ContinueWith`, it's
+returns where no cleanup (a `finally`, a `using`, a `foreach` disposing its enumerator) runs first; kept in a local, discarded, handed to `Task.WhenAll` or `ContinueWith`, it's
 refused, and so is a helper handed the port that's `async void` or an iterator. A long port's instance members, its own
 or those it inherits, are only methods and indexers: an indexer's accessor is a member as a method is (it takes the step's
 token, is called only in the step, and its task is awaited where it's read), and a property or an event is refused, since

@@ -21,6 +21,9 @@ bump: major
   token, is called only in the step, and its task is awaited where it's read), and a property or an event, whose
   accessors can't take the token, is refused. Each method answers a task (`Task`, `Task<T>`, `ValueTask`,
   `ValueTask<T>`), so no adapter's is `async void`, returning while the step disposes it. The rule holds a port's
-  instance members: a static member runs no adapter, and is declared and called as any is.
+  instance members: a static member runs no adapter, and is declared and called as any is. A task returned from inside
+  a `foreach` that disposes its enumerator is returned where cleanup runs first, as from a `finally` or a `using` (one
+  over an array, a string or a span disposes nothing). The step's token is written however C#'s data flow reads a write:
+  a deconstruction (`(t, n) = (CancellationToken.None, 1)`) or a `ref` taken to it, as an assignment or `out` is.
 - **A step's name is read by its `name` parameter,** so `context.StepAsync(run: ..., name: "read", ct: ct)` publishes
   `read` in the catalog, as positional arguments do, and `dotnet levee diff` holds it.

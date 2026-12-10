@@ -194,6 +194,55 @@ public sealed partial class CliTests
         Assert.DoesNotContain("record FeedPage", levees, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A generic of the app's is found by its arity, and one the app doesn't declare is refused before anything's written: the
+    /// generator declares a record with no type parameters, which the contract couldn't name with arguments (CS0308).
+    /// </summary>
+    [Fact]
+    public async Task Generate_finds_the_apps_generic_by_arity_and_refuses_one_it_cant_declare()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+        var contracts = Path.Combine(app, "src", "Acme.Contracts");
+        File.WriteAllText(Path.Combine(contracts, "Pairs.cs"), "namespace Acme.Contracts;\n\npublic sealed record Pair(string Left);\n");
+
+        var (unknown, _, unknownError) = await Run(app, "generate", "operation", "feeds.page", "PageFeed", "--access", "member", "--summary", "A page of the feed.",
+            "--unscoped", "--result", "FeedPage<int,string>");
+        var (other, _, otherError) = await Run(app, "generate", "operation", "pairs.get", "GetPair", "--access", "member", "--summary", "A pair.",
+            "--unscoped", "--result", "Pair<int>");
+
+        Assert.Equal((1, 1), (unknown, other));
+        Assert.Contains("--result FeedPage<int,string> names FeedPage with 2 type arguments, which the Contracts project doesn't declare", unknownError, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare it in the Contracts project first, public sealed record FeedPage<T1, T2>(<YourMembers>);", unknownError, StringComparison.Ordinal);
+        Assert.Contains("public sealed record Pair<T>(<YourMembers>);", otherError, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(contracts, "Feeds")));
+        Assert.False(Directory.Exists(Path.Combine(contracts, "Pairs")));
+
+        File.WriteAllText(Path.Combine(contracts, "FeedPages.cs"), "namespace Acme.Contracts.Paging;\n\npublic sealed record FeedPage<TItem, TCursor>(TItem Item, TCursor Cursor);\n");
+        var (declared, _, declaredError) = await Run(app, "generate", "operation", "feeds.page", "PageFeed", "--access", "member", "--summary", "A page of the feed.",
+            "--unscoped", "--result", "FeedPage<int,string>");
+
+        Assert.Equal((0, ""), (declared, declaredError));
+        var contract = Read("Acme", "src", "Acme.Contracts", "Feeds", "PageFeed.cs");
+        Assert.Contains(": IOperation<FeedPage<int,string>>", contract, StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.Paging;", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record FeedPage", contract, StringComparison.Ordinal);
+    }
+
+    /// <summary>The namespace is the operation name's: a dotted type is refused with the name alone to write.</summary>
+    [Fact]
+    public async Task Generate_refuses_a_dotted_type_saying_its_namespace_is_the_operation_names()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "reports.create", "Reports.CreateReport", "--access", "member",
+            "--summary", "Creates a report.", "--unscoped");
+
+        Assert.Equal(1, code);
+        Assert.Contains("the type's namespace comes from the operation name's prefix (reports.create puts it in each project's Reports namespace)", error, StringComparison.Ordinal);
+        Assert.Contains("Fix: dotnet levee generate operation reports.create CreateReport ...", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Generate_a_subscription_its_handler_watching_reading_then_following()
     {

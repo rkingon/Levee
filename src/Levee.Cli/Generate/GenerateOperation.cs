@@ -23,7 +23,11 @@ internal static partial class GenerateOperation
         }
         if (!TypeName().IsMatch(type))
         {
-            throw new CliException($"'{type}' isn't a type name.");
+            var last = type.Split('.')[^1];
+            throw new CliException(type.Contains('.', StringComparison.Ordinal) && TypeName().IsMatch(last)
+                ? $"'{type}' isn't a type name: the type's namespace comes from the operation name's prefix ({name} puts it in each project's {Area(name)} namespace), "
+                    + $"so the type is named alone. Fix: dotnet levee generate operation {name} {last} ..., or start the operation's name with the area it belongs to."
+                : $"'{type}' isn't a type name: one PascalCase name, like CreateNote.");
         }
         var access = args.Required("access", "what the caller needs, as the app's access policy names it");
         var summary = args.Required("summary", "what the operation does, for every projection and agent that lists it");
@@ -137,10 +141,17 @@ internal static partial class GenerateOperation
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Select(File.ReadAllText)
             .ToList();
-        var own = TypeShape(result)!.Where(n => char.IsUpper(n.Name[0]) && !Known.Contains(n)).Select(n => n.Name).Distinct(StringComparer.Ordinal).ToList();
-        var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Regex.IsMatch(text, $@"\b(record|class|struct|interface|enum)\s+{Regex.Escape(n)}\b")),
-            StringComparer.Ordinal);
-        if (Keyword(name, area, contractsNamespace, type, [.. own.Where(n => declaredIn[n] is null)]) is { } keyword)
+        var own = TypeShape(result)!.Where(n => char.IsUpper(n.Name[0]) && !Known.Contains(n)).Distinct().ToList();
+        var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Declares(text, n)));
+        // What it declares is a record with no type parameters: a generic of the app's is the app's to declare, with its members.
+        if (own.FirstOrDefault(n => n.Arity > 0 && declaredIn[n] is null) is ({ } generic, var arity))
+        {
+            var typeParameters = arity == 1 ? "T" : string.Join(", ", Enumerable.Range(1, arity).Select(i => $"T{i}"));
+            throw new CliException($"--result {result} names {generic} with {arity} type argument{(arity == 1 ? "" : "s")}, which the Contracts project doesn't declare, "
+                + $"and the generator declares a record with none. Fix: declare it in the Contracts project first, public sealed record {generic}<{typeParameters}>(<YourMembers>);, "
+                + $"or answer a type of the operation's own, --result {generic}View.");
+        }
+        if (Keyword(name, area, contractsNamespace, type, [.. own.Where(n => declaredIn[n] is null).Select(n => n.Name)]) is { } keyword)
         {
             throw new CliException(keyword);
         }
@@ -151,7 +162,7 @@ internal static partial class GenerateOperation
             .Where(ns => ns != contractsNamespace).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var resultDeclaration = string.Concat(own.Where(n => declaredIn[n] is null).Select(n => $"""
 
-            public sealed record {n}();
+            public sealed record {n.Name}();
 
             """));
 
@@ -403,6 +414,11 @@ internal static partial class GenerateOperation
         .Concat(typeof(Unit).Assembly.GetExportedTypes().Where(t => t.Namespace == nameof(Levee) && !t.IsNested))
         .Select(t => (t.Name.Split('`')[0], t.IsGenericTypeDefinition ? t.GetGenericArguments().Length : 0)),
     ];
+
+    /// <summary>Whether <paramref name="source"/> declares a type of <paramref name="shape"/>'s name with its arity, as C# tells two of one name apart.</summary>
+    private static bool Declares(string source, (string Name, int Arity) shape) =>
+        Regex.Matches(source, $@"\b(?:record|class|struct|interface|enum)\s+{Regex.Escape(shape.Name)}\b\s*(<[^<>]*>)?")
+            .Any(m => (m.Groups[1].Success ? m.Groups[1].Value.Count(c => c == ',') + 1 : 0) == shape.Arity);
 
     /// <summary>The contract language's scalars C# names by a keyword (<c>int</c>, <c>string</c>): the only lowercase names a result holds.</summary>
     private static readonly HashSet<string> Keyworded = new(ContractLanguage.ScalarNames.Values.Where(n => char.IsLower(n[0])), StringComparer.Ordinal);
