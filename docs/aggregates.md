@@ -644,7 +644,8 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   scope.
 - **Whatever writes it.** Each aggregate's tables carry Levee's triggers, made from the model by
   `migrationBuilder.HoldAggregates<AppDbContext>()` in the migration that creates or changes them, and the Host doesn't start
-  while one is missing, off or other than the model says. A write of a child row however it's made (raw SQL included) writes
+  while one is missing, off or other than the model says. A table mapping an `OAuthGrant` carries one more, which retires
+  the grant a row no longer names ([A user's consent](connections.md#a-users-consent)). A write of a child row however it's made (raw SQL included) writes
   its root's row after the statement, so it moves the aggregate's version; one moving a row to another root, or one whose
   root's write a trigger of the app's drops, is refused. In a versioned operation, a write of its root's row past the unit of
   work is held to the version its caller saw (`store.stale`), and a write of any other aggregate's root, or a root inserted, is

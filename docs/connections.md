@@ -469,9 +469,11 @@ a disconnect in any holds in all. A scope spelled other than the row's owner is 
 platform operation or one at a parent's level holds none. A grant replaced (`Grant = OAuthGrant.New()`) or its row
 removed is disconnected in the same operation (`DisconnectAsync`, in its own transaction), or the save is refused: a
 node that loaded the connection before then sends nothing with it, and a row made again under the same key starts with
-no consent. An operation that loaded the row before the change committed may still consent with that handle and send;
-none after can load it. A platform operation may remove such a row; only an operation that loaded it before can still
-send with its grant.
+no consent. Whatever removes the row or gives it another grant (an operation, a platform operation that disconnects
+nothing, a set-based write, another trigger) retires the grant in that write's transaction, by the trigger
+`migrationBuilder.HoldAggregates<AppDbContext>()` puts on every table that maps an `OAuthGrant`: once it commits, an
+operation that loaded the row before consents to nothing with that handle (`provider.consent_superseded`, its code spent)
+and sends nothing (`provider.consent_required`, or `provider.consent_superseded` for a call already holding the consent).
 
 ## A tenant's endpoint
 

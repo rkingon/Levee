@@ -109,7 +109,8 @@ public static partial class LeveeSchema
 
     /// <summary>
     /// Holds every aggregate <paramref name="model"/> maps (0.9.0): its root's table and each of its child tables get Levee's
-    /// triggers, so a write past the unit of work (raw SQL, a set-based update) is held as the unit of work's own are. Safe to
+    /// triggers, so a write past the unit of work (raw SQL, a set-based update) is held as the unit of work's own are; and every
+    /// table mapping an <see cref="OAuthGrant"/> (0.12.0) retires the grant a row no longer names, however it was removed or replaced. Safe to
     /// run again, and run by the owner in a migration after the tables: a table, or a column, the database doesn't have yet is
     /// left for the migration that makes it, which calls it again. The Host refuses to start while a mapped aggregate isn't held.
     /// </summary>
@@ -149,14 +150,21 @@ public static partial class LeveeSchema
                 }
             }
         }
+        // Every table a grant is mapped on, a root's or not: wherever the model lets a row name one, its removal retires it.
+        foreach (var type in model.GetEntityTypes().Where(e => SealedColumns.GrantsOf(e) is [_] && e.GetTableName() is not null).OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            var table = Aggregates.TableOf(type);
+            yield return new AggregateHold(AuditedAggregate.RelationOf(type), GrantRetireTrigger,
+                [type.FindPrimaryKey()!.Properties[0].GetColumnName(table)!, SealedColumns.GrantsOf(type)[0].GetColumnName(table)!]);
+        }
     }
 }
 
 /// <summary>One trigger an aggregate is held by: the table it's on, its name, and the arguments its function reads.</summary>
 internal sealed record AggregateHold(string Relation, string Trigger, IReadOnlyList<string> Arguments)
 {
-    /// <summary>The columns its arguments name on its own table (the root's key, or the child's key to it and its own key).</summary>
-    private IEnumerable<string> OwnColumns => Trigger == LeveeSchema.RootTrigger ? Arguments : [Arguments[2], Arguments[3]];
+    /// <summary>The columns its arguments name on its own table (the root's key, a row's key and grant, or the child's key to it and its own key).</summary>
+    private IEnumerable<string> OwnColumns => Trigger is LeveeSchema.RootTrigger or LeveeSchema.GrantRetireTrigger ? Arguments : [Arguments[2], Arguments[3]];
 
     private static string Literal(string text) => $"'{text.Replace("'", "''", StringComparison.Ordinal)}'";
 
@@ -167,9 +175,12 @@ internal sealed record AggregateHold(string Relation, string Trigger, IReadOnlyL
     public (string Function, string Timing, int Type, string? Old, string? New) Kind => Trigger switch
     {
         LeveeSchema.RootTrigger => ("levee_aggregate_root_written", "before insert or update or delete", 31, null, null),
+        // Every update, not only one naming the grant's column: a before trigger may change the grant on an update of another.
+        LeveeSchema.GrantRetireTrigger => (LeveeSchema.GrantRetireTrigger, "after update or delete", 25, null, null),
         "levee_aggregate_part_insert" => ("levee_aggregate_part_written", "after insert", 4, null, "new_rows"),
         "levee_aggregate_part_update" => ("levee_aggregate_part_written", "after update", 16, "old_rows", "new_rows"),
-        _ => ("levee_aggregate_part_written", "after delete", 8, "old_rows", null),
+        "levee_aggregate_part_delete" => ("levee_aggregate_part_written", "after delete", 8, "old_rows", null),
+        _ => throw new InvalidOperationException($"{Trigger} is no trigger of Levee's."),
     };
 
     public string Sql(string schema)
@@ -183,7 +194,7 @@ internal sealed record AggregateHold(string Relation, string Trigger, IReadOnlyL
         var arguments = string.Join(", ", Arguments.Select(Literal));
         var columns = string.Join(", ", OwnColumns.Select(Literal));
         // A child's trigger names its root's key and touch column too: a replayed migration whose model renamed one since holds nothing yet.
-        var root = Trigger == LeveeSchema.RootTrigger ? "true"
+        var root = Trigger is LeveeSchema.RootTrigger or LeveeSchema.GrantRetireTrigger ? "true"
             : $"(select count(*) from pg_catalog.pg_attribute a where a.attrelid = to_regclass({Literal(Arguments[0])}) and not a.attisdropped "
                 + $"and a.attname in ({Literal(Arguments[1])}, {Literal(Arguments[4])})) = {(Arguments[1] == Arguments[4] ? 1 : 2)}";
         return $$"""
