@@ -178,7 +178,7 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
         {
             await applications.UpdateAsync(application, client, ct);
         }
-        // Another request brought it up first: its token asks OpenIddict's permission check either way.
+        // Another request brought it up first: the caller reads it again either way.
         catch (Exception e) when (e is OpenIddictExceptions.ConcurrencyException or DbUpdateException)
         {
         }

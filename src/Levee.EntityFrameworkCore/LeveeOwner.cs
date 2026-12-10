@@ -211,8 +211,10 @@ public static class LeveeOwner
         }
         // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
         await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
+        var applications = await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null;
+        var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
         // The provider's application at the id is only ever this row's own copy, made at its first token.
-        if (await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null
+        if (applications
             && await ScalarAsync(connection, transaction, """select a."Properties" from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, clientId)
                 is { } properties
             && !CopyOf(properties, id))
@@ -221,12 +223,8 @@ public static class LeveeOwner
         }
         // Its tokens' subject, lvs/<id>, is no one else's: no application's id, no account's.
         var subject = StoredClient.Subject(clientId);
-        if (await ScalarAsync(connection, transaction, """
-                select case when to_regclass('identity."OpenIddictApplications"') is not null then 'apps' end
-                """, ct) is not null
-            && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
-            || await ScalarAsync(connection, transaction, """select case when to_regclass('identity."AspNetUsers"') is not null then 'users' end""", ct) is not null
-            && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
+        if (applications && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
+            || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
         }

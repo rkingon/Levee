@@ -1,7 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using OpenIddict.Server;
-using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Levee.Identity;
 
@@ -38,7 +37,7 @@ internal sealed class ClientScopesUnlisted(IServiceProvider services, LeveeIdent
             : [];
         foreach (var word in ClientScopes.Words(services))
         {
-            if (!listed.Contains(word) && word is not (Scopes.OpenId or Scopes.Profile or Scopes.OfflineAccess))
+            if (!listed.Contains(word))
             {
                 context.Scopes.Remove(word);
             }
