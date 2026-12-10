@@ -845,7 +845,7 @@ internal sealed class AdmitOrganizationClientHandler(ITenantStanding standing) :
 
 Its token makes the app's `[SignedIn(Caller.ParentClient)]` record, `(string Subject, string ParentKey, IReadOnlySet<string>
 Access)`, an `IParentScopedPrincipal` (its token's `levee_parent`, told at introspection too): each call names its project,
-and the database holds it to one under its organization as the unit of work opens (`parent.elsewhere` otherwise), in any of
+and the database holds it to one under its organization as the unit of work opens (`scope.parent` otherwise), in any of
 that project's modes, which one being the app's `IAdmission`'s to judge. It reads at its organization's level, writes
 nothing there, and never runs across every scope, enqueues work or opens a stream, as every caller held to a parent.
 `o.SignIn.AdmitsParentClients(...)` asks whether it's issued a token, an internal read at its organization's level sent as a
