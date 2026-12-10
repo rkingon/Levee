@@ -82,8 +82,9 @@ What fresh agents building one app from the brief, before and after its restruct
 - **Staff granted by the platform.** A staff registry Levee keeps, matched at first sign-in by a vouched address or a
   domain rule, revoked from the next call; today `Decides` can't write, so an app can't link its staff to a subject
   ([its decision](decisions/staff-granted-by-the-platform.md)).
-- **A quota counted across an organization or the platform** for a caller-scoped operation.
-- **A read-only partition:** the platform writes, the partition reads.
+- **A quota counted across an organization or the platform** for a caller-scoped operation
+  ([its decision](decisions/a-quota-counted-across-a-parent-or-the-platform.md)).
+- **A read-only partition:** the platform writes, the partition reads ([its decision](decisions/a-read-only-partition.md)).
 
 ### Sessions and keys
 

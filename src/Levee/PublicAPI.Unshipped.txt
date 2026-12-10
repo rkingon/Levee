@@ -32,6 +32,8 @@ override Levee.StaffGrant.GetHashCode() -> int
 override Levee.StaffGrant.ToString() -> string!
 static Levee.StaffGrant.operator !=(Levee.StaffGrant? left, Levee.StaffGrant? right) -> bool
 static Levee.StaffGrant.operator ==(Levee.StaffGrant? left, Levee.StaffGrant? right) -> bool
+Levee.QuotaBy.Parent = 3 -> Levee.QuotaBy
+Levee.QuotaBy.Platform = 4 -> Levee.QuotaBy
 Levee.Caller.ParentClient = 6 -> Levee.Caller
 Levee.IRegisteredClients.HandOverAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.IRegisteredClients.IssueForHandOverAsync(System.Guid id, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.IssuedClient!>>!

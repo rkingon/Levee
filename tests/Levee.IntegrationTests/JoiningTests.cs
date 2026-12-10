@@ -215,6 +215,52 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     }
 
     [Fact]
+    public async Task A_row_the_platform_keeps_for_a_partition_takes_it_and_an_empty_one_can_still_be_founded()
+    {
+        var db = await DatabaseAsync();
+        var (kept, empty) = ($"w{Guid.CreateVersion7():N}", $"w{Guid.CreateVersion7():N}");
+        // The partition's own row, written by the platform alone: nothing audited in the partition, no member, no parent.
+        await OwnerAsync(db.Owner, $"""
+            create table workspace_plans (id uuid primary key, workspace text not null, seats integer not null);
+            {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}
+            select set_config('levee.platform', 'on', true);
+            insert into workspace_plans values (gen_random_uuid(), '{kept}', 5);
+            """);
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var taken = await dispatcher.SendAsync(new FoundWorkspace(WorkScope.Partitioned(kept, "live"), "mine now"), new Person("zed"), Ct);
+        var founded = await dispatcher.SendAsync(new FoundWorkspace(empty, "first"), new Person("zed"), Ct);
+
+        Assert.Equal(LeveeErrors.Taken, taken.Error?.Code);
+        Assert.Equal("", await MembersAsync(db, kept));
+        Assert.True(founded.IsSuccess, founded.Error?.Message);
+        Assert.Equal("zed:owner", await MembersAsync(db, empty));
+    }
+
+    [Fact]
+    public async Task A_schema_from_before_a_partitions_read_only_rows_refuses_to_make_one()
+    {
+        var db = await DatabaseAsync();
+        // As 0.11.0 left it: its probe reads the policies by levee_scope alone, and its upgrade's own function isn't there.
+        var probe = (string)(await OwnerScalarAsync(db, "select pg_get_functiondef('levee_partition_written(text)'::regprocedure)"))!;
+        await OwnerAsync(db.Owner, probe.Replace("p.polname in ('levee_scope', 'levee_partition_read')", "p.polname = 'levee_scope'", StringComparison.Ordinal)
+            + ";\ndrop function levee_quota_take_across(text, text, integer, integer);");
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(db.Owner, $"""
+            create table workspace_plans (id uuid primary key, workspace text not null);
+            {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}
+            """));
+
+        Assert.Contains("predates a partition's read-only rows", refused.MessageText, StringComparison.Ordinal);
+        await OwnerAsync(db.Owner, LeveeSchema.Upgrade());
+        await OwnerAsync(db.Owner, $"""
+            create table workspace_plans (id uuid primary key, workspace text not null);
+            {LeveeSchema.PartitionReadOnly("workspace_plans", "workspace")}
+            """);
+    }
+
+    [Fact]
     public async Task The_probe_reads_as_the_platform_for_itself_alone_whether_it_answers_or_fails()
     {
         var db = await DatabaseAsync();

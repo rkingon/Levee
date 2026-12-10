@@ -84,7 +84,7 @@ public static partial class LeveeSchema
                     and c.refclassid = 'pg_catalog.pg_class'::regclass and c.refobjid = p.polrelid and c.refobjsubid > 0
                   join pg_catalog.pg_attribute a on a.attrelid = p.polrelid and a.attnum = c.refobjsubid
                   join pg_catalog.pg_type t on t.oid = a.atttypid
-                  where p.polname = 'levee_scope' and p.polrelid <> '{{schema}}.{{AuditTable}}'::regclass
+                  where p.polname in ('levee_scope', 'levee_partition_read') and p.polrelid <> '{{schema}}.{{AuditTable}}'::regclass
                 loop
                   exit when v_written;
                   -- A key that isn't a value of the column's type names none of its rows.

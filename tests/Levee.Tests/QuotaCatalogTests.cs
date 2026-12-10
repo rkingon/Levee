@@ -98,6 +98,42 @@ public sealed class QuotaCatalogTests
     }
 
     [Fact]
+    public void A_quota_by_parent_is_counted_only_under_a_parent_and_one_by_the_platform_anywhere()
+    {
+        QuotaAttribute Across(QuotaBy by) => new("sends") { By = by, Limit = 1, WindowSeconds = 60 };
+        OperationDescriptor Unscoped(QuotaBy by) => OperationDescriptor.Create<Board, BoardView>("probe.counted", "", "member", Effects.Write, Idempotency.Idempotent,
+            platform: false, metadata: [Across(by)], unscoped: true);
+
+        var platform = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([Counted("probe.counted", Across(QuotaBy.Parent), platform: true)]));
+        var unscoped = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([Unscoped(QuotaBy.Parent)]));
+        var held = new OperationCatalog([
+            Counted("probe.a", Across(QuotaBy.Parent)),
+            Counted<SharedBoard>("probe.b", Across(QuotaBy.Parent), Effects.Read, level: ScopeLevel.Parent),
+        ]);
+        var everywhere = new OperationCatalog([
+            Counted("probe.a", Across(QuotaBy.Platform)),
+            Counted<SharedBoard>("probe.b", Across(QuotaBy.Platform), platform: true),
+            Counted<SignUpBoard>("probe.c", Across(QuotaBy.Platform), Effects.Read, level: ScopeLevel.Parent),
+        ]);
+        var unscopedPlatform = new OperationCatalog([Unscoped(QuotaBy.Platform)]);
+
+        Assert.Contains("it counts by its parent, and it runs under none", platform.Message, StringComparison.Ordinal);
+        Assert.Contains("it counts by its parent, and it runs under none", unscoped.Message, StringComparison.Ordinal);
+        Assert.Equal((2, 3, 1), (held.All.Count, everywhere.All.Count, unscopedPlatform.All.Count));
+    }
+
+    [Fact]
+    public void One_quota_counted_by_its_parent_and_by_scope_is_declared_two_ways()
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([
+            Counted("probe.a", new QuotaAttribute("sends") { By = QuotaBy.Parent, Limit = 10, WindowSeconds = 60 }),
+            Counted<SharedBoard>("probe.b", new QuotaAttribute("sends") { By = QuotaBy.Scope, Limit = 10, WindowSeconds = 60 }),
+        ]));
+
+        Assert.Contains("probe.a: By = QuotaBy.Parent, Limit = 10, WindowSeconds = 60; probe.b: By = QuotaBy.Scope", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void One_quota_declared_two_ways_is_refused_and_declared_alike_is_shared()
     {
         var refused = Assert.Throws<InvalidOperationException>(() => new OperationCatalog([

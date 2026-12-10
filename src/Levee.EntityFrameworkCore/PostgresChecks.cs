@@ -110,6 +110,11 @@ internal static class PostgresChecks
         + "isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() "
         + "in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
 
+    public static readonly StartupCheck QuotaAcrossNotInstalled = new(Area,
+        "{0} {1} counted across a parent or the platform (By = QuotaBy.Parent or QuotaBy.Platform), and {2}'s Levee schema can't count one (an "
+        + "installation from before 0.12.0), or the runtime role isn't granted levee_quota_take_across, so the app doesn't start. Fix: as the schema's "
+        + "owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
+
     public static readonly StartupCheck HandedOverClientsNotInstalled = new(Area,
         "{0}'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime "
         + "role isn't granted levee_registered_client_take and levee_registered_client_hand_over, so the app doesn't start. Fix: as the schema's owner, "

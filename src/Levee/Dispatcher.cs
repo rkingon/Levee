@@ -549,6 +549,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             wait = await unit.TakeQuotaAsync(quota, principal.Subject, value, ct);
         }
+        // As a member that isn't sent: no way past the count, whatever a read declares.
+        catch (NoParentToCountException)
+        {
+            return Error.Forbidden(LeveeErrors.ParentElsewhere, $"{descriptor.Name} is counted by its parent's quota {quota.Name}, and it runs under no parent.");
+        }
         catch (Exception e) when (descriptor.ReadOnly && quota.WhenUncounted == Uncounted.Allow && e is not OperationCanceledException)
         {
             LogUncounted(log, e, descriptor.Name, quota.Name);

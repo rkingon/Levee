@@ -49,7 +49,7 @@ jobs and `LeveeClient` try it again.
 | `scope.last_owner` | Conflict | 409 | no | It would leave the partition no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written. |
 | `scope.member` | Forbidden | 403 | no | An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read. |
 | `scope.missing` | Validation | 400 | no | An input-scoped operation's scope key is missing or blank. |
-| `scope.parent` | Forbidden | 403 | no | An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. |
+| `scope.parent` | Forbidden | 403 | no | An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`Parent`) where it runs under none: nothing was counted, and its handler didn't run. |
 | `scope.role` | Forbidden | 403 | no | The member's role doesn't grant the access (`LeveeOptions.Membership`): nothing was read. |
 | `scope.taken` | Conflict | 409 | no | A founding write (`Joins = Join.Found`) for a partition with a member or an audited write: nothing was read or written. |
 | `scope.undeclared` | Forbidden | 403 | no | No scope declared, or several: the contract is wrong (LEVEE106). |
