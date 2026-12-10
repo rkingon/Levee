@@ -171,6 +171,25 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task A_kept_read_reaching_the_staff_list_through_another_is_never_kept_past_a_sign_in()
+    {
+        var (app, _) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await GrantAsync(dispatcher, address: "fay@corp.test");
+        var fay = Unique("fay");
+
+        var before = await dispatcher.SendAsync(new KeptStaff("acme"), new Member("ada", "acme"), Ct);
+        // Matched as she signs in, outside any operation, so no generation moves: only an answer never kept sees her.
+        await new StaffUnit(dispatcher).MatchAsync(fay, ["FAY@CORP.TEST"], Ct);
+        var after = await dispatcher.SendAsync(new KeptStaff("acme"), new Member("ada", "acme"), Ct);
+
+        Assert.True(before.IsSuccess, before.Error?.Message);
+        Assert.Empty(before.Value);
+        Assert.Equal([fay], after.Value);
+    }
+
+    [Fact]
     public async Task Staff_undeclared_are_refused_at_their_first_grant_and_declared_need_the_schema_that_keeps_them()
     {
         var (app, owner) = await DatabaseAsync();

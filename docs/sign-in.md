@@ -436,7 +436,8 @@ whatever becomes of the address. The sign-in decision is told (`attempt.Staff`) 
 ([above](#staff-and-who-signs-into-which-web)): admitted as `SignInAs.Staff`, the session is held to that grant, so
 revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
 under it included, whatever grant matches them later; their next sign-in is decided afresh. `IStaff.ListAsync` lists
-every grant with whom it matched. Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
+every grant with whom it matched, which a sign-in changes outside any operation, so neither it nor a read that reaches it
+through others is ever kept (`[Cached]`). Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
 where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
 Staff the app decides from a table of its own are held as before, to its decision at each refresh.
 

@@ -52,3 +52,32 @@ internal sealed class GrantStaffInTenantHandler(IStaff staff) : IOperationHandle
         return granted.IsSuccess ? StaffSeen.Of(granted.Value) : granted.Error;
     }
 }
+
+/// <summary>A tenant's kept read that reaches the platform's staff list through a read in between.</summary>
+[Operation("staff.kept_list", "staff-admin")]
+[Cached(Seconds = 600)]
+public sealed record KeptStaff(string Tenant) : IOperation<IReadOnlyList<string>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class KeptStaffHandler(Dispatcher dispatcher) : IOperationHandler<KeptStaff, IReadOnlyList<string>>
+{
+    public Task<Result<IReadOnlyList<string>>> HandleAsync(KeptStaff operation, OperationContext context, CancellationToken ct) =>
+        dispatcher.SendAsync(new StaffBetween(operation.Tenant), context.Principal, ct);
+}
+
+[Operation("staff.between", "staff-admin")]
+public sealed record StaffBetween(string Tenant) : IOperation<IReadOnlyList<string>>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class StaffBetweenHandler(Dispatcher dispatcher) : IOperationHandler<StaffBetween, IReadOnlyList<string>>
+{
+    public async Task<Result<IReadOnlyList<string>>> HandleAsync(StaffBetween operation, OperationContext context, CancellationToken ct)
+    {
+        var listed = await dispatcher.SendAsync(new ListStaff(), new SystemPrincipal("platform-admin"), ct);
+        return listed.IsSuccess ? Result<IReadOnlyList<string>>.Success([.. listed.Value.SelectMany(g => g.Subjects)]) : listed.Error;
+    }
+}

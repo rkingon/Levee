@@ -47,11 +47,13 @@ internal sealed class PostgresStaff<TContext>(TContext db, CurrentOperation curr
     public async Task<IReadOnlyList<StaffGrant>> ListAsync(CancellationToken ct)
     {
         var context = OfPlatform("list staff", write: false);
-        // A grant's match is written as someone signs in, outside any operation, so no generation covers what this answers.
+        // A grant's match is written as someone signs in, outside any operation, so no generation covers what this answers,
+        // nor what any read it's part of answers.
         if (context.Descriptor.Cached is not null)
         {
             throw new InvalidOperationException(StaffChecks.ListCached.Format(context.Descriptor.Name));
         }
+        context.ReadsBeyondEveryPartition();
         return [.. (await db.Database.SqlQuery<ListedRow>(FormattableStringFactory.Create(
                 $"select id as \"Id\", address as \"Address\", domain as \"Domain\", granted_by as \"GrantedBy\", granted_at as \"GrantedAt\", "
                 + $"revoked_at as \"RevokedAt\", subjects as \"Subjects\" from {Schema}.levee_staff_list()")).ToListAsync(ct))
