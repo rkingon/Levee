@@ -30,6 +30,9 @@ internal sealed class FormServer : IAsyncDisposable
 
     public ConcurrentQueue<(int Connection, string Form)> Forms { get; } = new();
 
+    /// <summary>Each request's target as its request line carried it.</summary>
+    public ConcurrentQueue<string> Targets { get; } = new();
+
     private async Task AcceptAsync()
     {
         while (!_stop.IsCancellationRequested)
@@ -52,8 +55,9 @@ internal sealed class FormServer : IAsyncDisposable
         using (client)
         {
             var stream = client.GetStream();
-            while (await ReadAsync(stream) is { } form)
+            while (await ReadAsync(stream) is var (target, form) && form is not null)
             {
+                Targets.Enqueue(target);
                 Forms.Enqueue((connection, form));
                 var first = Interlocked.Increment(ref _requests) == 1;
                 if (!first && !_challenge)
@@ -69,7 +73,7 @@ internal sealed class FormServer : IAsyncDisposable
         }
     }
 
-    private static async Task<string?> ReadAsync(NetworkStream stream)
+    private static async Task<(string Target, string? Form)> ReadAsync(NetworkStream stream)
     {
         var head = new StringBuilder();
         var one = new byte[1];
@@ -77,7 +81,7 @@ internal sealed class FormServer : IAsyncDisposable
         {
             if (await stream.ReadAsync(one) == 0)
             {
-                return null;
+                return ("", null);
             }
             head.Append((char)one[0]);
         }
@@ -85,7 +89,7 @@ internal sealed class FormServer : IAsyncDisposable
             .Select(p => int.Parse(p[1].Trim(), System.Globalization.CultureInfo.InvariantCulture)).FirstOrDefault();
         var body = new byte[length];
         await stream.ReadExactlyAsync(body);
-        return Encoding.UTF8.GetString(body);
+        return (head.ToString().Split(' ', 3)[1], Encoding.UTF8.GetString(body));
     }
 
     public async ValueTask DisposeAsync()
@@ -116,6 +120,19 @@ public sealed class GrantTransportTests
 
         Assert.Equal(HttpStatusCode.OK, warm.StatusCode);
         Assert.Equal([(1, "grant_type=refresh_token&refresh_token=r-0"), (2, "grant_type=refresh_token&refresh_token=r-1")], server.Forms);
+    }
+
+    [Fact]
+    public async Task A_token_endpoints_path_and_query_reach_the_wire_as_written()
+    {
+        await using var server = new FormServer();
+        using var http = new HttpClient(GrantTransport.Make());
+        const string written = "/oauth/./v2/..//t%6Fken?tenant=a%2Fb&tenant=%7E";
+
+        using var sent = await http.SendAsync(Form(TokenEndpointPath.At(server.Address, written), "r-0"), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+        Assert.Equal(written, Assert.Single(server.Targets));
     }
 
     [Fact]

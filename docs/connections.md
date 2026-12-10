@@ -359,7 +359,9 @@ internal sealed record AcmeFiles(int Count);
 ```
 <!-- end-snippet -->
 
-The authorization request is the app's: its URL, scopes, `state` and PKCE's verifier. One operation makes the connection (or
+The authorization request is the app's: its URL, scopes, `state` and PKCE's verifier. It names the redirect URI as the
+setting spells it, and the code's exchange names it again exactly so, never .NET's canonical form, since a vendor compares
+the two byte for byte; the token endpoint's path and query are sent as written too. One operation makes the connection (or
 begins another attempt on it) before the vendor is asked; the browser that began it carries the attempt, the verifier and
 a nonce in a protected, time-limited `state`, the nonce in a cookie of its own, so a callback it didn't start finishes
 nothing; and the callback's operation, as the member who started it and for that attempt, hands the code to Levee:
