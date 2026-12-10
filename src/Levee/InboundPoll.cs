@@ -357,7 +357,8 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
 
     /// <summary>
     /// A refused poll backed off as an accept is kept: <see cref="PollEnd.Lost"/> where its claim or child no longer holds, and
-    /// <see cref="PollEnd.Failed"/>, its claim given up, where the back-off couldn't be written (a row moved under it).
+    /// <see cref="PollEnd.Failed"/>, its claim given up, where the back-off couldn't be written (a row moved to another partition, a
+    /// lock not had in time).
     /// </summary>
     private async Task<PollEnd> RefusedAsync(InboundSource source, Connected polled, string? child, string target, PollClaim claim, CancellationToken ct)
     {

@@ -399,7 +399,6 @@ public sealed class ProviderClient<TClient>
         }
     }
 
-    // How a send's bearer is named where it's logged.
     private const string ClientCredentialsTokenName = "its client-credentials token";
     private const string GrantTokenName = "its OAuth grant's token";
 

@@ -533,8 +533,8 @@ internal sealed partial class ProviderCall
     public static void Unended(ILogger log, string provider, string connection, Exception failure) => Tell(() => LogUnended(log, provider, connection, failure));
 
     /// <summary>
-    /// A send that never left: its <paramref name="token"/> (its client-credentials token, its OAuth grant's) couldn't be had, the
-    /// token endpoint failing or refusing it, or the credential it's had from not opening.
+    /// A send that never left: its <paramref name="token"/> (its client-credentials token, its OAuth grant's) couldn't be had:
+    /// the token endpoint failed or refused it, or what it's had from didn't open.
     /// </summary>
     public static void Untokened(ILogger log, string provider, string action, string token, string code, string? operation) => Tell(() =>
         LogUntokened(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, token, code, operation ?? "(none)"));
