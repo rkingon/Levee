@@ -1289,7 +1289,7 @@ http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.F
 <!-- end-snippet -->
 
 ```shell
-curl -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://localhost:5100/ops/health.ping
+curl -X POST -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://localhost:5100/ops/health.ping
 ```
 
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no

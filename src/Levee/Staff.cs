@@ -2,12 +2,13 @@ namespace Levee;
 
 /// <summary>
 /// The platform's staff, granted by address or by email domain: Levee's one table, declared with <c>o.Staff()</c>, granted
-/// and revoked in the platform's write. Levee.Identity matches a person to a grant as they sign in (an address they verified,
+/// and revoked in the platform's write. With no staff yet, the first grant is sent by the platform's own server (its client
+/// registered by the Tool, <c>LeveeIdentitySetup.PlatformClientAsync</c>); the owner writes none. Levee.Identity matches a person to a grant as they sign in (an address they verified,
 /// or one in the domain), from then on by their subject, and tells the app's sign-in decision (<c>attempt.Staff</c>); a
 /// grant revoked ends a staff token it issued from its next call.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "o.Staff() declared; IStaff in a platform write: GrantAsync(address), GrantDomainAsync(domain), RevokeAsync(id); ListAsync(). The decision admits attempt.Staff as SignInAs.Staff.",
+    Shape = "o.Staff() declared; IStaff in a platform write: GrantAsync(address), GrantDomainAsync(domain), RevokeAsync(id); ListAsync(); the first grant sent by the platform's client (LeveeIdentitySetup.PlatformClientAsync). The decision admits attempt.Staff as SignInAs.Staff.",
     Index = "`IStaff` in a platform write",
     Doc = "docs/sign-in.md#Staff granted by the platform")]
 public interface IStaff

@@ -845,7 +845,8 @@ the kinds that may ask. Nobody needs their subject to be added to a tenant: an i
 Where projects are under an organization ([a parent](postgres.md)), the organization has members of its own, with the same
 declared roles: a role there reaches every project under it, and is changed, listed and invited at the organization's
 level, by its own members. An operation names its organization (`IParentScopedOperation`) and runs at its level
-(`Level = ScopeLevel.Parent`, [LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level)):
+(`Level = ScopeLevel.Parent`, [LEVEE131](rules.md#levee131-an-operation-that-names-its-parent-runs-at-its-level));
+`dotnet levee generate operation <name> <Type> --parent-by Organization ...` writes one:
 
 <!-- snippet: organization-membership-contract -->
 ```csharp

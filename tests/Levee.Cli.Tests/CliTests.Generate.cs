@@ -213,6 +213,37 @@ public sealed partial class CliTests
         Assert.Contains("public sealed record ListTenants() : IOperation<Unit>;", contract, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Generate_at_a_parents_level_its_input_naming_the_parent()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "organizations.grant", "GrantOrganizationMember", "--access", "owner",
+            "--summary", "Changes a member's role in the organization.", "--parent-by", "Organization", "--writes", "--idempotency", "idempotent");
+
+        Assert.True(code == 0, error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Organizations", "GrantOrganizationMember.cs");
+        Assert.Contains("""[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Level = ScopeLevel.Parent)]""", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record GrantOrganizationMember(string Organization) : IOperation<Unit>, IParentScopedOperation", contract, StringComparison.Ordinal);
+        Assert.Contains("string IParentScopedOperation.ParentKey => Organization;", contract, StringComparison.Ordinal);
+        var test = Read("Acme", "tests", "Acme.Tests", "Organizations", "GrantOrganizationMemberTests.cs");
+        Assert.Contains("Assert.Equal(ScopeLevel.Parent, operation.Level);", test, StringComparison.Ordinal);
+        Assert.Contains("""new GrantOrganizationMember(Unwritten<string>("the Organization it's sent in"))""", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Generate_refuses_a_subscription_at_a_parents_level_as_LEVEE124_would()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "organizations.watch", "WatchOrganization", "--access", "member",
+            "--summary", "s", "--parent-by", "Organization", "--subscription", "--result", "OrganizationView");
+
+        Assert.Equal(1, code);
+        Assert.Contains("LEVEE124", error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Organizations")));
+    }
+
     [Theory]
     [InlineData("--unscoped", "Unscoped = true")]
     [InlineData("--caller-scoped", "CallerScoped = true")]
@@ -230,6 +261,8 @@ public sealed partial class CliTests
     [InlineData("--summary", "s", "--unscoped", "--platform")]
     [InlineData("--summary", "s", "--writes", "--idempotency", "none")]
     [InlineData("--summary", "s", "--platform", "--scoped-by", "Tenant")]
+    [InlineData("--summary", "s", "--parent-by", "Organization", "--scoped-by", "Tenant")]
+    [InlineData("--summary", "s", "--parent-by", "organization id")]
     [InlineData("--summary", "s", "--platform", "--writes")]
     [InlineData("--summary", "s", "--platform", "--idempotency", "none")]
     [InlineData("--summary", "s", "--platform", "--writes", "--idempotency", "maybe")]

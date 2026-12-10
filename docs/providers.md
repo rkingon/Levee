@@ -1289,3 +1289,5 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
+- [`Naming` for a vendor whose members are PascalCase](decisions/a-providers-members-in-pascalcase.md): `[JsonPropertyName]`
+  on each member a record sends.

@@ -359,7 +359,9 @@ internal static partial class NewApp
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
         /// closed until it's written here. A member is granted by their kind: the database admits them only to a tenant they
         /// belong to, by what their role there grants (scope.member, scope.role), so no tenant comparison is the policy's.
-        /// No caller is 401, and a caller it doesn't grant 403.
+        /// No caller is 401, and a caller it doesn't grant 403 (access.unconfigured). Where a caller may act at all is Levee's,
+        /// judged before this is asked: a member sending a platform operation (every tenant's rows) is scope.member, whatever
+        /// this grants.
         /// </summary>
         [Refuses("access.unconfigured")]
         {{visibility}} sealed class AccessPolicy : IAccessPolicy

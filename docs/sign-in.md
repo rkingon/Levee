@@ -429,6 +429,14 @@ internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantS
 ```
 <!-- end-snippet -->
 
+The first grant comes before there's any staff to send it, so it's sent by the platform's own server: a client the Tool
+registers, `LeveeIdentitySetup.PlatformClientAsync(owner, "backoffice", secret, ["platform-admin"], ct)`
+([Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant`
+([Over HTTP](clients.md#over-http)) with its token, made the app's `[SignedIn(Caller.Platform)]` record, which the
+policy grants `platform-admin` at the platform's scope. Staff it matched send the next grants where the policy grants
+them `platform-admin` too. There's no grant the Tool writes as the owner: a grant is the platform's write, recorded as
+whoever sent it (`StaffGrant.GrantedBy`).
+
 A grant matches a person as they sign in, by the same verified addresses an invitation is matched against (a confirmed
 email or phone, an email a trusted provider vouches for): an address's grant the first person to sign in with it, and no
 one else after; a domain's each person with a verified email there. Once matched, a person is staff by their subject,
@@ -1220,8 +1228,15 @@ steps, in this order, each building:
    ([Third-party clients](#third-party-clients)). `AddLeveeDevelopment` and `Authentication.cs` go.
 4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
    its own ([Security](security.md#you-write)).
-5. **The Tool:** the store migrated and granted every deploy ([You write](#you-write)).
-6. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
+5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
+   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients)).
+6. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
+   `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:Authority` (the Host's URL),
+   `Identity:ClientId` and `Identity:ClientSecret` (the client the Tool registers) in its settings; its test signing in
+   with `LeveeWebSession.CookieAsync` ([Webs](web.md#signing-in), the steps under "Adding Levee.Identity to an app whose
+   web already exists"). With `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the
+   stand-in signs no one in to it. A web `generate web` writes once the Host references Levee.Identity is written this way.
+7. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
 
@@ -1412,3 +1427,5 @@ first token, as any client is, and read only by this release's Hosts.
 - [A third-party client acting in a partition's sub-scopes](decisions/a-delegate-in-a-sub-scope.md): consented in the key it
   acts in.
 - [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).
+- [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
+  decision's operation sent with `Staff` true and false.
