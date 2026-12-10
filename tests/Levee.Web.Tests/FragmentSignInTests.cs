@@ -203,13 +203,20 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     private Task<string> SessionAsync() => LeveeWebSession.CookieAsync(_web!.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person"));
 
     /// <summary>A session as the provider issued it, refreshable: a fifteen-minute access token and a refresh token.</summary>
-    private async Task<string> RefreshableAsync(string? access = "first-access", bool expires = true)
+    private async Task<string> RefreshableAsync(string? access = "first-access", bool expires = true, bool inSeconds = false)
     {
         await using var scope = _web!.Services.CreateAsyncScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         var now = _time.GetUtcNow();
         var properties = new AuthenticationProperties();
-        LeveeSignIn.Begin(properties, now, scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>());
+        var options = scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>();
+        LeveeSignIn.Begin(properties, now, options);
+        if (inSeconds)
+        {
+            // As a cookie written before the session kept its instants whole holds them.
+            properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            properties.Items["levee.session_ends"] = (now + options.SessionLifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        }
         properties.StoreTokens([
             .. access is null ? Array.Empty<AuthenticationToken>() : [new AuthenticationToken { Name = "access_token", Value = access }],
             new AuthenticationToken { Name = "refresh_token", Value = "first-refresh" },
@@ -506,6 +513,45 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Contains("event: notes", body, StringComparison.Ordinal);
         Assert.Equal(2, _asked.Count);
+    }
+
+    /// <summary>
+    /// Refreshed between seconds and opened again on the second its recheck would be due had the instant been cut to it: the
+    /// cookie, the shared answer and the stream's deadline count the same instant, so the stream isn't due, and pushes.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"access_token":"next-access","expires_in":900}""")]
+    [InlineData("""{"access_token":"next-access","refresh_token":"first-refresh","expires_in":900}""")]
+    public async Task A_stream_opened_short_of_a_recheck_after_a_refresh_between_seconds_pushes(string answer)
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
+        await WebAsync(recheck: TimeSpan.FromSeconds(5));
+        var cookie = await RefreshableAsync();
+        _time.Advance(TimeSpan.FromMilliseconds(5750));
+        using var refreshed = await SendAsync("/acme/notes/held", cookie);
+        _time.Advance(TimeSpan.FromMilliseconds(4250));
+
+        var body = await (await SendAsync("/live?levee-reopened=1", Cookies(refreshed.Headers.GetValues("Set-Cookie")), As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("event: notes", body, StringComparison.Ordinal);
+        Assert.Single(_asked);
+    }
+
+    /// <summary>A cookie that holds its instants in Unix seconds, as one written before did, is read as it says: not yet due, then due.</summary>
+    [Fact]
+    public async Task A_session_whose_cookie_holds_its_instants_in_seconds_is_refreshed_as_it_says()
+    {
+        await WebAsync(recheck: TimeSpan.FromSeconds(5));
+        var cookie = await RefreshableAsync(inSeconds: true);
+        _time.Advance(TimeSpan.FromSeconds(4));
+        using var held = await SendAsync("/acme/notes/held", cookie);
+        var unasked = _asked.Count;
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var due = await SendAsync("/acme/notes/held", cookie);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (held.StatusCode, due.StatusCode));
+        Assert.Equal((0, 1), (unasked, _asked.Count));
+        Assert.Equal(["first-access", "next-access"], Bearers("/ops/notes.list"));
     }
 
     /// <summary>

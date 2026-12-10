@@ -8,9 +8,12 @@ bump: patch
   across every scope. Its `AccessPolicyTests` holds both. An app scaffolded before writes the same in its `AccessPolicy`.
 - **`dotnet levee dev` gives each web the Host's URL as its `Identity:Authority`** where the Host references
   Levee.Identity, `http://localhost:<port>` as the provider issues its tokens
-  ([its decision](docs/decisions/dev-gives-each-web-its-identity-authority.md)).
+  ([its decision](docs/decisions/dev-gives-each-web-its-identity-authority.md)). Whether it does, for that and for the
+  identity role dev makes, is read from the Host's references as MSBuild evaluates them (a package's or a project's),
+  not its text, where a comment naming Levee.Identity counted as signing in.
 - **`generate operation --result SignInAs`** answers Levee's own type, declaring no record of the app's beside it that
-  every file it writes would find ambiguous.
+  every file it writes would find ambiguous. Levee's types are told by name and arity, as C# tells them: `--result
+  FeedPage` declares the app's own `FeedPage`, where it declared nothing, and `FeedPage<NoteRow>` answers Levee's.
 
 ## Levee.EntityFrameworkCore
 - **`scope.last_owner` says both of its cases and its fix:** a change that takes the top role from its last holder, or a

@@ -11,10 +11,13 @@ Handed on as anything else, an interface it extends, `object` or a type paramete
 method or delegate handed as the step's run, or named by a pattern's local, it's refused, since nothing follows it there;
 a member it inherits is still called on it. Its task is awaited where it's called, or is what a function that isn't async
 returns where no cleanup (a `finally`, a `using`) runs first; kept in a local, discarded, handed to `Task.WhenAll` or `ContinueWith`, it's
-refused, and so is a helper handed the port that's `async void` or an iterator. A long port declares only methods and indexers, its
-own or those it inherits: an indexer's accessor is a member as a method is (it takes the step's token, is called only in
-the step, and its task is awaited where it's read), and a property or an event is refused, since its accessors can't take
-the token and run the adapter all the same. `nameof` names the port without running
+refused, and so is a helper handed the port that's `async void` or an iterator. A long port's instance members, its own
+or those it inherits, are only methods and indexers: an indexer's accessor is a member as a method is (it takes the step's
+token, is called only in the step, and its task is awaited where it's read), and a property or an event is refused, since
+its accessors can't take the token and run the adapter all the same. Each method answers `Task`, `Task<T>`, `ValueTask`
+or `ValueTask<T>`: a `void` one, or any other answer, is refused where the port declares it, so no adapter implements it
+`async void` and returns while the step disposes it. A static member runs no adapter and is out of the rule's scope,
+declared and called as any static member is. `nameof` names the port without running
 anything, so it's allowed. A long step's port is never a type parameter (LEVEE143). The catalog reads each step's name by
 its `name` parameter, so a named argument in any order is the step `dotnet levee diff` holds.
 

@@ -16,6 +16,8 @@ when due. A stream opened while the provider couldn't be asked holds while its t
 does: until that token's expiry. A refresh's answer that leaves the session presenting the refresh token it was asked
 with, naming none or the same one back, is shared no longer than `Recheck`: the session asks again with that token once
 it's due, and is answered anew rather than handed the answer from a recheck ago, which would end its stream as it opens.
+The cookie keeps the instant of its last refresh whole, as the shared answer's expiry and the push deadline count it, so
+the session is due exactly when the cache stops handing out that answer.
 
 **Which recheck governs:** `LeveeSignInOptions.Recheck` governs the token a push is rendered with. `LeveeWebOptions.LiveRecheck`
 asks only who the browser is signed in as now. Its answer comes from the browser's own request, which may carry a cookie

@@ -67,13 +67,13 @@ public sealed class LongStepTests
         [Port(RunsLong = true)]
         public interface IStarts
         {
-            Pending StartAsync(CancellationToken ct);
+            Pending this[CancellationToken ct] { get; }
 
-            Lookalike Peek(CancellationToken ct);
+            Lookalike this[int peek, CancellationToken ct] { get; }
 
-            Resumed Resume(CancellationToken ct);
+            Resumed this[string resume, CancellationToken ct] { get; }
 
-            Hidden Hide(CancellationToken ct);
+            Hidden this[long hide, CancellationToken ct] { get; }
         }
 
         public sealed record Due(string Repository);
@@ -261,15 +261,26 @@ public sealed class LongStepTests
             "LEVEE142", "Stream is an iterator, run only as it's enumerated, and it's handed IBuilds" },
 
         // Awaitable is what C# awaits: an extension's GetAwaiter counts, a lookalike that isn't an awaiter doesn't.
-        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.StartAsync(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
-            "LEVEE142", "Ship neither awaits IStarts.StartAsync's task" },
-        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Peek(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts[t]; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            "LEVEE142", "Ship neither awaits IStarts.this[]'s task" },
+        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts[1, t]; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
             null, null },
 
-        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Resume(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
-            "LEVEE142", "Ship neither awaits IStarts.Resume's task" },
-        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Hide(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts["r", t]; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            "LEVEE142", "Ship neither awaits IStarts.this[]'s task" },
+        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts[1L, t]; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
             null, null },
+
+        // Each instance method answers a task the step awaits, declared or inherited, so no adapter's is async void; a static member is no adapter's.
+        { "[Port(RunsLong = true)] public interface IBuilds { void Build(CancellationToken ct); }", "LEVEE142", "IBuilds.Build returns void" },
+        { "public interface IRuns { void Build(CancellationToken ct); }\n[Port(RunsLong = true)] public interface IBuilds : IRuns;", "LEVEE142", "IBuilds.Build returns void" },
+        { "[Port(RunsLong = true)] public interface IBuilds { Result<string> Build(CancellationToken ct); }", "LEVEE142",
+            "IBuilds.Build returns Result<string>, and IBuilds runs for minutes outside the platform: the long step waits only for a task" },
+        { "[Port(RunsLong = true)] public interface IBuilds { System.Collections.Generic.IAsyncEnumerable<string> Build(CancellationToken ct); }", "LEVEE142", "IBuilds.Build returns IAsyncEnumerable<string>" },
+        { "[Port(RunsLong = true)] public interface IBuilds { Task Build(CancellationToken ct); Task<Result<string>> Built(CancellationToken ct); ValueTask Run(CancellationToken ct); ValueTask<Result<string>> Ran(CancellationToken ct); }",
+            null, null },
+        { Port.Replace("Task<Result<string>> BuildAsync(string repository, CancellationToken ct);", "Task<Result<string>> BuildAsync(string repository, CancellationToken ct);\n    static void Log(string line) { }", StringComparison.Ordinal)
+            + Process("""IBuilds.Log("due"); await context.LongStepAsync<IBuilds, string>("build", (builds, t) => builds.BuildAsync(due.Repository, t), ct);"""), null, null },
 
         // It declares methods and indexers, which take the token: a property's or an event's accessors can't, declared or inherited.
         { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> Started { get; } }", "LEVEE142",
