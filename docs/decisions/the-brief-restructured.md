@@ -19,7 +19,10 @@ conventional shape, and builds to green were alike: 9 and 6 on the old brief, 5 
 failure LEVEE127 before its tests. One agent on the new brief also read the grading list, so its shapes are left out
 of the comparison and only its build count is counted. What both briefs left agents to find (a Composition project for a
 connection's source, `Oxbow.DataProtection` for a sealed source, `IVerifiedAddresses` without Levee.Identity, a typed id
-once two roots share `Guid`) is the app's, not the brief's length, and is on the roadmap.
+once two roots share `Guid`) is the app's, not the brief's length, and each has its decision:
+[a Composition project](a-connections-source-without-a-composition.md),
+[the package](a-sealed-source-names-the-package-that-seals-it.md),
+[the addresses](verified-addresses-without-levee-identity.md) and [the typed id](a-typed-id-asked-at-the-build.md).
 
 **Why:** after 0.11.0 the brief sat at 136k characters of its 140k, its text already at a floor short of cutting what it
 says, so 0.12.0's features would have no room. A rule's fix is read where the build refuses the code; the brief only
