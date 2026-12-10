@@ -411,8 +411,24 @@ public sealed partial class OperationGenerator
         else if (value is null || Traced(value, model) is null)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.OutcomeUntraced, invocation.Syntax.GetLocation(), constant,
-                Unwrapped(value)?.Syntax.ToString() ?? "its result"));
+                Unwrapped(value)?.Syntax.ToString() ?? "its result", Answering(Unwrapped(value)?.Type)));
         }
+    }
+
+    /// <summary>
+    /// The call whose result is asserted, as its type says: a subscription's opening (<c>Result</c> of a stream), a send's
+    /// (any other), or, where its type is still a parameter, each with when it applies.
+    /// </summary>
+    private static string Answering(ITypeSymbol? result)
+    {
+        const string Send = "SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>)";
+        const string Subscribe = "SubscribeAsync(new <YourSubscription>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>)";
+        return result is INamedTypeSymbol { Name: "Result", TypeArguments.Length: 1 } named ? named.TypeArguments[0] switch
+        {
+            INamedTypeSymbol { Name: "IAsyncEnumerable", Arity: 1 } => Subscribe,
+            ITypeParameterSymbol => $"{Send} for an operation, or <yourDispatcher>.{Subscribe} for a subscription",
+            _ => Send,
+        } : Send;
     }
 
     /// <summary>The provider <c>AddLeveeVendorWire("name")</c> fakes, when that's what <paramref name="invocation"/> is.</summary>
@@ -481,7 +497,7 @@ public sealed partial class OperationGenerator
             : null;
 
     /// <summary>
-    /// The operation whose send answered <paramref name="value"/>: the send itself, awaited, or the local its declaration
+    /// The operation whose send or subscription answered <paramref name="value"/>: the call itself, awaited, or the local its declaration
     /// initialized with one and nothing assigns again. Anything else (a parameter, a field, a helper's return) is no send the build can see.
     /// </summary>
     private static OperationModel? Traced(IOperation value, SemanticModel model)
@@ -496,7 +512,7 @@ public sealed partial class OperationGenerator
             }
             at = Unwrapped(model.GetOperation(initializer));
         }
-        return at is IInvocationOperation send && send.TargetMethod.ContainingType?.ToDisplayString() == "Levee.Dispatcher" && send.TargetMethod.Name == "SendAsync"
+        return at is IInvocationOperation send && send.TargetMethod.ContainingType?.ToDisplayString() == "Levee.Dispatcher" && send.TargetMethod.Name is "SendAsync" or "SubscribeAsync"
             ? Sent(send)
             : null;
     }

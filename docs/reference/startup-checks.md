@@ -605,6 +605,12 @@ The quota … is declared differently by the operations that share it (…), so 
 A feed's table isn't held as Levee holds it, so an insert could carry an old transaction and sit behind a cursor for good: …. Fix: EnableFeed("<your_table>", "<YourKey>") in the migration that adds the table's levee_txid, after the column: it makes the triggers.
 ```
 
+### Handed over clients not installed
+
+```text wrap
+…'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted levee_registered_client_take and levee_registered_client_hand_over, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Internal service provider
 
 ```text wrap

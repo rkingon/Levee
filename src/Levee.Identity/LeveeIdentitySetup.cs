@@ -160,7 +160,7 @@ public static class LeveeIdentitySetup
         return new() { ClientId = clientId, ClientSecret = secret, ClientType = ClientTypes.Confidential, ConsentType = ConsentTypes.Implicit };
     }
 
-    // Its access words are its token's, never OAuth scopes it asks for: a client is issued what it was registered for.
+    // Its access words are its token's, each also a scope its token request may narrow it to.
     private static OpenIddictApplicationDescriptor Server(string clientId, string secret, IReadOnlyCollection<string> access)
     {
         ArgumentNullException.ThrowIfNull(access);
@@ -170,6 +170,8 @@ public static class LeveeIdentitySetup
         }
         var client = Client(clientId, secret);
         client.Permissions.UnionWith([Permissions.Endpoints.Token, Permissions.Endpoints.Revocation, Permissions.GrantTypes.ClientCredentials]);
+        // Each word a token request's scope= may narrow it to.
+        client.Permissions.UnionWith(RegisteredClientCopies.ScopePermissions(access));
         client.Properties[IdentityEndpoints.AccessProperty] = JsonSerializer.SerializeToElement(access.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
         return client;
     }
@@ -178,12 +180,30 @@ public static class LeveeIdentitySetup
     private static async Task SaveAsync(NpgsqlDataSource owner, OpenIddictApplicationDescriptor client, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(owner);
+        if (client.ClientId!.StartsWith(ClientText.AdoptedLead, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(IdentitySetupChecks.ClientLed.Format(client.ClientId!, ClientText.AdoptedLead), nameof(client));
+        }
+        // Held until the save commits, as an adoption of the same id holds it, so the two never both find the id free.
+        await using var held = await owner.OpenConnectionAsync(ct);
+        await using var reservation = await held.BeginTransactionAsync(ct);
+        await using (var hold = new NpgsqlCommand("select pg_advisory_xact_lock(hashtextextended($1, 0))", held, reservation))
+        {
+            hold.Parameters.Add(new NpgsqlParameter { Value = ClientText.Reservation(client.ClientId!) });
+            await hold.ExecuteNonQueryAsync(ct);
+        }
+        if (await RegisteredAsync(held, reservation, client.ClientId!, ct))
+        {
+            throw new InvalidOperationException(IdentitySetupChecks.ClientRegistered.Format(client.ClientId!));
+        }
+        // On the reservation's own connection and transaction, so the save holds one connection, and commits with the reservation.
         var services = new ServiceCollection();
         services.AddLogging();
-        services.AddDbContext<LeveeIdentityServerDb>(o => Stores.Server(o, owner));
+        services.AddDbContext<LeveeIdentityServerDb>(o => o.UseNpgsql(held).UseOpenIddict());
         services.AddOpenIddict().AddCore(o => o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>());
         await using var provider = services.BuildServiceProvider();
         await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<LeveeIdentityServerDb>().Database.UseTransactionAsync(reservation, ct);
         var applications = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
         if (await applications.FindByClientIdAsync(client.ClientId!, ct) is { } found)
         {
@@ -202,6 +222,35 @@ public static class LeveeIdentitySetup
         {
             await applications.CreateAsync(client, ct);
         }
+        await reservation.CommitAsync(ct);
+    }
+
+    // Whether a registered client's row holds the id, revoked or not, in whichever schema Levee's objects are: before its first
+    // token a row has no copy here to find, and an id it has held is its for good.
+    private static async Task<bool> RegisteredAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string clientId, CancellationToken ct)
+    {
+        var tables = new List<string>();
+        await using (var find = new NpgsqlCommand($"""
+            select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+            where c.relname = '{LeveeSchema.RegisteredClientTable}' and c.relkind = 'r'
+            """, connection, transaction))
+        await using (var reader = await find.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                tables.Add(reader.GetString(0));
+            }
+        }
+        foreach (var table in tables)
+        {
+            await using var registered = new NpgsqlCommand($"select exists (select from {table} where client_id = $1)", connection, transaction);
+            registered.Parameters.Add(new NpgsqlParameter { Value = clientId });
+            if (await registered.ExecuteScalarAsync(ct) is true)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static LeveeUsersDb Users(NpgsqlDataSource owner)
@@ -222,7 +271,11 @@ public static class LeveeIdentitySetup
 
 internal static class IdentitySetupChecks
 {
+    public static readonly RunTimeCheck ClientLed = new("Security",
+        "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "
+        + "issued to it could be taken for one of theirs. Fix: give the Tool's client an id of its own, <YourClientId>.");
+
     public static readonly RunTimeCheck ClientRegistered = new("Security",
-        "The Tool registered the client {0}, and a scope registered it first (IRegisteredClients), so its row, not the Tool, holds it. "
+        "The Tool registered the client {0}, and a registered client's row holds it (IRegisteredClients, or LeveeOwner.AdoptClientAsync), so its row, not the Tool, holds it. "
         + "Fix: give the Tool's client an id of its own, <YourClientId>.");
 }

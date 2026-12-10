@@ -21,7 +21,7 @@ namespace Levee.Identity;
 internal static class LeveeIntrospection
 {
     /// <summary>What a resource server is told of a token beyond OpenIddict's own metadata (active, client_id, exp, iat, iss, sub, scope).</summary>
-    private static readonly string[] Told = [LeveeClaims.Caller, LeveeClaims.Scope, LeveeClaims.Access, LeveeClaims.SessionId];
+    private static readonly string[] Told = [LeveeClaims.Caller, LeveeClaims.Scope, LeveeClaims.Parent, LeveeClaims.Access, LeveeClaims.SessionId];
 
     public static void Compose(OpenIddictServerBuilder server)
     {
