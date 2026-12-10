@@ -1,6 +1,6 @@
 ---
 status: held
-release: next
+release: 0.12.0
 from: an audit
 ---
 
