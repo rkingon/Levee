@@ -18,3 +18,11 @@ client, its sign-in and its staff grant, wherever it's used. Ended sign-ins are 
 access tokens of all of them, lived on. Holding each token to its sign-in where it's used, by one rule beside the others
 it's held to, means no handler overwrites another's recheck, and a stream, introspection and a refresh agree. What bounds
 every credential that could carry an ended `sid` isn't recorded, so a row is kept rather than swept on a guess.
+
+What would bound a sweep: a row can go once nothing issued before `ended_at` could still be presented carrying its `sid`,
+which is `ended_at` plus the longest lifetime any such credential was issued with: a refresh token's
+(`RefreshTokenLifetime`), an access token's (`AccessTokenLifetime`), a code's, and the sign-in cookie's (a guest's
+`GuestLifetime`, or the app's own cookie lifetime, sliding where it slides). Each is a setting an app changes between
+deploys, and the one a credential was issued under isn't kept with it, so today's setting can't prove yesterday's
+token gone. A sweep needs each credential's expiry recorded against its `sid` as it's issued (the latest per `sid`), then
+removes a row past it. Until then a row is a `sid`, a subject and three instants: one per sign-out, not per request.
