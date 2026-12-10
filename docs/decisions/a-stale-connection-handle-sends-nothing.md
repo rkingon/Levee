@@ -1,16 +1,23 @@
 ---
-status: open
+status: built
 release: next
 from: an audit
 ---
 
 # A connection's handle loaded before its grant changed sends nothing
 
-Open, slotted into [0.12.0](../roadmap.md#0120): an operation that loaded a connection's row before another removed it
-or replaced its grant can't start a consent with that handle, or send with it, once the change has committed.
+Built: a row removed, or given another grant, retires the grant it named in that write's own transaction, by a trigger
+`HoldAggregates` puts on every table mapping an `OAuthGrant` (`levee_oauth_grant_retire`, after every update and delete,
+comparing the row's final grant). Retired is recorded by connection whatever the provider, and every writer checks it once
+it holds the grant's ledger row: a stale consent takes no turn and spends its code (`provider.consent_superseded`), a stale
+send is `provider.consent_required`, or `provider.consent_superseded` for a call already holding the consent, a consent begun
+before keeps nothing after, and a disconnect never makes it consentable again. The writers' signatures are unchanged, so a
+0.11.0 node is fenced too.
 
-**Why:** 0.11.0 decides each send, handoff and refresh against the grant's row, locked, so a disconnect fences the
-consent the connection held: a node that loaded it before sends with it no more
-([its decision](a-users-consent-exchanged-and-its-grant-kept.md)). An operation that loaded the row before the change
-committed can still start a new consent with that handle and send with it, the one window
-[connections](../connections.md#a-users-consent) documents as left.
+Not taken: proving in each writer that the row still names the grant. The writer is the owner's, which may bypass row-level
+security, and the column would be the caller's to name; the trigger reads both from the model, as the owner installs it.
+
+**Why:** 0.11.0 fenced a handle loaded before a disconnect, but an operation that loaded the row before another removed it or
+replaced its grant could still consent with that handle and send, and a platform's removal disconnects nothing at all
+([its consent](a-users-consent-exchanged-and-its-grant-kept.md)). A grant its row no longer names is a token sent for a
+connection that's gone.

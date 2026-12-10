@@ -118,7 +118,7 @@ public sealed class PostgresFixture : IAsyncLifetime
         // Only for the tables it made: a trigger made takes its table's lock, which a test's write in flight holds.
         var made = System.Text.RegularExpressions.Regex.Matches(sql, @"create table (?:if not exists )?([\w.""]+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
             .Select(m => Bare(m.Groups[1].Value)).ToHashSet(StringComparer.Ordinal);
-        var holds = EveryHold.Value.Where(h => made.Contains(Bare(h.Relation)) || (h.Trigger != LeveeSchema.RootTrigger && made.Contains(Bare(h.Arguments[0])))).ToList();
+        var holds = EveryHold.Value.Where(h => made.Contains(Bare(h.Relation)) || (h.Trigger is not (LeveeSchema.RootTrigger or LeveeSchema.GrantRetireTrigger) && made.Contains(Bare(h.Arguments[0])))).ToList();
         if (holds.Count > 0)
         {
             await using var hold = new NpgsqlCommand(string.Join("\n", holds.Select(h => h.Sql("public"))), connection);
