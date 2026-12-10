@@ -1,1 +1,3 @@
 #nullable enable
+static Levee.EntityFrameworkCore.LeveeOwner.AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+static Levee.EntityFrameworkCore.LeveeOwner.AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!

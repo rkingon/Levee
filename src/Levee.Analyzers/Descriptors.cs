@@ -700,8 +700,8 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(
         "LEVEE128", "A code is asserted on the send that answered it",
-        "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send here answered, so it counts for no operation's code. "
-        + "Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
+        "Outcomes.Failed asserts {0} on {1}, which no dispatcher's send or subscription here answered, so it counts for no operation's code. "
+        + "Fix: assert the result of the call that sent it, inline or from the local that call initializes: var result = await <yourDispatcher>.{2}; Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");");
 
     public static readonly DiagnosticDescriptor OutcomeCodeNotConstant = Rule(
         "LEVEE128", "A code is asserted on the send that answered it",
@@ -767,6 +767,21 @@ internal static class Descriptors
         "{0} passes {1} as {2}'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. "
         + "Fix: pass the token it was handed wherever the port goes: (port, ct) => {3}");
 
+    public static readonly DiagnosticDescriptor LongPortWidened = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} hands {1} on as {2}, and nothing follows {1} through what isn't it: whatever holds it as {2} holds the port, and calls it outside the step, after its adapter is gone. "
+        + "Fix: hand it on only as {1} itself, by value, with the step's token: <YourHelper>({1} port, <YourArguments>, CancellationToken ct)");
+
+    public static readonly DiagnosticDescriptor LongPortUnawaited = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} neither awaits {1}'s task where it calls it nor returns it, so the long step can end, and its adapter be disposed, while {1} still runs. "
+        + "Fix: await it where it's called: await {2};");
+
+    public static readonly DiagnosticDescriptor LongPortUnwaitable = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0} {2}, and it's handed {1}, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while {1} still runs. "
+        + "Fix: return a Task the step awaits: async Task<Result<<YourResult>>> {0}({1} port, <YourArguments>, CancellationToken ct)");
+
     public static readonly DiagnosticDescriptor LongRepositoryMarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
         "{0} is a repository marked to run long, and a repository's aggregates are loaded and saved in an operation's unit of work, never outside one. "
@@ -781,6 +796,11 @@ internal static class Descriptors
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
         "{0} runs long step {1}, and {0} {2}, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. "
         + "Fix: run it from the process's own RunAsync, the process sealed or internal.");
+
+    public static readonly DiagnosticDescriptor LongStepOpen = Rule(
+        "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",
+        "Long step {0} calls {1}, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. "
+        + "Fix: name the marked port: context.LongStepAsync<<YourPort>, <YourResult>>(\"{0}\", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);");
 
     public static readonly DiagnosticDescriptor LongStepUnmarked = Rule(
         "LEVEE143", "A long step calls a port marked to run long, through an adapter of its own",

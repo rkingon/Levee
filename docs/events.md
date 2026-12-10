@@ -206,8 +206,9 @@ public sealed record InvoicePaid(Cents Total, [property: Unit("day")] IReadOnlyL
 The vocabulary is the app's; a unit names something and counts a number (an integer, a decimal, a floating point, or a
 value object written as one) or a list of them. A member's unit that disagrees with its value object's is refused, and
 one that agrees isn't published again. A unit that varies from one value to the next (an amount in its own currency)
-isn't a type's: it's data, a record of the amount and its currency. The unit is the catalog's alone: no JSON schema
-(`GET /ops`, OpenAPI, an MCP tool) carries it, and the build, not the host's start, holds it.
+isn't a type's: it's data, a record of the amount and its currency. Every JSON schema (`GET /ops`, OpenAPI, an MCP tool)
+carries it where the number is, as `"x-levee-unit": "USD"`: on the member, on a list's `items`, on a value object's
+schema wherever it's carried. The build, not the host's start, holds it.
 
 An operation's entry carries `event` only where its event isn't its name: the name `[ProductEvent("Invoice Issued")]`
 gives it, or `null` for one left out (`[ProductEvent(Ignore = true)]`). The events the app declares are listed under

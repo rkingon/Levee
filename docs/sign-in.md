@@ -23,14 +23,15 @@ The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 // (Postgres:Logins:identity), which no connection of the app's reads; and the API keys a tenant's integrations call with. Its
 // methods are the app's to declare, none assumed: here a passkey or an emailed code, no password at all, guests who keep what
 // they made once they verify; who signs into which web, as what, and which tenant's clients are issued a token, the app's to
-// decide; and the third-party clients a member lets act for them (Connectors.cs).
+// decide, an organization's too; and the third-party clients a member lets act for them (Connectors.cs).
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.TakeConnectors(builder).SignIn
         .Passkeys()
         // The vendor's key is made here, where a code is sent: its address and expiry, never the code.
         .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member))
         .Decides(attempt => new DecideSignIn(attempt.Subject, attempt.Client, attempt.Guest, attempt.ThirdParty))
-        .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey)))
+        .AdmitsClients(attempt => new AdmitClient(attempt.ScopeKey))
+        .AdmitsParentClients(attempt => new AdmitOrganizationClient(attempt.Parent)))
     .AddLeveeApiKeys();
 ```
 <!-- end-snippet -->
@@ -85,6 +86,10 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+// An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
+[SignedIn(Caller.ParentClient)]
+internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
 ```
 <!-- end-snippet -->
 
@@ -591,8 +596,8 @@ the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Pr
 
 A tenant's server that takes OAuth tokens, registered by the tenant itself (its console's "new integration") rather than
 by the Tool: `IRegisteredClients`, issued and revoked in the scope's own write as `IApiKeys` is, bound to its scope key
-whole (mode and all), limited to the access words it's issued and to what its issuer holds, its secret answered once and
-kept as a SHA-256 hash. The row is Levee's (`levee_registered_client`), reached by the app's role through Levee's functions
+whole (mode and all), or, at an organization's level, to the organization ([below](#registered-clients)), limited to the
+access words it's issued and to what its issuer holds, its secret answered once and kept as a SHA-256 hash. The row is Levee's (`levee_registered_client`), reached by the app's role through Levee's functions
 alone, and it is the client: the identity provider's application is a copy of it. The contract is the app's:
 
 <!-- snippet: registered-clients-contract -->
@@ -675,10 +680,118 @@ token makes the same `[SignedIn(Caller.Client)]` record a key or the Tool's clie
   registered client its own (`LeveeIdentitySetup` throws for its id); a copy of a revoked row authenticates nowhere.
 - **Issued within its issuer:** as a key is: access words some operation declares (`access.unknown`) and its issuer holds
   (`access.beyond_issuer`), a member's role there and its organization's together
-  ([membership at a parent's level](decisions/membership-at-a-parents-level.md)); a client is a partition's, so it's
-  registered in a scope key's write, never at an organization's level.
-- **Listed:** `ListAsync`, each with its `State` (`Pending`, `Active`, `Revoked`), never its secret or its hash; never
-  `[Cached]`, nor anything that sends it, since its activation is written outside any write.
+  ([membership at a parent's level](decisions/membership-at-a-parents-level.md)).
+- **Listed:** `ListAsync`, each with its `State` (`AwaitingHandOver`, `Pending`, `Active`, `Revoked`) and when it was let in
+  (`HandedOverAt`, apart from its first token, `ActivatedAt`), never its secret or its hash; never `[Cached]`, nor anything
+  that sends it, since its activation is written outside any write.
+- **Narrowed by `scope=`:** a token request may name some of the client's access words as its `scope`, and the token
+  carries those alone, so the dispatcher holds it to them; naming none, it carries every word, as before. A word that isn't
+  one of the client's is refused by OpenIddict's own checks (`invalid_scope` for one no operation declares, `invalid_request`
+  for another client's), and so is OpenID Connect's own (`openid`, `offline_access`), which a client credential never takes.
+  Each word that's an OAuth scope token is registered with the provider and permitted to the client's copy; discovery lists
+  none of them, since a connector can't ask for them. The Tool's scope and platform clients narrow the same way. While a
+  Host from before 0.12.0 still issues tokens, one it issues carries every word: take a fresh token once none does.
+
+A client whose secret goes somewhere first (a secrets manager, a vault its server reads) is issued for a hand-over: its
+secret is answered once, as any client's, and its token requests are refused (`unauthorized_client`, after its secret is
+checked) until the app's own write lets it in, once the vault holds the secret:
+
+<!-- snippet: registered-clients-hand-over-contract -->
+```csharp
+// A client whose secret goes to a vault before its server takes it: answered once, let in only by the hand-over write.
+[Operation("clients.register_vaulted", "member", Summary = "Registers an OAuth client let in once its secret is in the vault.",
+    Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record RegisterVaultedClient(Guid Id, string Tenant) : IOperation<RegisteredClientView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+// Sent once the vault holds the secret: from then, the client may take a token.
+[Operation("clients.hand_over", "member", Summary = "Lets in a client whose secret is in the vault.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+public sealed record HandOverClient(Guid Id, string Tenant) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: registered-clients-hand-over -->
+```csharp
+internal sealed class RegisterVaultedClientHandler(IRegisteredClients clients) : IOperationHandler<RegisterVaultedClient, RegisteredClientView>
+{
+    // Its secret answered once, as any client's; its token requests refused until the hand-over below.
+    public async Task<Result<RegisteredClientView>> HandleAsync(RegisterVaultedClient operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await clients.IssueForHandOverAsync(operation.Id, ["member"], ct);
+        return issued.IsSuccess ? new RegisteredClientView(issued.Value.ClientId, issued.Value.Secret) : issued.Error;
+    }
+}
+
+internal sealed class HandOverClientHandler(IRegisteredClients clients) : IOperationHandler<HandOverClient, bool>
+{
+    public async Task<Result<bool>> HandleAsync(HandOverClient operation, OperationContext context, CancellationToken ct) =>
+        await clients.HandOverAsync(operation.Id, ct);
+}
+```
+<!-- end-snippet -->
+
+`HandOverAsync` is false for a client that isn't awaiting one here (let in already, revoked, or another scope's). A client
+issued with `IssueAsync`, and every client registered before 0.12.0, was let in as it was issued.
+
+An organization's server is one client for every project under the organization, registered by its member in a write at
+its level (`Level = ScopeLevel.Parent`), within what their role there grants, and listed and revoked there:
+
+<!-- snippet: organization-client-contract -->
+```csharp
+// An organization's server's client, registered by its owner at the organization's level: one credential for every project
+// under it, each call naming its project.
+[Operation("organizations.register_client", "owner", Summary = "Registers an OAuth client for an organization's server.",
+    Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record RegisterOrganizationClient(Guid Id, string Organization) : IOperation<RegisteredClientView>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+// Whether an organization's client is issued a token now: asked by Levee at that organization, for every token.
+[Operation("sign_in.admit_organization_client", "sign-in", Summary = "Decides whether an organization's client is issued a token.",
+    Internal = true, Level = ScopeLevel.Parent)]
+public sealed record AdmitOrganizationClient(string Organization) : IOperation<bool>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-client-handler -->
+```csharp
+internal sealed class RegisterOrganizationClientHandler(IRegisteredClients clients) : IOperationHandler<RegisterOrganizationClient, RegisteredClientView>
+{
+    // Bound to the organization the write runs at, limited to what its owner's role there grants.
+    public async Task<Result<RegisteredClientView>> HandleAsync(RegisterOrganizationClient operation, OperationContext context, CancellationToken ct)
+    {
+        var issued = await clients.IssueAsync(operation.Id, ["member"], ct);
+        return issued.IsSuccess ? new RegisteredClientView(issued.Value.ClientId, issued.Value.Secret) : issued.Error;
+    }
+}
+
+internal sealed class AdmitOrganizationClientHandler(ITenantStanding standing) : IOperationHandler<AdmitOrganizationClient, bool>
+{
+    // Read at the organization's level, so the standing is that organization's alone.
+    public async Task<Result<bool>> HandleAsync(AdmitOrganizationClient operation, OperationContext context, CancellationToken ct) =>
+        !await standing.SuspendedAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+Its token makes the app's `[SignedIn(Caller.ParentClient)]` record, `(string Subject, string ParentKey, IReadOnlySet<string>
+Access)`, an `IParentScopedPrincipal` (its token's `levee_parent`, told at introspection too): each call names its project,
+and the database holds it to one under its organization as the unit of work opens (`parent.elsewhere` otherwise), in any of
+that project's modes, which one being the app's `IAdmission`'s to judge. It reads at its organization's level, writes
+nothing there, and never runs across every scope, enqueues work or opens a stream, as every caller held to a parent.
+`o.SignIn.AdmitsParentClients(...)` asks whether it's issued a token, an internal read at its organization's level sent as a
+`ParentClientAdmitter` held to that organization, which the access policy grants by type; `Levee.Testing`'s
+`SignInCallers.ParentClientAdmission(parent)` makes one for a test.
 
 Whether a client is issued a token now (its tenant suspended, its mode not served) is the app's: `o.SignIn.AdmitsClients(...)`
 beside `Decides` ([You write](#you-write)), an internal read in the client's own scope:
@@ -1079,6 +1192,35 @@ An app that wired Identity and OpenIddict itself keeps its users by moving their
 the Tool's first `LeveeIdentitySetup.MigrateAsync`, and recording Levee's initial migrations as applied in
 `identity.levee_identity_users_migrations` and `identity.levee_identity_server_migrations`, so they aren't made again;
 Identity's roles and a tenant claim become memberships, granted once by the Tool (`LeveeOwner.GrantMembershipAsync`).
+
+A tenant's servers keep the client ids and secrets they already send: the Tool adopts each as a registered client of its
+tenant's scope key, with the SHA-256 of its secret (the one hash Levee keeps, right for a client's high-entropy secret; a
+provider that kept another hands over the secret to hash, or the client is registered anew):
+
+<!-- snippet: tool-adopt-clients -->
+```csharp
+// Moving from another provider: each tenant's server keeps the client id and secret it already sends. Its secret's SHA-256
+// is all Levee keeps, so a rerun keeps each as it is, and a client its tenant revoked since stays revoked.
+if (args is ["adopt-clients", var exported])
+{
+    await using var adopt = await connection.BeginTransactionAsync(ct);
+    foreach (var line in await File.ReadAllLinesAsync(exported, ct))
+    {
+        // <row id>,<tenant's scope key>,<client id>,<hex SHA-256 of its secret>
+        var (id, scope, clientId, hash) = line.Split(',') is [var i, var s, var c, var h] ? (Guid.Parse(i), s, c, Convert.FromHexString(h))
+            : throw new FormatException($"Not a client: {line}");
+        await LeveeOwner.AdoptClientAsync(adopt, scope, id, clientId, hash, ["member"], ct);
+    }
+    await adopt.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+`LeveeOwner.AdoptClientAsync`, in a transaction at read committed, takes the id the app's own (RFC 3986's unreserved
+characters, never a lead of Levee's: `lvs_`, `lvk_`, `lvs/`), and the id is the row's for good: another client, the Tool's
+included, is refused it where it's made, and a revoke frees nothing. A rerun with the same values keeps the row as it is. Its
+tokens name it `lvs/<client id>`, so the app's own id is never a person's or another caller's subject; it's pending until its
+first token, as any client is, and read only by this release's Hosts.
 
 ## What holds it
 

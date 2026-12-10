@@ -24,6 +24,17 @@ public sealed class McpTests
     }
 
     [Fact]
+    public void A_tools_input_carries_each_numbers_unit()
+    {
+        var (_, tools) = Build();
+        var input = tools.Single(t => t.ProtocolTool.Name == "probe_price_quote").ProtocolTool.InputSchema.GetProperty("properties");
+
+        Assert.Equal("USD", input.GetProperty("amount").GetProperty(LeveeJson.UnitKeyword).GetString());
+        Assert.Equal("day", input.GetProperty("grace").GetProperty("items").GetProperty(LeveeJson.UnitKeyword).GetString());
+        Assert.Equal("cent", input.GetProperty("tip").GetProperty(LeveeJson.UnitKeyword).GetString());
+    }
+
+    [Fact]
     public void A_tool_per_operation_a_client_may_call_named_by_a_fixed_rule()
     {
         var (_, tools) = Build();

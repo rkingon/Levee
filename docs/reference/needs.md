@@ -342,7 +342,7 @@ read the code it's compiled from before inventing:
 
 ### Field descriptions in one vocabulary, not on each member, and a number's unit
 
-- `[Unit]`: [property: Unit("USD")] on a contract record's numeric member or list of numbers, or [Unit("USD")] on a numeric value object's type: its unit in catalog.json, held by levee diff as its type is; the vocabulary is the app's (LEVEE104). ([Product events: In the catalog](../events.md#in-the-catalog))
+- `[Unit]`: [property: Unit("USD")] on a contract record's numeric member or list of numbers, or [Unit("USD")] on a numeric value object's type: its unit in catalog.json and every schema (x-levee-unit), held by levee diff as its type is; the vocabulary is the app's (LEVEE104). ([Product events: In the catalog](../events.md#in-the-catalog))
 - `[Vocabulary]`: [assembly: Vocabulary(typeof(Terms))] in Contracts, over a static class of const strings named as the members they describe (public const string LastName = "Surname as on record."); no [Description]. Required = true refuses a member with no term. ([Clients, catalog & MCP: Field descriptions](../clients.md#field-descriptions))
 
 ### Pages a browser shows (a marketing site, the app, an admin)

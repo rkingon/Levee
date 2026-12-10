@@ -1009,7 +1009,7 @@ public sealed class MessageTests
     [Fact]
     public void A_code_asserted_on_no_send_is_told_to_assert_the_sends_own_result()
     {
-        Assert.Contains("Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");", Fix("LEVEE128", "which no dispatcher's send here answered"), StringComparison.Ordinal);
+        Assert.Contains("var result = await <yourDispatcher>.{2}; Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");", Fix("LEVEE128", "which no dispatcher's send or subscription here answered"), StringComparison.Ordinal);
         Assert.Contains("Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, \"<YourCode>\");", Fix("LEVEE128", "isn't a constant"), StringComparison.Ordinal);
     }
 
