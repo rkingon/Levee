@@ -112,7 +112,7 @@ internal sealed class PostgresRegisteredClientStore<TContext>(TContext db) : IRe
         var rows = await db.Database.SqlQuery<StoredRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", parent as \"Parent\", access as \"Access\", handed_over as \"HandedOver\", revoked as \"Revoked\" "
             + $"from {Schema}.{function}({{0}})", clientId)).ToListAsync(ct);
-        return rows is [var row] ? new StoredClient(row.Id, row.Hash, row.ScopeKey, row.Parent, row.Access, row.HandedOver, row.Revoked) : null;
+        return rows is [var row] ? new StoredClient(row.Id, row.Hash, ClientBinding.Of(row.ScopeKey, row.Parent), row.Access, row.HandedOver, row.Revoked) : null;
     }
 
     private sealed class StoredRow

@@ -215,23 +215,20 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db) : IMemberP
     {
         var schema = db.LeveeSchemaName();
         var parents = await ParentMembership.InstalledAsync(db, schema, ct);
-        string[] canonical = [.. addresses];
-        List<Membership> memberships = [.. await MineAsync(ct)];
-        List<PendingInvitation> invitations = [.. (await db.Database.SqlQuery<Pending>(FormattableStringFactory.Create(
-                $"select id as \"Id\", partition as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {schema}.levee_invitation_mine({{0}})",
-                (object)canonical)).ToListAsync(ct))
-            .Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt))];
-        if (parents)
-        {
-            memberships.AddRange((await db.Database.SqlQuery<Row>(FormattableStringFactory.Create(
-                    $"select parent as \"Partition\", role as \"Role\" from {schema}.levee_parent_membership_mine()")).ToListAsync(ct))
-                .Select(r => new Membership(r.Partition, r.Role) { Level = ScopeLevel.Parent }));
-            invitations.AddRange((await db.Database.SqlQuery<Pending>(FormattableStringFactory.Create(
-                    $"select id as \"Id\", parent as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {schema}.levee_parent_invitation_mine({{0}})",
-                    (object)canonical)).ToListAsync(ct))
-                .Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt) { Level = ScopeLevel.Parent }));
-        }
-        return new(memberships, invitations);
+        // One statement, so one snapshot (each function is stable): an acceptance committing between two reads would leave
+        // neither its invitation nor the membership it became.
+        var sql = $$"""
+            select false as "Parent", null::uuid as "Id", partition as "Partition", role as "Role", null::timestamptz as "ExpiresAt" from {{schema}}.levee_membership_mine()
+            union all select false, id, partition, role, expires_at from {{schema}}.levee_invitation_mine({0})
+            """ + (parents ? $$"""
+
+            union all select true, null, parent, role, null from {{schema}}.levee_parent_membership_mine()
+            union all select true, id, parent, role, expires_at from {{schema}}.levee_parent_invitation_mine({0})
+            """ : "");
+        var rows = await db.Database.SqlQuery<Standing>(FormattableStringFactory.Create(sql, (object)addresses.ToArray())).ToListAsync(ct);
+        return new(
+            [.. rows.Where(r => r.Id is null).Select(r => new Membership(r.Partition, r.Role) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })],
+            [.. rows.Where(r => r.Id is not null).Select(r => new PendingInvitation(r.Id!.Value, r.Partition, r.Role, r.ExpiresAt!.Value) { Level = r.Parent ? ScopeLevel.Parent : ScopeLevel.Partition })]);
     }
 
     private sealed class Row
@@ -240,11 +237,12 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db) : IMemberP
         public string Role { get; init; } = "";
     }
 
-    private sealed class Pending
+    private sealed class Standing
     {
-        public Guid Id { get; init; }
+        public bool Parent { get; init; }
+        public Guid? Id { get; init; }
         public string Partition { get; init; } = "";
         public string Role { get; init; } = "";
-        public DateTimeOffset ExpiresAt { get; init; }
+        public DateTimeOffset? ExpiresAt { get; init; }
     }
 }

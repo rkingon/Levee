@@ -349,7 +349,8 @@ Levee sends it as the system (`levee.identity`, which the access policy grants i
 subject, the client (a web's or a device's client id), how the provider's sign-in was proved (`pwd`, `pwd+otp`, `otp`,
 `passkey`, `external`, `guest`) and, when it was an external login, that login's scheme and the claims its handler made
 (`attempt.Login?.Claims`, each its type and value, as of that sign-in), so a staff domain or group the provider names can
-decide it. It carries what Levee reads as it's asked, as the person is now:
+decide it. It carries what Levee reads as it's asked, as the person is now, memberships and invitations as of one moment,
+so an acceptance committing as they're read shows its invitation or the membership it became, never neither:
 
 - **`attempt.Memberships`:** their partitions and organizations, each with its role and `Level`, as
   `IMemberships.MineAsync` answers them.
@@ -853,7 +854,7 @@ internal sealed class AdmitOrganizationClientHandler(ITenantStanding standing) :
 
 Its token makes the app's `[SignedIn(Caller.ParentClient)]` record, `(string Subject, string ParentKey, IReadOnlySet<string>
 Access)`, an `IParentScopedPrincipal` (its token's `levee_parent`, told at introspection too): each call names its project,
-and the database holds it to one under its organization as the unit of work opens (`parent.elsewhere` otherwise), in any of
+and the database holds it to one under its organization as the unit of work opens (`scope.parent` otherwise), in any of
 that project's modes, which one being the app's `IAdmission`'s to judge. It reads at its organization's level, writes
 nothing there, and never runs across every scope, enqueues work or opens a stream, as every caller held to a parent.
 `o.SignIn.AdmitsParentClients(...)` asks whether it's issued a token, an internal read at its organization's level sent as a

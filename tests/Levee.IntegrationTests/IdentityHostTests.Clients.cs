@@ -29,12 +29,12 @@ public sealed partial class IdentityHostTests
     }
 
     private static async Task<bool> AdoptAsync(Database db, string scope, Guid id, string clientId, string secret, string[] access,
-        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted)
+        System.Data.IsolationLevel isolation = System.Data.IsolationLevel.ReadCommitted, string schema = "public")
     {
         await using var owner = new NpgsqlConnection(db.Owner);
         await owner.OpenAsync(Ct);
         await using var transaction = await owner.BeginTransactionAsync(isolation, Ct);
-        var made = await LeveeOwner.AdoptClientAsync(transaction, scope, id, clientId, SHA256.HashData(Encoding.UTF8.GetBytes(secret)), access, Ct);
+        var made = await LeveeOwner.AdoptClientAsync(transaction, scope, id, clientId, SHA256.HashData(Encoding.UTF8.GetBytes(secret)), access, schema, Ct);
         await transaction.CommitAsync(Ct);
         return made;
     }
@@ -121,6 +121,32 @@ public sealed partial class IdentityHostTests
         {
             await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeIdentitySetup.ScopedClientAsync(source, "billing-sync", "x", "acme:live", ["integration"], Ct));
         }
+    }
+
+    [Fact]
+    public async Task An_id_adopted_in_one_schema_is_refused_in_another_before_either_has_a_token()
+    {
+        var db = await DatabaseAsync();
+        await OwnerScalarAsync(db, "create schema billing; " + LeveeSchema.Create("billing"));
+        const string secret = "an-existing-secret-of-the-other-providers-0123456789";
+
+        // No token yet, so the provider holds no copy: the other schema's row alone holds the id.
+        Assert.True(await AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-sync", secret, ["integration"]));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-sync", secret, ["integration"], schema: "billing"));
+        Assert.Equal(PostgresChecks.ClientAdoptedElsewhere.Format("ledger-sync", "a registered client's row in public.levee_registered_client"), refused.Message);
+
+        Assert.True(await AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-audit", secret, ["integration"], schema: "billing"));
+        refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-audit", secret, ["integration"]));
+        Assert.Equal(PostgresChecks.ClientAdoptedElsewhere.Format("ledger-audit", "a registered client's row in billing.levee_registered_client"), refused.Message);
+        // The Tool's save looks where an adoption does.
+        await using var source = NpgsqlDataSource.Create(db.Owner);
+        var tools = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeIdentitySetup.ScopedClientAsync(source, "ledger-audit", "x", "acme:live", ["integration"], Ct));
+        Assert.Equal(IdentitySetupChecks.ClientRegistered.Format("ledger-audit"), tools.Message);
+
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from public.levee_registered_client where client_id in ('ledger-sync', 'ledger-audit')"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from billing.levee_registered_client where client_id in ('ledger-sync', 'ledger-audit')"));
     }
 
     [Fact]

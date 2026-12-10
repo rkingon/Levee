@@ -192,7 +192,7 @@ public static class LeveeIdentitySetup
             hold.Parameters.Add(new NpgsqlParameter { Value = ClientText.Reservation(client.ClientId!) });
             await hold.ExecuteNonQueryAsync(ct);
         }
-        if (await RegisteredAsync(held, reservation, client.ClientId!, ct))
+        if (await LeveeOwner.RegisteredClientHolderAsync(reservation, client.ClientId!, besides: null, ct) is not null)
         {
             throw new InvalidOperationException(IdentitySetupChecks.ClientRegistered.Format(client.ClientId!));
         }
@@ -223,34 +223,6 @@ public static class LeveeIdentitySetup
             await applications.CreateAsync(client, ct);
         }
         await reservation.CommitAsync(ct);
-    }
-
-    // Whether a registered client's row holds the id, revoked or not, in whichever schema Levee's objects are: before its first
-    // token a row has no copy here to find, and an id it has held is its for good.
-    private static async Task<bool> RegisteredAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string clientId, CancellationToken ct)
-    {
-        var tables = new List<string>();
-        await using (var find = new NpgsqlCommand($"""
-            select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-            where c.relname = '{LeveeSchema.RegisteredClientTable}' and c.relkind = 'r'
-            """, connection, transaction))
-        await using (var reader = await find.ExecuteReaderAsync(ct))
-        {
-            while (await reader.ReadAsync(ct))
-            {
-                tables.Add(reader.GetString(0));
-            }
-        }
-        foreach (var table in tables)
-        {
-            await using var registered = new NpgsqlCommand($"select exists (select from {table} where client_id = $1)", connection, transaction);
-            registered.Parameters.Add(new NpgsqlParameter { Value = clientId });
-            if (await registered.ExecuteScalarAsync(ct) is true)
-            {
-                return true;
-            }
-        }
-        return false;
     }
 
     internal static LeveeUsersDb Users(NpgsqlDataSource owner)

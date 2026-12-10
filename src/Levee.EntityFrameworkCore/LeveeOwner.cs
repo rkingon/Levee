@@ -285,13 +285,8 @@ public static class LeveeOwner
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
         }
-        // Another schema's registered client, as the Tool's save looks in every one.
-        if (await ScalarAsync(connection, transaction, $"""
-                select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
-                where c.relname = '{LeveeSchema.RegisteredClientTable}' and c.relkind = 'r' and n.nspname <> $1
-                  and (xpath('/row/held/text()', query_to_xml(format('select exists (select from %I.%I where client_id = %L) as held', n.nspname, c.relname, $2), false, false, '')))[1]::text = 'true'
-                limit 1
-                """, ct, schema, clientId) is { } other)
+        // This schema's own row is the insert's below to find, so a rerun keeps it.
+        if (await RegisteredClientHolderAsync(transaction, clientId, besides: schema, ct) is { } other)
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"a registered client's row in {other}"));
         }
@@ -310,6 +305,40 @@ public static class LeveeOwner
             """, ct, id, clientId, secretSha256, scopeKey, words);
         return same is not null ? false
             : throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "a registered client's row other than this one, or this row's id with other values"));
+    }
+
+    /// <summary>
+    /// The registered client's table, in whichever schema Levee's objects are, whose row holds <paramref name="clientId"/>, revoked
+    /// or not, or null: before its first token a row has no copy at the identity provider to find, and an id a row has held is its
+    /// for good. The Tool's save of a client and an adoption each ask it, under the id's reservation.
+    /// </summary>
+    internal static async Task<string?> RegisteredClientHolderAsync(System.Data.Common.DbTransaction transaction, string clientId, string? besides,
+        CancellationToken ct)
+    {
+        var connection = transaction.Connection
+            ?? throw new InvalidOperationException("The transaction has ended: look for a client's id in an open one.");
+        var tables = new List<(string Schema, string Table)>();
+        await using (var find = connection.CreateCommand())
+        {
+            find.Transaction = transaction;
+            find.CommandText = $"""
+                select n.nspname, format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.relname = '{LeveeSchema.RegisteredClientTable}' and c.relkind = 'r'
+                """;
+            await using var reader = await find.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                tables.Add((reader.GetString(0), reader.GetString(1)));
+            }
+        }
+        foreach (var (schema, table) in tables)
+        {
+            if (schema != besides && await ScalarAsync(connection, transaction, $"select 'held' from {table} where client_id = $1", ct, clientId) is not null)
+            {
+                return table;
+            }
+        }
+        return null;
     }
 
     // An application with no properties (OpenIddict keeps none as null) is no copy, as one of another row's isn't.

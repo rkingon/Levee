@@ -3,6 +3,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -59,5 +60,55 @@ public sealed partial class IdentityHostTests
         // The session it's asked with is the one the tokens carry, the same at the refresh.
         Assert.Equal(IdClaims(invited).GetProperty("sid").GetString(), whenInvited.Session);
         Assert.Equal(whenInvited.Session, whenMember.Session);
+    }
+
+    [Fact]
+    public async Task An_acceptance_committing_while_standing_is_read_shows_the_invitation_or_the_membership_never_neither()
+    {
+        var db = await DatabaseAsync();
+        var accept = new AcceptingAsInvitationsAreRead();
+        await using var app = await HostAsync(db, services: s => s.ConfigureDbContext<Sample.Adapters.SampleDbContext>((_, o) => o.AddInterceptors(accept)));
+        var ivy = await UserAsync(app, "ivy.snapshot@example.test", "Correct-horse-41");
+        await ConfirmedAsync(app, ivy, "ivy.snapshot@example.test");
+        var inviter = $"inviter-{Guid.NewGuid():N}";
+        var partition = await PartitionAsync(db, inviter);
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        Assert.True((await dispatcher.SendAsync(new InviteByAddress(partition, "ivy.snapshot@example.test", "inviter"), new Person(inviter), Ct)).IsSuccess);
+        var organization = $"org-{Guid.NewGuid():N}";
+        await using (var owner = new NpgsqlConnection(db.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var transaction = await owner.BeginTransactionAsync(Ct);
+            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, ivy, "owner", Ct);
+            await transaction.CommitAsync(Ct);
+        }
+
+        accept.Arm(() => dispatcher.SendAsync(new JoinInvited(partition), new Person(ivy), Ct));
+        var standing = await dispatcher.MemberStandingAsync(ivy, [Addresses.Canonical("ivy.snapshot@example.test")!], Ct);
+
+        Assert.True(accept.Accepted is { IsSuccess: true });
+        Assert.Equal([$"{ScopeLevel.Partition}:{partition}", $"{ScopeLevel.Parent}:{organization}"],
+            [.. standing.Memberships.Select(m => $"{m.Level}:{m.Partition}"), .. standing.Invitations.Select(i => $"{i.Level}:{i.Partition}")]);
+    }
+
+    /// <summary>The invitee's acceptance, committed as the standing's read of invitations is about to run, once.</summary>
+    private sealed class AcceptingAsInvitationsAreRead : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private Func<Task<Result<string>>>? _accept;
+
+        public Result<string>? Accepted { get; private set; }
+
+        public void Arm(Func<Task<Result<string>>> accept) => _accept = accept;
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("levee_invitation_mine", StringComparison.Ordinal) && Interlocked.Exchange(ref _accept, null) is { } accept)
+            {
+                Accepted = await accept();
+            }
+            return result;
+        }
     }
 }
