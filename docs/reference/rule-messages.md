@@ -830,6 +830,10 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 ```
 
 ```text wrap
+…'s indexer takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] { get; }
+```
+
+```text wrap
 … passes … as …'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed wherever the port goes: (port, ct) => …
 ```
 

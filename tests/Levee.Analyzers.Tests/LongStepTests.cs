@@ -79,6 +79,22 @@ public sealed class LongStepTests
         public sealed record Due(string Repository);
         """;
 
+    /// <summary>The port with an indexer that takes the step's token, and a base's that's the port's all the same.</summary>
+    private const string Indexed = """
+        public interface IRuns
+        {
+            Task<Result<string>> this[string repository, CancellationToken ct] { get; }
+        }
+
+        [Port(RunsLong = true)]
+        public interface IBuilds : IRuns
+        {
+            Task<Result<string>> this[int attempt, CancellationToken ct] { get; }
+        }
+
+        public sealed record Due(string Repository);
+        """;
+
     private static Task<Probe.Output> Application(string source, string assembly = "App.Application", params MetadataReference[] more) =>
         Probe.CompileAsync("Application", "using System;\nusing System.Threading;\nusing System.Threading.Tasks;\nusing Levee;\nnamespace App;\n" + source,
             assembly, [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, .. more]);
@@ -254,6 +270,28 @@ public sealed class LongStepTests
             "LEVEE142", "Ship neither awaits IStarts.Resume's task" },
         { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Hide(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
             null, null },
+
+        // A property or an indexer is called as a method is: its accessor takes the token, and its task is awaited where it's read.
+        { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> Started { get; } }", "LEVEE142", "IStarts.Started takes no CancellationToken" },
+        { "public interface IRuns { Task<Result<string>> Started { get; } }\n[Port(RunsLong = true)] public interface IStarts : IRuns;", "LEVEE142", "IStarts.Started takes no CancellationToken" },
+        { "[Port(RunsLong = true)] public interface IBuilds { Task<Result<string>> this[string repository] { get; } }", "LEVEE142", "IBuilds's indexer takes no CancellationToken" },
+        { "[Port(RunsLong = true)] public interface IStarts { Task<Result<string>> Started { get; } }\npublic sealed record Due(string Repository);\n"
+            + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Started; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            "LEVEE142", "Ship neither awaits IStarts.Started's task where it calls it nor returns it" },
+        { Indexed + Process("""await context.LongStepAsync<IBuilds, string>("build", async (builds, t) => await builds[1, t], ct);"""), null, null },
+        { Indexed + Process("""await context.LongStepAsync<IBuilds, string>("build", async (builds, t) => await builds[due.Repository, t], ct);"""), null, null },
+        { Indexed + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { _ = builds[1, t]; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            "LEVEE142", "Ship neither awaits IBuilds.this[]'s task" },
+        { Indexed + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { _ = builds[due.Repository, t]; return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            "LEVEE142", "Ship neither awaits IBuilds.this[]'s task" },
+        { Indexed + Process("""await context.LongStepAsync<IBuilds, string>("build", async (builds, t) => await builds[due.Repository, CancellationToken.None], ct);"""),
+            "LEVEE142", "passes CancellationToken.None as IBuilds.this[]'s token" },
+        { Indexed + """
+            internal sealed class Peek(IBuilds builds)
+            {
+                public Task<Result<string>> Run(CancellationToken ct) => builds[1, ct];
+            }
+            """, "LEVEE142", "Peek calls IBuilds.this[] outside a long step" },
 
         // A member the port inherits from an interface that isn't marked is the port's all the same.
         { "public interface IRuns { Task<Result<string>> BuildAsync(string repository); }\n[Port(RunsLong = true)] public interface IBuilds : IRuns;", "LEVEE142", "IBuilds.BuildAsync takes no CancellationToken" },
