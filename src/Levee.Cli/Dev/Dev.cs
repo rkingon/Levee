@@ -202,7 +202,8 @@ internal static partial class Dev
 
     /// <summary>
     /// Each process's <c>dotnet watch</c>: one that listens on its port (<c>--urls</c>, over what its launch profile says), each
-    /// web given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host that listens, and each Host every
+    /// web given the Host's URL as its <see cref="PlatformSetting"/> when dev runs one Host that listens (and as its
+    /// <see cref="AuthorityVariable"/> where that Host references Levee.Identity), and each Host every
     /// web's and listening Host's URL (<see cref="Urls"/>).
     /// </summary>
     /// <param name="ports">Each listening process's port.</param>
@@ -220,6 +221,11 @@ internal static partial class Dev
                 if (r.Web && hosts.Count == 1)
                 {
                     set[PlatformVariable] = hosts[0].Url;
+                    // The provider's issuer is the URL it's reached at, so the web's authority is the Host's as dev serves it.
+                    if (DevDatabase.SignsIn(hosts[0].Runnable.Project))
+                    {
+                        set[AuthorityVariable] = hosts[0].Url;
+                    }
                 }
                 if (!r.Web)
                 {
@@ -253,6 +259,12 @@ internal static partial class Dev
     /// property too: a bare <c>Platform</c> is MSBuild's CPU platform, and a web given it built for a CPU named by a URL.
     /// </summary>
     internal const string PlatformVariable = "Levee__Platform";
+
+    /// <summary>
+    /// The setting a web's <c>AddLeveeSignIn</c> reads its identity provider from, as the variable dev sets: the Host's URL,
+    /// where the Host signs people in with Levee.Identity.
+    /// </summary>
+    internal const string AuthorityVariable = "Identity__Authority";
 
     /// <summary>The section a Host and the Tool read each web's URL from, by the web's name as dev lists it: <c>Levee:Webs:Site</c>.</summary>
     internal const string WebsSection = "Levee:Webs";

@@ -171,6 +171,23 @@ public sealed class DevTests : IDisposable
     }
 
     [Fact]
+    public void A_web_signs_in_against_the_Host_dev_serves_where_the_Host_runs_Levee_Identity()
+    {
+        Directory.CreateDirectory(Path.Combine(_dir, "Acme.Host"));
+        var identity = new Dev.Runnable("Host", Path.Combine(_dir, "Acme.Host", "Acme.Host.csproj"), Web: false);
+        File.WriteAllText(identity.Project, """<Project Sdk="Microsoft.NET.Sdk.Web"><ItemGroup><PackageReference Include="Levee.Identity" /></ItemGroup></Project>""");
+        var ports = Assign([identity, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 });
+
+        var signsIn = Dev.Commands([identity, Site], ports, "/app", _ => null);
+        var standIn = Dev.Commands([Host, Site], Assign([Host, Site], remembered: new Dictionary<string, int> { ["Acme.Host"] = 5200 }), "/app", _ => null);
+
+        // localhost, as the Host's issuer is: the web's sign-in refuses a token another host name issued.
+        Assert.Equal("http://localhost:5200", signsIn[1].Start.Environment[Dev.AuthorityVariable]);
+        Assert.False(signsIn[0].Start.Environment.ContainsKey(Dev.AuthorityVariable));
+        Assert.False(standIn[1].Start.Environment.ContainsKey(Dev.AuthorityVariable));
+    }
+
+    [Fact]
     public void With_no_Host_or_several_no_web_is_given_one()
     {
         var other = new Dev.Runnable("Jobs", "/app/src/Acme.Jobs/Acme.Jobs.csproj", Web: false);

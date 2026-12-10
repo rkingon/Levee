@@ -171,7 +171,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
 
         // The policy is the app's, so no rule sees an owner's grant reach past where a role is checked: its own tests do.
         await Edit(Path.Combine(app, "src", "Acme.Billing.Host", "AccessPolicy.cs"),
-            "(\"owner\", Member) when request.Scope.Key is not null && request.Operation.Joins == Join.None => null", "(\"owner\", Member) => null");
+            "(\"owner\", Member) when (request.Scope.Key ?? request.Scope.Parent) is not null && request.Operation.Joins == Join.None => null", "(\"owner\", Member) => null");
         // A code health.ping doesn't declare, through a helper LEVEE110 doesn't follow: the build passes it, and the
         // fixture's RefuseUndeclaredErrors fails the test, naming it, where production would only log it.
         await Write(Path.Combine(app, "src", "Acme.Billing.Application", "Health", "PingHandler.cs"), """
@@ -201,7 +201,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
         var ungranted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
             "-class", "Acme.Billing.Tests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
         Assert.NotEqual(0, ungranted.Code);
-        Assert.Equal(["An_owners_work_is_granted_only_in_a_tenant_where_their_role_is_checked"], XDocument.Load(policy).Descendants("test").Where(t => (string?)t.Attribute("result") == "Fail")
+        Assert.Equal(["An_owners_work_is_granted_only_where_the_database_checks_their_role"], XDocument.Load(policy).Descendants("test").Where(t => (string?)t.Attribute("result") == "Fail")
             .Select(t => (string?)t.Attribute("method")));
 
         // A handler that throws is answered internal, as a client sees it; what threw is in the failing test's output.

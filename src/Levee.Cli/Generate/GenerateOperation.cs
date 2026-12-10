@@ -384,13 +384,17 @@ internal static partial class GenerateOperation
         "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
 
-    /// <summary>The BCL's and Levee's types a result may name, which the app never declares.</summary>
-    private static readonly HashSet<string> Known = new(StringComparer.Ordinal)
-    {
-        "Unit", "Guid", "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Uri", "Nullable", "KeyValuePair",
+    /// <summary>
+    /// The BCL's and Levee's types a result may name, which the app never declares: every file it writes opens with
+    /// <c>using Levee;</c>, so a record of the app's named as one of Levee's (<c>SignInAs</c>) would be ambiguous wherever both are.
+    /// </summary>
+    private static readonly HashSet<string> Known = new(
+    [
+        "Guid", "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Uri", "Nullable", "KeyValuePair",
         "IReadOnlyList", "IReadOnlyCollection", "IReadOnlyDictionary", "IReadOnlySet", "IEnumerable", "IList", "ICollection", "List",
         "IDictionary", "Dictionary", "ISet", "HashSet", "ImmutableArray", "ImmutableList",
-    };
+        .. typeof(Unit).Assembly.GetExportedTypes().Where(t => t.Namespace == nameof(Levee)).Select(t => t.Name.Split('`')[0]),
+    ], StringComparer.Ordinal);
 
     /// <summary>The contract language's scalars C# names by a keyword (<c>int</c>, <c>string</c>): the only lowercase names a result holds.</summary>
     private static readonly HashSet<string> Keyworded = new(ContractLanguage.ScalarNames.Values.Where(n => char.IsLower(n[0])), StringComparer.Ordinal);

@@ -1,3 +1,6 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
 namespace Levee.Cli.Tests;
 
 /// <summary>
@@ -149,6 +152,35 @@ public sealed class NewAppTests : IDisposable
         var solution = Read("Full", "Full.slnx");
         Assert.Contains("src/Full.Composition/Full.Composition.csproj", solution, StringComparison.Ordinal);
         Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Plain", "src/Plain.Host/AccessPolicy.cs", "Plain.Host")]
+    [InlineData("Full", "src/Full.Composition/AccessPolicy.cs", "Full.Composition")]
+    public async Task The_policy_grants_an_owners_work_in_a_tenant_or_at_a_parents_level_never_across_every_scope(string app, string file, string space)
+    {
+        Assert.Equal(0, (await Run(null, app == "Full" ? ["new", app, "--composition", "--no-build"] : ["new", app, "--no-build"])).Code);
+        var ct = TestContext.Current.CancellationToken;
+        var compiled = CSharpCompilation.Create(app, [CSharpSyntaxTree.ParseText(Generated.Usings, cancellationToken: ct),
+                CSharpSyntaxTree.ParseText(Read([app, .. file.Split('/')]), cancellationToken: ct)],
+            // A Host's: ASP.NET's shared framework beside the runtime's.
+            [.. Generated.Framework(Generated.Runtime), .. Generated.Framework(Path.Combine(Generated.Runtime, "..", "..", "Microsoft.AspNetCore.App", Path.GetFileName(Generated.Runtime))),
+                MetadataReference.CreateFromFile(typeof(IAccessPolicy).Assembly.Location)],
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+        using var image = new MemoryStream();
+        var emitted = compiled.Emit(image, cancellationToken: ct);
+        Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        var assembly = System.Reflection.Assembly.Load(image.ToArray());
+        var policy = (IAccessPolicy)Activator.CreateInstance(assembly.GetType($"{space}.AccessPolicy", throwOnError: true)!, nonPublic: true)!;
+        var ada = (Principal)Activator.CreateInstance(assembly.GetType($"{space}.Member", throwOnError: true)!, "ada")!;
+        var write = OperationDescriptor.Create<Sample.Contracts.CreateNoteLater, Unit>("notes.write", "An owner's write.", "owner", Effects.Write, Idempotency.Idempotent, platform: false);
+        async Task<string?> Asked(WorkScope scope) =>
+            (await policy.AuthorizeAsync(new AccessRequest(ada, write, new Sample.Contracts.CreateNoteLater("acme", "hi"), scope), ct))?.Code;
+
+        Assert.Null(await Asked(new WorkScope("acme", ReadOnly: false)));
+        Assert.Null(await Asked(new WorkScope(null, ReadOnly: false) { Parent = "globex" }));
+        Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false)));
+        Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false) { Unscoped = true }));
     }
 
     private static IEnumerable<string> Shells() => new[] { "/bin/sh", "/bin/zsh", "/bin/bash" }.Where(File.Exists);
