@@ -240,3 +240,35 @@ internal sealed class RegisterProjectClientHandler(IRegisteredClients clients) :
         return issued.IsSuccess ? issued.Value.Id : issued.Error;
     }
 }
+
+/// <summary>A write at the organization's level that sends a project's read from its handler: what the dispatcher answers it.</summary>
+[Operation("org_probe.org_sends", "org.admin", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record SendFromOrgWrite(string Organization, string Project) : IOperation<string>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+internal sealed class SendFromOrgWriteHandler(Dispatcher dispatcher) : IOperationHandler<SendFromOrgWrite, string>
+{
+    public async Task<Result<string>> HandleAsync(SendFromOrgWrite operation, OperationContext context, CancellationToken ct)
+    {
+        var read = await dispatcher.SendAsync(new ReadProjectNotes(operation.Project), context.Principal, ct);
+        return read.IsSuccess ? "sent" : read.Error.Code;
+    }
+}
+
+/// <summary>A project's write that sends a write at its organization's level from its handler.</summary>
+[Operation("org_probe.project_sends_org_write", "project.write", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record SendOrgWriteFromProject(string Project, string Organization) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Project;
+}
+
+internal sealed class SendOrgWriteFromProjectHandler(Dispatcher dispatcher) : IOperationHandler<SendOrgWriteFromProject, string>
+{
+    public async Task<Result<string>> HandleAsync(SendOrgWriteFromProject operation, OperationContext context, CancellationToken ct)
+    {
+        var grant = await dispatcher.SendAsync(new GrantOrgMember(operation.Organization, "fay", "reader"), context.Principal, ct);
+        return grant.IsSuccess ? "sent" : grant.Error.Code;
+    }
+}

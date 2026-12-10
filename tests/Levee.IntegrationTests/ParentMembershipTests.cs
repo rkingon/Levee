@@ -3,6 +3,7 @@ using Levee.Generated;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -73,9 +74,13 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
     private static async Task<string> OrgMembersAsync(Database db, string parent) =>
         (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
 
-    private static IHost Build(Database db)
+    private static IHost Build(Database db, Logs? logs = null)
     {
         var builder = Host.CreateApplicationBuilder();
+        if (logs is not null)
+        {
+            builder.Logging.AddProvider(logs);
+        }
         builder.Configuration["Sample:BannedWords"] = "none";
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
@@ -238,6 +243,36 @@ public sealed class ParentMembershipTests(PostgresFixture postgres) : IClassFixt
         var signal = await dispatcher.SendAsync(new SignalFromOrg(Acme), new Person("ada"), Ct);
 
         Assert.Equal(LeveeErrors.Internal, signal.Error?.Code);
+    }
+
+    [Fact]
+    public async Task A_write_at_an_organizations_level_sends_nothing_from_its_handler()
+    {
+        var db = await DatabaseAsync();
+        using var logs = new Logs();
+        using var host = Build(db, logs);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var sent = await dispatcher.SendAsync(new SendFromOrgWrite(Acme, Rocket), new Person("ada"), Ct);
+
+        Assert.Equal(LeveeErrors.Internal, sent.Value);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message == MembershipChecks.AtParentWrite.Format("org_probe.org_sends", "sends org_probe.project_notes",
+            "send it from the caller once this write has committed, or from a partition's write"));
+    }
+
+    [Fact]
+    public async Task A_write_at_an_organizations_level_is_never_sent_from_inside_another_operation()
+    {
+        var db = await DatabaseAsync();
+        using var logs = new Logs();
+        using var host = Build(db, logs);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var sent = await dispatcher.SendAsync(new SendOrgWriteFromProject(Rocket, Acme), new Person("ada"), Ct);
+
+        Assert.Equal(LeveeErrors.Internal, sent.Value);
+        Assert.Contains(logs.Entries, e => e.Exception?.Message == MembershipChecks.ParentWriteSent.Format("org_probe.project_sends_org_write", "org_probe.org_grant"));
+        Assert.Equal("ada:owner,bo:billing", await OrgMembersAsync(db, Acme));
     }
 
     [Fact]
