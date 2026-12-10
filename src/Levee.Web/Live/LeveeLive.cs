@@ -137,6 +137,8 @@ public static class LeveeLive
         public async Task ExecuteAsync(HttpContext httpContext)
         {
             var options = httpContext.RequestServices.GetService<IOptions<LeveeWebOptions>>()?.Value ?? new LeveeWebOptions();
+            // The session's clock, so its deadline is read and kept on one.
+            var time = httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
             // Kestrel waits for open requests as it stops, and a stream never finishes on its own.
             var stopping = httpContext.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
             using var ended = CancellationTokenSource.CreateLinkedTokenSource(httpContext.RequestAborted, stopping);
@@ -148,7 +150,7 @@ public static class LeveeLive
                 return;
             }
             // A push is sent with the session's token as the stream opened, which nothing refreshes while it's open.
-            var due = await LeveeSignIn.SessionLeftAsync(httpContext) is { } left ? DateTimeOffset.UtcNow + left : DateTimeOffset.MaxValue;
+            var due = await LeveeSignIn.PushDueAsync(httpContext) ?? DateTimeOffset.MaxValue;
             var opened = await client.SubscribeAsync(subscription, ended.Token);
             if (!opened.IsSuccess)
             {
@@ -156,16 +158,17 @@ public static class LeveeLive
                 return;
             }
             await using var stream = opened.Value;
-            await TypedResults.ServerSentEvents(Events(stream, httpContext, options, due, ended.Token)).ExecuteAsync(httpContext);
+            await TypedResults.ServerSentEvents(Events(stream, httpContext, options, time, due, ended.Token)).ExecuteAsync(httpContext);
         }
 
         /// <param name="due">
-        /// When the session's token is due a refresh the stream can't make. Nothing is pushed past it: the stream ends, and the
-        /// browser opens it again, its request refreshing the session (or sent to sign in again) and the page brought up to
-        /// date. A stream that pushes nothing (signals, a feed) goes on past it, since what it sends doesn't carry the token.
+        /// When the session's token is due a refresh the stream can't make (<see cref="LeveeSignInOptions.Recheck"/> after its
+        /// last, or near its expiry). Nothing is pushed past it, whatever a recheck of the browser's answered: the stream ends,
+        /// and the browser opens it again, its request refreshing the session (or sent to sign in again) and the page brought up
+        /// to date. A stream that pushes nothing (signals, a feed) goes on past it, since what it sends doesn't carry the token.
         /// </param>
         private async IAsyncEnumerable<SseItem<string>> Events(LeveeSubscription<TItem> stream, HttpContext http, LeveeWebOptions options,
-            DateTimeOffset due, [EnumeratorCancellation] CancellationToken ct)
+            TimeProvider time, DateTimeOffset due, [EnumeratorCancellation] CancellationToken ct)
         {
             var pushUntil = onChange?.Any(e => e.Kind == LiveEventKind.Push) == true ? due : DateTimeOffset.MaxValue;
             // Something now, so the status goes out as the stream opens; a browser ignores an event with no data, but keeps its
@@ -176,7 +179,7 @@ public static class LeveeLive
             var showed = reopened ? [] : FirstPaint.Read(http.Request.Query[FirstPaint.Key]);
             var batch = new List<Pending>();
             var caughtUp = onChange is null;
-            var flushAt = DateTimeOffset.UtcNow;
+            var flushAt = time.GetUtcNow();
             // Rendered once the subscription follows, so what commits after is a change it's sent: no window, and a push whose
             // data is what the page showed isn't sent.
             void CatchUp()
@@ -188,7 +191,7 @@ public static class LeveeLive
                 caughtUp = true;
                 if (batch.Count == 0)
                 {
-                    flushAt = DateTimeOffset.UtcNow + options.LiveCoalesce;
+                    flushAt = time.GetUtcNow() + options.LiveCoalesce;
                 }
                 batch.AddRange(onChange!.Select(made =>
                     new Pending(made, made.Kind == LiveEventKind.Push && showed.TryGetValue(made.Event.Name, out var digest) ? digest : null)));
@@ -196,7 +199,7 @@ public static class LeveeLive
             // The browser's sign-in can change under the credential the stream opened with: asked who it is as it goes. No one
             // signed in sees only what anyone may, so there's nothing to stop showing them.
             var caller = LiveCaller.Of(http.User);
-            var recheckAt = caller is null ? DateTimeOffset.MaxValue : DateTimeOffset.UtcNow + options.LiveRecheck;
+            var recheckAt = caller is null ? DateTimeOffset.MaxValue : time.GetUtcNow() + options.LiveRecheck;
             (string Token, Task<Error?> Answered)? asked = null;
             // Ended here as well as by the request (a recheck unanswered, a caller changed), the read under way stops with it.
             using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -217,11 +220,11 @@ public static class LeveeLive
                             yield break;
                         }
                     }
-                    if (DateTimeOffset.UtcNow >= pushUntil)
+                    if (time.GetUtcNow() >= pushUntil)
                     {
                         yield break;
                     }
-                    if (DateTimeOffset.UtcNow >= recheckAt)
+                    if (time.GetUtcNow() >= recheckAt)
                     {
                         // Unanswered since the last: ended, so the browser opens it again, and its opening checks who it is.
                         if (asked is not null)
@@ -229,21 +232,22 @@ public static class LeveeLive
                             yield break;
                         }
                         asked = LiveCaller.Ask(caller!);
-                        recheckAt = DateTimeOffset.UtcNow + options.LiveRecheck;
+                        recheckAt = time.GetUtcNow() + options.LiveRecheck;
                         yield return new SseItem<string>($"{http.Request.PathBase}{LiveCaller.RecheckPath}?token={asked.Value.Token}", LiveCaller.RecheckEvent);
                     }
                     CatchUp();
-                    var wait = batch.Count > 0 ? flushAt - DateTimeOffset.UtcNow : options.LiveKeepAlive;
-                    if (recheckAt - DateTimeOffset.UtcNow < wait)
+                    var now = time.GetUtcNow();
+                    var wait = batch.Count > 0 ? flushAt - now : options.LiveKeepAlive;
+                    if (recheckAt - now < wait)
                     {
-                        wait = recheckAt - DateTimeOffset.UtcNow;
+                        wait = recheckAt - now;
                     }
-                    if (pushUntil - DateTimeOffset.UtcNow < wait)
+                    if (pushUntil - now < wait)
                     {
-                        wait = pushUntil - DateTimeOffset.UtcNow;
+                        wait = pushUntil - now;
                     }
                     using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    var timer = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, idle.Token);
+                    var timer = Task.Delay(wait > TimeSpan.Zero ? wait : TimeSpan.Zero, time, idle.Token);
                     List<Task> waits = [next, timer];
                     if (!caughtUp)
                     {
@@ -260,14 +264,14 @@ public static class LeveeLive
                         continue;
                     }
                     // An answer, or a recheck due, whatever else woke it: the top of the loop takes it first.
-                    if (!ct.IsCancellationRequested && (asked is { Answered.IsCompleted: true } || DateTimeOffset.UtcNow >= recheckAt))
+                    if (!ct.IsCancellationRequested && (asked is { Answered.IsCompleted: true } || time.GetUtcNow() >= recheckAt))
                     {
                         await idle.CancelAsync();
                         continue;
                     }
                     if (woke != next)
                     {
-                        if (ct.IsCancellationRequested || DateTimeOffset.UtcNow >= pushUntil)
+                        if (ct.IsCancellationRequested || time.GetUtcNow() >= pushUntil)
                         {
                             yield break;
                         }
@@ -276,7 +280,7 @@ public static class LeveeLive
                             yield return new SseItem<string>("", "levee:keepalive");
                             continue;
                         }
-                        var (sent, failure, expired) = await SendAsync(batch, http, due, ct);
+                        var (sent, failure, expired) = await SendAsync(batch, http, time, due, ct);
                         batch.Clear();
                         foreach (var item in sent)
                         {
@@ -318,7 +322,7 @@ public static class LeveeLive
                         CatchUp();
                         if (batch.Count > 0 && last is null)
                         {
-                            var (sent, failure, expired) = await SendAsync(batch, http, due, ct);
+                            var (sent, failure, expired) = await SendAsync(batch, http, time, due, ct);
                             foreach (var item in sent)
                             {
                                 yield return item;
@@ -340,7 +344,7 @@ public static class LeveeLive
                     {
                         if (batch.Count == 0)
                         {
-                            flushAt = DateTimeOffset.UtcNow + options.LiveCoalesce;
+                            flushAt = time.GetUtcNow() + options.LiveCoalesce;
                         }
                         if (onChange is not null)
                         {
@@ -376,11 +380,11 @@ public static class LeveeLive
         /// A burst's events, each signal and push once (its last), each HTML as it came; the pushes rendered as the page's
         /// caller, one whose data is what the page showed left out, unless a change in the same burst sends it. Expired once
         /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: nothing of the
-        /// burst is sent, and the stream ends there to be opened again, which brings the page up to date, rather than closed
-        /// for good.
+        /// burst is sent, whatever the render answered, and the stream ends there to be opened again, which brings the page up
+        /// to date, rather than closed for good.
         /// </summary>
         private static async Task<(IReadOnlyList<SseItem<string>> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
-            HttpContext http, DateTimeOffset due, CancellationToken ct)
+            HttpContext http, TimeProvider time, DateTimeOffset due, CancellationToken ct)
         {
             var once = new List<Pending>();
             var at = new Dictionary<(LiveEventKind, string, string?), int>();
@@ -411,7 +415,7 @@ public static class LeveeLive
                     sent.Add(new SseItem<string>(made.Data!, made.Event.Name));
                     continue;
                 }
-                if (DateTimeOffset.UtcNow >= due)
+                if (time.GetUtcNow() >= due)
                 {
                     return ([], null, true);
                 }
@@ -419,7 +423,7 @@ public static class LeveeLive
                 {
                     var (html, digest) = await FragmentRenderer.RenderAsync(http, made.Fragment, ct);
                     // Its load may have been sent past it, however late the render began.
-                    if (DateTimeOffset.UtcNow >= due)
+                    if (time.GetUtcNow() >= due)
                     {
                         return ([], null, true);
                     }
@@ -430,7 +434,8 @@ public static class LeveeLive
                 }
                 catch (FragmentFailedException failed)
                 {
-                    return failed.Error.Kind == ErrorKind.Unauthenticated && DateTimeOffset.UtcNow >= due ? ([], null, true) : (sent, failed.Error, false);
+                    // Past it, the failure may be the stale token's, and nothing of the burst goes out with it.
+                    return time.GetUtcNow() >= due ? ([], null, true) : (sent, failed.Error, false);
                 }
             }
             return (sent, null, false);
