@@ -168,6 +168,21 @@ public sealed partial class CliTests
     }
 
     [Fact]
+    public async Task Generate_answers_with_Levees_own_type_declaring_none_of_the_apps_beside_it()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "sign_in.decide", "DecideSignIn", "--access", "sign-in", "--summary", "Decides who signs in.",
+            "--unscoped", "--result", "SignInAs");
+
+        Assert.Equal((0, ""), (code, error));
+        var contract = Read("Acme", "src", "Acme.Contracts", "SignIn", "DecideSignIn.cs");
+        Assert.Contains(": IOperation<SignInAs>", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record SignInAs", contract, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Generate_a_subscription_its_handler_watching_reading_then_following()
     {
         await Run(_dir, "new", "Acme", "--no-build");

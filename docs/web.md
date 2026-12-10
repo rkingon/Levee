@@ -333,7 +333,7 @@ No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
 (AirPlay's 5000 and 7000). A port named on purpose that's taken refuses the run, naming what holds it; a remembered one
 that's taken moves, and the list says so. Each web is given the Host's URL as its `Levee:Platform` (the environment
-variable `Levee__Platform`), each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
+variable `Levee__Platform`), and as its `Identity:Authority` where the Host references Levee.Identity, each Host and the Tool every web's as `Levee:Webs:<Web>` (`Levee:Webs:Site`: its redirects
 at sign-in, its links, its CORS) and every listening Host's, its own too, as `Levee:Hosts:<Host>` (`Levee:Hosts:Api`, for
 a gateway calling the API, a worker calling the platform), and once every process listens, `dev` lists where to open
 each. A web or Host `dev` doesn't run this time has the URL `dev` last gave it (kept in `.levee/dev-urls.json`), else the
@@ -1206,7 +1206,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   `Identity:ClientSecret`), answering the provider at `/signin-oidc` and `/signout-callback-oidc`, the two addresses the
   Tool registers the web with (`LeveeIdentitySetup.WebClientAsync(owner, id, secret, <web>/signin-oidc,
   <web>/signout-callback-oidc, ct)`). The provider's address is https, or the web doesn't start; in Development alone it
-  may be http, as `dotnet levee dev` serves the Host, with no code of the app's. `MapLeveeSignIn` maps
+  may be http, as `dotnet levee dev` serves the Host, with no code of the app's. Under `dev` the web's `Identity:Authority`
+  is the Host's URL as `dev` serves it (`http://localhost:<port>`), set for it where the Host references Levee.Identity;
+  a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (the session's every
   token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
   `returnUrl` it posted (a path of the web's own).
@@ -1271,7 +1273,8 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
 - **Adding Levee.Identity to an app whose web already exists:** the web's `Program.cs` registers
   `AddAuthentication().AddLeveeSignIn(builder.Configuration)` and maps `MapLeveeSignIn()` in every environment, in place of
   `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn` (Development's stand-in, behind `IsDevelopment()`), and sets
-  `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret` in each environment's settings. Its test's
+  `Identity:ClientId` and `Identity:ClientSecret` in each environment's settings, and `Identity:Authority` in each but
+  Development, where `dotnet levee dev` sets it. Its test's
   factory sets the same three (`web.UseSetting("Identity:Authority", "https://identity.test/")`, a provider never asked),
   and the test that posted to `/_levee/sign-in` sends the cookie above instead, asserting the platform was sent
   `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.

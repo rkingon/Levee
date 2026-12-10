@@ -166,8 +166,8 @@ public sealed class MembershipRoles
 
 /// <summary>
 /// On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a
-/// token's claims to it is generated (<c>LeveeSignIn.Principal</c>), never written by hand. One record per kind, in
-/// Composition or the Host (LEVEE044).
+/// token's claims to it is generated (<c>LeveeSignIn.Principal</c>, in <c>Levee.Generated</c>, where the records are), never
+/// written by hand. One record per kind, in Composition or the Host (LEVEE044).
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (a password, a passkey, an external login)",

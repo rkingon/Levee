@@ -238,8 +238,8 @@ fails when an outcome a test asserted, still declared, is asserted by none
 
 The access policy is the app's, so no rule knows what a caller may do: its tests do. The scaffold's member is a person
 the database holds to their memberships, so its `AccessPolicyTests` holds what's the policy's (a member granted by kind;
-an owner's work only in a tenant, where a role is checked; an anonymous caller refused all but no one's scope; a job
-nothing restores refused naming `IJobPrincipals`), and widening a grant fails a test, not the build; which tenant a
+an owner's work only in a tenant or at a parent's level, where the database checks their role, never across every
+scope; an anonymous caller refused all but no one's scope; a job nothing restores refused naming `IJobPrincipals`), and widening a grant fails a test, not the build; which tenant a
 member reaches is a pipeline test's, through a membership the fixture grants (`pipeline.MemberAsync(tenant, subject,
 role)`, as the owner). `AccessRequests.For("owner", new Member("ada"), new WorkScope(null, ReadOnly: false) { Unscoped =
 true })`, from Levee.Testing, is the request the dispatcher asks; each grant the policy gains gets its tests the same way,
@@ -511,3 +511,5 @@ held to no declared outcome, since the app's pipeline tests hold them, and read 
   tests.
 - [A `Sealed<TCredential>` for an adapter's test of its own](decisions/a-sealed-credential-in-a-standalone-adapter-test.md):
   held; an adapter whose port takes one is tested through the pipeline, its credential sealed under its row.
+- [Helpers for an organization's member and a client's token over HTTP](decisions/testing-a-parent-member-and-a-client-token.md):
+  held; `LeveeOwner.GrantParentMembershipAsync` beside `MemberAsync`, and the Host's own `connect/token`.

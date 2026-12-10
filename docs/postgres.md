@@ -187,7 +187,8 @@ A Tool runs the same definitions the tool prints, from the packages, never a cop
 SQL, which a Levee upgrade wouldn't refresh: Levee's schema by `LeveeSchema.Create` and `Upgrade` (in a migration,
 `AddLeveeSchema` and `UpgradeLeveeSchema`), Oxbow's side by `LeveeJobsSchema.Create` and `Upgrade` (`Levee.Oxbow`, after
 Levee's), the app's roles by `LeveeSchema.Roles`, and on every deploy the grants, Levee's first, since they reset the app's role, then the queue's, in one
-transaction. After its migrations, Oxbow's side, made the first time and brought up to the release after:
+transaction ([the Tool, whole](#the-tool-whole) has where `connection` and each role's name come from). After its
+migrations, Oxbow's side, made the first time and brought up to the release after:
 
 <!-- snippet: tool-jobs-schema -->
 ```csharp
@@ -240,6 +241,67 @@ already there keeps their role, and every kept read is dropped as it commits.
 
 `tests/Levee.IntegrationTests/PostgresFixture.cs` is the whole setup, run against Postgres 16 and 17 in CI; `Levee.Testing`
 runs the same for an app's own tests ([Testing](testing.md)).
+
+### The Tool, whole
+
+The docs' Tool ([`Program.cs`](Examples/Examples.Tool/Program.cs), [`OwnerWork.cs`](Examples/Examples.Tool/OwnerWork.cs))
+is every step above, in its order, compiled with the rest. Its host and the owner's login:
+
+<!-- snippet: tool-owner -->
+```csharp
+// The Tool's host gives it the configuration and the environment: the owner's login (Postgres:Logins:owner), verified TLS
+// outside Development, as every process's data source is. Its content root is beside its build, where its appsettings files
+// are copied, so they're read wherever it runs from.
+var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
+await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
+```
+<!-- end-snippet -->
+
+then what it reads, handed to the owner's work:
+
+<!-- snippet: tool-settings -->
+```csharp
+// The roles it makes and grants, by the names the Hosts connect as (Postgres:Logins:<login>:Username, dev's defaults where
+// none is set), and the clients it registers at the identity provider, each its id and secret from the Tool's settings.
+var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
+var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
+var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+// A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
+// deploy sets the same key.
+var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
+    ? new WebClient(id, builder.Configuration["Identity:Web:Secret"]!, new Uri($"{site.TrimEnd('/')}/signin-oidc"), new Uri($"{site.TrimEnd('/')}/signout-callback-oidc"))
+    : null;
+var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: > 0 } platformId
+    ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
+    : null;
+// A release task runs to its end, or fails the rollout with its exception.
+await OwnerWork.RunAsync(owner, app, jobs, identity, web, platform, args, CancellationToken.None);
+```
+<!-- end-snippet -->
+
+What it reads: the server and the owner's login as every process reads its own (`Postgres:Host`, `Postgres:Database`,
+`Postgres:Logins:owner:Username` and `Password`, [TLS to Postgres](#tls-to-postgres)); the roles' names as the Hosts
+connect as them (`Postgres:Logins:app:Username`, `jobs`, `identity`); a web's URL (`Levee:Webs:<Web>`); and each client's
+id and secret (`Identity:Web:ClientId` and `Secret`, `Identity:Platform:ClientId` and `Secret`). `dotnet levee dev` sets
+the server, the logins and the webs' URLs, and runs the Tool from its directory, so its own
+`appsettings.Development.json` gives it the clients ([Sign-in](sign-in.md#clients)); a deploy sets every one from its
+secret store (`Postgres__Logins__owner__Password`, `Identity__Web__Secret`).
+
+`OwnerWork.RunAsync` runs the app's migrations, then every step after on one connection of the owner's: Oxbow's side,
+the roles and the grants above, sign-in's store and its clients ([Sign-in](sign-in.md#you-write)), and a verb the run is
+given (`first-operator`, [Outside an operation](#outside-an-operation)):
+
+<!-- snippet: tool-migrate -->
+```csharp
+// The app's migrations first, as the owner, then every step after on one connection of the owner's.
+using (LeveeOwner.Run())
+{
+    await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
+    await db.Database.MigrateAsync(ct);
+}
+await using var connection = await owner.OpenConnectionAsync(ct);
+```
+<!-- end-snippet -->
 
 ### A master that isn't the owner
 
@@ -856,3 +918,5 @@ right shape.
   app's.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): held; [benchmarks](benchmarks.md) measure what
   one costs today.
+- [Quieting EF Core's error for a refusal Levee declares](decisions/ef-cores-command-error-on-a-declared-refusal.md): held;
+  the app's logging settings, which quiet every failed command.

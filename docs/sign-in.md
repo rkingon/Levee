@@ -53,6 +53,10 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller,
 ```
 <!-- end-snippet -->
 
+`LeveeSignIn` there is generated, in the namespace `Levee.Generated`, so the Host's `Program.cs` opens with
+`using Levee.Generated;`. It's the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
+`MapLeveeSignIn`), which has no `Principal`.
+
 The app's principals, one record of each kind a token is issued to, where the app composes; `LeveeSignIn.Principal` is
 generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)):
 
@@ -147,12 +151,14 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
 <!-- end-snippet -->
 
 The Tool sets the store up as the owner, every deploy, after Levee's grants
-([Setup, as the owner](postgres.md#setup-as-the-owner)):
+([Setup, as the owner](postgres.md#setup-as-the-owner)), its `owner`, `connection`, `identity`, `web` and `platform`
+each made as [the Tool, whole](postgres.md#the-tool-whole) shows:
 
 <!-- snippet: tool-identity -->
 ```csharp
 // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
-// the identity role's grants (that schema, and nothing of the app's), and the web the provider signs people in for.
+// the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
+// platform's back office, limited to the access words it's registered for.
 await LeveeIdentitySetup.MigrateAsync(owner, ct);
 await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
 {
@@ -161,6 +167,10 @@ await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(id
 if (web is not null)
 {
     await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+}
+if (platform is not null)
+{
+    await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, ["platform-admin"], ct);
 }
 ```
 <!-- end-snippet -->
@@ -557,7 +567,7 @@ Each is made again on every run, its secret the one given, so rotating one is a 
 
 In development the Tool reads them from its own settings, `src/Acme.Billing.Tool/appsettings.Development.json`, which
 `dotnet levee dev` reads as it runs the Tool from its directory ([in development](postgres.md#in-development)). The web's
-client, as the docs' Tool reads it:
+client and the platform's, as the docs' Tool reads them ([the Tool, whole](postgres.md#the-tool-whole)):
 
 ```json
 {
@@ -565,6 +575,10 @@ client, as the docs' Tool reads it:
     "Web": {
       "ClientId": "portal",
       "Secret": "portal-development-secret"
+    },
+    "Platform": {
+      "ClientId": "back-office",
+      "Secret": "back-office-development-secret"
     }
   }
 }
@@ -578,12 +592,15 @@ no URL for the web (it never ran it, and its `launchSettings.json` names no port
 registers the web on a later run. A client registered by hand (a tenant's server) is a verb of the
 Tool's, run against dev's database with `dotnet levee dev tool -- <args>`.
 
-A credential's access words are held by the dispatcher, not the policy: an operation whose access its caller's credential
-wasn't given is refused `access.not_granted`, and a scope's credential runs only in its own scope key, whole, or in no
-scope (`scope.violation`), whatever the policy grants. The record carries them, `(string Subject, string ScopeKey,
-IReadOnlySet<string> Access)` for a client and `(string Subject, IReadOnlySet<string> Access)` for the platform, as the
-positional parameter's own property, which LEVEE044 holds, so the policy may read them and no record can widen them. A
-job or a process the caller enqueues keeps them, and runs held to them, whatever the app's `IJobPrincipals` restores.
+A credential's access words are held by the dispatcher, not the policy, once the policy has granted the call: an
+operation the policy grants its record but whose access its credential wasn't given is refused `access.not_granted`, and
+a scope's credential runs only in its own scope key, whole, or in no scope (`scope.violation`), whatever the policy
+grants. The policy is asked first, so a call it grants nothing (an access written for no record of that kind) is its own
+refusal, `access.unconfigured` in the scaffold's, whatever the credential was issued. The record carries them,
+`(string Subject, string ScopeKey, IReadOnlySet<string> Access)` for a client and `(string Subject, IReadOnlySet<string>
+Access)` for the platform, as the positional parameter's own property, which LEVEE044 holds, so the policy may read them
+and no record can widen them. A job or a process the caller enqueues keeps them, and runs held to them, whatever the
+app's `IJobPrincipals` restores.
 
 ## API keys
 
@@ -809,7 +826,9 @@ internal sealed class HandOverClientHandler(IRegisteredClients clients) : IOpera
 issued with `IssueAsync`, and every client registered before 0.12.0, was let in as it was issued.
 
 An organization's server is one client for every project under the organization, registered by its member in a write at
-its level (`Level = ScopeLevel.Parent`), within what their role there grants, and listed and revoked there:
+its level (`Level = ScopeLevel.Parent`), within what their role there grants, and listed and revoked there; the access
+policy grants that write at the organization's level, where the scope's `Parent` is set and its `Key` null
+([Security](security.md#membership-at-a-parents-level)):
 
 <!-- snippet: organization-client-contract -->
 ```csharp
@@ -1217,7 +1236,8 @@ both.
 login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
 dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http (or https,
 as the Host's launch profile names) `dev` serves the Host on, which a
-web's `AddLeveeSignIn` takes in Development alone; Development's stand-in
+web's `AddLeveeSignIn` takes in Development alone: `dev` sets it as each web's `Identity:Authority`
+(`http://localhost:<port>`, the host name the provider issues its tokens as). Development's stand-in
 (`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
 whose people sign in with an external provider.
 
@@ -1232,16 +1252,19 @@ steps, in this order, each building:
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).
 3. **The Host:** `AddLeveeIdentity` with the methods it declares, then `UseAuthentication`, `UseAuthorization`,
-   `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` ([You write](#you-write)); its MCP
+   `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`, `LeveeSignIn` the generated one
+   (`using Levee.Generated;`, [You write](#you-write)); its MCP
    takes `LeveeSignIn.Principal(request.User)` where it took `Authentication.Principal(request.User)`
    ([Third-party clients](#third-party-clients)). `AddLeveeDevelopment` and `Authentication.cs` go.
 4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
    its own ([Security](security.md#you-write)).
 5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
-   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients)).
+   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients),
+   [the Tool, whole](postgres.md#the-tool-whole)).
 6. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
-   `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:Authority` (the Host's URL),
-   `Identity:ClientId` and `Identity:ClientSecret` (the client the Tool registers) in its settings; its test signing in
+   `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the
+   client the Tool registers) in its settings, and `Identity:Authority` (the Host's URL) in each environment's but
+   Development's, where `dotnet levee dev` gives the web the Host's URL as it serves it; its test signing in
    with `LeveeWebSession.CookieAsync` ([Webs](web.md#signing-in), the steps under "Adding Levee.Identity to an app whose
    web already exists"). With `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the
    stand-in signs no one in to it. A web `generate web` writes once the Host references Levee.Identity is written this way.
@@ -1438,3 +1461,5 @@ first token, as any client is, and read only by this release's Hosts.
 - [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).
 - [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
   decision's operation sent with `Staff` true and false.
+- [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; a
+  development adapter of the app's own mail port.

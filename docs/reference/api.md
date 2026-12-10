@@ -816,7 +816,7 @@ there to write it with.
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
 - `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.
-- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read, whatever the policy grants.
+- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
 - `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: An operation that answers once, subscribed to: send it.
@@ -845,7 +845,7 @@ there to write it with.
 - `const InvalidInput = "input.invalid" -> string!`: Input malformed, mistyped or missing a member, or refused by its validation; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug.
 - `const JobDeadlinePassed = "job.deadline_passed" -> string!`: The job's `JobOptions.Deadline` passed: not run, and none of it that changes a vendor sent. Repeating it can't help.
-- `const LastOwner = "scope.last_owner" -> string!`: It would leave the partition no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written.
+- `const LastOwner = "scope.last_owner" -> string!`: It would leave members and no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, or a lesser role granted where no one holds it yet. Nothing was written.
 - `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`QuotaBy.Parent`) where it runs under none: nothing was counted, and its handler didn't run.
@@ -1375,7 +1375,7 @@ there to write it with.
 - `Refused = 0 -> Levee.SignInAs`: Not into this client: the default, so an answer the handler never set refuses.
 - `Staff = 2 -> Levee.SignInAs`: The platform's own staff (`Caller.Staff`), granted by the access policy, holding no membership.
 
-**`Levee.SignedInAttribute`**: On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a token's claims to it is generated (`LeveeSignIn.Principal`), never written by hand. One record per kind, in Composition or the Host (LEVEE044).
+**`Levee.SignedInAttribute`**: On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a token's claims to it is generated (`LeveeSignIn.Principal`, in `Levee.Generated`, where the records are), never written by hand. One record per kind, in Composition or the Host (LEVEE044).
 
 - `Caller { get; } -> Levee.Caller`
 - `SignedInAttribute(Levee.Caller caller) -> void`
@@ -2444,7 +2444,7 @@ there to write it with.
 - `static Fragment<TComponent>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
 - `static Invalid<TForm>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
 
-**`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries.
+**`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries. The web's: the Host's `LeveeSignIn`, which makes the caller from that token, is generated in `Levee.Generated`.
 
 - `static AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret`: the code flow with PKCE, `offline_access` for a refresh token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request refreshes the access token past `LeveeSignInOptions.Recheck` or near its expiry, one refresh shared by the requests that present the same refresh token; a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
 - `const GuestLinkPath = "/_levee/guest/link" -> string!`: Where a guest's page links for its way back (`?returnUrl=` a path of this web's): the provider's page that makes the guest a link it keeps, to come back to itself from another browser, short of verifying.

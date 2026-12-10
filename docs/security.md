@@ -923,6 +923,11 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
   or over who belongs to the organization. A read sees the organization's own rows and no project's; a credential bound to
   a scope, a guest and the platform are refused, and a caller held to the organization (`IParentScopedPrincipal`) reads at
   its level by that hold and changes nothing there.
+- **Granted by the policy there too.** The access policy is asked at the organization's level as in a tenant, with the
+  scope's `Key` null and its `Parent` the organization: a grant written for a tenant alone (`request.Scope.Key is not
+  null`) refuses every member's work there. The scaffold's grants an owner's work where either is set,
+  `(request.Scope.Key ?? request.Scope.Parent) is not null`, never across every scope, and the database holds them to
+  their role there.
 - **A write that changes its memberships, and nothing else.** `IMemberships` and `IInvitations`, at the organization's
   level, are the organization's: `GrantAsync`, `RevokeAsync`, `ListAsync`, `InviteAsync`, one change at a time per
   organization, none leaving it without a holder of the top role (`scope.last_owner`). Such a write saves, signals, sends,
@@ -1068,7 +1073,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. What each caller is shown is the
   same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy, so the policy's
   own tests hold it: the scaffold's test its default (a member granted by kind, whom the database holds to their
-  memberships; an owner's work only in a tenant; an anonymous caller refused), and `Levee.Testing`'s `AccessRequests.For`
+  memberships; an owner's work only in a tenant or at a parent's level; an anonymous caller refused), and `Levee.Testing`'s `AccessRequests.For`
   makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **Where a parent's work goes:** the routing (keywords, a conversation's first project) is the app's; a caller held to

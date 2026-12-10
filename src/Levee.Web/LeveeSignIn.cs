@@ -38,7 +38,8 @@ public sealed class LeveeSignInOptions
 /// <summary>
 /// A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE,
 /// the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs
-/// out. The web keeps the session; the platform still decides who it is, from the token each call carries.
+/// out. The web keeps the session; the platform still decides who it is, from the token each call carries. The web's: the
+/// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync.",

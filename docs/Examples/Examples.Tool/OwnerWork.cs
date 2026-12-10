@@ -16,14 +16,19 @@ public static class OwnerWork
     /// <param name="jobs">The role that works the queue.</param>
     /// <param name="identity">Sign-in's store's role.</param>
     /// <param name="web">The web the identity provider signs people in for, registered as its client; null where none is set.</param>
-    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, string[] args, CancellationToken ct)
+    /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
+    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
+        string[] args, CancellationToken ct)
     {
+        // begin-snippet: tool-migrate
+        // The app's migrations first, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())
         {
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
             await db.Database.MigrateAsync(ct);
         }
         await using var connection = await owner.OpenConnectionAsync(ct);
+        // end-snippet
 
         // begin-snippet: tool-jobs-schema
         // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
@@ -57,7 +62,8 @@ public static class OwnerWork
 
         // begin-snippet: tool-identity
         // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
-        // the identity role's grants (that schema, and nothing of the app's), and the web the provider signs people in for.
+        // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
+        // platform's back office, limited to the access words it's registered for.
         await LeveeIdentitySetup.MigrateAsync(owner, ct);
         await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
         {
@@ -66,6 +72,10 @@ public static class OwnerWork
         if (web is not null)
         {
             await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+        }
+        if (platform is not null)
+        {
+            await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, ["platform-admin"], ct);
         }
         // end-snippet
 
@@ -150,3 +160,6 @@ public static class NativeApp
 
 /// <summary>A web's client at the identity provider: its id and secret, where it's sent back signed in, and signed out.</summary>
 public sealed record WebClient(string ClientId, string Secret, Uri Redirect, Uri SignedOut);
+
+/// <summary>The platform's own server's client at the identity provider: its id and secret.</summary>
+public sealed record PlatformClient(string ClientId, string Secret);

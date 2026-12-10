@@ -83,7 +83,7 @@ public sealed class ToolTests
 
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, [], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, [], Ct);
         }
 
         await using var version = new NpgsqlCommand("select max(version) from oxbow_migration", connection);
@@ -105,9 +105,9 @@ public sealed class ToolTests
 
         await using (var source = Owner(owner))
         {
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, ["first-operator", "ops-1"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-operator", "ops-1"], Ct);
             // A second first operator is no first: the table isn't empty, so nothing is added outside the platform.
-            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, ["first-operator", "ops-2"], Ct);
+            await OwnerWork.RunAsync(source, "app", "jobs", "identity", null, null, ["first-operator", "ops-2"], Ct);
         }
 
         await using var check = new NpgsqlConnection(owner);
