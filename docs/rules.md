@@ -2896,6 +2896,8 @@ read for the catalog all the same, so setting it on the only Test project hides 
 An operation's code is held per operation: `note.missing` asserted on a read's result says nothing of an edit that
 declares it too. So `Outcomes.Failed` counts for the operation whose send answered what it's handed, and the build has
 to see that send: the send itself, awaited, or a local whose declaration is the send and that nothing assigns again. A
+subscription's is its `SubscribeAsync`, the call LEVEE127 names for it: a refusal as it opens is asserted on what that
+answered, as a send's is. A
 result handed to a helper, kept in a field, or a code that isn't a constant counts for no operation, and is refused
 where it's written, so the test that thinks it holds a code doesn't stand in for one that does.
 
@@ -3106,15 +3108,25 @@ step alone, outside any transaction, keeps the run alive and records what it ans
 Its value travels only as a parameter, by value: the one the step hands its lambda, or a helper's that lambda hands it
 to. Nothing holds it or anything made of it (`IAdapters<IBuilds>`, `Func<IBuilds>`, a list): no field, property,
 constructor's parameter, local, `ref` or `out` parameter, nor what a method answers (a factory port); no lambda or local
-function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. Each of its methods takes a `CancellationToken`,
+function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. It's handed on only as itself: not as an interface it
+extends, `object` or a type parameter (a member it inherits is still called on it, `((IRuns)builds).RunAsync(t)`), since
+nothing follows it there; a method or delegate handed as the step's run takes it as the port, and a pattern that names
+it (`builds is { } alias`) keeps it in a local. Each of its methods takes a `CancellationToken`,
 and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
 
+The step disposes the port's adapter as its run completes, so the port's task is the step's to wait for: awaited where
+it's called, or what a function that isn't async returns, which is that function's own completion. Kept in a local,
+discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`), it can outlive
+the step: whatever runs between the call and its await may end the step first. A helper the port is handed to is
+waited for the same way, so it's never `async void` or an iterator. A `nameof` names the port without running anything.
+
 A held socket's base, `IInboundSocket`, is held the same: its port is the app's, marked, and only Levee's holder calls it
 ([A held socket](inbound.md#a-held-socket)).
 
-Wrong: the build in the handler, its transaction held open for minutes.
+Wrong: the build in the handler, its transaction held open for minutes. Or, in the step, the port handed on as an
+interface it extends (`Run(IRuns runs, …)`), or its task left running (`_ = builds.BuildAsync(due.Repository, t);`).
 
 <!-- snippet: levee142-wrong -->
 ```csharp
@@ -3188,6 +3200,9 @@ operation's handler runs in, and a repository's aggregates are loaded and saved 
 own: one per step, never a set (`Many`), a singleton, an adapter that serves another port too, nor registered by hand
 (an `[AdapterSetup]`'s `AddSingleton` or `Replace`), each of which would hand two steps running at once, or a handler,
 the same instance and what it holds (a process it started, a credential opened into it).
+
+The port is the one it names, never a type parameter: the step reads `[Port(RunsLong = true)]` off the port as it's
+closed, which the build can't see from a generic process.
 
 A long step is called directly, from a process's own type that no other project derives from (sealed, or not public):
 the catalog publishes each process's steps from its own source, so a step made a delegate, or run from a helper type or
