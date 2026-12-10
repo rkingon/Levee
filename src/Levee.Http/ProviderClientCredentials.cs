@@ -20,6 +20,7 @@ internal sealed class ProviderClientCredentials
     private readonly ClientCredentialsOptions _options;
     private readonly ProviderRegistration _endpoint;
     private readonly Uri _origin;
+    private readonly string _path;
     private readonly IHttpClientFactory _http;
     private readonly ILogger _log;
     private readonly TimeProvider _time;
@@ -42,6 +43,8 @@ internal sealed class ProviderClientCredentials
         {
             throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointCleartext.Format(provider.Name, ClientCredentials.Shown(tokenEndpoint)));
         }
+        _path = TokenEndpointPath.Written(address)
+            ?? throw new ClientCredentialsRefused(ClientCredentialsChecks.EndpointUnwritten.Format(provider.Name, ClientCredentials.Shown(address)));
         // The token is the vendor's its provider was registered for: an address only a later configuration sets isn't that.
         Resource = provider.Address?.Invoke(services) is { IsAbsoluteUri: true } registered && registered.Scheme == Uri.UriSchemeHttps
             ? registered
@@ -153,8 +156,8 @@ internal sealed class ProviderClientCredentials
         var form = _options.Authentication == TokenEndpointAuthentication.Body
             ? new ClientCredentialsForm("client_credentials", credentials.ClientId, credentials.Secret, _options.Scope)
             : new ClientCredentialsForm("client_credentials", null, null, _options.Scope);
-        // An endpoint at its origin's root is the base address itself.
-        var request = ProviderRequest.PostForm(credentials.TokenEndpoint.PathAndQuery.TrimStart('/') is { Length: > 0 } under ? under : ".", form);
+        // Every client's endpoint is the one this was made for: a connection's is made from it.
+        var request = ProviderRequest.PostFormTo(_path, form);
         if (_options.Authentication == TokenEndpointAuthentication.Basic)
         {
             // RFC 6749 §2.3.1: each form-encoded before they're joined, so a colon in either is the client's own.
@@ -257,6 +260,11 @@ internal static class ClientCredentialsChecks
     public static readonly StartupCheck EndpointCleartext = new("Vendor calls",
         "{0}'s token endpoint is {1}, and the client's secret is sent to it: it's an absolute https address, to the machine itself too, since the address is configuration every environment is deployed with. "
         + "Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.");
+
+    public static readonly StartupCheck EndpointUnwritten = new("Vendor calls",
+        "{0}'s token endpoint is {1}, and Levee writes its path and query into the token request exactly as given, since a vendor may match them byte for byte: one with a fragment, "
+        + "or a character a request carries only escaped (a space, a letter outside ASCII, a % that begins no escape), can't be. "
+        + "Fix: write the token endpoint as the vendor documents it, percent-encoded and with no fragment, https://<your-vendor>/<your-token-path>.");
 
     public static readonly StartupCheck Unmade = new("Vendor calls",
         "{0}'s client credentials couldn't be made from its settings: {1}. "
