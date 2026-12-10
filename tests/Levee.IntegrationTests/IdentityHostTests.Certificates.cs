@@ -96,6 +96,22 @@ public sealed partial class IdentityHostTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
 
-        Assert.Contains($"certificate {outliving} expires after {issuedLater}", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"certificate {outliving} expires no sooner than {issuedLater}", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_certificate_an_old_one_expires_with_is_refused_at_start_naming_both()
+    {
+        var db = await DatabaseAsync();
+        var expires = DateTimeOffset.UtcNow.AddDays(2);
+        var older = Certificate("signing", X509KeyUsageFlags.DigitalSignature, minutesValid: 60, expires: expires);
+        var issuedLater = Certificate("signing", X509KeyUsageFlags.DigitalSignature, expires: expires);
+        var settings = Pair(older, Certificate("encryption", X509KeyUsageFlags.KeyEncipherment));
+        settings["Identity:Signing:0:Path"] = issuedLater;
+        settings["Identity:Signing:0:Password"] = "test";
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
+
+        Assert.Contains($"certificate {older} expires no sooner than {issuedLater}", refused.Message, StringComparison.Ordinal);
     }
 }

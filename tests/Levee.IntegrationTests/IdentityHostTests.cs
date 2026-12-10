@@ -69,12 +69,12 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         return new(name, owner);
     }
 
-    private string Certificate(string purpose, X509KeyUsageFlags usage, int days = 1, int minutesValid = 5)
+    private string Certificate(string purpose, X509KeyUsageFlags usage, int days = 1, int minutesValid = 5, DateTimeOffset? expires = null)
     {
         using var key = RSA.Create(2048);
         var request = new CertificateRequest($"CN=Levee test {purpose}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         request.CertificateExtensions.Add(new X509KeyUsageExtension(usage, critical: true));
-        using var made = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-minutesValid), DateTimeOffset.UtcNow.AddDays(days));
+        using var made = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-minutesValid), expires ?? DateTimeOffset.UtcNow.AddDays(days));
         var path = Path.Combine(_keys, $"{purpose}-{Guid.NewGuid():N}.pfx");
         File.WriteAllBytes(path, made.Export(X509ContentType.Pkcs12, "test"));
         return path;

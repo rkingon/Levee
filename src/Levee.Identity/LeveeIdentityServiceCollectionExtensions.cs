@@ -267,17 +267,17 @@ public static class LeveeIdentityServiceCollectionExtensions
             throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
         }
         var loaded = paths.Select(p => (p.Path, Certificate: Read(p.Key, p.Path, p.Password))).ToList();
-        // OpenIddict uses the valid one that expires last; held here to be the one issued last too, so a new certificate
-        // added beside a longer-lived old one never leaves the old one in use.
+        // OpenIddict uses the valid one that expires last, and of two that expire together whichever it was given first; held
+        // here to be the one issued last, so a new certificate added beside an old one never leaves the old one in use.
         var now = DateTime.Now;
         var valid = loaded.Where(c => c.Certificate.NotBefore <= now && now <= c.Certificate.NotAfter).ToList();
         if (valid.Count > 1)
         {
-            var newest = valid.MaxBy(c => c.Certificate.NotBefore);
-            var used = valid.MaxBy(c => c.Certificate.NotAfter);
-            if (newest.Certificate.NotAfter < used.Certificate.NotAfter)
+            var newest = valid.OrderByDescending(c => c.Certificate.NotBefore).ThenByDescending(c => c.Certificate.NotAfter).First();
+            var older = valid.Where(c => c.Certificate.NotBefore < newest.Certificate.NotBefore && c.Certificate.NotAfter >= newest.Certificate.NotAfter).ToList();
+            if (older.Count > 0)
             {
-                throw new InvalidOperationException(IdentityChecks.CertificateOutlived.Format(purpose, used.Path, newest.Path));
+                throw new InvalidOperationException(IdentityChecks.CertificateOutlived.Format(purpose, older[0].Path, newest.Path));
             }
         }
         return [.. loaded.Select(c => c.Certificate)];
@@ -365,8 +365,8 @@ internal static class IdentityChecks
         + "the ways it declares (a passkey, a code).");
 
     public static readonly StartupCheck CertificateOutlived = new("Security",
-        "AddLeveeIdentity's {0} certificate {1} expires after {2}, which was issued later, so {1} would still be the one in use. "
-        + "Fix: replace it with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
+        "AddLeveeIdentity's {0} certificate {1} expires no sooner than {2}, which was issued later, so {1} could still be the one in use. "
+        + "Fix: replace {2} with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
 
     public static readonly StartupCheck CertificateUnreadable = new("Security",
         "AddLeveeIdentity couldn't read the certificate {1} that {0}:Path names: {2} "

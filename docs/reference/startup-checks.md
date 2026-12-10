@@ -808,7 +808,7 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 ### Certificate outlived
 
 ```text wrap
-AddLeveeIdentity's … certificate … expires after …, which was issued later, so … would still be the one in use. Fix: replace it with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+AddLeveeIdentity's … certificate … expires no sooner than …, which was issued later, so … could still be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
 ```
 
 ### Certificate unreadable
