@@ -133,9 +133,40 @@ internal sealed class PostgresMemberPartitions<TContext>(TContext db) : IMemberP
             $"select partition as \"Partition\", role as \"Role\" from {db.LeveeSchemaName()}.levee_membership_mine()")).ToListAsync(ct))
             .Select(r => new Membership(r.Partition, r.Role))];
 
+    public async Task<MemberStanding> StandingAsync(IReadOnlyList<string> addresses, CancellationToken ct)
+    {
+        var schema = db.LeveeSchemaName();
+        var parents = await ParentMembership.InstalledAsync(db, schema, ct);
+        string[] canonical = [.. addresses];
+        List<Membership> memberships = [.. await MineAsync(ct)];
+        List<PendingInvitation> invitations = [.. (await db.Database.SqlQuery<Pending>(FormattableStringFactory.Create(
+                $"select id as \"Id\", partition as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {schema}.levee_invitation_mine({{0}})",
+                (object)canonical)).ToListAsync(ct))
+            .Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt))];
+        if (parents)
+        {
+            memberships.AddRange((await db.Database.SqlQuery<Row>(FormattableStringFactory.Create(
+                    $"select parent as \"Partition\", role as \"Role\" from {schema}.levee_parent_membership_mine()")).ToListAsync(ct))
+                .Select(r => new Membership(r.Partition, r.Role) { Level = ScopeLevel.Parent }));
+            invitations.AddRange((await db.Database.SqlQuery<Pending>(FormattableStringFactory.Create(
+                    $"select id as \"Id\", parent as \"Partition\", role as \"Role\", expires_at as \"ExpiresAt\" from {schema}.levee_parent_invitation_mine({{0}})",
+                    (object)canonical)).ToListAsync(ct))
+                .Select(r => new PendingInvitation(r.Id, r.Partition, r.Role, r.ExpiresAt) { Level = ScopeLevel.Parent }));
+        }
+        return new(memberships, invitations);
+    }
+
     private sealed class Row
     {
         public string Partition { get; init; } = "";
         public string Role { get; init; } = "";
+    }
+
+    private sealed class Pending
+    {
+        public Guid Id { get; init; }
+        public string Partition { get; init; } = "";
+        public string Role { get; init; } = "";
+        public DateTimeOffset ExpiresAt { get; init; }
     }
 }

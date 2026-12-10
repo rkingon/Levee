@@ -1,0 +1,67 @@
+using Levee.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// The sign-in store's own migrations, apart from Levee's schema (which the release snapshots hold): an installation at the
+/// release before, holding people and their sign-ins, migrated as the Tool does every deploy, twice, keeps them and gains this
+/// release's tables, reached by the identity role alone.
+/// </summary>
+public sealed class IdentityStoreMigrationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>The last of 0.11.0's sign-in store's migrations.</summary>
+    private const string Before = "20261210000000_ThirdPartyClients";
+
+    [Fact]
+    public async Task A_sign_in_store_of_the_release_before_with_people_in_it_migrated_twice_keeps_them_and_ends_sessions_as_the_identity_role()
+    {
+        var name = $"store_{Guid.CreateVersion7():N}";
+        await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await postgres.ExecuteAsync("""
+            do $$ begin
+              if not exists (select from pg_roles where rolname = 'identity') then
+                create role identity login password 'identity' nosuperuser nobypassrls nocreaterole nocreatedb;
+              end if;
+            end $$;
+            """);
+        await using var source = NpgsqlDataSource.Create(owner);
+        await using (var users = LeveeIdentitySetup.Users(source))
+        {
+            await users.GetService<IMigrator>().MigrateAsync(Before, cancellationToken: Ct);
+        }
+        await ExecuteAsync(source, """
+            insert into identity."AspNetUsers" ("Id", "UserName", "NormalizedUserName", "EmailConfirmed", "PhoneNumberConfirmed", "TwoFactorEnabled", "LockoutEnabled", "AccessFailedCount")
+            values ('before-0-12', 'kept@example.test', 'KEPT@EXAMPLE.TEST', false, false, false, true, 0);
+            """);
+
+        await LeveeIdentitySetup.MigrateAsync(source, Ct);
+        await LeveeIdentitySetup.MigrateAsync(source, Ct);
+        await ExecuteAsync(source, LeveeIdentitySetup.Grants("identity"));
+        var identity = new NpgsqlConnectionStringBuilder(owner) { Username = "identity", Password = "identity" }.ConnectionString;
+        await using var asIdentity = NpgsqlDataSource.Create(identity);
+        await ExecuteAsync(asIdentity, "insert into identity.levee_ended_sessions (session, subject, ended_at) values ('s1', 'before-0-12', now())");
+
+        Assert.Equal("kept@example.test", await ScalarAsync(source, "select \"UserName\" from identity.\"AspNetUsers\" where \"Id\" = 'before-0-12'"));
+        Assert.Equal("s1", await ScalarAsync(asIdentity, "select session from identity.levee_ended_sessions where subject = 'before-0-12'"));
+        Assert.Equal(1L, await ScalarAsync(source, "select count(*) from identity.levee_identity_users_migrations where \"MigrationId\" = '20261211000000_EndedSessions'"));
+    }
+
+    private static async Task ExecuteAsync(NpgsqlDataSource source, string sql)
+    {
+        await using var command = source.CreateCommand(sql);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+
+    private static async Task<object?> ScalarAsync(NpgsqlDataSource source, string sql)
+    {
+        await using var command = source.CreateCommand(sql);
+        return await command.ExecuteScalarAsync(Ct);
+    }
+}

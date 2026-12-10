@@ -701,6 +701,12 @@ Row-level security doesn't bind the role the app connects as: …, so every tena
 … is …'s store ([SeparateContext]), but maps …, which isn't …'s: that would be the app's own data outside every operation. Fix: map it in …; a separate context holds its library's entities alone.
 ```
 
+### Staff not installed
+
+```text wrap
+AddLeveeOperations declares staff (o.Staff()), and …'s Levee schema keeps none (an installation from before 0.12.0), or the runtime role isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Transaction interceptor
 
 ```text wrap
@@ -799,10 +805,22 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 
 ## Security
 
+### Certificate outlived
+
+```text wrap
+AddLeveeIdentity's … certificate … expires after …, which was issued later, so … would still be the one in use. Fix: replace it with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+```
+
+### Certificate unreadable
+
+```text wrap
+AddLeveeIdentity couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
+```
+
 ### Certificate unset
 
 ```text wrap
-AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's; in Development, leave both certificates unset and a development pair is made and kept for the app.
+AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't issue or read a token. Fix: a PKCS#12 file the Host can read, Identity:…:Path and Identity:…:Password among its settings, its password a secret of the deployment's (several, Identity:…:0:Path and on, while one replaces another); in Development, leave both certificates unset and a development pair is made and kept for the app.
 ```
 
 ### Code unsealed

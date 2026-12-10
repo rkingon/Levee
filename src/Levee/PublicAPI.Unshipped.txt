@@ -10,6 +10,39 @@ Levee.InboundPoll.Child.get -> string?
 Levee.InboundPoll.Root.get -> string?
 static Levee.InboundCadence.ByAge(params System.Collections.Generic.IReadOnlyList<(System.TimeSpan Until, System.TimeSpan Every)>! steps) -> Levee.InboundCadence!
 static Levee.InboundCadence.Every(System.TimeSpan every) -> Levee.InboundCadence!
+Levee.VerifiedAddressRequest.Principal.get -> Levee.Principal!
+Levee.VerifiedAddressesServiceCollectionExtensions
+static Levee.VerifiedAddressesServiceCollectionExtensions.AddLeveeVerifiedAddresses<TPrincipal>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TPrincipal!, System.Collections.Generic.IEnumerable<string?>!>! addresses) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+Levee.IStaff
+Levee.IStaff.GrantAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!
+Levee.IStaff.GrantDomainAsync(string! domain, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!
+Levee.IStaff.ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StaffGrant!>!>!
+Levee.IStaff.RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.LeveeOptions.Staff() -> Levee.LeveeOptions!
+Levee.StaffGrant
+Levee.StaffGrant.<Clone>$() -> Levee.StaffGrant!
+Levee.StaffGrant.Address.get -> string?
+Levee.StaffGrant.Address.init -> void
+Levee.StaffGrant.Deconstruct(out System.Guid Id, out string? Address, out string? Domain, out string! GrantedBy, out System.DateTimeOffset GrantedAt, out System.DateTimeOffset? RevokedAt, out System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
+Levee.StaffGrant.Domain.get -> string?
+Levee.StaffGrant.Domain.init -> void
+Levee.StaffGrant.Equals(Levee.StaffGrant? other) -> bool
+Levee.StaffGrant.GrantedAt.get -> System.DateTimeOffset
+Levee.StaffGrant.GrantedAt.init -> void
+Levee.StaffGrant.GrantedBy.get -> string!
+Levee.StaffGrant.GrantedBy.init -> void
+Levee.StaffGrant.Id.get -> System.Guid
+Levee.StaffGrant.Id.init -> void
+Levee.StaffGrant.RevokedAt.get -> System.DateTimeOffset?
+Levee.StaffGrant.RevokedAt.init -> void
+Levee.StaffGrant.StaffGrant(System.Guid Id, string? Address, string? Domain, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void
+Levee.StaffGrant.Subjects.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.StaffGrant.Subjects.init -> void
+override Levee.StaffGrant.Equals(object? obj) -> bool
+override Levee.StaffGrant.GetHashCode() -> int
+override Levee.StaffGrant.ToString() -> string!
+static Levee.StaffGrant.operator !=(Levee.StaffGrant? left, Levee.StaffGrant? right) -> bool
+static Levee.StaffGrant.operator ==(Levee.StaffGrant? left, Levee.StaffGrant? right) -> bool
 Levee.QuotaBy.Parent = 3 -> Levee.QuotaBy
 Levee.QuotaBy.Platform = 4 -> Levee.QuotaBy
 Levee.Caller.ParentClient = 6 -> Levee.Caller

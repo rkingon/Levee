@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Levee.Identity;
@@ -49,7 +50,8 @@ internal static class SignInEvidence
 /// Asks the app who signs into which client, as what: its decision operation sent as the system, never cached; undeclared,
 /// a person signs in as a person and a guest as a guest.
 /// </summary>
-internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, ILogger<SignInDecisions> log)
+internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, IServiceProvider services, LeveeOptions levee, StaffUnit staff,
+    ILogger<SignInDecisions> log)
 {
     public bool Declared => methods.Decider is not null;
 
@@ -59,6 +61,22 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
         if (methods.Decider is not { } decider)
         {
             return new(attempt.Guest ? Caller.Guest : Caller.Person);
+        }
+        Guid? grant = null;
+        if (!attempt.Guest)
+        {
+            try
+            {
+                var addresses = await VerifiedAddresses.OfAsync(services, new Dispatcher.Member(attempt.Subject), decider.Operation.Name, ct);
+                var standing = await dispatcher.MemberStandingAsync(attempt.Subject, addresses, ct);
+                grant = levee.StaffDeclared ? await staff.MatchAsync(attempt.Subject, addresses, ct) : null;
+                attempt = attempt with { Memberships = standing.Memberships, Invitations = standing.Invitations, Staff = grant is not null };
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                LogUnread(log, e, decider.Operation.Name);
+                return new(null, Unanswered: true);
+            }
         }
         var operation = decider.Make(attempt);
         if (operation.GetType() != decider.Operation)
@@ -73,20 +91,46 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
             return new(null, Unanswered: true);
         }
         // A guest is a guest whatever the app answers, and a person never one: a kind the attempt can't be is a refusal.
-        return new((attempt.Guest, answered.Value) switch
+        var kind = (attempt.Guest, answered.Value) switch
         {
             (true, SignInAs.Guest) => Caller.Guest,
             (false, SignInAs.Person) => Caller.Person,
             (false, SignInAs.Staff) => Caller.Staff,
-            _ => null,
-        });
+            _ => (Caller?)null,
+        };
+        // Staff by the platform's grant are held to it as each token is used; staff by the app's own data aren't Levee's to hold.
+        return new(kind, StaffGrant: kind == Caller.Staff ? grant : null);
     }
 
-    public readonly record struct Decided(Caller? Kind, bool Unanswered = false);
+    /// <summary>The kind admitted; with <see cref="StaffGrant"/>, the platform's grant a staff session is held to.</summary>
+    public readonly record struct Decided(Caller? Kind, bool Unanswered = false, Guid? StaffGrant = null);
 
     [LoggerMessage(LogLevel.Error, "o.SignIn.Decides made {Made}, not the declared {Declared}, so the sign-in is refused.")]
     private static partial void LogMisplaced(ILogger logger, string made, string declared);
 
+    [LoggerMessage(LogLevel.Warning, "The memberships, invitations and staff grant {Operation} is asked with couldn't be read, so it isn't asked.")]
+    private static partial void LogUnread(ILogger logger, Exception exception, string operation);
+
     [LoggerMessage(LogLevel.Warning, "The sign-in decision {Operation} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string code, string message);
+}
+
+/// <summary>
+/// Levee's staff unit: a signing-in person matched to the platform's grant, and a staff token's grant asked after, each in a
+/// platform unit of its own as the system subject that matches staff, so what it reads is the grant as it is now.
+/// </summary>
+internal sealed class StaffUnit(Dispatcher dispatcher)
+{
+    private static readonly SystemPrincipal Matcher = new(StaffText.Matcher);
+
+    public Task<Guid?> MatchAsync(string subject, IReadOnlyList<string> addresses, CancellationToken ct) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: false), Matcher, "staff's match",
+            (unit, token) => unit.GetRequiredService<IStaffStore>().MatchAsync(subject, addresses, token), ct);
+
+    public Task<bool> LiveAsync(Guid grant, string subject, CancellationToken ct) =>
+        dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Matcher, "a staff token's grant",
+            (unit, token) => unit.GetRequiredService<IStaffStore>().LiveAsync(grant, subject, token), ct);
+
+    /// <summary>A staff token's claim naming the platform's grant it was issued under, read as it's used.</summary>
+    public const string Claim = "levee_staff";
 }

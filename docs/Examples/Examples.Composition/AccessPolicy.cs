@@ -15,6 +15,12 @@ internal sealed record Operator(string Subject) : Principal(Subject)
 }
 // end-snippet
 
+// begin-snippet: verified-person
+// A person as the Host's delegate makes them from another provider's token: their email where the token says the provider
+// verified it (email_verified), null where it doesn't.
+internal sealed record ProvidedPerson(string Subject, [property: Personal] string? VerifiedEmail) : Principal(Subject), IMemberPrincipal;
+// end-snippet
+
 // begin-snippet: access-policy
 [Refuses("access.denied")]
 internal sealed class AccessPolicy : IAccessPolicy

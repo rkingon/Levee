@@ -77,9 +77,11 @@ What fresh agents building one app from the brief, before and after its restruct
   owner with no account yet included), grant, revoke and list an organization's members and invitations.
 - **An organization's members imported by the Tool,** as `GrantMembershipAsync` does for partitions, for an app adopting
   Levee from an existing installation.
-- **The sign-in decision sees the subject's memberships and invitations,** for an app that admits a web only to members.
+- **The sign-in decision sees the subject's memberships and invitations,** for an app that admits a web only to members
+  ([its decision](decisions/the-sign-in-decision-sees-memberships-and-invitations.md)).
 - **Staff granted by the platform.** A staff registry Levee keeps, matched at first sign-in by a vouched address or a
-  domain rule, revoked from the next call; today `Decides` can't write, so an app can't link its staff to a subject.
+  domain rule, revoked from the next call; today `Decides` can't write, so an app can't link its staff to a subject
+  ([its decision](decisions/staff-granted-by-the-platform.md)).
 - **A quota counted across an organization or the platform** for a caller-scoped operation
   ([its decision](decisions/a-quota-counted-across-a-parent-or-the-platform.md)).
 - **A read-only partition:** the platform writes, the partition reads ([its decision](decisions/a-read-only-partition.md)).
@@ -87,8 +89,10 @@ What fresh agents building one app from the brief, before and after its restruct
 ### Sessions and keys
 
 - **A person's session ended everywhere:** revoked by `sid` across every client, `sid` on `SignInAttempt`, a hook at
-  `connect/endsession`, and an ended session's access tokens refused per request, as a registered client's are.
-- **Certificate rollover:** several signing and encryption certificates, the newest signing, the older still validating.
+  `connect/endsession`, and an ended session's access tokens refused per request, as a registered client's are
+  ([its decision](decisions/a-session-ended-everywhere.md)).
+- **Certificate rollover:** several signing and encryption certificates, the newest signing, the older still validating
+  ([its decision](decisions/several-certificates-the-newest-signing.md)).
 
 ### Registered clients
 
