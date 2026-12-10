@@ -182,6 +182,7 @@ public sealed class OAuthExchangeTests(PostgresFixture postgres) : IClassFixture
         Assert.Equal(LeveeErrors.ProviderConsentRequired, onB.Error?.Code);
         Assert.Equal(1, Refreshes);
         Assert.Empty(_api.Sent);
+        Assert.Contains(_logs.Entries, e => e.Message.Contains("wasn't sent: its OAuth grant's token wasn't had (provider.consent_required)", StringComparison.Ordinal));
     }
 
     [Fact]

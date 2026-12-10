@@ -10,6 +10,10 @@ namespace Levee.AspNetCore;
     Shape = "app.MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape.",
     Index = "`MapLeveeWebhook<TSource>(\"/webhooks/<vendor>/{connection}\")` in the Host",
     Doc = "docs/inbound.md")]
+[Brief("One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)",
+    Shape = "Each root named where the app composes, o.ConnectFrom<TRoot, TKey>(\"<your-root>\", ...) or o.PollFrom<TRoot>(\"<your-root>\", where); app.MapLeveeWebhook<TSource>(pattern, \"<your-root>\") per root; InboundDelivery.Root says which. Never a source per table.",
+    Index = "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)` per root, `MapLeveeWebhook<TSource>(pattern, \"<root>\")`",
+    Doc = "docs/inbound.md#Several roots")]
 public static class LeveeWebhookEndpointRouteBuilderExtensions
 {
     /// <summary>

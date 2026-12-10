@@ -29,10 +29,22 @@ public sealed class DocsTests
         Assert.Equal(await LeveeDocs(Levee.Cli.Cli.Version), Brief.Site);
     }
 
-    private static async Task<string> LeveeDocs(string version)
+    /// <summary>A shipped page's link to main's files reads the release's tag, as the site's do; a local build's, main.</summary>
+    [Theory]
+    [InlineData("0.12.1", "v0.12.1")]
+    [InlineData("0.12.1.dev.202612101200+0123abc", "v0.12.1")]
+    [InlineData("0.0.1-dev", "main")]
+    public async Task A_version_names_its_own_tree(string version, string tree)
+    {
+        Assert.Equal(tree, await Property("LeveeTree", version));
+    }
+
+    private static Task<string> LeveeDocs(string version) => Property("LeveeDocs", version);
+
+    private static async Task<string> Property(string name, string version)
     {
         var project = Path.Combine(BriefTests.Repo, "src", "Levee.Cli", "Levee.Cli.csproj");
-        var (code, output) = await Processes.DotnetAsync(BriefTests.Repo, ["msbuild", project, "-nologo", "-getProperty:LeveeDocs", $"-p:Version={version}"],
+        var (code, output) = await Processes.DotnetAsync(BriefTests.Repo, ["msbuild", project, "-nologo", $"-getProperty:{name}", $"-p:Version={version}"],
             TimeSpan.FromMinutes(5), TestContext.Current.CancellationToken);
         Assert.True(code == 0, output);
         return output.Trim();

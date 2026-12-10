@@ -265,4 +265,4 @@ The events a drain rejected for good (levee_event_rejected), every one or each -
 dotnet levee version
 ```
 
-The tool's version.
+The tool's version; --version prints it too.

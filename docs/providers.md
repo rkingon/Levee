@@ -108,7 +108,8 @@ internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
 ```
 <!-- end-snippet -->
 
-`tests/Fixtures/Sample` holds a whole one (`Lingo.cs`) with its tests.
+`dotnet levee generate adapter` scaffolds every piece of one from its port, with a test over the vendor's faked wire, each
+left for the vendor's answer to be mapped ([Scaffolding an adapter](#scaffolding-an-adapter)).
 
 ## The typed client
 
@@ -970,7 +971,6 @@ internal sealed record AcmeToken(string AccessToken, int ExpiresIn);
 internal static void AddAcmeAuth(IServiceCollection services, IConfiguration configuration)
 {
     services.AddLeveeProvider<AcmeAuthApi>(http => http.BaseAddress = new Uri(configuration["AcmeAuth:Url"] ?? "https://auth.acme.example/"));
-    services.AddLeveeProvider<AcmeLookupsApi>(http => http.BaseAddress = new Uri(configuration["AcmeLookups:Url"] ?? "https://api.acme.example/"));
 }
 ```
 <!-- end-snippet -->
@@ -1080,7 +1080,9 @@ onto each request. So the transport a call goes out on is held as the call first
 filter put there: a `SocketsHttpHandler` has no such handler, and the headers are taken off every attempt just before
 it, whatever added them. .NET's own span of each attempt isn't made (the call's span is Levee's, as its logs are), and
 its `http.client.*` metrics are. A primary `HttpClientHandler`, whose propagation is the process's, is refused before
-anything is sent: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`, a proxy in its `Proxy`. A
+anything is sent: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`, a proxy in its `Proxy`, and the
+development CA a stand-in for the vendor is trusted by on a developer's machine
+([Where it's opened](connections.md#where-its-opened)). A
 transport of the app's own making (a test's fake, a vendor SDK's handler) is handed the request without them; what it
 writes itself is the app's to hold. There's no opt-in: a vendor that correlates by a request id of its own is sent one
 by a handler of the provider's, as its authentication is, and a keyed or billed send's key or send id is one already.
@@ -1188,8 +1190,7 @@ authentication, [a credential chosen per call](#which-connection-it-was-made-wit
 prints, holds a credential. A billed action's send, outside any operation there, is recorded by
 `services.AddLeveeBilledSendRecorder()`, which returns the recorder: assert its `Sends`, the record the app's database
 keeps in production (`generate adapter --billed` writes it so). An `Acts.Once` action's marker, inside `AdapterOperation.Enter()`,
-is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`. `tests/Fixtures/Sample/Sample.Tests/TranslationTests.cs` is a
-test of an adapter.
+is kept by `services.AddLeveeOnceRecorder()`: assert its `Marks`.
 
 A test that proves a billed send was recorded (the lookup kept even when the change after it fails) runs the real
 adapter over a faked wire, never a stand-in: a development adapter chosen by the port's setting never reaches
@@ -1268,8 +1269,8 @@ name) is named before anything is written, with what chooses it (`--project`, `-
   once marker, claimed, handed over and ended under its claim; the runtime role reads both, held to its scope
   ([Postgres](postgres.md#the-runtime-role)).
 
-`src/Shared/VendorBodies.cs` is LEVEE023's own predicate for a body, compiled into both the analyzer and the client, so
-its refusal is the rule's message rather than a startup check.
+LEVEE023's predicate for a body is compiled into both the analyzer and the client, so its refusal is the rule's message
+rather than a startup check.
 
 ## Your choice
 

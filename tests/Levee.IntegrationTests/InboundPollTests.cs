@@ -289,7 +289,8 @@ public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Equal(HttpStatusCode.OK, await PostAsync(host, line, key, "r1", """{"project":"acme","message_text":"posted r1"}"""));
         Assert.Equal("rejected|inbound.unreadable", await SettledAsync(db, "r1"));
         Assert.Contains(_logs.Entries, e => e.Message.StartsWith("projects's delivery r1 didn't read as HookBody: it lacks", StringComparison.Ordinal)
-            && e.Message.Contains("text", StringComparison.Ordinal) && e.Message.Contains("o.Naming", StringComparison.Ordinal));
+            && e.Message.Contains("text", StringComparison.Ordinal) && e.Message.Contains("o.Naming", StringComparison.Ordinal)
+            && e.Message.Contains("a member the vendor may leave out takes a default in the record (string? Phone = null)", StringComparison.Ordinal));
         Vendor(line, "r1");
 
         Assert.Equal(PollEnd.Accepted, await host.PollAsync(line));

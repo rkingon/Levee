@@ -98,7 +98,7 @@ internal static partial class ReferencePages
 
             {Brief.Unlisted}
 
-            {Brief.Idiomatic("this version's tag of https://github.com/rkingon/Levee.", "[API](api.md)")}
+            {Brief.Idiomatic("[API](api.md)")}
 
             ## Index
 

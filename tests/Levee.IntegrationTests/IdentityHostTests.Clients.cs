@@ -218,11 +218,17 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, whole)).Status);
 
         // A word no operation declares is no scope; one another client may have isn't this one's; OpenID Connect's mint nothing here.
-        Assert.Equal("invalid_scope", ErrorOf((await ScopedTokenAsync(http, issued.ClientId, issued.Secret, "no-such-word")).Body));
+        var unknown = (await ScopedTokenAsync(http, issued.ClientId, issued.Secret, "no-such-word")).Body;
+        Assert.Equal("invalid_scope", ErrorOf(unknown));
         Assert.Equal("invalid_request", ErrorOf((await ScopedTokenAsync(http, issued.ClientId, issued.Secret, "anywhere")).Body));
         var openid = await ScopedTokenAsync(http, issued.ClientId, issued.Secret, "openid integration");
         Assert.False(openid.Body.TryGetProperty("id_token", out _));
         Assert.False(openid.Body.TryGetProperty("access_token", out _));
+        // Levee's own refusal names no OpenIddict page; OpenIddict's own keeps the one about it.
+        Assert.Equal(("invalid_scope", "The client asked for an access word it wasn't registered for."),
+            (ErrorOf(openid.Body), openid.Body.GetProperty("error_description").GetString()));
+        Assert.False(openid.Body.TryGetProperty("error_uri", out _));
+        Assert.EndsWith("ID2052", unknown.GetProperty("error_uri").GetString(), StringComparison.Ordinal);
 
         // The Tool's clients narrow alike, its scope's and the platform's.
         var tool = await ScopedTokenAsync(http, "acme-live", "acme-live-secret", "integration");

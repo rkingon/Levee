@@ -11,7 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="LeveeDocs" Value="$(LeveeDocs)" />
-    <AssemblyMetadata Include="LeveeSource" Value="$(LeveeSource)" />
+    <AssemblyMetadata Include="LeveeTree" Value="$(LeveeTree)" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <PackageReference Include="Oxbow" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
@@ -26,6 +26,8 @@
     <EmbeddedResource Include="../../docs/sidebar.json" LogicalName="Levee.Cli.sidebar.json" />
     <EmbeddedResource Include="../../docs/*.md" Exclude="../../docs/rules.md;../../docs/README.md;../../docs/contributing.md;../../docs/roadmap.md;../../docs/principles.md" LogicalName="Levee.Cli.docs/%(Filename).md" />
     <EmbeddedResource Include="../../docs/reference/*.md" LogicalName="Levee.Cli.docs/reference/%(Filename).md" />
+    <!-- A page's links to its decisions open from the tool too. -->
+    <EmbeddedResource Include="../../docs/decisions/*.md" LogicalName="Levee.Cli.decisions/%(Filename).md" />
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/Queued.cs" Link="Queued.cs" />

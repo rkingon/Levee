@@ -403,7 +403,7 @@ there to write it with.
 **`Levee.IMemberships`**: Who belongs to the operation's partition, or at a parent's level to its parent, with which role: Levee's tables, read by the dispatcher and by row-level security, so a partition's operation admits only its members, its parent's included, with no admission of the app's. Changed in the operation's own transaction, so a membership commits or rolls back with the write that grants it.
 
 - `FoundParentAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` the first member of `parent` (an organization), as the top role: from the platform's write that makes the parent's row (`Platform = true`), so its first owner commits with it. A parent with a member already fails the operation with `LeveeErrors.Taken`.
-- `GrantAsync(string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes `subject` a member of `parent` with `role`, or changes their role: from a platform write, never one sent from inside another operation. Leaving the parent with members and no holder of the top role fails the operation with `LeveeErrors.LastOwner`; a parent with none may be granted its top role. Refused with `LeveeErrors.AccessBeyondIssuer` for a role granting what the caller's credential doesn't hold.
+- `GrantAsync(string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!`: Makes `subject` a member of `parent` with `role`, or changes their role: from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top role, its last one revoked included, fails the operation with `LeveeErrors.LastOwner`; a parent with none may be granted its top role. Refused with `LeveeErrors.AccessBeyondIssuer` for a role granting what the caller's credential doesn't hold.
 - `GrantAsync(string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: Makes `subject` a member of the operation's partition with `role`, or changes their role: from a partition's write, or at a parent's level from a member's write there, of the parent. Leaving no holder of the top role fails the operation with `LeveeErrors.LastOwner`: in a partition, none of its own and none through its parent.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!`: The partition's own members, each with their role, from any operation in a partition (its parent's members aren't listed: they're the parent's); at a parent's level, the parent's, from a member's operation there.
 - `ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!`: `parent`'s members, each with their role: from a platform operation (`Platform = true`), read or write, whoever the access policy lets send it (staff, the platform's client, the system).
@@ -845,7 +845,7 @@ there to write it with.
 - `const InvalidInput = "input.invalid" -> string!`: Input malformed, mistyped or missing a member, or refused by its validation; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug.
 - `const JobDeadlinePassed = "job.deadline_passed" -> string!`: The job's `JobOptions.Deadline` passed: not run, and none of it that changes a vendor sent. Repeating it can't help.
-- `const LastOwner = "scope.last_owner" -> string!`: It would leave members and no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, or a lesser role granted where no one holds it yet. Nothing was written.
+- `const LastOwner = "scope.last_owner" -> string!`: It would leave no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, revoking them included, or a lesser role granted where no one holds it yet. Nothing was written.
 - `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`QuotaBy.Parent`) where it runs under none: nothing was counted, and its handler didn't run.
@@ -1629,7 +1629,7 @@ there to write it with.
 
 **`Levee.AspNetCore.LeveeDevelopmentAuthentication`**
 
-- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. Any other request is left to the app's schemes. The Host refuses to start outside Development with it registered.
+- `static AddLeveeDevelopment(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made (`AddLeveeDevelopmentSignIn`) is its caller, each value the web's form asked a claim of its name, as the identity provider's token would carry it; the delegate `MapLeveeOperations` takes makes the principal from them. A token with Development's prefix that it can't read fails; any other request it answers no result and forwards nowhere, so where it's the default scheme no other scheme reads it. A Host on Levee.Identity takes the provider's tokens alone, and a person signs in to it from a command line as a device does (Levee.Client's `LeveeDeviceSignIn`). The Host refuses to start outside Development with it registered.
 - `const Scheme = "LeveeDevelopment" -> string!`: The scheme's name, the default one in Development unless the app names another.
 
 **`Levee.AspNetCore.LeveeEndpointRouteBuilderExtensions`**
@@ -1980,13 +1980,13 @@ there to write it with.
 **`Levee.Http.ProviderRequest`**: What an action sends: a method, a path under its provider's base address, a query, headers, a body that's one of the vendor's records, written by the provider's wire as JSON or as a form, for a keyed action the vendor's idempotency key, and the connection it's authenticated with, where the app has more than one.
 
 - `static Delete(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
-- `static Delete(string! path) -> Levee.Http.ProviderRequest!`: A DELETE of a tenant's endpoint.
+- `static Delete(string! path) -> Levee.Http.ProviderRequest!`: A DELETE of `path`, relative to the provider's base address.
 - `static Get(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
-- `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of a tenant's endpoint, the one on the connection the operation loaded: its URL whole, opened as it's sent, through a client registered with `AddLeveeEndpointProvider`.
+- `static Get(string! path) -> Levee.Http.ProviderRequest!`: A GET of `path`, relative to the base address the provider was registered with.
 - `static Patch<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Patch<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post(Levee.TenantEndpoint! endpoint) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
-- `static Post(string! path) -> Levee.Http.ProviderRequest!`: A POST with no body to a tenant's endpoint.
+- `static Post(string! path) -> Levee.Http.ProviderRequest!`: A POST with no body to `path`, relative to the provider's base address.
 - `static Post<TBody>(Levee.TenantEndpoint! endpoint, TBody body) -> Levee.Http.ProviderRequest!`
 - `static Post<TBody>(string! path, TBody body) -> Levee.Http.ProviderRequest!`
 - `static PostForm<TForm>(string! path, TForm form) -> Levee.Http.ProviderRequest!`
@@ -2283,7 +2283,7 @@ there to write it with.
 
 **`Levee.Testing.VerifiedAddressBookServiceCollectionExtensions`**
 
-- `static AddLeveeVerifiedAddressBook(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VerifiedAddressBook!`: Answers the verified addresses of what `services` composes from a book the test fills, in place of any provider's, and returns the book.
+- `static AddLeveeVerifiedAddressBook(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VerifiedAddressBook!`: Answers the verified addresses of what `services` composes from a book the test fills, in place of any provider's (Levee.Identity's, which its sign-in matches staff grants and invitations against, too), and returns the book.
 
 ## Levee.Web
 

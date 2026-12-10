@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 [Brief("Signing in while developing (a web, curl, an MCP client, a test over HTTP)",
-    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only.",
+    Shape = "Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, which takes its own tokens alone: there a command line signs a person in as a device does (LeveeDeviceSignIn).",
     Index = "`AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only",
     Doc = "docs/web.md#Signing in")]
 public static class LeveeDevelopmentAuthentication
@@ -20,8 +20,11 @@ public static class LeveeDevelopmentAuthentication
     /// <summary>
     /// Development's stand-in for the Host's own authentication: a request whose bearer token a web's Development sign-in made
     /// (<c>AddLeveeDevelopmentSignIn</c>) is its caller, each value the web's form asked a claim of its name, as the identity
-    /// provider's token would carry it; the delegate <c>MapLeveeOperations</c> takes makes the principal from them. Any other
-    /// request is left to the app's schemes. The Host refuses to start outside Development with it registered.
+    /// provider's token would carry it; the delegate <c>MapLeveeOperations</c> takes makes the principal from them. A token with
+    /// Development's prefix that it can't read fails; any other request it answers no result and forwards nowhere, so where
+    /// it's the default scheme no other scheme reads it. A Host on Levee.Identity takes the provider's tokens alone, and a
+    /// person signs in to it from a command line as a device does (Levee.Client's <c>LeveeDeviceSignIn</c>). The Host refuses
+    /// to start outside Development with it registered.
     /// </summary>
     public static AuthenticationBuilder AddLeveeDevelopment(this AuthenticationBuilder authentication)
     {

@@ -121,6 +121,45 @@ public sealed class HeldAggregateTests(PostgresFixture postgres) : IClassFixture
             .BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct));
 
         Assert.Contains("quiet_roots (levee_aggregate_root)", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: migrationBuilder.UpgradeLeveeSchema() then migrationBuilder.HoldAggregates<QuietRootsDb>()", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The refusal's fix names the schema Levee is in, and run as it says there, the Host starts.</summary>
+    [Fact]
+    public async Task An_unheld_aggregate_in_a_named_schema_is_given_that_schemas_fix_and_starts_once_it_runs()
+    {
+        await postgres.ExecuteAsync($"""
+            create role held_named_app login password 'held';
+            create schema held_named;
+            {LeveeSchema.Create("held_named")}
+            create table held_named.quiet_roots (id uuid primary key, tenant text not null, name text not null);
+            {LeveeSchema.Isolation("held_named.quiet_roots", "tenant", schema: "held_named")}
+            {LeveeSchema.Grants("held_named_app", "held_named")}
+            """);
+        var login = new NpgsqlConnectionStringBuilder(postgres.App) { Username = "held_named_app", Password = "held" }.ConnectionString;
+        async Task BeginAsync()
+        {
+            var builder = Host.CreateApplicationBuilder();
+            builder.Services.AddDbContext<NamedQuietRootsDb>(o => o.UseNpgsql(login));
+            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddLeveePostgres<NamedQuietRootsDb>();
+            using var host = builder.Build();
+            await using var scope = host.Services.CreateAsyncScope();
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope("acme", ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+        }
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(BeginAsync);
+        Assert.Contains("Fix: migrationBuilder.UpgradeLeveeSchema(\"held_named\") then migrationBuilder.HoldAggregates<NamedQuietRootsDb>(\"held_named\")",
+            refused.Message, StringComparison.Ordinal);
+        Assert.Contains("dotnet levee db grants <app-role> --schema held_named", refused.Message, StringComparison.Ordinal);
+
+        await using (var db = new NamedQuietRootsDb(new DbContextOptionsBuilder<NamedQuietRootsDb>().UseNpgsql(login).Options))
+        {
+            await postgres.ExecuteAsync(LeveeSchema.Upgrade("held_named") + LeveeSchema.HoldAggregates(db.Model, "held_named")
+                + LeveeSchema.Grants("held_named_app", "held_named"));
+        }
+        await BeginAsync();
     }
 
     [Fact]
@@ -333,6 +372,23 @@ public sealed class QuietRoot : IAggregateRoot
     public string Tenant { get; private set; } = "";
 
     public string Name { get; private set; } = "";
+}
+
+internal sealed class NamedQuietRootsDb(DbContextOptions<NamedQuietRootsDb> options) : DbContext(options)
+{
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit("held_named");
+        modelBuilder.Entity<QuietRoot>(e =>
+        {
+            e.ToTable("quiet_roots", "held_named");
+            e.Property(r => r.Id).HasColumnName("id");
+            e.Property(r => r.Tenant).HasColumnName("tenant");
+            e.Property(r => r.Name).HasColumnName("name");
+        });
+    }
 }
 
 internal sealed class QuietRootsDb(DbContextOptions<QuietRootsDb> options) : DbContext(options)

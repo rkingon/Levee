@@ -547,7 +547,7 @@ internal sealed class ProviderGrants
         SealedOutcome.Unreachable => Logged(Error.Unavailable(LeveeErrors.ProviderCredentialUnavailable,
             $"{_provider.Name} {action} wasn't sent: the key ring couldn't reach the key {key.Row.Connection}'s grant is sealed under. It may be tried again."), key, action),
         _ => Logged(Error.Forbidden(LeveeErrors.ProviderCredentialUnreadable,
-            $"{_provider.Name} {action} wasn't sent: {key.Row.Connection}'s grant doesn't open (its key gone from the ring, or its ciphertext changed). The user consents again."), key, action),
+            $"{_provider.Name} {action} wasn't sent: {key.Row.Connection}'s grant doesn't open (its key gone from the ring, its ciphertext changed, or its database restored or renamed). The user consents again."), key, action),
     };
 
     private Error Logged(Error error, OAuthGrantKey key, string action)

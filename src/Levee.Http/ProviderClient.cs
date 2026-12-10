@@ -384,11 +384,11 @@ public sealed class ProviderClient<TClient>
             var token = await tokens.TokenAsync(refused, ct, client);
             if (!token.IsSuccess)
             {
-                ProviderCall.Untokened(_log, _provider.Name, action.Name, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
+                ProviderCall.Untokened(_log, _provider.Name, action.Name, ClientCredentialsTokenName, token.Error.Code, AmbientOperation.Current?.Descriptor.Name);
                 return token.Error;
             }
             var issued = token.Value;
-            var sent = await SendOnceAsync(request, action, read, new BearerToken(issued.Value, Again: refused is null, () => tokens.Refuse(issued), "its client-credentials token"),
+            var sent = await SendOnceAsync(request, action, read, new BearerToken(issued.Value, Again: refused is null, () => tokens.Refuse(issued), ClientCredentialsTokenName),
                 ct, written, retryOf: first);
             if (!sent.Refused)
             {
@@ -398,6 +398,9 @@ public sealed class ProviderClient<TClient>
             first = sent;
         }
     }
+
+    private const string ClientCredentialsTokenName = "its client-credentials token";
+    private const string GrantTokenName = "its OAuth grant's token";
 
     /// <summary>
     /// A send authenticated by the connection's OAuth grant: its token the store's decision, had before anything is recorded or
@@ -425,12 +428,12 @@ public sealed class ProviderClient<TClient>
         var had = await grants.HaveAsync(grant, key, context!, refused: null, started, action.Name, ct);
         if (!had.IsSuccess)
         {
-            ProviderCall.Untokened(_log, _provider.Name, action.Name, had.Error.Code, context!.Descriptor.Name);
+            ProviderCall.Untokened(_log, _provider.Name, action.Name, GrantTokenName, had.Error.Code, context!.Descriptor.Name);
             return had.Error;
         }
         var token = had.Value!;
         var first = await SendOnceAsync(Held(request, grants, key, token, context!), action, read,
-            new BearerToken(token.Access.Value, Again: token.Again, null, "its OAuth grant's token"), ct, written, marker: token.Marker);
+            new BearerToken(token.Access.Value, Again: token.Again, null, GrantTokenName), ct, written, marker: token.Marker);
         if (!first.Refused)
         {
             return first.Result;
@@ -438,7 +441,7 @@ public sealed class ProviderClient<TClient>
         var again = await grants.HaveAsync(grant, key, context!, refused: token, started, action.Name, ct);
         if (!again.IsSuccess)
         {
-            ProviderCall.Untokened(_log, _provider.Name, action.Name, again.Error.Code, context!.Descriptor.Name);
+            ProviderCall.Untokened(_log, _provider.Name, action.Name, GrantTokenName, again.Error.Code, context!.Descriptor.Name);
             return again.Error;
         }
         if (again.Value is not { } renewed)
@@ -446,7 +449,7 @@ public sealed class ProviderClient<TClient>
             return first.Result;
         }
         var retried = (await SendOnceAsync(Held(request, grants, key, renewed, context!), action, read,
-            new BearerToken(renewed.Access.Value, Again: false, null, "its OAuth grant's token"), ct, written, retryOf: first, marker: renewed.Marker)).Result;
+            new BearerToken(renewed.Access.Value, Again: false, null, GrantTokenName), ct, written, retryOf: first, marker: renewed.Marker)).Result;
         // Its consent changed before the retry was handed over, which sent nothing: the first send's answer stands, as it does had earlier.
         return retried is { IsSuccess: false, Error.Code: LeveeErrors.ProviderConsentSuperseded } ? first.Result : retried;
     }

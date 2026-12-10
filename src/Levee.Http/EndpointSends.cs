@@ -110,7 +110,7 @@ internal static class EndpointChecks
         }
         catch (System.Security.Cryptography.CryptographicException)
         {
-            return Unreadable(provider, action, slot, "it doesn't open (its origin or its ciphertext changed, or copied from another row)");
+            return Unreadable(provider, action, slot, "it doesn't open (its origin or its ciphertext changed, copied from another row, or its database restored or renamed)");
         }
         finally
         {

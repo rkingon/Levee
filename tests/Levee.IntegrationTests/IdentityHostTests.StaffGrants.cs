@@ -56,7 +56,8 @@ public sealed partial class IdentityHostTests
         Assert.True(matched);
         Assert.Equal(HttpStatusCode.Unauthorized, after.Status);
         Assert.Equal("invalid_grant", Error(refreshed));
-        Assert.Equal("access_denied", Error(again));
+        Assert.Equal(("access_denied", "This account doesn't sign in here."), (Error(again), again.GetProperty("error_description").GetString()));
+        Assert.False(again.TryGetProperty("error_uri", out _));
     }
 
     [Fact]

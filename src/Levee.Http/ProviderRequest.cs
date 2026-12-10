@@ -69,10 +69,13 @@ public sealed class ProviderRequest
         _sdk = _sdk,
     };
 
+    /// <summary>A GET of <paramref name="path"/>, relative to the base address the provider was registered with.</summary>
     public static ProviderRequest Get(string path) => new(HttpMethod.Get, Relative(path));
 
+    /// <summary>A DELETE of <paramref name="path"/>, relative to the provider's base address.</summary>
     public static ProviderRequest Delete(string path) => new(HttpMethod.Delete, Relative(path));
 
+    /// <summary>A POST with no body to <paramref name="path"/>, relative to the provider's base address.</summary>
     public static ProviderRequest Post(string path) => new(HttpMethod.Post, Relative(path));
 
     /// <summary>

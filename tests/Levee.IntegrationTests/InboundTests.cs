@@ -70,6 +70,23 @@ internal sealed class NoteSource(Dispatcher dispatcher) : IInboundSource<Inbound
     private static Result<Unit> Ended<T>(Result<T> sent) => sent.IsSuccess ? Unit.Value : sent.Error;
 }
 
+/// <summary>The same note, its <c>Fail</c> nullable with no default: a payload that leaves it out doesn't read.</summary>
+public sealed record StrictNote(string Id, string Tenant, string Text, string? Fail);
+
+/// <summary>A Standard Webhooks source whose record holds a member nullable without saying it may be left out.</summary>
+internal sealed class StrictNoteSource : IInboundSource<StrictNote>
+{
+    public string? EventId(InboundEnvelope envelope) => InboundSignatures.StandardWebhooksId(envelope);
+
+    public bool Verify(InboundEnvelope envelope, InboundMaterial material, DateTimeOffset now) => InboundSignatures.StandardWebhooks(envelope, material, now);
+
+    public async Task<Result<Unit>> DeliverAsync(StrictNote note, InboundDelivery delivery, InboundSender send, CancellationToken ct)
+    {
+        var created = await send.WriteAsync("note", new CreateNote(Guid.Parse(note.Id), note.Tenant, note.Text), ct);
+        return created.IsSuccess ? Unit.Value : created.Error;
+    }
+}
+
 /// <summary>Enqueues a note into another tenant: what a caller the policy lets anywhere may try from a delivery bound to one.</summary>
 [Operation("probe.inbound_enqueue_elsewhere", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record EnqueueNoteElsewhere(string Tenant, string Elsewhere, Guid Note) : IOperation<Unit>, IScopedOperation
@@ -321,20 +338,23 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
             .AddLeveeJobs(sealSecrets: true).AddArgsEncryption(o => o.UniqueKeySecret = PostgresFixture.UniqueKeySecret);
         builder.Services.AddSingleton<IRetryPolicy, RetrySoon>();
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        ValueTask<InboundConnection?> Connected(IServiceProvider _, string connection, CancellationToken __) => connectFails
+            ? throw new InvalidOperationException("The connections' store is down.")
+            : ValueTask.FromResult(_connections.TryGetValue(connection, out var c)
+                // A connection whose id begins "sys" runs as the system, whom the policy lets anywhere: held all the same.
+                ? new InboundConnection(connection.StartsWith("sys", StringComparison.Ordinal) ? new SystemPrincipal(connection) : new Member($"{connection}@{c.Tenant}", c.Tenant),
+                    InboundBinding.InScope(c.Namespace, c.Tenant), new InboundMaterial(c.Key))
+                : null);
         builder.Services.AddLeveeInbound<NoteSource, InboundNote>("notes", o =>
         {
             o.MaxAttempts = maxAttempts;
             o.Queue = queue;
-            o.Connect = (_, connection, _) => connectFails
-                ? throw new InvalidOperationException("The connections' store is down.")
-                : ValueTask.FromResult(_connections.TryGetValue(connection, out var c)
-                    // A connection whose id begins "sys" runs as the system, whom the policy lets anywhere: held all the same.
-                    ? new InboundConnection(connection.StartsWith("sys", StringComparison.Ordinal) ? new SystemPrincipal(connection) : new Member($"{connection}@{c.Tenant}", c.Tenant),
-                        InboundBinding.InScope(c.Namespace, c.Tenant), new InboundMaterial(c.Key))
-                    : null);
+            o.Connect = Connected;
         });
+        builder.Services.AddLeveeInbound<StrictNoteSource, StrictNote>("strict-notes", o => o.Connect = Connected);
         var app = builder.Build();
         app.MapLeveeWebhook<NoteSource>("/webhooks/notes/{connection}");
+        app.MapLeveeWebhook<StrictNoteSource>("/webhooks/strict-notes/{connection}");
         await app.StartAsync(Ct);
         return app;
     }
@@ -754,6 +774,33 @@ public sealed class InboundTests(PostgresFixture postgres) : IClassFixture<Postg
         Assert.Equal("processed", await SettledAsync("evt_stream_elsewhere"));
         Assert.Equal("ok", ReadCountedNotes.Counted[tenant]);
         Assert.Equal(LeveeErrors.ScopeViolation, ReadCountedNotes.Counted[elsewhere]);
+    }
+
+    /// <summary>
+    /// A payload that leaves out a member its record holds nullable reads as null only where the member has a default; without
+    /// one it's rejected unreadable. Both are answered 2xx, as every kept delivery is: how the delivery ended says which.
+    /// </summary>
+    [Fact]
+    public async Task A_payload_leaving_out_a_nullable_member_reads_only_where_it_has_a_default_and_is_answered_2xx_either_way()
+    {
+        await using var app = await StartAsync();
+        using var http = app.GetTestClient();
+        var (connection, tenant, key) = Connect();
+        var (strict, defaulted) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        string Lacking(Guid id) => $$"""{"id":"{{id}}","tenant":"{{tenant}}","text":"from the vendor"}""";
+
+        var rejected = await http.SendAsync(Levee.Testing.LeveeStandardWebhook.Delivery($"/webhooks/strict-notes/{connection}", key, Lacking(strict), "evt_lacks_strict"), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, rejected.StatusCode);
+        Assert.Equal("rejected|inbound.unreadable", await SettledAsync("evt_lacks_strict"));
+        Assert.EndsWith("it lacks fail.", await postgres.TextAsync("select reason from levee_inbound where event_key = 'evt_lacks_strict'"));
+        Assert.Equal(0, await NotesAsync(strict));
+
+        var processed = await http.SendAsync(Signed(connection, key, Lacking(defaulted), "evt_lacks_default"), Ct);
+
+        Assert.Equal(HttpStatusCode.OK, processed.StatusCode);
+        Assert.Equal("processed", await SettledAsync("evt_lacks_default"));
+        Assert.Equal(1, await NotesAsync(defaulted));
     }
 
     [Fact]

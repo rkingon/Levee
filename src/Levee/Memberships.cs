@@ -55,8 +55,9 @@ public interface IMemberships
 
     /// <summary>
     /// Makes <paramref name="subject"/> a member of <paramref name="parent"/> with <paramref name="role"/>, or changes their role:
-    /// from a platform write, never one sent from inside another operation. Leaving the parent with members and no holder of the
-    /// top role fails the operation with <see cref="LeveeErrors.LastOwner"/>; a parent with none may be granted its top role.
+    /// from a platform write, never one sent from inside another operation. Leaving the parent with no holder of the top role,
+    /// its last one revoked included, fails the operation with <see cref="LeveeErrors.LastOwner"/>; a parent with none may be
+    /// granted its top role.
     /// Refused with <see cref="LeveeErrors.AccessBeyondIssuer"/> for a role granting what the caller's credential doesn't hold.
     /// </summary>
     Task<Result<Unit>> GrantAsync(string parent, string subject, string role, CancellationToken ct);
@@ -85,6 +86,10 @@ public sealed record Membership(string Partition, string Role)
 /// The roles a partition's members hold, each with the access words it grants, declared once
 /// (<see cref="LeveeOptions.Membership"/>). The first declared is the top role: no change leaves a partition without a holder.
 /// </summary>
+[Brief("The platform administering an organization's people, its first owner included",
+    Shape = "A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); m.ParentInvitations(...) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer).",
+    Index = "`IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words",
+    Doc = "docs/security.md#The platform administers an organization")]
 public sealed class MembershipRoles
 {
     private readonly List<(string Role, HashSet<string> Grants)> _roles = [];
@@ -171,7 +176,7 @@ public sealed class MembershipRoles
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
+    Shape = "Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Guest IGuestPrincipal adding string ScopeKey; a credential's kind adds IReadOnlySet<string> Access, its words, and IAccessLimitedPrincipal: Caller.Platform, Caller.Client IScopedPrincipal adding string ScopeKey, Caller.ParentClient IParentScopedPrincipal adding string ParentKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)).",
     Index = "`[SignedIn]` principal records",
     Doc = "LEVEE044")]
 public sealed class SignedInAttribute(Caller caller) : Attribute

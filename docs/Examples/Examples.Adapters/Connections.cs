@@ -1,3 +1,4 @@
+using System.Security.Cryptography.X509Certificates;
 using System.Text.Json.Serialization;
 using Examples.Application;
 using Examples.Domain;
@@ -116,5 +117,33 @@ internal static class AcmeTenantLedgerSetup
         services.AddLeveeProvider<AcmeTenantLedgerApi, AcmeLedgerSettings>(settings => settings.Url)
             .AddLeveeConnectionClientCredentials<AcmeLedgerSettings, AcmeLedgerClient>(settings => settings.TokenUrl, c => c.ClientId, c => c.Secret,
                 options => options.Scope = "balances.read");
+}
+// end-snippet
+
+// begin-snippet: connection-stand-in
+// Acme's API, sent each tenant's sealed account. On a developer's machine it may be a stand-in: https all the same, its
+// certificate issued by a development CA this client alone trusts, named in appsettings.Development.json and nowhere else.
+// Without it, the system's roots are trusted as ever.
+internal static class AcmeLookupsSetup
+{
+    [AdapterSetup]
+    internal static void AddAcmeLookups(IServiceCollection services, IConfiguration configuration)
+    {
+        var standIn = configuration["AcmeLookups:DevelopmentCa"];
+        services.AddLeveeProvider<AcmeLookupsApi>(http => http.BaseAddress = new Uri(configuration["AcmeLookups:Url"] ?? "https://api.acme.example/"))
+            .ConfigurePrimaryHttpMessageHandler((primary, _) =>
+            {
+                if (standIn is { Length: > 0 } && primary is SocketsHttpHandler sockets)
+                {
+                    // A development CA publishes no revocation list to check.
+                    sockets.SslOptions.CertificateChainPolicy = new X509ChainPolicy
+                    {
+                        TrustMode = X509ChainTrustMode.CustomRootTrust,
+                        CustomTrustStore = { X509CertificateLoader.LoadCertificateFromFile(standIn) },
+                        RevocationMode = X509RevocationMode.NoCheck,
+                    };
+                }
+            });
+    }
 }
 // end-snippet
