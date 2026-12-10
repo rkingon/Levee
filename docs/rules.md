@@ -1696,10 +1696,10 @@ internal sealed class MyTenantsHandler(IMemberships memberships) : IOperationHan
 ## LEVEE044: A signed-in caller is one record of each kind, where the app composes
 
 A token Levee's identity provider issues names who it was issued to (`levee_caller`: a person, the platform's staff, a
-client registered for a scope key, the platform's own, a guest, a third-party client acting for a member) and nothing else,
-and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`) from the records the app marks
-`[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`, `[SignedIn(Caller.Platform)]`,
-`[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
+client registered for a scope key or at an organization's level, the platform's own, a guest, a third-party client acting
+for a member) and nothing else, and the mapping from its claims to the app's principal is generated (`LeveeSignIn.Principal`)
+from the records the app marks `[SignedIn(Caller.Person)]`, `[SignedIn(Caller.Staff)]`, `[SignedIn(Caller.Client)]`,
+`[SignedIn(Caller.ParentClient)]`, `[SignedIn(Caller.Platform)]`, `[SignedIn(Caller.Guest)]` and `[SignedIn(Caller.Delegate)]`. It's refused, and nothing mapped for it, where the mapping
 couldn't make the record or couldn't choose one:
 
 - **Its shape:** a person is an `IMemberPrincipal` made from `(string Subject)`, since where they belong is their
@@ -1712,7 +1712,10 @@ couldn't make the record or couldn't choose one:
   Subject, string ScopeKey)`, its scope its own subject, which the dispatcher holds it to whatever the policy grants; it's
   no credential's, so it carries no access words. A delegate is an `IDelegatePrincipal` made from `(string Subject, string
   ScopeKey, string Client, IReadOnlySet<string> Access)`, the member, the partition and the words they consented to, and
-  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too. Staff are made from
+  the client acting for them; its `ScopeKey` and `Client` are the positional parameters' own too. An organization's client
+  is an `IParentScopedPrincipal` made from `(string Subject, string ParentKey, IReadOnlySet<string> Access)`, never an
+  `IScopedPrincipal`, `IMemberPrincipal` or `IDelegatePrincipal`; its `ParentKey` is the positional parameter's own, since the
+  database holds each call to the parent the interface answers. Staff are made from
   `(string Subject)` and are none of these: no `IMemberPrincipal`, `IScopedPrincipal`, `IParentScopedPrincipal`,
   `IAccessLimitedPrincipal` or `IDelegatePrincipal`, since they hold no membership and no credential's scope, and the access
   policy grants them what they reach; and their `Kind` is `SubjectKind.Operator`, declared on the record
@@ -1778,6 +1781,10 @@ internal sealed record Staff(string Subject, string SessionId) : Principal(Subje
 // A third-party client (an MCP connector) acting for a member: the one tenant and the words they consented to, and the client.
 [SignedIn(Caller.Delegate)]
 internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+// An organization's server: each project under it a call names, held there by the database, and the access words it was issued.
+[SignedIn(Caller.ParentClient)]
+internal sealed record OrganizationClient(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;
 ```
 <!-- end-snippet -->
 

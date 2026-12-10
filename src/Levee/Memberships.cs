@@ -188,6 +188,12 @@ public enum Caller
     /// <see cref="SubjectKind.Operator"/>.
     /// </summary>
     Staff,
+
+    /// <summary>
+    /// A server's client registered at a parent's level (an organization's), reaching each partition under that parent that a
+    /// call names: an <see cref="IParentScopedPrincipal"/>.
+    /// </summary>
+    ParentClient,
 }
 
 /// <summary>
@@ -216,7 +222,7 @@ public static class LeveeClaims
     /// <summary>Who the token was issued to, an opaque id: a user's or a client's.</summary>
     public const string Subject = "sub";
 
-    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>platform</c>, <c>guest</c> or <c>delegate</c>.</summary>
+    /// <summary>Which <see cref="Levee.Caller"/> it was issued to: <c>person</c>, <c>staff</c>, <c>client</c>, <c>parent_client</c>, <c>platform</c>, <c>guest</c> or <c>delegate</c>.</summary>
     public const string Caller = "levee_caller";
 
     /// <summary>A client's scope key, the one it was registered for; a guest's, its own partition.</summary>
@@ -234,6 +240,9 @@ public static class LeveeClaims
     /// <summary>A delegate's client: the id of the third-party client acting for the member.</summary>
     public const string Client = "levee_client";
 
+    /// <summary>A parent's client's parent, the one it was registered at (an organization's id).</summary>
+    public const string Parent = "levee_parent";
+
     /// <summary><see cref="Levee.Caller"/> as the claim writes it.</summary>
     public static string Of(Caller caller) => caller switch
     {
@@ -243,6 +252,7 @@ public static class LeveeClaims
         Levee.Caller.Guest => "guest",
         Levee.Caller.Staff => "staff",
         Levee.Caller.Delegate => "delegate",
+        Levee.Caller.ParentClient => "parent_client",
         _ => throw new ArgumentOutOfRangeException(nameof(caller)),
     };
 
@@ -255,6 +265,7 @@ public static class LeveeClaims
         "guest" => Levee.Caller.Guest,
         "staff" => Levee.Caller.Staff,
         "delegate" => Levee.Caller.Delegate,
+        "parent_client" => Levee.Caller.ParentClient,
         _ => null,
     };
 }

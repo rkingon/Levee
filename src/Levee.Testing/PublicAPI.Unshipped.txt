@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Testing.SignInCallers
+static Levee.Testing.SignInCallers.ParentClientAdmission(string! parent) -> Levee.ParentClientAdmitter!
