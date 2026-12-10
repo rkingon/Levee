@@ -22,7 +22,7 @@ namespace Levee.IntegrationTests;
 /// envelope, each kept in a transaction that holds the root and the claim, and a superseded holder's kept nothing and answered
 /// nothing it could acknowledge.
 /// </summary>
-public sealed class InboundSocketTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class InboundSocketTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

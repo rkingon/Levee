@@ -17,7 +17,7 @@ namespace Levee.IntegrationTests;
 /// The queue's two roles: the app's, which enqueues and sees only what its own transaction enqueued, each job naming the
 /// caller its unit of work runs as; and the jobs role, which works the queue and reaches nothing of the app's.
 /// </summary>
-public sealed class JobsRoleTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class JobsRoleTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -738,7 +738,7 @@ internal sealed class FencedWriteHandler : IOperationHandler<FencedWrite, Unit>
 }
 
 /// <summary>Oxbow's queue at a table prefix of its own, the only one its roles reach while its app runs.</summary>
-public sealed class JobsRolePrefixTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class JobsRolePrefixTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

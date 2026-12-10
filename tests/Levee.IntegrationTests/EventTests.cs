@@ -45,7 +45,7 @@ internal sealed class RecordingDrain : IEventDrain
     }
 }
 
-public sealed class EventTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class EventTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

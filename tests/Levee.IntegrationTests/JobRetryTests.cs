@@ -99,6 +99,9 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
     {
         var told = new ConcurrentQueue<string>();
         var errored = 0;
+        // Tests run at once: what this one enqueues is traced under its own root, and its jobs' spans are in that trace or linked to it.
+        using var root = Traced.Root();
+        var trace = root.TraceId;
         using var first = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = s => s.Name.StartsWith("Oxbow", StringComparison.Ordinal) || s.Name == LeveeTelemetry.ActivitySourceName,
@@ -106,6 +109,10 @@ public sealed class JobRetryTests(PostgresFixture postgres) : IClassFixture<Post
             // What an exporter reading as it's told copies: the span as it stops, before any later listener changes it.
             ActivityStopped = s =>
             {
+                if (s.TraceId != trace && !s.Links.Any(l => l.Context.TraceId == trace))
+                {
+                    return;
+                }
                 if (s.Status == System.Diagnostics.ActivityStatusCode.Error && s.Source.Name.StartsWith("Oxbow", StringComparison.Ordinal))
                 {
                     Interlocked.Increment(ref errored);

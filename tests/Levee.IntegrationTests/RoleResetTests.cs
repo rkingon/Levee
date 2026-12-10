@@ -9,7 +9,7 @@ namespace Levee.IntegrationTests;
 /// refused with its fix. Each case is checked as the role itself. A fixture of its own: some cases change what PUBLIC holds,
 /// for the whole database, until they put it back.
 /// </summary>
-public sealed class RoleResetTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class RoleResetTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

@@ -16,7 +16,7 @@ using Sample.Domain;
 namespace Levee.IntegrationTests;
 
 /// <summary>Every billed send recorded by Levee.Http, as the app's own role, whatever its operation and its call came to.</summary>
-public sealed class BilledSendTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

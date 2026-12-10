@@ -4,7 +4,7 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>The app's login roles as Levee makes them, held to what its grants accept.</summary>
-public sealed class LeveeRolesTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class LeveeRolesTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

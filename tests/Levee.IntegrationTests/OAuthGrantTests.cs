@@ -16,7 +16,7 @@ namespace Levee.IntegrationTests;
 /// two hosts and on the in-memory ledger, the tables reachable through Levee's writers alone, a disconnect in its operation's
 /// transaction and everything else beside it, and a Host that doesn't start without what keeps them.
 /// </summary>
-public sealed partial class OAuthGrantTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

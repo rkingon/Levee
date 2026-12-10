@@ -15,7 +15,7 @@ namespace Levee.IntegrationTests;
 /// A commit made durable and never answered: what `unknown` is for. Its own database, since it changes how the cluster
 /// commits.
 /// </summary>
-public sealed class CommitConfirmationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class CommitConfirmationTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private readonly Traced _traced = new();
 

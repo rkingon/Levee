@@ -16,7 +16,7 @@ namespace Levee.IntegrationTests;
 /// short transaction of its own that has ended before the adapter uses it; in an External operation's handler, as the
 /// operation loaded it. Told as that adapter's, never kept in a step's result.
 /// </summary>
-public sealed class CredentialHandoverTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class CredentialHandoverTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

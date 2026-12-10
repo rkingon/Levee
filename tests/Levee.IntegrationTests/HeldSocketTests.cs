@@ -22,7 +22,7 @@ namespace Levee.IntegrationTests;
 /// supervisor, its term as a long step with the connection's credential handed to its adapter, each envelope kept before it's
 /// acknowledged, a superseded holder's refused and never acknowledged, a dead node's holder replaced, a cancelled one released.
 /// </summary>
-public sealed class HeldSocketTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

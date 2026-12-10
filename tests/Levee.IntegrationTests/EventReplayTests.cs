@@ -12,7 +12,7 @@ using Sample.Contracts;
 namespace Levee.IntegrationTests;
 
 /// <summary>The owner asks for a drain's rejected events again; the drain's own run delivers them, as its role and nothing else.</summary>
-public sealed class EventReplayTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class EventReplayTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

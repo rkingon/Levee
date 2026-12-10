@@ -23,7 +23,7 @@ namespace Levee.IntegrationTests;
 /// A vendor's connections polled into the inbox its webhook feeds, as the app's role: the lease taken in a short transaction,
 /// the vendor read in none, and the page kept with its cursor in one transaction that holds the root, or nothing kept.
 /// </summary>
-public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class InboundPollTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -345,7 +345,8 @@ public sealed class InboundPollTests(PostgresFixture postgres) : IClassFixture<P
             && _logs.Entries.Count(e => e.Message.StartsWith("projects's delivery u1 didn't read", StringComparison.Ordinal)) == 2);
 
         Assert.Equal("The delivery didn't read as HookBody: its text didn't read as String.|1", await RejectionAsync(db, "u1"));
-        Assert.DoesNotContain(_logs.Entries, e => e.Message.Contains("4242424", StringComparison.Ordinal));
+        // The value whole, as a word: the hex of an id beside it in a log can hold its digits.
+        Assert.DoesNotContain(_logs.Entries, e => System.Text.RegularExpressions.Regex.IsMatch(e.Message, @"\b4242424\b"));
         Assert.Equal("", await HooksAsync(db));
     }
 

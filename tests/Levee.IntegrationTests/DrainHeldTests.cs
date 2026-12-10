@@ -14,7 +14,7 @@ using Sample.Contracts;
 namespace Levee.IntegrationTests;
 
 /// <summary>A job's handler waiting on a vendor, and a drain of what committed elsewhere meanwhile; and a drain whose installation isn't upgraded yet.</summary>
-public sealed class DrainHeldTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class DrainHeldTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

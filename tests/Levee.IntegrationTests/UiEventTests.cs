@@ -15,7 +15,7 @@ using Sample.Contracts;
 namespace Levee.IntegrationTests;
 
 /// <summary>The page and element a web says a call came from, kept on its event: written by the app's role, read by the drain's.</summary>
-public sealed class UiEventTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class UiEventTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

@@ -21,7 +21,7 @@ using Sample.Domain;
 
 namespace Levee.IntegrationTests;
 
-public sealed class TelemetryTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>, IDisposable
+public sealed class TelemetryTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
     private readonly Traced _traced = new();
 

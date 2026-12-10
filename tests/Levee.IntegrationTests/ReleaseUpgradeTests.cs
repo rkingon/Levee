@@ -14,7 +14,7 @@ namespace Levee.IntegrationTests;
 /// says, is the one this release installs: every table, column, constraint, index, policy, trigger, function and grant
 /// Levee and Oxbow keep, alike. A release adds its predecessor's snapshot here.
 /// </summary>
-public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

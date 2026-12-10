@@ -10,7 +10,7 @@ using Sample.Contracts;
 
 namespace Levee.IntegrationTests;
 
-public sealed class IdempotencyKeyTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class IdempotencyKeyTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

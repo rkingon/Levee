@@ -145,15 +145,24 @@ public sealed class TransportResendTests
         var ct = TestContext.Current.CancellationToken;
         await using var server = new ClosingServer();
         var told = new ConcurrentQueue<string>();
+        // Every listener here is the process's: each keeps only what's told in this test's own trace, as tests run at once.
+        using var root = new System.Diagnostics.Activity("test").SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        var trace = root.TraceId;
         using var spans = new System.Diagnostics.ActivityListener
         {
             ShouldListenTo = _ => true,
             Sample = (ref System.Diagnostics.ActivityCreationOptions<System.Diagnostics.ActivityContext> _) => System.Diagnostics.ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = a => told.Enqueue($"{a.DisplayName} {string.Join(" ", a.TagObjects.Select(t => $"{t.Value}"))}"),
+            ActivityStopped = a =>
+            {
+                if (a.TraceId == trace)
+                {
+                    told.Enqueue($"{a.DisplayName} {string.Join(" ", a.TagObjects.Select(t => $"{t.Value}"))}");
+                }
+            },
         };
         System.Diagnostics.ActivitySource.AddActivityListener(spans);
-        using var events = System.Diagnostics.DiagnosticListener.AllListeners.Subscribe(new Heard(told));
-        using var http = new HttpEvents(told);
+        using var events = System.Diagnostics.DiagnosticListener.AllListeners.Subscribe(new Heard(told, trace));
+        using var http = new HttpEvents(told, trace);
         var services = new ServiceCollection().AddLogging();
         services.AddLeveeProvider<Vendor>(http => http.BaseAddress = server.Address, o => o.RetryDelay = TimeSpan.Zero);
         await using var provider = services.BuildServiceProvider();
@@ -167,8 +176,11 @@ public sealed class TransportResendTests
         Assert.All(told, t => Assert.DoesNotContain("key-mark", t, StringComparison.Ordinal));
     }
 
-    /// <summary>.NET's <c>System.Net.Http</c> events, every level: the client's request start logs its path whole.</summary>
-    private sealed class HttpEvents(ConcurrentQueue<string> told) : System.Diagnostics.Tracing.EventListener
+    /// <summary>
+    /// .NET's <c>System.Net.Http</c> events, every level, written in <paramref name="trace"/>: the client's request start logs its
+    /// path whole, on the request's own flow.
+    /// </summary>
+    private sealed class HttpEvents(ConcurrentQueue<string> told, System.Diagnostics.ActivityTraceId trace) : System.Diagnostics.Tracing.EventListener
     {
         protected override void OnEventSourceCreated(System.Diagnostics.Tracing.EventSource eventSource)
         {
@@ -178,15 +190,27 @@ public sealed class TransportResendTests
             }
         }
 
-        protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs eventData) =>
-            told.Enqueue($"{eventData.EventName} {string.Join(" ", eventData.Payload ?? [])}");
+        protected override void OnEventWritten(System.Diagnostics.Tracing.EventWrittenEventArgs eventData)
+        {
+            if (System.Diagnostics.Activity.Current?.TraceId == trace)
+            {
+                told.Enqueue($"{eventData.EventName} {string.Join(" ", eventData.Payload ?? [])}");
+            }
+        }
     }
 
-    private sealed class Heard(ConcurrentQueue<string> told) : IObserver<System.Diagnostics.DiagnosticListener>, IObserver<KeyValuePair<string, object?>>
+    private sealed class Heard(ConcurrentQueue<string> told, System.Diagnostics.ActivityTraceId trace)
+        : IObserver<System.Diagnostics.DiagnosticListener>, IObserver<KeyValuePair<string, object?>>
     {
         public void OnNext(System.Diagnostics.DiagnosticListener value) => value.Subscribe(this);
 
-        public void OnNext(KeyValuePair<string, object?> value) => told.Enqueue($"{value.Key} {value.Value}");
+        public void OnNext(KeyValuePair<string, object?> value)
+        {
+            if (System.Diagnostics.Activity.Current?.TraceId == trace)
+            {
+                told.Enqueue($"{value.Key} {value.Value}");
+            }
+        }
 
         public void OnCompleted()
         {

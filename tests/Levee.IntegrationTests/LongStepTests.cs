@@ -19,7 +19,7 @@ namespace Levee.IntegrationTests;
 /// transaction, kept alive as it runs, cancelled with the run, rescued from a dead node, replayed once recorded, and its
 /// identity (caller, scope, port, adapter) present only while it runs.
 /// </summary>
-public sealed class LongStepTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class LongStepTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

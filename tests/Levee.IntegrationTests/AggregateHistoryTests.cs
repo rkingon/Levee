@@ -11,7 +11,7 @@ using Sample.Contracts;
 
 namespace Levee.IntegrationTests;
 
-public sealed class AggregateHistoryTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class AggregateHistoryTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

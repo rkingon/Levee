@@ -4,7 +4,7 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>Row-level security binds a table's owner too, so the owner's bootstrap write is held across scopes, in its own transaction alone.</summary>
-public sealed class OwnerAcrossScopesTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed class OwnerAcrossScopesTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
