@@ -349,7 +349,8 @@ Levee sends it as the system (`levee.identity`, which the access policy grants i
 subject, the client (a web's or a device's client id), how the provider's sign-in was proved (`pwd`, `pwd+otp`, `otp`,
 `passkey`, `external`, `guest`) and, when it was an external login, that login's scheme and the claims its handler made
 (`attempt.Login?.Claims`, each its type and value, as of that sign-in), so a staff domain or group the provider names can
-decide it. It carries what Levee reads as it's asked, as the person is now:
+decide it. It carries what Levee reads as it's asked, as the person is now, memberships and invitations as of one moment,
+so an acceptance committing as they're read shows its invitation or the membership it became, never neither:
 
 - **`attempt.Memberships`:** their partitions and organizations, each with its role and `Level`, as
   `IMemberships.MineAsync` answers them.
