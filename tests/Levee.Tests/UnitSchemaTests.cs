@@ -35,7 +35,8 @@ public sealed record PriceQuote(
     IReadOnlyList<int> Counts,
     IReadOnlyDictionary<string, Cents> ByItem,
     IReadOnlyList<Zip> Areas,
-    int Count) : IOperation<Quoted>;
+    int Count,
+    Cents? Bonus = null) : IOperation<Quoted>;
 
 internal sealed class PriceQuoteHandler : IOperationHandler<PriceQuote, Quoted>
 {
@@ -69,6 +70,7 @@ public sealed class UnitSchemaTests
         Assert.Null(Unit(quote["counts"]!["items"]));
         Assert.Equal("cent", Unit(quote["byItem"]!["additionalProperties"]));
         Assert.Null(Unit(quote["count"]));
+        Assert.Equal("cent", Unit(quote["bonus"]));
     }
 
     /// <summary>A list or a map of value objects says what each is, as a member of one does: the exporter alone writes nothing of them.</summary>
@@ -119,6 +121,6 @@ public sealed class UnitSchemaTests
                 counted += said is null ? 0 : 1;
             }
         }
-        Assert.Equal(12, counted);
+        Assert.Equal(13, counted);
     }
 }

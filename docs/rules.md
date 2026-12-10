@@ -3111,7 +3111,7 @@ deadline of the adapter's own is linked to that token inside the adapter.
 
 The step disposes the port's adapter as its run completes, so the port's task is the step's to wait for: awaited where
 it's called, or what a function that isn't async returns, which is that function's own completion. Kept in a local,
-discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned from inside a `try` with a `finally`, it can outlive
+discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`), it can outlive
 the step: whatever runs between the call and its await may end the step first. A helper the port is handed to is
 waited for the same way, so it's never `async void` or an iterator. A `nameof` names the port without running anything.
 

@@ -46,6 +46,23 @@ public sealed class LongStepTests
         {
             public Lookalike GetAwaiter() => this;
         }
+        public abstract class Completion : System.Runtime.CompilerServices.INotifyCompletion
+        {
+            public bool IsCompleted => true;
+            public void GetResult() { }
+            public void OnCompleted(Action continuation) => continuation();
+        }
+        public sealed class Resumed : Completion
+        {
+            public Resumed GetAwaiter() => this;
+        }
+        public sealed class Hidden : System.Runtime.CompilerServices.INotifyCompletion
+        {
+            public Hidden GetAwaiter() => this;
+            private bool IsCompleted => true;
+            private void GetResult() { }
+            public void OnCompleted(Action continuation) => continuation();
+        }
 
         [Port(RunsLong = true)]
         public interface IStarts
@@ -53,6 +70,10 @@ public sealed class LongStepTests
             Pending StartAsync(CancellationToken ct);
 
             Lookalike Peek(CancellationToken ct);
+
+            Resumed Resume(CancellationToken ct);
+
+            Hidden Hide(CancellationToken ct);
         }
 
         public sealed record Due(string Repository);
@@ -207,6 +228,15 @@ public sealed class LongStepTests
         { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, t), ct);""")
             .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) { try { return builds.BuildAsync(repository, ct); } finally { GC.KeepAlive(repository); } }\n    public async Task RunAsync", StringComparison.Ordinal),
             "LEVEE142", "Ship neither awaits IBuilds.BuildAsync's task" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, t), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) { try { throw new InvalidOperationException(); } catch (InvalidOperationException) { return builds.BuildAsync(repository, ct); } finally { GC.KeepAlive(repository); } }\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "Ship neither awaits IBuilds.BuildAsync's task" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, t), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) { using (var held = new System.IO.MemoryStream()) { return builds.BuildAsync(repository, ct); } }\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "Ship neither awaits IBuilds.BuildAsync's task" },
+        { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => Build(builds, due.Repository, t), ct);""")
+            .Replace("    public async Task RunAsync", "    private static Task<Result<string>> Build(IBuilds builds, string repository, CancellationToken ct) { using var held = new System.IO.MemoryStream(); return builds.BuildAsync(repository, ct); }\n    public async Task RunAsync", StringComparison.Ordinal),
+            "LEVEE142", "Ship neither awaits IBuilds.BuildAsync's task" },
         { Port + Process("""await context.LongStepAsync<IBuilds, string>("build", (builds, t) => { Fire(builds, t); return Task.FromResult(Result<string>.Success("")); }, ct);""")
             .Replace("    public async Task RunAsync", "    private static async void Fire(IBuilds builds, CancellationToken ct) => await builds.BuildAsync(\"x\", ct);\n    public async Task RunAsync", StringComparison.Ordinal),
             "LEVEE142", "Fire is async void, and it's handed IBuilds" },
@@ -218,6 +248,11 @@ public sealed class LongStepTests
         { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.StartAsync(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
             "LEVEE142", "Ship neither awaits IStarts.StartAsync's task" },
         { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Peek(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            null, null },
+
+        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Resume(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
+            "LEVEE142", "Ship neither awaits IStarts.Resume's task" },
+        { Starts + Process("""await context.LongStepAsync<IStarts, string>("start", (starts, t) => { _ = starts.Hide(t); return Task.FromResult(Result<string>.Success("")); }, ct);"""),
             null, null },
 
         // A member the port inherits from an interface that isn't marked is the port's all the same.

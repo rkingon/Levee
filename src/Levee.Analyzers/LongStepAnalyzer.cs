@@ -363,9 +363,9 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
                     continue;
                 case IAwaitOperation:
                     return true;
-                // Returned, it's the completion of a function that isn't async, unless a finally runs, and may throw, before it's handed back.
+                // Returned, it's the completion of a function that isn't async, unless cleanup runs, and may throw, before it's handed back.
                 case IReturnOperation { Kind: OperationKind.Return } returned
-                    when invocation.SemanticModel?.GetEnclosingSymbol(at.Syntax.SpanStart) is IMethodSymbol { IsAsync: false } && !Finally(returned):
+                    when invocation.SemanticModel?.GetEnclosingSymbol(at.Syntax.SpanStart) is IMethodSymbol { IsAsync: false } && !Cleaned(returned):
                     return true;
                 default:
                     return false;
@@ -373,12 +373,22 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    /// <summary>Whether <paramref name="returned"/> is inside a <c>try</c> with a <c>finally</c>, in its own function.</summary>
-    private static bool Finally(IOperation returned)
+    /// <summary>
+    /// Whether leaving its own function from <paramref name="returned"/> runs cleanup first: a <c>finally</c> (from its <c>try</c>
+    /// or a <c>catch</c>), a <c>using</c>'s disposal, or a <c>using</c> declaration's earlier in a block it leaves.
+    /// </summary>
+    private static bool Cleaned(IOperation returned)
     {
         for (var at = returned; at.Parent is { } parent && parent is not (IAnonymousFunctionOperation or ILocalFunctionOperation); at = parent)
         {
-            if (parent is ITryOperation { Finally: not null } guarded && guarded.Body == at)
+            var cleaned = parent switch
+            {
+                ITryOperation { Finally: not null } guarded => guarded.Body == at || guarded.Catches.Contains(at),
+                IUsingOperation disposing => disposing.Body == at,
+                IBlockOperation block => block.Operations.TakeWhile(o => o != at).Any(o => o is IUsingDeclarationOperation),
+                _ => false,
+            };
+            if (cleaned)
             {
                 return true;
             }
@@ -392,10 +402,23 @@ public sealed class LongStepAnalyzer : DiagnosticAnalyzer
         && model.LookupSymbols(at.Syntax.SpanStart, type, "GetAwaiter", includeReducedExtensionMethods: true).OfType<IMethodSymbol>()
             .Any(m => m is { IsStatic: false, Parameters.IsEmpty: true } && IsAwaiter(m.ReturnType));
 
-    private static bool IsAwaiter(ITypeSymbol awaiter) =>
-        awaiter.AllInterfaces.Any(i => i.ToDisplayString() == "System.Runtime.CompilerServices.INotifyCompletion")
-        && awaiter.GetMembers("IsCompleted").OfType<IPropertySymbol>().Any(p => p is { IsStatic: false, Type.SpecialType: SpecialType.System_Boolean })
-        && awaiter.GetMembers("GetResult").OfType<IMethodSymbol>().Any(m => m is { IsStatic: false, Parameters.IsEmpty: true });
+    /// <summary>An awaiter as C# reads one: <c>INotifyCompletion</c>, and a public <c>IsCompleted</c> and <c>GetResult()</c>, its own or inherited.</summary>
+    private static bool IsAwaiter(ITypeSymbol awaiter)
+    {
+        IEnumerable<ISymbol> Public(string name)
+        {
+            for (var type = awaiter; type is not null; type = type.BaseType)
+            {
+                foreach (var member in type.GetMembers(name).Where(m => m is { IsStatic: false, DeclaredAccessibility: Accessibility.Public }))
+                {
+                    yield return member;
+                }
+            }
+        }
+        return awaiter.AllInterfaces.Any(i => i.ToDisplayString() == "System.Runtime.CompilerServices.INotifyCompletion")
+            && Public("IsCompleted").OfType<IPropertySymbol>().Any(p => p.Type.SpecialType == SpecialType.System_Boolean)
+            && Public("GetResult").OfType<IMethodSymbol>().Any(m => m.Parameters.IsEmpty);
+    }
 
     /// <summary>
     /// The port converted to what isn't it (a base interface, <c>object</c>): nothing follows it there. Called on at once through an
