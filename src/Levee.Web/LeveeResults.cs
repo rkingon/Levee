@@ -33,8 +33,8 @@ public static class LeveeResults
 
     /// <summary>
     /// An operation's failure, at its kind's status. To htmx it's the problem, which the layout's <c>&lt;levee-failure&gt;</c>
-    /// shows (signed out, the browser goes to the web's sign-in and back to its page); to a whole page it's the status alone, so the app's
-    /// status pages (<c>UseStatusCodePagesWithReExecute</c>) render it.
+    /// shows (signed out, the browser goes to the web's sign-in and back to its page); to a whole page it's the status alone,
+    /// so the app's status pages (<c>UseStatusCodePagesWithReExecute</c>) render it.
     /// </summary>
     public static IResult Failure(Error error)
     {

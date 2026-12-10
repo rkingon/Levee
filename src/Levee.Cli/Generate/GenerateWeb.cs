@@ -368,7 +368,7 @@ internal static partial class GenerateWeb
     private static string Class(string tag) => string.Concat(tag.Split('-').Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
 
     /// <summary>One web's files, its test's and the platform stub its tests share.</summary>
-    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, bool SignsIn, bool ReadsTenant = false)
+    private sealed record Web(WebApp App, string Name, string Prefix, bool Public, bool SharedTime, string? Version, bool SignsIn, bool ReadsTenant)
     {
         private string Project => $"{App.Name}.{Name}";
 
