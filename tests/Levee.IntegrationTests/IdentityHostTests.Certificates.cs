@@ -71,6 +71,19 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_certificate_that_cant_be_read_is_named_by_its_key()
+    {
+        var db = await DatabaseAsync();
+        var settings = Pair(Certificate("signing", X509KeyUsageFlags.DigitalSignature), Certificate("encryption", X509KeyUsageFlags.KeyEncipherment));
+        settings["Identity:Signing:0:Path"] = Path.Combine(_keys, "missing.pfx");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
+
+        Assert.StartsWith($"AddLeveeIdentity couldn't read the certificate {Path.Combine(_keys, "missing.pfx")} that Identity:Signing:0:Path names", refused.Message,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_new_certificate_an_old_one_outlives_is_refused_at_start_naming_both()
     {
         var db = await DatabaseAsync();

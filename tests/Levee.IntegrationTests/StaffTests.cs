@@ -112,6 +112,36 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task One_persons_sign_ins_at_once_all_find_the_grant_one_of_them_took()
+    {
+        var (app, _) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new StaffUnit(dispatcher);
+        var grant = await GrantAsync(dispatcher, address: "twice@corp.test");
+        var subject = Unique("twice");
+
+        var matched = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => staff.MatchAsync(subject, ["TWICE@CORP.TEST"], Ct)));
+
+        Assert.All(matched, m => Assert.Equal(grant.Id, m));
+    }
+
+    [Fact]
+    public async Task A_domains_grant_is_matched_by_a_mailboxs_host_never_by_an_at_inside_its_quoted_local_part()
+    {
+        var (app, _) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new StaffUnit(dispatcher);
+        var grant = await GrantAsync(dispatcher, domain: "inside.corp.test");
+        var quoted = Addresses.Canonical("\"x@inside.corp.test@y\"@attacker.test");
+
+        Assert.NotNull(quoted);
+        Assert.Null(await staff.MatchAsync(Unique("mallory"), [quoted!], Ct));
+        Assert.Equal(grant.Id, await staff.MatchAsync(Unique("zoe"), [Addresses.Canonical("\"a@b\"@inside.corp.test")!], Ct));
+    }
+
+    [Fact]
     public async Task Only_the_platforms_write_grants_and_only_levees_staff_unit_matches()
     {
         var (app, _) = await DatabaseAsync();

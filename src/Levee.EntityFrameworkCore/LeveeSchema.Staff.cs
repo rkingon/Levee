@@ -39,7 +39,7 @@ public static partial class LeveeSchema
             create index if not exists {{StaffLinkTable}}_subject on {{schema}}.{{StaffLinkTable}} (subject);
             revoke all on table {{schema}}.{{StaffTable}} from public;
             revoke all on table {{schema}}.{{StaffLinkTable}} from public;
-            -- The platform's own: its read, or with p_write its write, by a caller.
+            -- Staff are the platform's: a tenant's operation, or a read for a grant, reaches none.
             create or replace function {{schema}}.levee_staff_platform(p_write boolean) returns text language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -53,7 +53,6 @@ public static partial class LeveeSchema
                 end if;
                 return v_subject;
               end $$;
-            -- Whom a grant matched: an address's one person, or each a domain's linked.
             create or replace function {{schema}}.levee_staff_subjects(p_id uuid, p_subject text) returns text[] language sql stable
               set search_path = {{schema}}, pg_temp
               as $$ select case when p_subject is not null then array[p_subject]
@@ -80,7 +79,6 @@ public static partial class LeveeSchema
                 update {{schema}}.{{StaffTable}} s set revoked_at = now() where s.id = p_id and s.revoked_at is null;
                 return found;
               end $$;
-            -- Every grant, live or revoked, with whom it matched.
             create or replace function {{schema}}.levee_staff_list()
               returns table (id uuid, address text, domain text, granted_by text, granted_at timestamptz, revoked_at timestamptz, subjects text[])
               language plpgsql stable security definer
@@ -125,9 +123,16 @@ public static partial class LeveeSchema
                 if v_id is not null then
                   return v_id;
                 end if;
+                -- Another sign-in of the same person may have just taken it.
+                select s.id into v_id from {{schema}}.{{StaffTable}} s
+                  where s.revoked_at is null and s.subject = p_subject order by s.granted_at, s.id limit 1 for share;
+                if v_id is not null then
+                  return v_id;
+                end if;
                 select s.id into v_id from {{schema}}.{{StaffTable}} s
                   where s.revoked_at is null
-                    and s.domain = any (array(select split_part(a, '@', 2) from unnest(coalesce(p_addresses, '{}')) a where position('@' in a) > 0))
+                    -- The mailbox's host is after its last @: a quoted local part may hold one too.
+                    and s.domain = any (array(select substring(a from '@([^@]+)$') from unnest(coalesce(p_addresses, '{}')) a where position('@' in a) > 0))
                   order by s.granted_at, s.id limit 1 for share;
                 if v_id is not null then
                   insert into {{schema}}.{{StaffLinkTable}} (staff, subject) values (v_id, p_subject) on conflict do nothing;

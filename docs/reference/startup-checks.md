@@ -763,6 +763,12 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 AddLeveeIdentity's … certificate … expires after …, which was issued later, so … would still be the one in use. Fix: replace it with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
 ```
 
+### Certificate unreadable
+
+```text wrap
+AddLeveeIdentity couldn't read the certificate … that …:Path names: … Fix: a PKCS#12 file the Host can read at …:Path, its password at …:Password.
+```
+
 ### Certificate unset
 
 ```text wrap

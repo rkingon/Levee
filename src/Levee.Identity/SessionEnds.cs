@@ -53,16 +53,6 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
         {
             return;
         }
-        var since = time.GetUtcNow() - Window;
-        var stranded = await db.Database.SqlQuery<Untold>($"""
-            update identity.levee_ended_sessions set stranded_at = {time.GetUtcNow()}
-            where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {since}
-            returning subject as "Subject", session as "Session"
-            """).ToListAsync(ct);
-        foreach (var row in stranded)
-        {
-            LogStranded(log, row.Session, row.Subject);
-        }
         var untold = await db.Database.SqlQuery<Untold>($"""
             select subject as "Subject", session as "Session" from identity.levee_ended_sessions
             where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {time.GetUtcNow().AddMinutes(-1)}
@@ -80,8 +70,23 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
 
     private async Task TellAsync(string subject, string session, CancellationToken ct)
     {
-        if (methods.SignOut is not { } signOut
-            || !await db.Database.SqlQuery<bool>($"""
+        if (methods.SignOut is not { } signOut)
+        {
+            return;
+        }
+        // Held to the window as each send is about to go, whichever path asks: past it, the dispatcher's key no longer
+        // answers a send that committed before as its first.
+        var stranded = await db.Database.SqlQuery<bool>($"""
+            update identity.levee_ended_sessions set stranded_at = {time.GetUtcNow()}
+            where session = {session} and signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {time.GetUtcNow() - Window}
+            returning true as "Value"
+            """).ToListAsync(ct);
+        if (stranded.Count > 0)
+        {
+            LogStranded(log, session, subject);
+            return;
+        }
+        if (!await db.Database.SqlQuery<bool>($"""
                 select exists (select from identity.levee_ended_sessions
                   where session = {session} and signed_out_at is not null and told_at is null and stranded_at is null) as "Value"
                 """).SingleAsync(ct))

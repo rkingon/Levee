@@ -455,6 +455,15 @@ internal sealed class ForgetSessionHandler : IOperationHandler<ForgetSession, Un
     }
 }
 
+/// <summary>A sign-out's operation declared as a read, which sign-in refuses to send.</summary>
+[Operation("identity.read_session", "sign-in", Internal = true, Unscoped = true)]
+public sealed record ReadSession(string Session) : IOperation<Unit>;
+
+internal sealed class ReadSessionHandler : IOperationHandler<ReadSession, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(ReadSession operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
+}
+
 /// <summary>A signed-in caller's stream that says one thing and stays open: only its credential ends it.</summary>
 [Operation("identity.watch_signed_in", "signed-in", Unscoped = true)]
 public sealed record WatchSignedIn : ISubscription<int>;

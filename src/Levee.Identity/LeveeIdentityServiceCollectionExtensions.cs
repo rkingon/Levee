@@ -143,6 +143,7 @@ public static class LeveeIdentityServiceCollectionExtensions
                 }
                 LeveeIntrospection.Compose(o);
                 // Revoking a session's refresh token ends the session: its authorization, and every refresh token under it.
+                o.AddEventHandler(EndSignInWithRefreshToken.Descriptor);
                 o.AddEventHandler(RevokeSessionWithRefreshToken.Descriptor);
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
@@ -263,7 +264,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         {
             throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
         }
-        var loaded = paths.Select(p => (p.Path, Certificate: X509CertificateLoader.LoadPkcs12FromFile(p.Path, p.Password))).ToList();
+        var loaded = paths.Select(p => (p.Path, Certificate: Read(p.Key, p.Path, p.Password))).ToList();
         // OpenIddict uses the valid one that expires last; held here to be the one issued last too, so a new certificate
         // added beside a longer-lived old one never leaves the old one in use.
         var now = DateTime.Now;
@@ -280,12 +281,24 @@ public static class LeveeIdentityServiceCollectionExtensions
         return [.. loaded.Select(c => c.Certificate)];
     }
 
-    private static List<(string Path, string? Password)> Paths(IConfiguration configuration, string purpose)
+    private static X509Certificate2 Read(string key, string path, string? password)
+    {
+        try
+        {
+            return X509CertificateLoader.LoadPkcs12FromFile(path, password);
+        }
+        catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateUnreadable.Format(key, path, e.Message), e);
+        }
+    }
+
+    private static List<(string Key, string Path, string? Password)> Paths(IConfiguration configuration, string purpose)
     {
         var section = configuration.GetSection($"Identity:{purpose}");
         return [.. new[] { section }.Concat(section.GetChildren().Where(c => int.TryParse(c.Key, out _)).OrderBy(c => int.Parse(c.Key, System.Globalization.CultureInfo.InvariantCulture)))
             .Where(c => !string.IsNullOrEmpty(c["Path"]))
-            .Select(c => (c["Path"]!, c["Password"]))];
+            .Select(c => (c.Path, c["Path"]!, c["Password"]))];
     }
 }
 
@@ -352,6 +365,10 @@ internal static class IdentityChecks
     public static readonly StartupCheck CertificateOutlived = new("Security",
         "AddLeveeIdentity's {0} certificate {1} expires after {2}, which was issued later, so {1} would still be the one in use. "
         + "Fix: replace it with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
+
+    public static readonly StartupCheck CertificateUnreadable = new("Security",
+        "AddLeveeIdentity couldn't read the certificate {1} that {0}:Path names: {2} "
+        + "Fix: a PKCS#12 file the Host can read at {0}:Path, its password at {0}:Password.");
 
     public static readonly StartupCheck CertificateUnset = new("Security",
         "AddLeveeIdentity has no {0} certificate (Identity:{0}:Path) in {1}, so it can't issue or read a token. "

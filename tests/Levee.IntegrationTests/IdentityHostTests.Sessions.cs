@@ -177,10 +177,27 @@ public sealed partial class IdentityHostTests
         }
         await SweepAsync(app);
         await SweepAsync(app);
+        // Confirmed again past the window (another path, a race with the sweep), it's still never sent.
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<SessionEnds>().SignedOutAsync(ola, Sid(atB), Ct);
+        }
 
         Assert.Equal(0, untold);
         Assert.Single(SignedOut.Told, t => t == (ola, Sid(atA)));
         Assert.DoesNotContain(SignedOut.Told, t => t.Session == Sid(atB));
+    }
+
+    [Fact]
+    public async Task A_sign_out_operation_that_isnt_an_unscoped_idempotent_write_refuses_the_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, m => m.Passwords().SignsOut(ended => new ReadSession(ended.Session))));
+        await using var held = await HostAsync(db, m => m.Passwords().SignsOut(ended => new ForgetSession(ended.Subject, ended.Session)));
+
+        Assert.Equal(SignInChecks.OperationMisdeclared.Format("ReadSession", "o.SignIn.SignsOut",
+            "an internal, idempotent write of no one's scope, Unscoped = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent"), refused.Message);
     }
 
     [Fact]

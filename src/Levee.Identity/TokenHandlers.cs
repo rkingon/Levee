@@ -14,11 +14,34 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 namespace Levee.Identity;
 
 /// <summary>
-/// Revoking a refresh token ends its session: its authorization and every token under it, a successor a refresh issued at
-/// the same moment included, and the provider's sign-in it came from (<c>sid</c>) for every client it reached, so a web's
-/// sign-out is one revocation.
+/// Revoking a refresh token ends the provider's sign-in it came from (<c>sid</c>) for every client it reached, before the
+/// token itself is revoked: a revocation that stops between them is asked again with a token still live, never answered
+/// as done with the sign-in going on.
 /// </summary>
-internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, SessionEnds sessions)
+internal sealed class EndSignInWithRefreshToken(SessionEnds sessions) : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
+{
+    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
+        .CreateBuilder<OpenIddictServerEvents.HandleRevocationRequestContext>()
+        .UseScopedHandler<EndSignInWithRefreshToken>()
+        .SetOrder(OpenIddictServerHandlers.Revocation.RevokeToken.Descriptor.Order - 1)
+        .SetType(OpenIddictServerHandlerType.Custom)
+        .Build();
+
+    public async ValueTask HandleAsync(OpenIddictServerEvents.HandleRevocationRequestContext context)
+    {
+        if (!context.IsRejected && context.GenericTokenPrincipal is { } principal && principal.HasTokenType(TokenTypeIdentifiers.RefreshToken)
+            && principal.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && principal.GetClaim(Claims.Subject) is { Length: > 0 } subject)
+        {
+            await sessions.EndAsync(subject, session, context.CancellationToken);
+        }
+    }
+}
+
+/// <summary>
+/// Revoking a refresh token ends its session: its authorization and every token under it, a successor a refresh issued at
+/// the same moment included, so a web's sign-out is one revocation.
+/// </summary>
+internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens)
     : IOpenIddictServerHandler<OpenIddictServerEvents.HandleRevocationRequestContext>
 {
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
@@ -40,10 +63,6 @@ internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationMana
         }
         await authorizations.TryRevokeAsync(authorization, context.CancellationToken);
         await tokens.RevokeByAuthorizationIdAsync(id, context.CancellationToken);
-        if (principal.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session && principal.GetClaim(Claims.Subject) is { Length: > 0 } subject)
-        {
-            await sessions.EndAsync(subject, session, context.CancellationToken);
-        }
     }
 }
 
