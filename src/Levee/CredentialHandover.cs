@@ -316,7 +316,7 @@ internal sealed partial class CredentialHandover(Dispatcher dispatcher, Credenti
                 return Error.Unavailable(LeveeErrors.ProviderCredentialUnavailable,
                     $"{to.Name} wasn't handed {slot.Connection}'s credential: the key ring couldn't reach the key it's sealed under (its store, or what protects it, didn't answer). It may be tried again.");
             default:
-                return Unreadable(to, slot, "it doesn't open (its key gone from the ring, or its ciphertext changed or copied from another row)", open.Failure);
+                return Unreadable(to, slot, "it doesn't open (its key gone from the ring, its ciphertext changed or copied from another row, or its database restored or renamed)", open.Failure);
         }
     }
 

@@ -274,8 +274,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         {
             // The app's bug: backed off as a refusal is, so it isn't read again every time.
             LogThrew(log, e, source.Name);
-            await BackOffAsync(source, polled, child, claim, ct);
-            return PollEnd.Refused;
+            return await RefusedAsync(source, polled, child, target, claim, ct);
         }
         // However it answered once its lease was cancelled, what it read is read again by the next poll.
         if (page is not { } read || (leased.IsCancellationRequested && !ct.IsCancellationRequested))
@@ -292,8 +291,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
                 return PollEnd.Failed;
             }
             LogRefused(log, source.Name, read.Error.Code);
-            await BackOffAsync(source, polled, child, claim, ct);
-            return PollEnd.Refused;
+            return await RefusedAsync(source, polled, child, target, claim, ct);
         }
         bool kept;
         int accepted, duplicates;
@@ -355,6 +353,30 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         {
             LogReleaseFailed(log, e, source.Name);
         }
+    }
+
+    /// <summary>
+    /// A refused poll backed off as an accept is kept: <see cref="PollEnd.Lost"/> where its claim or child no longer holds, and
+    /// <see cref="PollEnd.Failed"/>, its claim given up, where the back-off couldn't be written (a row moved to another partition, a
+    /// lock not had in time).
+    /// </summary>
+    private async Task<PollEnd> RefusedAsync(InboundSource source, Connected polled, string? child, string target, PollClaim claim, CancellationToken ct)
+    {
+        try
+        {
+            if (!await BackOffAsync(source, polled, child, claim, ct))
+            {
+                LogLost(log, source.Name);
+                return PollEnd.Lost;
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            LogBackOffFailed(log, e, source.Name);
+            await ReleaseAsync(source, polled, target, claim, ct);
+            return PollEnd.Failed;
+        }
+        return PollEnd.Refused;
     }
 
     /// <summary>
@@ -434,6 +456,9 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s polled page couldn't be kept; none of it is, and the connection is polled again from the same cursor")]
     private static partial void LogAcceptFailed(ILogger logger, Exception exception, string source);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s refused poll couldn't back off; its claim is given up, or ends with its lease")]
+    private static partial void LogBackOffFailed(ILogger logger, Exception exception, string source);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s poll couldn't release its connection; it's polled again once its lease ends")]
     private static partial void LogReleaseFailed(ILogger logger, Exception exception, string source);

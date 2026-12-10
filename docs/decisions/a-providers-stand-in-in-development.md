@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.12.1
 from: a trial
 ---
 
@@ -13,5 +13,6 @@ http base address isn't refused as the Host starts, and no Development carve-out
 
 **Why:** a credential sent to an http stand-in takes a path production never does, and a carve-out keyed on the
 environment is the one a misconfigured production falls into. Under a trusted development CA the stand-in is reached the
-way the vendor is, and the setting that trusts it is one file nothing ships. Refusing an http address at start would
+way the vendor is, and the setting that trusts it is read only where the environment is Development (a publish may copy
+`appsettings.Development.json`; a production Host never loads it). Refusing an http address at start would
 refuse a provider that sends no credential, and a credential's provider is known only as it's sent.

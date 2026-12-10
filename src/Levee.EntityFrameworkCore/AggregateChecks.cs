@@ -178,12 +178,13 @@ internal static class AggregateChecks
         "{0} is held to the {1} it read, but {2} is {3}, which only platform operations write, and {0} isn't one. Its commit takes "
         + "the root for share, which Postgres holds to the row's update policy, so every call would fail. " + ReadHoldFix);
 
-    /// <summary>{0} is each table and the trigger it lacks; {1} the context.</summary>
+    /// <summary>{0} is each table and the trigger it lacks; {1} the context; {2} Levee's schema as both calls take it, none for
+    /// public; {3} the grants' role and <c>--schema</c>, none for public.</summary>
     public static readonly StartupCheck AggregateUnheld = new(Area,
         "An aggregate's tables aren't held by Levee's triggers as the model maps them ({0}), so a write past the unit of work (raw SQL, a "
         + "set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: "
-        + "migrationBuilder.UpgradeLeveeSchema() then migrationBuilder.HoldAggregates<{1}>() in the owner's migration that creates or changes "
-        + "those tables, after them, or in a new one; then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
+        + "migrationBuilder.UpgradeLeveeSchema({2}) then migrationBuilder.HoldAggregates<{1}>({2}) in the owner's migration that creates or changes "
+        + "those tables, after them, or in a new one; then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants{3}).");
 
     /// <summary>{1} is the types it added keyed by an id its call made.</summary>
     public static readonly RunTimeCheck ConflictsRepeatable = new(Area,

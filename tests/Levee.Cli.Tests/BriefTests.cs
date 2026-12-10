@@ -241,6 +241,15 @@ public sealed class BriefTests
     }
 
     [Fact]
+    public void A_signed_in_credentials_record_is_briefed_with_its_access_words_as_LEVEE044_takes_it()
+    {
+        var shape = Assert.Single(Brief.Shapes(Types), s => s.Type == "[SignedIn]");
+
+        Assert.Contains("a credential's kind adds IReadOnlySet<string> Access, its words, and IAccessLimitedPrincipal: Caller.Platform, "
+            + "Caller.Client IScopedPrincipal adding string ScopeKey, Caller.ParentClient IParentScopedPrincipal adding string ParentKey", shape.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_keyed_vendor_send_is_briefed_as_keyed_by_a_send_id_the_job_carries()
     {
         // Both alpha.5 trials keyed a send by the id of what it was about, so a second send about it was answered as

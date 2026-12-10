@@ -175,9 +175,9 @@ public static class LeveeErrors
     public const string RoleRefused = "scope.role";
 
     /// <summary>
-    /// It would leave members and no holder of the top role (the first <c>LeveeOptions.Membership</c> declares), in a partition
-    /// or at a parent's level: a change that takes it from its last holder, or a lesser role granted where no one holds it
-    /// yet. Nothing was written.
+    /// It would leave no holder of the top role (the first <c>LeveeOptions.Membership</c> declares), in a partition or at a
+    /// parent's level: a change that takes it from its last holder, revoking them included, or a lesser role granted where no
+    /// one holds it yet. Nothing was written.
     /// </summary>
     [LeveeCode(ErrorKind.Conflict)]
     public const string LastOwner = "scope.last_owner";

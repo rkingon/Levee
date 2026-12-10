@@ -1080,7 +1080,9 @@ onto each request. So the transport a call goes out on is held as the call first
 filter put there: a `SocketsHttpHandler` has no such handler, and the headers are taken off every attempt just before
 it, whatever added them. .NET's own span of each attempt isn't made (the call's span is Levee's, as its logs are), and
 its `http.client.*` metrics are. A primary `HttpClientHandler`, whose propagation is the process's, is refused before
-anything is sent: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`, a proxy in its `Proxy`. A
+anything is sent: a client certificate goes in a `SocketsHttpHandler`'s `SslOptions`, a proxy in its `Proxy`, and the
+development CA a stand-in for the vendor is trusted by on a developer's machine
+([Where it's opened](connections.md#where-its-opened)). A
 transport of the app's own making (a test's fake, a vendor SDK's handler) is handed the request without them; what it
 writes itself is the app's to hold. There's no opt-in: a vendor that correlates by a request id of its own is sent one
 by a handler of the provider's, as its authentication is, and a keyed or billed send's key or send id is one already.

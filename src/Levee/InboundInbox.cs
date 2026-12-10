@@ -464,8 +464,9 @@ internal sealed partial class InboundAcceptor(IServiceScopeFactory scopes, Dispa
 internal static partial class InboundLogs
 {
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s delivery {EventId} didn't read as {Record}: {Reason}. It's kept rejected, and a later copy of it "
-        + "(the vendor's retry, a poll's) is processed in its place. Fix: read the record as the vendor names its members, "
-        + "o.Naming on the source's AddLeveeInbound or [JsonPropertyName] on the member")]
+        + "(the vendor's retry, a poll's) is processed in its place. Fix: a member the vendor may leave out takes a default in the record "
+        + "(string? Phone = null); one the vendor names otherwise is read as it names it, o.Naming on the source's AddLeveeInbound or "
+        + "[JsonPropertyName] on the member")]
     public static partial void Unreadable(ILogger logger, string source, string eventId, string record, string reason);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Source}'s delivery {EventId}, rejected as unreadable, came again: the copy takes its place and is processed")]

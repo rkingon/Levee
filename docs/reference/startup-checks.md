@@ -12,7 +12,7 @@ since) is checked by its first operation, which fails with the same message.
 ### Aggregate unheld
 
 ```text wrap
-An aggregate's tables aren't held by Levee's triggers as the model maps them (…), so a write past the unit of work (raw SQL, a set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: migrationBuilder.UpgradeLeveeSchema() then migrationBuilder.HoldAggregates<…>() in the owner's migration that creates or changes those tables, after them, or in a new one; then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+An aggregate's tables aren't held by Levee's triggers as the model maps them (…), so a write past the unit of work (raw SQL, a set-based update) would move no version, or change an aggregate a versioned operation isn't held to. Fix: migrationBuilder.UpgradeLeveeSchema(…) then migrationBuilder.HoldAggregates<…>(…) in the owner's migration that creates or changes those tables, after them, or in a new one; then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants…).
 ```
 
 ### Child complex

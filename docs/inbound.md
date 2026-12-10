@@ -538,7 +538,8 @@ public sealed record ContentPublished(string Document, string Type);
 A vendor whose connections the app keeps in more than one table (an organization's lines and a tenant's own accounts) is one
 source over each, every root named where the app composes (`o.ConnectFrom<TRoot, TKey>("<your-root>", ...)`,
 `o.PollFrom<TRoot>("<your-root>", where)`), so a webhook's route, a poll and a hook can say which root a connection is a row
-of: two tables may hold one Guid, and each is its own connection, its own namespace and cursor.
+of: two tables may hold one Guid, and each is its own connection, its own namespace and cursor. Polled, each root is
+polled whole unless a `PolledPer` names it, and the poll reads which it's reading from `InboundPoll.Root`.
 
 <!-- snippet: inbound-roots-registration -->
 ```csharp
@@ -711,8 +712,9 @@ it, sealed, with the job that processes it. Then it answers:
 Never 4xx for the payload's shape: a payload that doesn't read as the source's record is kept and rejected, not refused
 back to a vendor that would retry it or give up on the endpoint. The record is read tolerantly, so a member the vendor adds
 reaches the hook. A member the vendor may leave out has a default, `string? Phone = null`: nullable says its value may be
-null, the default says it may be absent. One with no default that a payload leaves out doesn't read (`it lacks phone`),
-and the delivery is rejected, answered 2xx as every kept delivery is. Its members are read as camelCase, unless the
+null, the default says it may be absent. A record's constructor parameter with no default (or a `required` property) that
+a payload leaves out doesn't read (`it lacks phone`), and the delivery is rejected, answered 2xx as every kept delivery
+is; a property the constructor doesn't take is left as it's initialized. Its members are read as camelCase, unless the
 source says how its vendor names them, `o.Naming` on its `AddLeveeInbound` (`JsonKnownNamingPolicy.SnakeCaseLower` for
 `message_id`), or a member says it, `[JsonPropertyName]`; a poll's record is written the same way before it's read back.
 
@@ -1061,8 +1063,13 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 A connection read per number, mailbox or channel under it is polled per child, each a row of the app's own under the root
 (`o.PolledPer<TRoot, TChild>(c => c.<YourRootKey>, c => c.<YourVendorName>, where)`): each its own cursor, lease and back-off,
 so a child the vendor refuses holds back no other, and `InboundPoll.Child` names the one being read. A root polled per child
-isn't polled whole. Its key, its name and its age are read as the model maps them, through a converter where one is
-configured, so `InboundPoll.Child` is the name the app's model holds, never the text it's stored as.
+isn't polled whole. Which rows are children is the model's own query's answer (its query filters, then `where`), run by
+the database and matched to the table by the key as it's stored; only a row it takes, whose owner fits, has its name and
+age read as the model maps them, through a converter where one is configured, so `InboundPoll.Child` is the name the
+app's model holds, never the text it's stored as. A named poll finds its child by that name written back through the
+converter, so the converter writes back the value it read. As a page is kept, the root's and the child's rows are held
+and the query judged again; a query filter reading another table sees that table as it is then, not held until the page
+commits.
 
 A source polls a root per one kind of child. A connection read for two (a texting account's numbers, polled for inbound
 texts, and the messages it sent, polled by age for their statuses) is two sources over the one root, each

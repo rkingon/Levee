@@ -412,6 +412,7 @@ public sealed class CredentialHandoverTests(OwnPostgresFixture postgres) : IClas
         var missing = await running.Dispatcher.SendAsync(new RunCliNow(tenant, from, CliNowMode.Region), ada, Ct);
 
         Assert.Equal((LeveeErrors.ProviderCredentialUnreadable, ErrorKind.Forbidden), (copied.Error?.Code, copied.Error?.Kind));
+        Assert.Contains("or its database restored or renamed", copied.Error?.Message, StringComparison.Ordinal);
         Assert.Equal((LeveeErrors.ProviderCredentialUnavailable, ErrorKind.Unavailable, true), (down.Error?.Code, down.Error?.Kind, down.Error?.Transient));
         Assert.Equal(LeveeErrors.ProviderCredentialUnavailable, missing.Error?.Code);
         Assert.Equal([CredentialOpened.Unreadable, CredentialOpened.Unavailable, CredentialOpened.Unavailable], (await _heard.AtLeastAsync(3)).Select(o => o.Outcome).Order());

@@ -532,9 +532,12 @@ internal sealed partial class ProviderCall
     /// <summary>A refresh whose caller had left by the time it failed: its claim ended as far as it could, its failure a bug of the exchange's.</summary>
     public static void Unended(ILogger log, string provider, string connection, Exception failure) => Tell(() => LogUnended(log, provider, connection, failure));
 
-    /// <summary>A send that never left: its client-credentials token couldn't be had (the token endpoint failing or refusing the client).</summary>
-    public static void Untokened(ILogger log, string provider, string action, string code, string? operation) => Tell(() =>
-        LogUntokened(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, code, operation ?? "(none)"));
+    /// <summary>
+    /// A send that never left: its <paramref name="token"/> (its client-credentials token, its OAuth grant's) couldn't be had:
+    /// the token endpoint failed or refused it, or what it's had from didn't open.
+    /// </summary>
+    public static void Untokened(ILogger log, string provider, string action, string token, string code, string? operation) => Tell(() =>
+        LogUntokened(log, LeveeErrors.All.Contains(code) ? LogLevel.Warning : LogLevel.Information, provider, action, token, code, operation ?? "(none)"));
 
     /// <summary>
     /// A send that never left: its connection's sealed credential didn't open, or can't be sent. Logged with what the ring
@@ -632,8 +635,8 @@ internal sealed partial class ProviderCall
     [LoggerMessage(Level = LogLevel.Error, Message = "{Provider}'s refresh of {Connection}'s grant failed after its caller had left")]
     private static partial void LogUnended(ILogger logger, string provider, string connection, Exception failure);
 
-    [LoggerMessage(Message = "{Provider} {Action} wasn't sent: its client-credentials token wasn't had ({Code}) (operation {Operation})")]
-    private static partial void LogUntokened(ILogger logger, LogLevel level, string provider, string action, string code, string operation);
+    [LoggerMessage(Message = "{Provider} {Action} wasn't sent: {Token} wasn't had ({Code}) (operation {Operation})")]
+    private static partial void LogUntokened(ILogger logger, LogLevel level, string provider, string action, string token, string code, string operation);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Provider} {Action} streamed {Events} events ({Bytes} bytes) in {Elapsed} ms (call {Call}, operation {Operation})")]
     private static partial void LogStreamEnded(ILogger logger, string provider, string action, long events, long bytes, long elapsed, string call, string operation);

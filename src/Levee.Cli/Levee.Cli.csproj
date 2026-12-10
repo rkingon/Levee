@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <AssemblyMetadata Include="LeveeDocs" Value="$(LeveeDocs)" />
+    <AssemblyMetadata Include="LeveeTree" Value="$(LeveeTree)" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <PackageReference Include="Oxbow" />
     <PackageReference Include="System.Reflection.MetadataLoadContext" />
