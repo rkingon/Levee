@@ -271,7 +271,7 @@ that writes one is answered as Postgres answers it, with no refusal of Levee's o
   with no error.
 
 So a partition's change to what it reads is a platform operation of the app's, which the access policy grants to whoever
-may make it. [Why](decisions/a-read-only-partition.md).
+may make it ([why the answers stay Postgres's](decisions/a-read-only-partitions-write-answered-as-it-is.md)).
 
 ### The Tool, whole
 
@@ -1074,5 +1074,7 @@ right shape.
   app's.
 - [A transaction opened lazily](decisions/transaction-opened-lazily.md): held; [benchmarks](benchmarks.md) measure what
   one costs today.
+- [A partition's write to a row it only reads, answered `scope.violation`](decisions/a-read-only-partitions-write-answered-as-it-is.md):
+  held; the table's writes are a platform operation's ([its answers](#read-by-a-partition-written-by-the-platform)).
 - [Quieting EF Core's error for a refusal Levee declares](decisions/ef-cores-command-error-on-a-declared-refusal.md): held;
   the app's logging settings, which quiet every failed command.

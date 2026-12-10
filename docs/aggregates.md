@@ -252,8 +252,9 @@ the root's name (its own `id`) is refused.
 Then every aggregate the model maps is held by Levee's triggers, made from the context's model, in the migration that
 creates or changes its tables, after them, or in one after it, so a write past the unit of work is held as the unit of
 work's own are ([What holds it](#database-guarantees)); the Host doesn't start until it's run. It holds what exists as it
-runs, so a new app's first migration can add Levee's schema, create the tables and hold them, in that order;
-`UpgradeLeveeSchema()` before it is for an installation from before 0.9.0:
+runs, so a new app's first migration can add Levee's schema, create the tables and hold them, in that order. An
+installation from an earlier release (0.11.0's among them) runs `UpgradeLeveeSchema()` before it, in the same migration,
+then the runtime role's grants:
 
 <!-- snippet: hold-aggregates -->
 ```csharp
