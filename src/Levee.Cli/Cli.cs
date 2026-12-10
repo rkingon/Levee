@@ -398,14 +398,15 @@ internal static partial class Files
     /// <summary>
     /// Tells a running <c>dotnet watch</c> (<c>dotnet levee dev</c>'s) of files written into folders that weren't there. On
     /// Linux a new folder is watched only once its own event is handled, so a file written into it at once is never seen;
-    /// a change to a project file always is, and has the watch evaluate the project again, which finds them. So each project
-    /// holding one is written again, byte for byte as it was.
+    /// a change to a project file always is, its time of last write included, and has the watch evaluate the project again,
+    /// which finds them. So each project holding one is touched: its contents aren't read and written back, which would
+    /// lose an edit saved in between.
     /// </summary>
     public static void Announce(IEnumerable<string> written)
     {
         foreach (var project in written.Select(Owner).OfType<string>().Distinct(StringComparer.Ordinal))
         {
-            File.WriteAllBytes(project, File.ReadAllBytes(project));
+            File.SetLastWriteTimeUtc(project, DateTime.UtcNow);
         }
 
         static string? Owner(string file)

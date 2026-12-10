@@ -41,7 +41,7 @@ public sealed partial class CliTests
     }
 
     [Fact]
-    public async Task Generate_into_a_folder_that_wasnt_there_writes_each_project_it_wrote_into_again_as_it_was_for_a_running_watch()
+    public async Task Generate_into_a_folder_that_wasnt_there_touches_each_project_it_wrote_into_for_a_running_watch_writing_none()
     {
         await Run(_dir, "new", "Acme", "--no-build");
         var app = Path.Combine(_dir, "Acme");
@@ -57,12 +57,22 @@ public sealed partial class CliTests
         Assert.Equal(0, (await Run(app, "generate", "operation", "health.other", "Other", "--access", "anyone", "--unscoped", "--summary", "Other.")).Code);
         Assert.All(projects, p => Assert.Equal(longAgo, File.GetLastWriteTimeUtc(Path.Combine(app, "src", p, $"{p}.csproj"))));
 
-        Assert.Equal(0, (await Run(app, "generate", "operation", "billing.charge", "Charge", "--access", "anyone", "--unscoped", "--summary", "Charges.")).Code);
+        // Read-only, so a write of their contents, which would lose an edit saved meanwhile, fails the command.
+        foreach (var project in projects)
+        {
+            File.SetAttributes(Path.Combine(app, "src", project, $"{project}.csproj"), FileAttributes.ReadOnly);
+        }
+        var (code, _, error) = await Run(app, "generate", "operation", "billing.charge", "Charge", "--access", "anyone", "--unscoped", "--summary", "Charges.");
+        foreach (var project in projects)
+        {
+            File.SetAttributes(Path.Combine(app, "src", project, $"{project}.csproj"), FileAttributes.Normal);
+        }
 
+        Assert.True(code == 0, error);
         Assert.All(projects, p =>
         {
             var csproj = Path.Combine(app, "src", p, $"{p}.csproj");
-            Assert.True(File.GetLastWriteTimeUtc(csproj) > longAgo, $"{p} wasn't written again.");
+            Assert.True(File.GetLastWriteTimeUtc(csproj) > longAgo, $"{p} wasn't touched.");
             Assert.Equal(before[p], File.ReadAllBytes(csproj));
         });
     }
