@@ -11,6 +11,14 @@ namespace Examples.Tool;
 /// <summary>The owner's work, before the app runs: the database's migrations, Oxbow's side, then each role's grants, every deploy.</summary>
 public static class OwnerWork
 {
+    // begin-snippet: tool-owner-work
+    // begin-snippet: tool-platform-access
+    // The back office's access words: its own operations' (platform-admin), and every word the top role grants (owner's:
+    // owner, member). A client grants and invites no role beyond its words (access.beyond_issuer), so without them it
+    // couldn't make an organization's first owner. The access policy still lets it send only what it grants the back office.
+    public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-admin", "owner", "member"];
+    // end-snippet
+
     /// <param name="owner">The schema owner's data source: the Tool runs as the owner, never the app's role.</param>
     /// <param name="app">The app's runtime role.</param>
     /// <param name="jobs">The role that works the queue.</param>
@@ -20,7 +28,6 @@ public static class OwnerWork
     public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
         string[] args, CancellationToken ct)
     {
-        // begin-snippet: tool-migrate
         // The app's migrations first, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())
         {
@@ -28,7 +35,6 @@ public static class OwnerWork
             await db.Database.MigrateAsync(ct);
         }
         await using var connection = await owner.OpenConnectionAsync(ct);
-        // end-snippet
 
         // begin-snippet: tool-jobs-schema
         // Oxbow's tables, Levee's guard on them, the job table named for processes' keys, every deploy: installed the first
@@ -63,7 +69,7 @@ public static class OwnerWork
         // begin-snippet: tool-identity
         // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
         // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
-        // platform's back office, limited to the access words it's registered for.
+        // platform's back office, limited to the access words it's registered for (PlatformAccess).
         await LeveeIdentitySetup.MigrateAsync(owner, ct);
         await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
         {
@@ -75,7 +81,7 @@ public static class OwnerWork
         }
         if (platform is not null)
         {
-            await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, ["platform-admin"], ct);
+            await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, PlatformAccess, ct);
         }
         // end-snippet
 
@@ -144,6 +150,7 @@ public static class OwnerWork
         }
         // end-snippet
     }
+    // end-snippet
 }
 
 /// <summary>A native app's client, for an app that ships one.</summary>

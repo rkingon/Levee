@@ -328,6 +328,11 @@ runs every Host and web of the app, installing first, once at the root, what any
 install the workspace together, and starting each watch once the one before it has built, so no two start by building the
 projects they share together ([the CLI](reference/cli.md)).
 
+A web maps its fragments' routes once, as it starts. `dotnet watch` applies a new `[Fragment]` component, or a changed
+route, to the running web without restarting it, so its route isn't mapped until the web starts again:
+stop `dotnet levee dev` and run it again (`dotnet watch` alone restarts on Ctrl+R)
+([why](decisions/a-new-fragment-routed-without-a-restart.md)).
+
 No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
 `launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
 `.levee/dev-ports.json`, which ignores itself) while it's free, else a free one from 5100 up, past what macOS holds
@@ -1152,7 +1157,8 @@ caller signed in, and nothing when they didn't, so what anyone may do goes throu
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
 `Member` of the token's `sub`, as the scaffold writes it, a member of the tenants their memberships name). No web decides who anyone is, and a browser never sends the
 platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
-the app's own.
+the app's own. The cookie holding the session's tokens is about 10 KB, past a proxy's default header limit: raise it
+where the web is deployed ([Deploying](deploying.md#every-replica)).
 
 Before the identity provider is wired, Development has a stand-in for both sides, which `generate web` and `new` write.
 The mechanism is Levee's; what a caller is (a subject and a tenant, an org and a workspace, a subject alone) is the app's,
@@ -1500,3 +1506,5 @@ export default class XEditor extends LeveeElement {
 - [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
   that owns its children, or a separate frontend under the `Web` role
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
+- [A new fragment routed without a restart](decisions/a-new-fragment-routed-without-a-restart.md): restart the web
+  after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).
