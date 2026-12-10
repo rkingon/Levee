@@ -24,7 +24,7 @@
   </ItemGroup>
 
   <!--
-    The rules are the build's:a project that turns its analyzers off, or leaves Levee's out, has none of them, with no reason
+    The rules are the build's: a project that turns its analyzers off, or leaves Levee's out, has none of them, with no reason
     beside the code. dotnet levee check compiles once without them on purpose (LeveeCheck), then analyzes every project.
   -->
   <!--

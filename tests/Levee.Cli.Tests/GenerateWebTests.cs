@@ -30,10 +30,10 @@ public sealed class GenerateWebTests : IDisposable
     public async Task A_web_added_to_an_app_whose_Host_reads_a_tenant_claim_signs_in_for_development_with_one()
     {
         Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--no-build")).Code);
-        // As an app made before its caller was a member alone has it.
-        var policy = Path.Combine(App, "src", "Acme.Billing.Host", "AccessPolicy.cs");
-        await File.WriteAllTextAsync(policy, (await File.ReadAllTextAsync(policy, TestContext.Current.CancellationToken))
-            .Replace("return user.FindFirstValue(\"sub\")", "var tenant = user.FindFirstValue(\"tenant\");\n        return user.FindFirstValue(\"sub\")", StringComparison.Ordinal),
+        // As an app made before its caller was a member alone reads it, in a file the app has since moved into a folder.
+        Directory.CreateDirectory(Path.Combine(App, "src", "Acme.Billing.Host", "Security"));
+        await File.WriteAllTextAsync(Path.Combine(App, "src", "Acme.Billing.Host", "Security", "Claims.cs"),
+            "internal static class Claims\n{\n    public static string? Tenant(System.Security.Claims.ClaimsPrincipal user) => user.FindFirstValue( \"tenant\" );\n}\n",
             TestContext.Current.CancellationToken);
 
         var (code, _, error) = await Run(App, "generate", "web", "Admin");

@@ -90,8 +90,9 @@ internal static partial class GenerateWeb
         var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(DevDatabase.SignsIn);
         // An app made before its caller was a member alone reads a tenant claim too: its new web's Development sign-in asks for it.
         var readsTenant = !isPublic && !signsIn && Files.ProjectsOf(app.Root, "Host").Concat(Files.ProjectsOf(app.Root, "Composition"))
-            .SelectMany(p => Directory.EnumerateFiles(Path.GetDirectoryName(p)!, "*.cs", SearchOption.TopDirectoryOnly))
-            .Any(f => File.ReadAllText(f).Contains("FindFirstValue(\"tenant\")", StringComparison.Ordinal));
+            .SelectMany(p => Directory.EnumerateFiles(Path.GetDirectoryName(p)!, "*.cs", SearchOption.AllDirectories)
+                .Where(f => !Path.GetRelativePath(Path.GetDirectoryName(p)!, f).Split(Path.DirectorySeparatorChar).Any(d => d is "bin" or "obj")))
+            .Any(f => TenantClaim().IsMatch(File.ReadAllText(f)));
         var web = new Web(app, name, prefix, isPublic, sharedTime, version, signsIn, readsTenant);
 
         foreach (var (path, content) in writesShared ? SharedFiles(app, prefix, version) : [])
@@ -952,6 +953,10 @@ internal static partial class GenerateWeb
             """";
 
     }
+
+    // The claim read by name, however the call is spaced: FindFirstValue("tenant"), FindFirst( "tenant" ).
+    [GeneratedRegex("""FindFirst(Value)?\(\s*"tenant"\s*\)""")]
+    private static partial Regex TenantClaim();
 
     [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="src/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
     private static partial Regex SourceProject();

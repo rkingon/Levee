@@ -592,7 +592,7 @@ internal sealed class OperationJobWorker(IServiceScopeFactory scopes, Dispatcher
 {
     public Task WorkAsync(Job<OperationJob> job, CancellationToken cancellationToken) =>
         Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken),
-            jobs, table, job.Id, job.Row.AttemptedAt, log, cancellationToken);
+            jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<OperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -603,7 +603,7 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
 {
     public Task WorkAsync(Job<SealedOperationJob> job, CancellationToken cancellationToken) =>
         Run.UnlessCancelledAsync(() => Run.OperationAsync(scopes, dispatcher, endings, time, log, JobAttempt.Of(job), job.Args.Read(), cancellationToken),
-            jobs, table, job.Id, job.Row.AttemptedAt, log, cancellationToken);
+            jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -669,7 +669,7 @@ internal sealed class ProcessJobWorker(IServiceScopeFactory scopes, Dispatcher d
             job.Args.Bound, job.Attempt,
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value, Seal: null),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)),
-            cancellationToken), jobs, table, job.Id, job.Row.AttemptedAt, log, cancellationToken);
+            cancellationToken), jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<ProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -688,7 +688,7 @@ internal sealed class SealedProcessJobWorker(IServiceScopeFactory scopes, Dispat
             new Attempt(table.Name, table.Hold, job.Id, job.StepAsync, job.HeartbeatAsync, Attempt.HeartbeatEvery(oxbow.Value), job.Row.AttemptedAt!.Value,
                 new ResultSeal(r => protector.ProtectStepResult(Kept, r), p => protector.UnprotectStepResult(Kept, p), k => protector.HashUniqueKey(k))),
             EnqueuedBy.Read(job.Args.TraceParent), new ProcessEnd(job.Args.Ending, endings, JobAttempt.Of(job)), cancellationToken),
-            jobs, table, job.Id, job.Row.AttemptedAt, log, cancellationToken);
+            jobs, table, job.Id, log, cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedProcessJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
 }
@@ -764,21 +764,21 @@ internal sealed class ProcessInputs(IServiceCollection services)
 internal static partial class Run
 {
     /// <summary>
-    /// A run that stopped on its token because IJobs.CancelAsync asked it to during this attempt: the end the app asked for,
-    /// not a failed attempt, so it's logged as cancelled and handed to Oxbow as a run not run, which Oxbow logs as no failure
-    /// and its completer turns into the cancel the row's mark asks for, as for a run cancelled before it started. A stop of
+    /// A run that stopped on its token because IJobs.CancelAsync asked it to: the end the app asked for, not a failed attempt,
+    /// so it's logged as cancelled and handed to Oxbow as a run not run, which Oxbow logs as no failure and its completer turns
+    /// into the cancel the row's mark asks for, as for a run cancelled before it started. A run whose row had the mark when it
+    /// was fetched never ran (JobTarget.Cancelled), so a mark there now is this attempt's, whenever its write began. A stop of
     /// any other cause (the node shutting down, a timeout) is Oxbow's as it was.
     /// </summary>
-    internal static async Task UnlessCancelledAsync(Func<Task> run, NpgsqlDataSource jobs, JobTable table, long id, DateTimeOffset? attempted, ILogger log,
-        CancellationToken ct)
+    internal static async Task UnlessCancelledAsync(Func<Task> run, NpgsqlDataSource jobs, JobTable table, long id, ILogger log, CancellationToken ct)
     {
         try
         {
             await run();
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested && attempted is not null)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            if (!await CancelAskedAsync(jobs, table, id, attempted.Value))
+            if (!await CancelAskedAsync(jobs, table, id))
             {
                 throw;
             }
@@ -788,15 +788,13 @@ internal static partial class Run
     }
 
     // Read with a token of its own: the run's has fired, which is why this asks.
-    private static async Task<bool> CancelAskedAsync(NpgsqlDataSource jobs, JobTable table, long id, DateTimeOffset attempted)
+    private static async Task<bool> CancelAskedAsync(NpgsqlDataSource jobs, JobTable table, long id)
     {
         using var asking = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         try
         {
-            await using var read = jobs.CreateCommand(
-                $"select (metadata ->> '{OxbowSql.CancelRequested}')::timestamptz >= @attempted from {table.Name} where id = @id");
+            await using var read = jobs.CreateCommand($"select metadata ? '{OxbowSql.CancelRequested}' from {table.Name} where id = @id");
             read.Parameters.Add(new NpgsqlParameter<long>("id", id));
-            read.Parameters.Add(new NpgsqlParameter<DateTimeOffset>("attempted", attempted));
             return await read.ExecuteScalarAsync(asking.Token) is true;
         }
         catch (Exception e) when (e is NpgsqlException or OperationCanceledException)
