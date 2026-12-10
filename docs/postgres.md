@@ -148,8 +148,9 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   written. A query with no filter of its own reads the right organization's rows: the policy is the filter. Each
   transaction's parent is pinned as its unit of work opens, so its admission and its handler read one parent's rows even
   if a move commits between them; a kept read is kept under the parent it read as. The table that names the parents is
-  under one of these policies itself (no partition chooses its own parent), and a schema has one such table; a parent's
-  table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
+  under a policy only the platform writes, so no partition chooses its own parent: `EnableScopePartitionReadOnly` (each
+  project reads its own row), `EnableScopeParentIsolation` or `ShareAcrossScopes`. A schema has one such table, and a
+  parent's table has its column's type. Run on a table that was shared, `EnableScopeParentIsolation` takes its policy's place.
   [Why, and what isn't built yet](decisions/a-parent-above-the-partition.md).
 - **Work a parent hands its partitions.** A caller held to a parent (an organization's webhook, an
   `IParentScopedPrincipal`) runs a partition's operation only where the partition's parent is its own as the unit of work

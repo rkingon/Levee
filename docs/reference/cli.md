@@ -76,11 +76,11 @@ A form in a web (the app's one, or --web's) sending one operation Contracts decl
 ## generate operation
 
 ```sh
-dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --caller-scoped | --unscoped | --platform)
+dotnet levee generate operation <name> <Type> --access A --summary S (--scoped-by PROPERTY | --parent-by PROPERTY | --caller-scoped | --unscoped | --platform)
                                 [--writes --idempotency idempotent|conflicts|none] [--result TYPE] [--errors CODE,...] [--subscription]
 ```
 
-The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record. --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
+The contract, its handler and a catalog test, in the app's Contracts, Application and Test projects. --result names what it answers: a type (NoteView), a scalar's keyword (int, string?) or a generic of them (IReadOnlyList&lt;NoteView>), each the app hasn't declared written as a record. --parent-by writes an operation at the parent's level (Level = ScopeLevel.Parent), its input naming the parent (IParentScopedOperation, an organization above its projects); a write there changes the parent's memberships and invitations alone (LEVEE124). --subscription writes a subscription instead (ISubscription&lt;TYPE>, --result its item), its handler watching, reading, then following, as the subscriptions guide shows.
 
 ## generate adapter
 

@@ -31,17 +31,25 @@ internal static partial class GenerateOperation
         var unscoped = args.Flag("unscoped");
         var callerScoped = args.Flag("caller-scoped");
         var scopedBy = args.Option("scoped-by");
-        if (new[] { platform, unscoped, callerScoped, scopedBy is not null }.Count(declared => declared) != 1)
+        var parentBy = args.Option("parent-by");
+        if (new[] { platform, unscoped, callerScoped, scopedBy is not null, parentBy is not null }.Count(declared => declared) != 1)
         {
-            throw new CliException("Say whose rows it sees, exactly one: --scoped-by <Property> (its input names the tenant, e.g. Tenant), --caller-scoped "
-                + "(the caller's credentials carry it), --unscoped (no tenant's rows: anyone's) or --platform (every tenant's rows: an operator's).");
+            throw new CliException("Say whose rows it sees, exactly one: --scoped-by <Property> (its input names the tenant, e.g. Tenant), --parent-by <Property> "
+                + "(its input names the parent above the tenants, e.g. Organization), --caller-scoped (the caller's credentials carry it), --unscoped "
+                + "(no tenant's rows: anyone's) or --platform (every tenant's rows: an operator's).");
         }
-        if (scopedBy is not null && !TypeName().IsMatch(scopedBy))
+        var keyedBy = scopedBy ?? parentBy;
+        if (keyedBy is not null && !TypeName().IsMatch(keyedBy))
         {
-            throw new CliException($"'{scopedBy}' isn't a property name.");
+            throw new CliException($"'{keyedBy}' isn't a property name.");
         }
         var writes = args.Flag("writes");
         var subscription = args.Flag("subscription");
+        if (subscription && parentBy is not null)
+        {
+            throw new CliException("A subscription opens no transaction for the database to hold to a parent (LEVEE124). Fix: --scoped-by the partition it "
+                + "streams, and read the parent's rows with a --parent-by read the stream sends.");
+        }
         if (subscription && writes)
         {
             throw new CliException("A subscription only reads: it streams what changes, and the operations that change it write. Fix: drop --writes, or generate the write as an operation of its own.");
@@ -99,6 +107,10 @@ internal static partial class GenerateOperation
         {
             metadata.Add("Platform = true");
         }
+        if (parentBy is not null)
+        {
+            metadata.Add("Level = ScopeLevel.Parent");
+        }
         if (unscoped)
         {
             metadata.Add("Unscoped = true");
@@ -111,11 +123,12 @@ internal static partial class GenerateOperation
         {
             metadata.Add($"Errors = [{string.Join(", ", errors.Select(Literal))}]");
         }
-        var parameters = scopedBy is null ? "" : $"string {scopedBy}";
-        var scopeKey = scopedBy is null ? ";" : $$"""
+        var parameters = keyedBy is null ? "" : $"string {keyedBy}";
+        var keyedAs = scopedBy is not null ? "IScopedOperation" : parentBy is not null ? "IParentScopedOperation" : null;
+        var scopeKey = keyedBy is null ? ";" : $$"""
 
             {
-                string IScopedOperation.ScopeKey => {{scopedBy}};
+                string {{keyedAs}}.{{(scopedBy is null ? "ParentKey" : "ScopeKey")}} => {{keyedBy}};
             }
             """;
         // A type another operation already declared (a view two operations answer with) is reused, not declared again; one
@@ -196,7 +209,7 @@ internal static partial class GenerateOperation
                 namespace {{contractsNamespace}};
                 {{resultDeclaration}}
                 [Operation({{Literal(name)}}, {{Literal(access)}}, {{string.Join(", ", metadata)}})]
-                public sealed record {{type}}({{parameters}}) : {{(subscription ? "ISubscription" : "IOperation")}}<{{result}}>{{(scopedBy is null ? "" : ", IScopedOperation")}}{{scopeKey}}
+                public sealed record {{type}}({{parameters}}) : {{(subscription ? "ISubscription" : "IOperation")}}<{{result}}>{{(keyedAs is null ? "" : $", {keyedAs}")}}{{scopeKey}}
 
                 """,
             [Path.Combine(Path.GetDirectoryName(application)!, area, $"{type}Handler.cs")] = handler,
@@ -211,11 +224,14 @@ internal static partial class GenerateOperation
                         var operation = LeveeComposition.Catalog.Find({{Literal(name)}});
 
                         Assert.NotNull(operation);
-                        Assert.Equal(({{Literal(access)}}, Effects.{{(writes ? "Write" : "Read")}}, {{Bool(platform)}}, {{Bool(unscoped)}}, {{Bool(callerScoped)}}), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped));
+                        Assert.Equal(({{Literal(access)}}, Effects.{{(writes ? "Write" : "Read")}}, {{Bool(platform)}}, {{Bool(unscoped)}}, {{Bool(callerScoped)}}), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped));{{(parentBy is null ? "" : """
+
+                            Assert.Equal(ScopeLevel.Parent, operation.Level);
+                    """)}}
                     }
                 """;
             files[Path.Combine(Path.GetDirectoryName(tests[0])!, area, $"{type}Tests.cs")] = File.Exists(Path.Combine(Path.GetDirectoryName(tests[0])!, "PipelineFixture.cs"))
-                ? PipelineTests(testsNamespace, contractsNamespace, type, name, scopedBy, subscription, errors, catalogTest)
+                ? PipelineTests(testsNamespace, contractsNamespace, type, name, keyedBy, subscription, errors, catalogTest)
                 : $$"""
                 using Levee;
                 using Levee.Generated;
@@ -250,9 +266,9 @@ internal static partial class GenerateOperation
     /// each declared code asserted on its send, so the build holds them (LEVEE127); each red until its arguments, its caller
     /// and the kind each code is failed with are written.
     /// </summary>
-    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? scopedBy, bool subscription, string[] errors, string catalogTest)
+    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? keyedBy, bool subscription, string[] errors, string catalogTest)
     {
-        var arguments = scopedBy is null ? "" : $"Unwritten<string>(\"the {scopedBy} it's sent in\")";
+        var arguments = keyedBy is null ? "" : $"Unwritten<string>(\"the {keyedBy} it's sent in\")";
         var send = subscription ? "SubscribeAsync" : "SendAsync";
         var principal = "Unwritten<Principal>(\"a caller its access policy admits\")";
         var sent = subscription

@@ -355,7 +355,7 @@ read the code it's compiled from before inventing:
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
-- `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId", "uuid"); the partitions' table, after its own, EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+- `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId", "uuid"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
 
 ### Script a page runs in the browser (a picker, a relative time, a menu)
 
@@ -377,7 +377,7 @@ read the code it's compiled from before inventing:
 ### Signing people in, in production (a password, a passkey, an external login)
 
 - `IGuestPrincipal`: A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new &lt;YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write granting the member (IMemberships.GrantAsync); a web links /_levee/guest?returnUrl=. ([Sign-in: Guests](../sign-in.md#guests))
-- `IStaff`: o.Staff() declared; IStaff in a platform write: GrantAsync(address), GrantDomainAsync(domain), RevokeAsync(id); ListAsync(). The decision admits attempt.Staff as SignInAs.Staff. ([Sign-in: Staff granted by the platform](../sign-in.md#staff-granted-by-the-platform))
+- `IStaff`: o.Staff() declared; IStaff in a platform write: GrantAsync(address), GrantDomainAsync(domain), RevokeAsync(id); ListAsync(); the first grant sent by the platform's client (LeveeIdentitySetup.PlatformClientAsync). The decision admits attempt.Staff as SignInAs.Staff. ([Sign-in: Staff granted by the platform](../sign-in.md#staff-granted-by-the-platform))
 - `LeveeEndpointRouteBuilderExtensions`: No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token, credential-checking operation or web-written cookie. ([Sign-in: An external provider](../sign-in.md#an-external-provider))
 - `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. ([Sign-in](../sign-in.md))
 - `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync, ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation). ([Sign-in: You write](../sign-in.md#you-write))
