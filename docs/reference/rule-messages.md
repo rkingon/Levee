@@ -770,7 +770,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ## LEVEE128: A code is asserted on the send that answered it
 
 ```text wrap
-Outcomes.Failed asserts … on …, which no dispatcher's send here answered, so it counts for no operation's code. Fix: assert the send's own result, inline or from the local its send initializes: var result = await <yourDispatcher>.SendAsync(new <YourOperation>(<YourArguments>), <YourPrincipal>, <yourCancellationToken>); Outcomes.Failed(result, ErrorKind.<YourKind>, "…");
+Outcomes.Failed asserts … on …, which no dispatcher's send or subscription here answered, so it counts for no operation's code. Fix: assert the result of the call that sent it, inline or from the local that call initializes: var result = await <yourDispatcher>.…; Outcomes.Failed(result, ErrorKind.<YourKind>, "…");
 ```
 
 ```text wrap
@@ -833,6 +833,18 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 … passes … as …'s token, not the one it was handed, so it may run on when its run times out, its node shuts down, or the run is cancelled. Fix: pass the token it was handed wherever the port goes: (port, ct) => …
 ```
 
+```text wrap
+… hands … on as …, and nothing follows … through what isn't it: whatever holds it as … holds the port, and calls it outside the step, after its adapter is gone. Fix: hand it on only as … itself, by value, with the step's token: <YourHelper>(… port, <YourArguments>, CancellationToken ct)
+```
+
+```text wrap
+… neither awaits …'s task where it calls it nor returns it, so the long step can end, and its adapter be disposed, while … still runs. Fix: await it where it's called: await …;
+```
+
+```text wrap
+… …, and it's handed …, so the long step that calls it can't wait for it: the step ends, and its adapter is disposed, while … still runs. Fix: return a Task the step awaits: async Task<Result<<YourResult>>> …(… port, <YourArguments>, CancellationToken ct)
+```
+
 ## LEVEE143: A long step calls a port marked to run long, through an adapter of its own
 
 ```text wrap
@@ -845,6 +857,10 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 
 ```text wrap
 … runs long step …, and … …, so a process the catalog publishes elsewhere may run it unseen: its result isn't held by levee diff across a deploy. Fix: run it from the process's own RunAsync, the process sealed or internal.
+```
+
+```text wrap
+Long step … calls …, a type parameter, and the port a long step runs is the one it names, read for [Port(RunsLong = true)] as it's closed, which nothing here can see. Fix: name the marked port: context.LongStepAsync<<YourPort>, <YourResult>>("…", (port, ct) => port.<YourCall>(<YourArguments>, ct), ct);
 ```
 
 ```text wrap
