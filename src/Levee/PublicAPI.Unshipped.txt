@@ -10,6 +10,12 @@ Levee.InboundPoll.Child.get -> string?
 Levee.InboundPoll.Root.get -> string?
 static Levee.InboundCadence.ByAge(params System.Collections.Generic.IReadOnlyList<(System.TimeSpan Until, System.TimeSpan Every)>! steps) -> Levee.InboundCadence!
 static Levee.InboundCadence.Every(System.TimeSpan every) -> Levee.InboundCadence!
+Levee.IInvitations.InviteAsync(string! parent, string! address, string! role, System.DateTimeOffset expiresAt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Invitation!>>!
+Levee.IInvitations.ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.Invitation!>!>!
+Levee.IInvitations.RevokeAsync(string! parent, System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
+Levee.IMemberships.GrantAsync(string! parent, string! subject, string! role, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.Unit>>!
+Levee.IMemberships.ListAsync(string! parent, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.PartitionMember!>!>!
+Levee.IMemberships.RevokeAsync(string! parent, string! subject, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 Levee.VerifiedAddressRequest.Principal.get -> Levee.Principal!
 Levee.VerifiedAddressesServiceCollectionExtensions
 static Levee.VerifiedAddressesServiceCollectionExtensions.AddLeveeVerifiedAddresses<TPrincipal>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Func<TPrincipal!, System.Collections.Generic.IEnumerable<string?>!>! addresses) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

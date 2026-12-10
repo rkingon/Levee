@@ -55,4 +55,15 @@ public sealed record AcceptOrganizationInvitation(string Organization) : IOperat
 public sealed record CreateOrganization(string Organization, string Owner) : IOperation<Unit>;
 // end-snippet
 
+// begin-snippet: organization-administration-contract
+// The platform's staff administer an organization by naming it: across every scope, never at its level, so no membership
+// of theirs is needed.
+[Operation("organizations.admin_members", "platform-admin", Summary = "An organization's members, for the platform's staff.", Platform = true)]
+public sealed record AdminOrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>;
+
+[Operation("organizations.admin_invite", "platform-admin", Summary = "Invites someone to an organization by address, its first owner included.",
+    Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, MemberRole Role) : IOperation<Guid>;
+// end-snippet
+
 public sealed record OrganizationMember(string Subject, string Role);

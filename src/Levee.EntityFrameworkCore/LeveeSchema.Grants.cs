@@ -169,6 +169,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_parent_membership_pin(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentMembershipFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.12.0 lets the platform administer no parent's membership until the owner upgrades it.
+              if to_regprocedure('{ParentAdminFunctions(schema)[0]}') is not null then
+                execute 'grant execute on function {string.Join(", ", ParentAdminFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.8.0 keeps no API keys until the owner upgrades it.
               if to_regprocedure('{schema}.levee_api_key_resolve(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ApiKeyFunctions(schema))} to {role}';

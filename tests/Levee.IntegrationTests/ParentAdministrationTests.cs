@@ -1,0 +1,402 @@
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// The platform administers an organization's membership, naming it: its staff, a back-office client and the system list, grant,
+/// revoke and invite from a platform operation, a member never; and a Tool imports an organization's members. As the runtime
+/// role, never the owner. Each test in a database of its own, since a schema has one hierarchy.
+/// </summary>
+public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Acme = "acme";
+    private const string Globex = "globex";
+    private const string Initech = "initech";
+    private const string Rocket = "rocket";
+
+    private sealed record Database(string Owner, string App);
+
+    /// <summary>Acme over Rocket, Globex and Initech with no project yet. Ada owns acme and bo reads it; Globex and Initech have no member.</summary>
+    private async Task<Database> DatabaseAsync(string keyType = "text")
+    {
+        var name = $"parent_admin_{Guid.CreateVersion7():N}";
+        var app = await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await OwnerAsync(owner, $"""
+            create table projects (id text primary key, organization_id {keyType} not null);
+            {LeveeSchema.ParentIsolation("projects", "organization_id", keyType)}
+            {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
+            create table org_notes (id uuid primary key, organization_id {keyType} not null, text text not null);
+            {LeveeSchema.ParentIsolation("org_notes", "organization_id", keyType)}
+            create table project_notes (id uuid primary key, project text not null, text text not null);
+            {LeveeSchema.PartitionIsolation("project_notes", "project")}
+            {LeveeSchema.Grants("app")}
+            """);
+        if (keyType == "text")
+        {
+            await OwnerAsync(owner, $"""
+                select set_config('levee.platform', 'on', true);
+                insert into projects values ('{Rocket}', '{Acme}');
+                insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'ada', 'owner'), ('{Acme}', 'bo', 'reader');
+                """);
+        }
+        return new(owner, app);
+    }
+
+    private static async Task OwnerAsync(string owner, string sql)
+    {
+        await using var connection = new NpgsqlConnection(owner);
+        await connection.OpenAsync(Ct);
+        await using var transaction = await connection.BeginTransactionAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(Ct);
+        await transaction.CommitAsync(Ct);
+    }
+
+    private static async Task<object?> OwnerScalarAsync(Database db, string sql)
+    {
+        await using var connection = new NpgsqlConnection(db.Owner);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        return await command.ExecuteScalarAsync(Ct);
+    }
+
+    private static async Task<string> OrgMembersAsync(Database db, string parent) =>
+        (string)(await OwnerScalarAsync(db, $"select coalesce(string_agg(subject || ':' || role, ',' order by subject), '') from levee_parent_membership where parent = '{parent}'"))!;
+
+    private static IHost Build(Database db)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
+        builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
+            .Role("owner", "org.read", "org.admin", "project.read", "project.write", "member.read")
+            .Role("reader", "org.read", "project.read")));
+        builder.Services.AddDbContext<OrgDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveePostgres<OrgDb>();
+        builder.Services.AddSingleton<IAccessPolicy, OrgAdminAccess>();
+        builder.Services.AddScoped<IVerifiedAddresses, ProbeAddresses>();
+        return builder.Build();
+    }
+
+    [Fact]
+    public async Task The_platforms_staff_lists_grants_and_revokes_an_organizations_members_by_naming_it()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        var listed = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        var granted = await dispatcher.SendAsync(new PlatformGrant(Acme, "cy", "owner"), staff, Ct);
+        var demoted = await dispatcher.SendAsync(new PlatformGrant(Acme, "ada", "reader"), staff, Ct);
+        var revoked = await dispatcher.SendAsync(new PlatformRevoke(Acme, "bo"), staff, Ct);
+        var none = await dispatcher.SendAsync(new PlatformRevoke(Acme, "zed"), staff, Ct);
+        // The organization's role reaches its project, as a member's own grant would.
+        var reaches = await dispatcher.SendAsync(new ReadProjectNotes(Rocket), new Person("cy"), Ct);
+
+        Assert.Equal(["ada:owner", "bo:reader"], listed.Value);
+        Assert.True(granted.IsSuccess, granted.Error?.Message);
+        Assert.True(demoted.IsSuccess, demoted.Error?.Message);
+        Assert.True(revoked.Value);
+        Assert.False(none.Value);
+        Assert.Equal(new OrgSeen(0, "owner", "owner"), reaches.Value);
+        Assert.Equal("ada:reader,cy:owner", await OrgMembersAsync(db, Acme));
+    }
+
+    [Fact]
+    public async Task The_platform_never_leaves_an_organization_with_members_and_no_owner()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var system = new SystemPrincipal("ops");
+
+        var demoted = await dispatcher.SendAsync(new PlatformGrant(Acme, "ada", "reader"), system, Ct);
+        var revoked = await dispatcher.SendAsync(new PlatformRevoke(Acme, "ada"), system, Ct);
+        var readerFirst = await dispatcher.SendAsync(new PlatformGrant(Globex, "dee", "reader"), system, Ct);
+        var ownerFirst = await dispatcher.SendAsync(new PlatformGrant(Globex, "dee", "owner"), system, Ct);
+
+        Assert.Equal(LeveeErrors.LastOwner, demoted.Error?.Code);
+        Assert.Equal(LeveeErrors.LastOwner, revoked.Error?.Code);
+        Assert.Equal(LeveeErrors.LastOwner, readerFirst.Error?.Code);
+        Assert.True(ownerFirst.IsSuccess, ownerFirst.Error?.Message);
+        Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
+        Assert.Equal("dee:owner", await OrgMembersAsync(db, Globex));
+    }
+
+    [Fact]
+    public async Task An_organization_with_no_member_is_invited_its_first_owner_by_address_who_accepts_at_its_level()
+    {
+        var db = await DatabaseAsync();
+        ProbeAddresses.Confirmed["gia"] = ["gia@example.test"];
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        var invited = await dispatcher.SendAsync(new PlatformInvite(Globex, "Gia@Example.test", "owner"), staff, Ct);
+        var again = await dispatcher.SendAsync(new PlatformInvite(Globex, "gia@example.test", "owner"), staff, Ct);
+        var other = await dispatcher.SendAsync(new PlatformInvite(Globex, "hal@example.test", "reader"), staff, Ct);
+        var listed = await dispatcher.SendAsync(new PlatformOrgInvitations(Globex), staff, Ct);
+        var pulled = await dispatcher.SendAsync(new PlatformRevokeInvitation(Globex, other.Value), staff, Ct);
+        var pulledAgain = await dispatcher.SendAsync(new PlatformRevokeInvitation(Globex, other.Value), staff, Ct);
+        var joined = await dispatcher.SendAsync(new JoinOrg(Globex), new Person("gia"), Ct);
+        var after = await dispatcher.SendAsync(new PlatformOrgInvitations(Globex), staff, Ct);
+        var invalid = await dispatcher.SendAsync(new PlatformInvite(Globex, "not an address", "owner"), staff, Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        Assert.Equal(invited.Value, again.Value);
+        Assert.Equal(["hal@example.test:reader:Pending:sam", "gia@example.test:owner:Pending:sam"], listed.Value);
+        Assert.True(pulled.Value);
+        Assert.False(pulledAgain.Value);
+        Assert.Equal(new OrgSeen(0, "owner", null), joined.Value);
+        Assert.Equal(["hal@example.test:reader:Revoked:sam", "gia@example.test:owner:Accepted:sam"], after.Value);
+        Assert.Equal(LeveeErrors.InvalidInput, invalid.Error?.Code);
+        Assert.Equal("gia:owner", await OrgMembersAsync(db, Globex));
+    }
+
+    [Fact]
+    public async Task A_credential_names_no_role_beyond_its_own_access_granted_or_invited()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        // Its access reaches the platform's administration and what a reader holds, not an owner's.
+        var limited = new BackOffice("crm", new HashSet<string>(["org.platform", "org.read", "project.read"], StringComparer.Ordinal));
+
+        var grantOwner = await dispatcher.SendAsync(new PlatformGrant(Acme, "cy", "owner"), limited, Ct);
+        var inviteOwner = await dispatcher.SendAsync(new PlatformInvite(Acme, "cy@example.test", "owner"), limited, Ct);
+        var grantReader = await dispatcher.SendAsync(new PlatformGrant(Acme, "cy", "reader"), limited, Ct);
+        var inviteReader = await dispatcher.SendAsync(new PlatformInvite(Acme, "dee@example.test", "reader"), limited, Ct);
+        var staffOwner = await dispatcher.SendAsync(new PlatformGrant(Acme, "eve", "owner"), new OrgStaff("sam"), Ct);
+
+        Assert.Equal(LeveeErrors.AccessBeyondIssuer, grantOwner.Error?.Code);
+        Assert.Equal(LeveeErrors.AccessBeyondIssuer, inviteOwner.Error?.Code);
+        Assert.True(grantReader.IsSuccess, grantReader.Error?.Message);
+        Assert.True(inviteReader.IsSuccess, inviteReader.Error?.Message);
+        Assert.True(staffOwner.IsSuccess, staffOwner.Error?.Message);
+        Assert.Equal("ada:owner,bo:reader,cy:reader,eve:owner", await OrgMembersAsync(db, Acme));
+    }
+
+    [Fact]
+    public async Task Naming_a_parent_is_the_platforms_write_alone_never_a_members_a_reads_or_one_sent_from_another()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var member = await dispatcher.SendAsync(new MemberNamesParent(Acme, Globex), new Person("ada"), Ct);
+        var inRead = await dispatcher.SendAsync(new PlatformGrantInRead(Acme, "cy", "owner"), new OrgStaff("sam"), Ct);
+        // A member's reach is their partitions: the platform's operation is never theirs, whatever the policy grants.
+        var asMember = await dispatcher.SendAsync(new PlatformGrant(Acme, "cy", "owner"), new Person("ada"), Ct);
+        var nested = await dispatcher.SendAsync(new PlatformNested(Globex, Initech, Found: false), new OrgStaff("sam"), Ct);
+        var nestedFound = await dispatcher.SendAsync(new PlatformNested(Globex, Initech, Found: true), new OrgStaff("sam"), Ct);
+        // Ada's membership row, regranted as it was, is held until the platform's write commits: her write in a project under it would wait on it.
+        var nestedWrite = await dispatcher.SendAsync(new PlatformGrantThenWrite(Acme, Rocket, "ada"), new OrgStaff("sam"), Ct);
+
+        Assert.Equal(LeveeErrors.Internal, member.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, inRead.Error?.Code);
+        Assert.Equal(LeveeErrors.NotAMember, asMember.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, nested.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, nestedFound.Error?.Code);
+        Assert.Equal(LeveeErrors.Internal, nestedWrite.Error?.Code);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from project_notes"));
+        Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
+        Assert.Equal("", await OrgMembersAsync(db, Globex));
+        Assert.Equal("", await OrgMembersAsync(db, Initech));
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from levee_parent_invitation"));
+    }
+
+    [Fact]
+    public async Task A_system_read_reaches_an_organizations_members_and_invitations_through_the_platforms_read_it_sends()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await dispatcher.SendAsync(new PlatformInvite(Acme, "cy@example.test", "reader"), new OrgStaff("sam"), Ct);
+
+        var decided = await dispatcher.SendAsync(new DecideFromOrg(Acme), new SystemPrincipal("levee.identity"), Ct);
+
+        Assert.Equal(["ada:owner", "bo:reader", "cy@example.test:reader:Pending:sam"], decided.Value);
+    }
+
+    [Fact]
+    public async Task A_kept_read_reaching_the_platforms_invitations_through_another_is_never_kept_past_an_expiry()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await dispatcher.SendAsync(new PlatformInvite(Acme, "cy@example.test", "reader"), new OrgStaff("sam"), Ct);
+
+        var before = await dispatcher.SendAsync(new KeptOrgInvitations(Rocket, Acme), new Person("ada"), Ct);
+        // The owner's write isn't an operation's, so no generation moves: only an answer never kept sees the expiry.
+        await OwnerAsync(db.Owner, "update levee_parent_invitation set expires_at = now() - interval '1 minute'");
+        var after = await dispatcher.SendAsync(new KeptOrgInvitations(Rocket, Acme), new Person("ada"), Ct);
+
+        Assert.Equal(["cy@example.test:reader:Pending:sam"], before.Value);
+        Assert.Equal(["cy@example.test:reader:Expired:sam"], after.Value);
+    }
+
+    [Fact]
+    public async Task An_organization_is_named_by_its_key_as_its_column_spells_it()
+    {
+        var db = await DatabaseAsync("integer");
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        var granted = await dispatcher.SendAsync(new PlatformGrant("07", "ada", "owner"), staff, Ct);
+        var listed = await dispatcher.SendAsync(new PlatformOrgMembers("7"), staff, Ct);
+        var notAKey = await dispatcher.SendAsync(new PlatformOrgMembers("acme"), staff, Ct);
+
+        Assert.True(granted.IsSuccess, granted.Error?.Message);
+        Assert.Equal(["ada:owner"], listed.Value);
+        Assert.False(notAKey.IsSuccess);
+        Assert.Equal("ada:owner", await OrgMembersAsync(db, "7"));
+    }
+
+    [Fact]
+    public async Task The_platforms_change_and_a_members_take_the_organizations_turn_so_one_owner_is_left()
+    {
+        var db = await DatabaseAsync();
+        await OwnerAsync(db.Owner, $"insert into levee_parent_membership (parent, subject, role) values ('{Acme}', 'zed', 'owner')");
+        await using var platform = new NpgsqlConnection(db.App);
+        await platform.OpenAsync(Ct);
+        await using var demoting = await platform.BeginTransactionAsync(Ct);
+        await AppAsync(platform, demoting, "select set_config('levee.platform', 'on', true), set_config('levee.subject', 'sam', true)");
+        await AppAsync(platform, demoting, $"select levee_parent_membership_admin_grant('{Acme}', 'ada', 'reader', 'owner')");
+
+        await using var member = new NpgsqlConnection(db.App);
+        await member.OpenAsync(Ct);
+        await using var revoking = await member.BeginTransactionAsync(Ct);
+        await AppAsync(member, revoking, "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'zed', true)");
+        var waiting = Task.Run(async () =>
+        {
+            await AppAsync(member, revoking, $"select levee_parent_membership_pin('{Acme}')");
+            await AppAsync(member, revoking, "select levee_parent_membership_revoke('zed', 'owner')");
+        }, Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while ((long)(await OwnerScalarAsync(db, "select count(*) from pg_stat_activity where wait_event_type = 'Lock' and query like '%levee_parent_membership_pin%'"))! == 0)
+        {
+            Assert.True(DateTime.UtcNow < deadline, "The member's pin never waited on the platform's turn.");
+            await Task.Delay(50, Ct);
+        }
+        await demoting.CommitAsync(Ct);
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => waiting);
+
+        Assert.Equal("LV001", refused.SqlState);
+        Assert.Equal("ada:reader,bo:reader,zed:owner", await OrgMembersAsync(db, Acme));
+    }
+
+    [Fact]
+    public async Task The_runtime_role_reaches_a_named_parent_only_in_the_platforms_transaction_and_its_shared_bodies_not_at_all()
+    {
+        var db = await DatabaseAsync();
+        await using var connection = new NpgsqlConnection(db.App);
+        await connection.OpenAsync(Ct);
+
+        async Task<string?> RefusedAsync(string settings, string sql, bool readOnly = false)
+        {
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            if (readOnly)
+            {
+                await AppAsync(connection, tx, "set transaction read only");
+            }
+            try
+            {
+                await AppAsync(connection, tx, settings);
+                await AppAsync(connection, tx, sql);
+                return null;
+            }
+            catch (PostgresException e)
+            {
+                return e.SqlState;
+            }
+        }
+
+        const string Platform = "select set_config('levee.platform', 'on', true), set_config('levee.subject', 'sam', true)";
+        const string Member = "select set_config('levee.membered', 'on', true), set_config('levee.subject', 'ada', true)";
+
+        Assert.Equal("42501", await RefusedAsync(Member, $"select * from levee_parent_membership_admin_list('{Acme}')"));
+        Assert.Equal("42501", await RefusedAsync("select set_config('levee.scope', 'rocket', true)", $"select levee_parent_membership_admin_grant('{Acme}', 'ada', 'reader', 'owner')"));
+        Assert.Equal("25006", await RefusedAsync(Platform, $"select levee_parent_membership_admin_revoke('{Acme}', 'bo', 'owner')", readOnly: true));
+        Assert.Equal("42501", await RefusedAsync(Platform, $"select * from levee_parent_members_of('{Acme}')"));
+        Assert.Equal("42501", await RefusedAsync(Platform, $"select levee_parent_membership_set('{Acme}', 'cy', 'owner', 'owner')"));
+        Assert.Null(await RefusedAsync(Platform, $"select * from levee_parent_invitation_admin_list('{Acme}')", readOnly: true));
+    }
+
+    [Fact]
+    public async Task A_tool_imports_an_organizations_members_once_never_demoting_and_drops_every_kept_read_as_it_commits()
+    {
+        var db = await DatabaseAsync("integer");
+        await using var connection = new NpgsqlConnection(db.Owner);
+        await connection.OpenAsync(Ct);
+        async Task<long> SharedAsync() => (long)(await OwnerScalarAsync(db, "select coalesce(sum(writes), 0)::bigint from levee_read_generation where partition = ''"))!;
+
+        bool owner, reader, rerun;
+        await using (var tx = await connection.BeginTransactionAsync(Ct))
+        {
+            reader = await LeveeOwner.GrantParentMembershipAsync(tx, "07", "bo", "reader", Ct);
+            owner = await LeveeOwner.GrantParentMembershipAsync(tx, "7", "ada", "owner", Ct);
+            await tx.CommitAsync(Ct);
+        }
+        var moved = await SharedAsync();
+        await using (var tx = await connection.BeginTransactionAsync(Ct))
+        {
+            rerun = await LeveeOwner.GrantParentMembershipAsync(tx, "7", "ada", "reader", Ct);
+            await tx.CommitAsync(Ct);
+        }
+        var unmoved = await SharedAsync();
+        await using (var tx = await connection.BeginTransactionAsync(Ct))
+        {
+            await LeveeOwner.GrantParentMembershipAsync(tx, "8", "cy", "owner", Ct);
+            await tx.RollbackAsync(Ct);
+        }
+
+        Assert.True(reader);
+        Assert.True(owner);
+        Assert.False(rerun);
+        Assert.True(moved > 0);
+        Assert.Equal(moved, unmoved);
+        Assert.Equal(moved, await SharedAsync());
+        Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, "7"));
+        Assert.Equal("", await OrgMembersAsync(db, "8"));
+    }
+
+    [Fact]
+    public async Task A_host_whose_schema_cant_name_a_parent_says_so_on_the_call_and_answers_again_once_granted()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new OrgStaff("sam");
+
+        var granted = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        // As an earlier release's grants, rerun, leave it.
+        await OwnerAsync(db.Owner, $"revoke execute on function {LeveeSchema.ParentAdminFunctions("public")[1]} from app");
+        var ungranted = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        await OwnerAsync(db.Owner, LeveeSchema.Grants("app"));
+        var regranted = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+        // As a schema from before, with one of the calls not there at all.
+        await OwnerAsync(db.Owner, $"drop function {LeveeSchema.ParentAdminFunctions("public")[^1]}");
+        var missing = await dispatcher.SendAsync(new PlatformOrgMembers(Acme), staff, Ct);
+
+        Assert.True(granted.IsSuccess, granted.Error?.Message);
+        Assert.Equal(LeveeErrors.Internal, ungranted.Error?.Code);
+        Assert.True(regranted.IsSuccess, regranted.Error?.Message);
+        Assert.Equal(LeveeErrors.Internal, missing.Error?.Code);
+    }
+
+    private static async Task AppAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(Ct);
+    }
+}
