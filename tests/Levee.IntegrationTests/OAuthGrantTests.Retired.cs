@@ -18,6 +18,8 @@ public sealed partial class OAuthGrantTests
 
     private const string RetiringChild = "oauth_retiring_child";
 
+    private const string RetiringParts = "oauth_retiring_parts";
+
     private async Task RetiringTablesAsync()
     {
         if (await postgres.CountAsync($"select count(*) from pg_class where relname = '{Retiring}'") > 0)
@@ -41,6 +43,12 @@ public sealed partial class OAuthGrantTests
             create trigger oauth_retiring_regrant before update on {Retiring} for each row execute function oauth_retiring_regrant();
             {new AggregateHold($"\"{Retiring}\"", LeveeSchema.GrantRetireTrigger, ["id", "grant_id"]).Sql("public")}
             {new AggregateHold($"\"{RetiringChild}\"", LeveeSchema.GrantRetireTrigger, ["id", "grant_id"]).Sql("public")}
+            create table {RetiringParts} (id uuid primary key, tenant text not null, grant_id uuid) partition by hash (id);
+            create table {RetiringParts}_0 partition of {RetiringParts} for values with (modulus 2, remainder 0);
+            create table {RetiringParts}_1 partition of {RetiringParts} for values with (modulus 2, remainder 1);
+            {LeveeSchema.Isolation(RetiringParts, "tenant")}
+            grant select, insert, update, delete on {RetiringParts} to app;
+            {new AggregateHold($"\"{RetiringParts}\"", LeveeSchema.GrantRetireTrigger, ["id", "grant_id"]).Sql("public")}
             """);
     }
 
@@ -63,9 +71,9 @@ public sealed partial class OAuthGrantTests
     {
         tenant ??= $"t{Guid.CreateVersion7():N}";
         var (id, grant) = (Guid.CreateVersion7(), Guid.CreateVersion7());
-        await AppAsync(tenant, table == Retiring
-            ? $"insert into {Retiring} (id, tenant, grant_id) values ('{id}', '{tenant}', '{grant}')"
-            : $"insert into {RetiringChild} (id, parent, tenant, grant_id) values ('{id}', '{parent}', '{tenant}', '{grant}')");
+        await AppAsync(tenant, table == RetiringChild
+            ? $"insert into {RetiringChild} (id, parent, tenant, grant_id) values ('{id}', '{parent}', '{tenant}', '{grant}')"
+            : $"insert into {table} (id, tenant, grant_id) values ('{id}', '{tenant}', '{grant}')");
         var begun = (string)(await AsAppAsync(Begin(tenant, table, id, grant, $"code-{Guid.CreateVersion7():N}"), tenant)).Answer!;
         var turn = long.Parse(begun.Split('/')[0], System.Globalization.CultureInfo.InvariantCulture);
         Assert.Equal(true, (await AsAppAsync(End(tenant, table, id, grant, turn), tenant)).Answer);
@@ -131,6 +139,80 @@ public sealed partial class OAuthGrantTests
         await AppAsync(tenant, $"delete from {Retiring} where id = '{parent}'");
 
         await AssertRetiredAsync(tenant, RetiringChild, child, grant, generation);
+    }
+
+    [Fact]
+    public async Task A_grant_on_a_partitioned_table_is_retired_by_the_table_the_model_maps_not_its_partition()
+    {
+        await TablesAsync();
+        await RetiringTablesAsync();
+        var (tenant, id, grant, generation) = await ConsentedRowAsync(RetiringParts);
+
+        await AppAsync(tenant, $"delete from {RetiringParts} where id = '{id}'");
+
+        await AssertRetiredAsync(tenant, RetiringParts, id, grant, generation);
+    }
+
+    [Fact]
+    public async Task A_writer_asked_from_a_snapshot_taken_before_a_retirement_is_refused()
+    {
+        await TablesAsync();
+        await RetiringTablesAsync();
+        var (tenant, id, grant, _) = await ConsentedRowAsync();
+        await using var app = new NpgsqlConnection(postgres.App);
+        await app.OpenAsync(Ct);
+        await using var tx = await app.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, Ct);
+        await using var command = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true); {Ask(tenant, Retiring, id, grant)}", app, tx);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => command.ExecuteScalarAsync(Ct));
+
+        Assert.Equal(LeveeSchema.GrantSnapshotState, refused.SqlState);
+    }
+
+    [Fact]
+    public async Task A_consent_begun_while_its_rows_removal_is_in_flight_keeps_nothing_once_the_removal_commits()
+    {
+        await TablesAsync();
+        await RetiringTablesAsync();
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var (id, grant) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await AppAsync(tenant, $"insert into {Retiring} (id, tenant, grant_id) values ('{id}', '{tenant}', '{grant}')");
+        await using var remover = new NpgsqlConnection(postgres.App);
+        await remover.OpenAsync(Ct);
+        await using var removal = await remover.BeginTransactionAsync(Ct);
+        await using (var removing = new NpgsqlCommand(
+            $"select set_config('levee.scope', '{tenant}', true); delete from {Retiring} where id = '{id}'", remover, removal))
+        {
+            await removing.ExecuteNonQueryAsync(Ct);
+        }
+
+        // Never consented to, so no ledger row for the removal to hold: the consent's begin runs before the removal commits.
+        var begun = (string)(await AsAppAsync(Begin(tenant, Retiring, id, grant, $"code-{Guid.CreateVersion7():N}"), tenant)).Answer!;
+        await removal.CommitAsync(Ct);
+
+        Assert.NotEqual("none/none", begun);
+        var turn = long.Parse(begun.Split('/')[0], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(false, (await AsAppAsync(End(tenant, Retiring, id, grant, turn), tenant)).Answer);
+        Assert.Equal("superseded", (await AsAppAsync(Ask(tenant, Retiring, id, grant, turn), tenant)).Answer);
+        Assert.Equal("required", (await AsAppAsync(Ask(tenant, Retiring, id, grant), tenant)).Answer);
+    }
+
+    [Fact]
+    public async Task A_removal_rolled_back_retires_nothing()
+    {
+        await TablesAsync();
+        await RetiringTablesAsync();
+        var (tenant, id, grant, _) = await ConsentedRowAsync();
+        await using var remover = new NpgsqlConnection(postgres.App);
+        await remover.OpenAsync(Ct);
+        await using (var removal = await remover.BeginTransactionAsync(Ct))
+        {
+            await using var removing = new NpgsqlCommand($"select set_config('levee.scope', '{tenant}', true); delete from {Retiring} where id = '{id}'", remover, removal);
+            await removing.ExecuteNonQueryAsync(Ct);
+            await removal.RollbackAsync(Ct);
+        }
+
+        Assert.Equal("send", (await AsAppAsync(Ask(tenant, Retiring, id, grant), tenant)).Answer);
     }
 
     [Fact]

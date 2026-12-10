@@ -23,6 +23,9 @@ public static partial class LeveeSchema
     /// <summary>A grant asked of under another home than the one it's kept under: a scope spelled another way.</summary>
     internal const string GrantElsewhereState = "LV005";
 
+    /// <summary>A grant asked of in a transaction that reads one snapshot throughout, which a retirement committed since isn't in.</summary>
+    internal const string GrantSnapshotState = "LV006";
+
     /// <summary>
     /// Connections' OAuth grants (0.11.0). No role but the owner reaches either table: the runtime role reads and changes a
     /// grant only through the writers, each holding itself to its transaction's scope, refusing a platform transaction (every
@@ -184,10 +187,17 @@ public static partial class LeveeSchema
                 return g;
               end $$;
             -- Whether the grant was retired: asked once its ledger row is held, in a statement of its own, so a removal that committed
-            -- while the row was waited on is seen.
-            create or replace function {{schema}}.levee_oauth_grant_gone(p_connection text) returns boolean language sql volatile security definer
+            -- while the row was waited on is seen; never from a snapshot taken before it, which wouldn't see it.
+            create or replace function {{schema}}.levee_oauth_grant_gone(p_connection text) returns boolean language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
-              as $$ select exists (select 1 from {{schema}}.{{OAuthRetiredTable}} r where r.connection = p_connection) $$;
+              as $$
+              begin
+                if current_setting('transaction_isolation') <> 'read committed' then
+                  raise exception 'A connection''s OAuth grant is asked of in a read committed transaction, not %', current_setting('transaction_isolation')
+                    using errcode = '{{GrantSnapshotState}}';
+                end if;
+                return exists (select 1 from {{schema}}.{{OAuthRetiredTable}} r where r.connection = p_connection);
+              end $$;
             -- A row removed, or given another grant (by any write, a trigger's included), retires the grant it named, in that write's
             -- transaction: recorded whatever the provider, and every grant kept of it forgotten. Its arguments are the row's key
             -- column and grant column, as the owner's HoldAggregates read them from the model.
@@ -207,7 +217,10 @@ public static partial class LeveeSchema
                     return null;
                   end if;
                 end if;
-                v_connection := format('%s.%s/%s/%s', tg_table_schema, tg_table_name, v_old ->> tg_argv[0], v_old ->> tg_argv[1]);
+                -- The table the model maps, not the partition a partitioned one's row is in: the ledger keys a grant by the former.
+                select format('%s.%s/%s/%s', n.nspname, c.relname, v_old ->> tg_argv[0], v_old ->> tg_argv[1]) into v_connection
+                  from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                  where c.oid = coalesce(pg_catalog.pg_partition_root(tg_relid), tg_relid);
                 insert into {{schema}}.{{OAuthRetiredTable}} (connection, at) values (v_connection, clock_timestamp()) on conflict do nothing;
                 update {{schema}}.{{OAuthGrantTable}} r set consent = r.consent + 1, generation = r.consent + 1, pending = null, state = 'none',
                     access_token = null, access_until = null, refresh_token = null, claim = null, claimed_until = null, ended_claim = null,

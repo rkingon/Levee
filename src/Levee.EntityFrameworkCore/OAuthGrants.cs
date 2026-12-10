@@ -169,7 +169,8 @@ internal sealed class PostgresOAuthGrantLedger : IOAuthGrantLedger
             await connection.OpenAsync(ct);
             try
             {
-                await using var tx = await connection.BeginTransactionAsync(ct);
+                // Read committed whatever the database's default: each writer sees a retirement that committed while it waited.
+                await using var tx = await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
                 await PostgresBilledSendLedger.ScopeAsync(connection, tx, scope, target, ct);
                 await using var command = new NpgsqlCommand($"select {string.Format(System.Globalization.CultureInfo.InvariantCulture, writer, schema)}", connection, tx);
                 command.Parameters.AddRange(parameters());

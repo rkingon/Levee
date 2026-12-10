@@ -101,15 +101,15 @@ public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixtur
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         await OwnerAsync(owner, $"""
-            create table upgrade_links (id uuid primary key, tenant text not null, grant_id uuid not null);
-            {LeveeSchema.Isolation("upgrade_links", "tenant")}
-            grant select, insert, update, delete on upgrade_links to app;
+            create table oauth_retiring (id uuid primary key, tenant text not null, grant_id uuid, note text);
+            {LeveeSchema.Isolation("oauth_retiring", "tenant")}
+            grant select, insert, update, delete on oauth_retiring to app;
             """);
         var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
         var (tenant, id, grant) = ($"t{Guid.CreateVersion7():N}", Guid.CreateVersion7(), Guid.CreateVersion7());
-        var row = $"'{tenant}', 'acme_files', 'public', 'upgrade_links', '{id}', '{grant}'";
+        var row = $"'{tenant}', 'acme_files', 'public', 'oauth_retiring', '{id}', '{grant}'";
         var send = $"select d.verdict::text from levee_oauth_grant_decide({row}, 'send', null, null, null, null, null, null, null, interval '1 minute', interval '1 minute') d";
-        await AppAsync(app, tenant, $"insert into upgrade_links values ('{id}', '{tenant}', '{grant}')");
+        await AppAsync(app, tenant, $"insert into oauth_retiring (id, tenant, grant_id) values ('{id}', '{tenant}', '{grant}')");
         var turn = await AppAsync(app, tenant, $"select c.turn from levee_oauth_consent_begin({row}, sha256('code'::bytea)) c");
         await AppAsync(app, tenant, $"select levee_oauth_consent_end({row}, {turn}, 'access'::bytea, interval '1 hour', 'refresh'::bytea)");
         Assert.Equal("send", await AppAsync(app, tenant, send));
@@ -117,10 +117,14 @@ public sealed class ReleaseUpgradeTests(PostgresFixture postgres) : IClassFixtur
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         await OwnerAsync(owner, LeveeSchema.Upgrade());
         await OwnerAsync(owner, PostgresFixture.Grants);
-        await OwnerAsync(owner, new AggregateHold("\"upgrade_links\"", LeveeSchema.GrantRetireTrigger, ["id", "grant_id"]).Sql("public"));
+        // As the app's new migration does: HoldAggregates from its model.
+        using (var db = new RetiringDb(new DbContextOptionsBuilder<RetiringDb>().UseNpgsql().Options))
+        {
+            await OwnerAsync(owner, LeveeSchema.HoldAggregates(db.Model));
+        }
 
         Assert.Equal("send", await AppAsync(app, tenant, send));
-        await AppAsync(app, tenant, $"delete from upgrade_links where id = '{id}'");
+        await AppAsync(app, tenant, $"delete from oauth_retiring where id = '{id}'");
         Assert.Equal("required", await AppAsync(app, tenant, send));
     }
 
