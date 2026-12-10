@@ -117,7 +117,7 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
 
 0.12.0 upgrades Levee's schema, and a 0.12 Host doesn't start on one that isn't, naming the fix. Its migration is one,
 whose model change may be none (`dotnet ef migrations add Levee012`): Levee's schema upgraded, then the aggregates held
-again, which an app mapping an `OAuthGrant` needs before its Host starts and any other may run:
+again: an app mapping an `OAuthGrant` needs it before its Host starts, and any other app may run it too:
 
 <!-- snippet: hold-aggregates -->
 ```csharp
