@@ -10,8 +10,9 @@ Built: `o.PolledPer<TRoot, TChild>(c => c.<RootKey>, c => c.<VendorName>, where)
 a row of the app's own under it: its own cursor, lease and back-off (the cursor table keyed by source, namespace and child),
 named to the poll as `InboundPoll.Child`. What a child's poll finds is kept in its root's namespace, so a webhook's copy is the
 same delivery, and an event id is the connection's across its children. A child is listed only where its owner is its
-connection's (its table isolated as Levee isolates one, its row's owner where the root's deliveries are bound), held for share
-and checked again as its page is kept, and swept once it's gone or left out. A poll job names its root, its namespace as
+connection's (its table isolated as Levee isolates one, its row's owner where the root's deliveries are bound) and its model's
+own query for it takes the row (its query filters and `where` alike, so leaving `where` out never lists a row the model hides),
+held for share and checked again as its page is kept, and swept once it's gone or left out. A poll job names its root, its namespace as
 listed and its child, and reads nothing when any of them isn't one now. 0.11.0's poll functions stay, each its connection
 whole, so a 0.11.0 Host polls through the schema's upgrade.
 

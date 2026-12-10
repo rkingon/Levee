@@ -156,6 +156,18 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
             o.PolledPer<ProjectLine, LineLabel>(l => l.Line, l => l.Name, where: l => l.Active);
             o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
         });
+        builder.Services.AddLeveeInbound<ExtensionHooks, HookBody>("extensions", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineExtension>(x => x.Line, x => x.Name);
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
+        builder.Services.AddLeveeInbound<WhereExtensionHooks, HookBody>("extensions-where", o =>
+        {
+            o.PollFrom<ProjectLine>(where: l => l.Enabled);
+            o.PolledPer<ProjectLine, LineExtension>(x => x.Line, x => x.Name, where: x => x.Name != "");
+            o.PolledBy<NumberPoll>(TimeSpan.FromHours(1));
+        });
         builder.Services.AddLeveeInbound<InboxHooks, HookBody>("inbox", o =>
         {
             o.PollFrom<ProjectLine>(where: l => l.Enabled);
@@ -480,6 +492,27 @@ public sealed class InboundChildrenTests(PostgresFixture postgres) : IClassFixtu
     }
 
     /// <summary>
+    /// A child its model's query filter hides is no child, a <c>where</c> given or not: never listed, and gone when named.
+    /// </summary>
+    [Theory]
+    [InlineData("extensions")]
+    [InlineData("extensions-where")]
+    public async Task A_child_its_query_filter_hides_is_neither_listed_nor_polled_with_a_where_or_without(string source)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await StartAsync(db, works: false);
+        var line = Guid.CreateVersion7();
+        await ConnectAsync(host, "project", line);
+        await AcrossAsync(db, $"insert into line_extensions values (gen_random_uuid(), '{line}', 'acme', 'listed', true), (gen_random_uuid(), '{line}', 'acme', 'retired', false)");
+
+        var due = await host.Poller.DueAsync(host.Source(source), Ct);
+
+        Assert.Equal(["listed"], due.Select(t => t.Child));
+        Assert.Equal(PollEnd.Accepted, await host.PollAsync(source, line, child: "listed"));
+        Assert.Equal(PollEnd.Gone, await host.PollAsync(source, line, child: "retired"));
+    }
+
+    /// <summary>
     /// Each sent text's status polled by its age: due again at its age's step, unpolled past the last; a status already kept read
     /// again keeps nothing; and an earlier status's write retried after a later one committed leaves the later.
     /// </summary>
@@ -776,6 +809,10 @@ internal sealed class AgedHooks() : RecordedHooks("aged");
 internal sealed class ThreadHooks() : RecordedHooks("threads");
 
 internal sealed class LabelHooks() : RecordedHooks("labels");
+
+internal sealed class ExtensionHooks() : RecordedHooks("extensions");
+
+internal sealed class WhereExtensionHooks() : RecordedHooks("extensions-where");
 
 /// <summary>A line's inbox, every text on it from one sender: each a delivery of its own, as it's named.</summary>
 internal sealed class InboxPoll : IInboundPoll<HookBody>

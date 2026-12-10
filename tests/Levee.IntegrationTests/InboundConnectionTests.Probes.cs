@@ -222,6 +222,22 @@ public sealed class LineLabel : IAggregateRoot
     public uint Version { get; private set; }
 }
 
+/// <summary>An extension under a project's line, polled on its own: one retired is hidden by its model's query filter.</summary>
+public sealed class LineExtension : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
 /// <summary>A project's conversation with one sender, started by the first text the sender sends: one per sender.</summary>
 public sealed class Conversation : IAggregateRoot
 {
@@ -298,6 +314,8 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         {LeveeSchema.Isolation("line_threads", "project")}
         create table line_labels (id uuid primary key, line uuid not null, project text not null, name text not null, active boolean not null);
         {LeveeSchema.Isolation("line_labels", "project")}
+        create table line_extensions (id uuid primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_extensions", "project")}
         create table conversations (id uuid primary key, project text not null, sender text not null, received integer not null, unique (project, sender));
         {LeveeSchema.Isolation("conversations", "project")}
         create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
@@ -408,6 +426,17 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
             e.Property(l => l.Project).HasColumnName("project");
             e.Property(l => l.Name).HasColumnName("name").HasConversion(name => "stored:" + name, stored => stored.Substring("stored:".Length));
             e.Property(l => l.Active).HasColumnName("active");
+        });
+        modelBuilder.Entity<LineExtension>(e =>
+        {
+            e.ToTable("line_extensions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.Line).HasColumnName("line");
+            e.Property(x => x.Project).HasColumnName("project");
+            e.Property(x => x.Name).HasColumnName("name");
+            e.Property(x => x.Active).HasColumnName("active");
+            e.HasQueryFilter(x => x.Active);
         });
         modelBuilder.Entity<Conversation>(e =>
         {
@@ -662,7 +691,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "labels" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "labels" or "extensions" or "extensions-where" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" or "telnyx-now" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)

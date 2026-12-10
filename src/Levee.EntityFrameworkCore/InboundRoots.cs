@@ -144,9 +144,9 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         (await ChildRowsAsync(source, root, new Dictionary<Guid, InboundBinding> { [key] = binding }, child, locking, ct)) is [var found] ? found : null;
 
     /// <summary>
-    /// The children of <paramref name="roots"/> (each by its key, with the binding it reads to now) <c>where</c> takes, whose owner
-    /// fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, each row of
-    /// <paramref name="child"/> is held for share until the transaction ends, before anything of it is read.
+    /// The children of <paramref name="roots"/> (each by its key, with the binding it reads to now) the child's mapped query takes,
+    /// whose owner fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, each row of
+    /// <paramref name="child"/> is held for share until the transaction ends, before anything of it is read or taken.
     /// </summary>
     private async Task<IReadOnlyList<PolledChild>> ChildRowsAsync(string source, InboundRoot root, IReadOnlyDictionary<Guid, InboundBinding> roots, string? child,
         bool locking, CancellationToken ct)
@@ -193,10 +193,12 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
                     await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
             }
         }
-        if (children.Where is { } where && rows.Count > 0)
+        // Which rows exist is the mapped query's answer alone (its query filters, and where when given), so leaving where out
+        // never lists a row the model hides.
+        if (rows.Count > 0)
         {
             var taken = await ChildQuery.Of(children.Type).TakenAsync(db, relation, ColumnOf(children.RootKey), [.. roots.Keys], key, child is null ? null : (name, child),
-                where, ct);
+                children.Where, ct);
             rows = [.. rows.Where(r => taken.Contains(r.Key))];
         }
         var fitting = new List<PolledChild>();
@@ -415,7 +417,7 @@ internal sealed class RootQuery<TRoot> : RootQuery
         [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
 }
 
-/// <summary>Which of a child's rows the app's <c>where</c> takes: its own query, over the rows the listing reads.</summary>
+/// <summary>Which of a child's rows its model takes: its own query, query filters and all, over the rows the listing reads.</summary>
 internal abstract class ChildQuery
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ChildQuery> Made = new();
@@ -424,21 +426,23 @@ internal abstract class ChildQuery
 
     /// <summary>
     /// The keys, as the model holds and compares them, of the children of <paramref name="roots"/> (of those, the one
-    /// <paramref name="named"/> names, when given) that <paramref name="where"/> takes.
+    /// <paramref name="named"/> names, when given) that the child's mapped query takes, and <paramref name="where"/> when given.
     /// </summary>
     public abstract Task<HashSet<object>> TakenAsync(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key,
-        (IProperty Property, string Value)? named, LambdaExpression where, CancellationToken ct);
+        (IProperty Property, string Value)? named, LambdaExpression? where, CancellationToken ct);
 }
 
 internal sealed class ChildQuery<TChild> : ChildQuery
     where TChild : class
 {
     public override async Task<HashSet<object>> TakenAsync(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key,
-        (IProperty Property, string Value)? named, LambdaExpression where, CancellationToken ct)
+        (IProperty Property, string Value)? named, LambdaExpression? where, CancellationToken ct)
     {
-        var rows = db.Set<TChild>().FromSqlRaw(Sql(relation, rootKeyColumn), new NpgsqlParameter<Guid[]>("levee_roots", roots))
-            .AsNoTracking()
-            .Where((Expression<Func<TChild, bool>>)where);
+        var rows = db.Set<TChild>().FromSqlRaw(Sql(relation, rootKeyColumn), new NpgsqlParameter<Guid[]>("levee_roots", roots)).AsNoTracking();
+        if (where is not null)
+        {
+            rows = rows.Where((Expression<Func<TChild, bool>>)where);
+        }
         if (named is ({ } property, { } value))
         {
             var name = property.Name;

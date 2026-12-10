@@ -1058,8 +1058,9 @@ public sealed class AcmeMailboxPoll : IInboundPoll<AcmeEvent>
 A child is listed only where its owner is its connection's: its table isolated as Levee isolates one, and its row's owner the
 scope, partition, parent or platform its root's deliveries are bound to (a scope of the partition, for a partition's root),
 so no tenant's row names another's connection to be polled for it. One that isn't is logged and left out. A child that's an
-aggregate's part is named by its own key to its own root. A child gone, or left out by `where`, is no longer polled, and its
-cursor is swept.
+aggregate's part is named by its own key to its own root. A child is a row the model's own query for it takes, its query
+filters and `where` alike, `where` given or not. A child gone, or left out by them, is no longer polled, and its cursor is
+swept.
 
 <!-- snippet: inbound-child-root -->
 ```csharp
