@@ -543,7 +543,7 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
 /// replica may have redeemed it at the same instant, and once that redemption commits the provider honors it again within its
 /// reuse leeway.
 /// </summary>
-internal sealed class SessionRefreshes(TimeProvider time)
+internal sealed class SessionRefreshes(TimeProvider time, LeveeSignInOptions options)
 {
     /// <summary>How long an answer is shared, as long as Levee.Identity honors a refresh token again after its first use.</summary>
     internal static readonly TimeSpan Shared = TimeSpan.FromSeconds(30);
@@ -585,7 +585,7 @@ internal sealed class SessionRefreshes(TimeProvider time)
             }
             else
             {
-                flight.Keep(at + KeptFor(answer.Value));
+                flight.Keep(at + KeptFor(answer.Value, options.Recheck));
             }
             return new(answer, at);
         }
@@ -597,15 +597,23 @@ internal sealed class SessionRefreshes(TimeProvider time)
     }
 
     // As long as the provider's leeway, but never past where its token is near its expiry, so the cache hands out none expired.
-    private static TimeSpan KeptFor(JsonElement answer)
+    // Tokens that left the refresh token as it was are kept no longer than the recheck: asking again with it redeems nothing
+    // already redeemed, and an answer a recheck old would end a live page's stream as it opens.
+    private static TimeSpan KeptFor(JsonElement answer, TimeSpan recheck)
     {
+        var kept = Shared;
+        if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("access_token", out _) && !answer.TryGetProperty("refresh_token", out _)
+            && recheck < kept)
+        {
+            kept = recheck;
+        }
         if (answer.ValueKind != JsonValueKind.Object || !answer.TryGetProperty("expires_in", out var expires) || !expires.TryGetInt32(out var seconds))
         {
-            return Shared;
+            return kept;
         }
         var lifetime = TimeSpan.FromSeconds(seconds);
         var usable = lifetime - LeveeSignIn.NearExpiry(lifetime);
-        return usable < Shared ? usable : Shared;
+        return usable < kept ? usable : kept;
     }
 
     private static bool Refused(JsonElement? answer) =>

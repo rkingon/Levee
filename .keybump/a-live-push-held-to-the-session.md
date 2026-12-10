@@ -9,6 +9,8 @@ bump: patch
   past the `Recheck` that bounds how long any other request goes on after the provider ended the session.
   A burst whose render crosses that deadline sends none of it, a render refused past it included.
   `LeveeWebOptions.LiveRecheck` asks only who the browser is signed in as: its answer never extends the push deadline.
+  A refresh's answer that left the refresh token as it was is shared no longer than `Recheck`, so a stream opened a
+  recheck after it is refreshed anew rather than ended at once.
 
 ## Docs
 - **[Web](docs/web.md#live-pages):** which recheck governs what a live page's stream sends.

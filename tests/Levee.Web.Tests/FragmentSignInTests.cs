@@ -479,6 +479,26 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     /// <summary>
+    /// A recheck shorter than the time a refresh's answer is shared, and a provider that keeps the refresh token: the stream
+    /// opened past it is refreshed anew, not handed the answer from a recheck ago, which would leave it nothing to push.
+    /// </summary>
+    [Fact]
+    public async Task A_stream_opened_a_recheck_after_the_last_refresh_is_refreshed_anew_and_pushes()
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","expires_in":900}""", Encoding.UTF8, "application/json") };
+        await WebAsync(recheck: TimeSpan.FromSeconds(5));
+        var cookie = await RefreshableAsync();
+        _time.Advance(TimeSpan.FromSeconds(5));
+        using var refreshed = await SendAsync("/acme/notes/held", cookie);
+        _time.Advance(TimeSpan.FromSeconds(5));
+
+        var body = await (await SendAsync("/live", Cookies(refreshed.Headers.GetValues("Set-Cookie")), As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("event: notes", body, StringComparison.Ordinal);
+        Assert.Equal(2, _asked.Count);
+    }
+
+    /// <summary>
     /// The browser's recheck answered as the same person, from a session holding another token, says who it is, not which
     /// token the stream pushes with: past the sign-in's recheck it pushes nothing, though it's open and something changed.
     /// </summary>
