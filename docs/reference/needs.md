@@ -187,7 +187,7 @@ read the code it's compiled from before inventing:
 ### A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes
 
 - `Fragment<TData>`: A Razor component: @inherits Fragment&lt;IReadOnlyList&lt;NoteView>>, protected override Task&lt;Result&lt;IReadOnlyList&lt;NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data. Never an awaiting OnInitializedAsync (LEVEE036). ([Webs: Fragments](../web.md#fragments))
-- `[Fragment]`: A Razor component, @attribute [Fragment("/{tenant}/notes/list")] (Method = FragmentMethod.Post), each {name} a [Parameter], wired by its URL: &lt;HxRegion Get="@NoteList.For(Tenant)">, &lt;HxForm Post="@...">, &lt;HxButton Post="@...">. No hx-* attribute by hand. ([Webs: Fragments](../web.md#fragments))
+- `[Fragment]`: A Razor component, @attribute [Fragment("/{tenant}/notes/list")] (Method = FragmentMethod.Post for a form's or button's), each {name} a [Parameter], wired by its URL: &lt;HxRegion Get="@NoteList.For(Tenant)">, &lt;HxForm Post="@...">, &lt;HxButton Post="@...">. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand. ([Webs: Fragments](../web.md#fragments))
 
 ### A public API of the app's own design (routes, versions)
 
@@ -242,7 +242,7 @@ read the code it's compiled from before inventing:
 
 - `ProviderCredential`: The action takes a ProviderCredential, sent WithCredential(credential): .Bearer(&lt;yourConnectionId>, &lt;yourToken>), .Basic, .Header, .Query or .Path ($"{ProviderCredential.InPath}/&lt;your-path>" as the path); refused, reply.CredentialRefused(). Never a key by hand in the path, WithHeader or WithQuery. ([Vendor calls: Which connection it was made with](../providers.md#which-connection-it-was-made-with))
 - `ProviderCredential`: ProviderCredential.Headers(&lt;yourConnectionId>, ("&lt;Your-Account-Header>", &lt;yourAccountId>), ("&lt;Your-Key-Header>", &lt;yourKey>)): one connection, every part sent each attempt, refused and renewed whole (reply.CredentialRefused(), a ProviderCredentialExchange); never a part by WithHeader beside it. ([Vendor calls: A credential in several headers](../providers.md#a-credential-in-several-headers))
-- `Sealed<TCredential>`: A [Credential] sealed partial record, secrets [property: Secret]; Sealed&lt;TCredential> on the connection, set with Sealed.Of(credential); the port takes it, the adapter sends ProviderCredential.Bearer(sealed, c => c.&lt;YourKey>); each open told to an ICredentialOpenings. Never a plain column or text. ([A tenant's vendor connection](../connections.md))
+- `Sealed<TCredential>`: A [Credential] sealed partial record, secrets [property: Secret]; Sealed&lt;TCredential> on the connection, set with Sealed.Of(credential); the port takes it, the adapter sends ProviderCredential.Bearer(sealed, c => c.&lt;YourKey>); its first send a job loading the committed connection; opens told to an ICredentialOpenings. Never a plain column or text. ([A tenant's vendor connection](../connections.md))
 
 ### A vendor reached only by its SDK (AWS's, one that takes an HttpClient)
 
@@ -270,7 +270,7 @@ read the code it's compiled from before inventing:
 
 ### A vendor's API over HTTP
 
-- `TenantEndpoint`: A TenantEndpoint (TenantEndpoint.Of(url), taken [property: Secret]) on the connection; AddLeveeEndpointProvider&lt;YourClient>(); ProviderRequest.Post(endpoint, body).WithCredential(ProviderCredential.Signed([c.SecretA, c.SecretB], s => s.Secret)), Acts.ByKey. Never a URL string through a port. ([A tenant's vendor connection: A tenant's endpoint](../connections.md#a-tenants-endpoint))
+- `TenantEndpoint`: A TenantEndpoint (TenantEndpoint.Of(url), taken [property: Secret]) on the connection; AddLeveeEndpointProvider&lt;YourClient>(); ProviderRequest.Post(endpoint, body).WithCredential(ProviderCredential.Signed([c.SecretA, c.SecretB], s => s.Secret)), Acts.ByKey; a test adds AddLeveeEndpointResolver().Resolves(host, address). Never a URL string through a port. ([A tenant's vendor connection: A tenant's endpoint](../connections.md#a-tenants-endpoint))
 - `[Provider]`: In its adapter, a class marked [Provider("name")] taking ProviderClient&lt;itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient. ([Vendor calls: The typed client](../providers.md#the-typed-client))
 - `dotnet levee generate adapter`: `dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` (or `idempotently`; `bykey` and `once` keyed on the port's `[SendId]`) writes the adapter over a typed provider client, its registration and a faked-wire test; previewed until `--write`. ([Vendor calls: Scaffolding an adapter](../providers.md#scaffolding-an-adapter))
 
@@ -295,7 +295,7 @@ read the code it's compiled from before inventing:
 ### A vendor's webhook (a signed callback: an inbound text, a payment's event)
 
 - `ConnectionInScope`: A [Credential] record ([property: Secret] string Secret) as Sealed&lt;TKey>? WebhookKeyA and WebhookKeyB on the root; o.ConnectFrom&lt;TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret); the policy grants ConnectionInScope or ConnectionUnderParent. Never a key looked up in Connect. ([A vendor's deliveries: From a connection](../inbound.md#from-a-connection))
-- `IInboundSource<TRecord>`: An IInboundSource&lt;TRecord> in a Projection (EventId, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound&lt;TSource, TRecord>(name, o => o.Connect = ...). Never a signature checked in the operation, or operations sent from the request. ([A vendor's deliveries](../inbound.md))
+- `IInboundSource<TRecord>`: An IInboundSource&lt;TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound&lt;TSource, TRecord>(name, o => o.Connect = ...). Never a signature checked in the operation, or operations sent from the request. ([A vendor's deliveries](../inbound.md))
 - `LeveeWebhookEndpointRouteBuilderExtensions`: app.MapLeveeWebhook&lt;TSource>("/webhooks/&lt;vendor>/{connection}") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape. ([A vendor's deliveries](../inbound.md))
 
 ### A webhook written once across an organization's projects, its conversation kept where it began
@@ -320,7 +320,7 @@ read the code it's compiled from before inventing:
 
 ### An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite
 
-- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, carried as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
+- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, "&lt;name>", ct) as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 - `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused store.stale before the handler acts. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
 
 ### Another service, a CLI or a web calling the platform
@@ -351,7 +351,7 @@ read the code it's compiled from before inventing:
 
 ### Product analytics: what every caller did, without instrumenting each screen
 
-- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => o.Filter.WithoutSubjects(SubjectKind.Operator)) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag, nor a drain of declared events alone. ([Product events](../events.md))
+- `IEventDrain`: AddLeveeOxbow(jobs, ...).AddLeveeJobs().AddLeveeEvents("warehouse", EventsFrom.Beginning, sp => new MyDrain(...), o => { o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain"); o.Filter.WithoutSubjects(SubjectKind.Operator); }) and an IEventDrain: every operation an event. Staff out by that filter, never an app flag. ([Product events](../events.md))
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
@@ -381,7 +381,7 @@ read the code it's compiled from before inventing:
 - `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. ([Sign-in](../sign-in.md))
 - `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync, ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation). ([Sign-in: You write](../sign-in.md#you-write))
 - `LeveeSignIn`: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a test signs in with LeveeWebSession.CookieAsync. ([Webs: Signing in](../web.md#signing-in))
-- `[SignedIn]`: Internal records in Composition, each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
+- `[SignedIn]`: Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Platform; Caller.Client IScopedPrincipal and Caller.Guest IGuestPrincipal adding string ScopeKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
 
 ### Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name
 
@@ -411,7 +411,7 @@ read the code it's compiled from before inventing:
 ### Who may do what
 
 - `IAccessPolicy`: The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens, deciding by its access and scope (request.Scope.Key), its refusals declared with [Refuses]. Handlers never authorize. ([LEVEE113](../rules.md#levee113-an-access-policy-decides-by-scope))
-- `IInvitations`: IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new &lt;YourSendInvitation>(...))). ([Security: An invitation by address](../security.md#an-invitation-by-address))
+- `IInvitations`: IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new &lt;YourSendInvitation>(...))). ([Security: An invitation by address](../security.md#an-invitation-by-address))
 - `IMemberPrincipal`: An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role("owner", "owner", "member").Role("member", "member")): the database admits only members whose role grants the access. No IAdmission of the app's. ([Security: A subject in many scopes](../security.md#a-subject-in-many-scopes))
 - `IMemberships`: IMemberships in the partition's write: GrantAsync(subject, role), RevokeAsync(subject) (scope.last_owner), at an organization too (Level = ScopeLevel.Parent); MineAsync() in an unscoped read; FoundParentAsync(parent, subject) in the write creating an organization. ([Security: A subject in many scopes](../security.md#a-subject-in-many-scopes))
 - `IParentScopedOperation`: An organization's own operation: [Operation(..., Level = ScopeLevel.Parent)] on an IParentScopedOperation input (ParentKey); its members grant, revoke and invite there (IMemberships, IInvitations), reaching every project under it. ([Security: Membership at a parent's level](../security.md#membership-at-a-parents-level))

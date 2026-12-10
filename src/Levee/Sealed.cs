@@ -35,7 +35,7 @@ public static class Sealed
 /// </summary>
 /// <typeparam name="TCredential">The credential's record, marked <see cref="CredentialAttribute"/>.</typeparam>
 [Brief("A vendor credential chosen per call (a tenant's key, the platform's), as a bearer token, headers, the query or the path",
-    Shape = "A [Credential] sealed partial record, secrets [property: Secret]; Sealed<TCredential> on the connection, set with Sealed.Of(credential); the port takes it, the adapter sends ProviderCredential.Bearer(sealed, c => c.<YourKey>); each open told to an ICredentialOpenings. Never a plain column or text.",
+    Shape = "A [Credential] sealed partial record, secrets [property: Secret]; Sealed<TCredential> on the connection, set with Sealed.Of(credential); the port takes it, the adapter sends ProviderCredential.Bearer(sealed, c => c.<YourKey>); its first send a job loading the committed connection; opens told to an ICredentialOpenings. Never a plain column or text.",
     Index = "a tenant's own: `Sealed<TCredential>` on the app's aggregate",
     Doc = "docs/connections.md")]
 public sealed class Sealed<TCredential> : ISealed

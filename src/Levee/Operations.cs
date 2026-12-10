@@ -85,7 +85,7 @@ public interface IVersionedOperation<TId> : IVersionedOperation
 /// an operation that writes (LEVEE114).
 /// </summary>
 [Brief("An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite",
-    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs(\"<name>\", r => new { r.A }) in the model, carried as ReadInputs. Never a counter of the app's.",
+    Shape = "An IReadVersionedOperation<TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs(\"<name>\", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, \"<name>\", ct) as ReadInputs. Never a counter of the app's.",
     Index = "`IReadVersionedOperation<TId>` (`ReadRootId`, `ReadVersion`, `ReadInputs` with `HasInputs`)",
     Doc = "docs/aggregates.md#A write held to a root it only read")]
 public interface IReadVersionedOperation<TId>

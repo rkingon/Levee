@@ -166,10 +166,10 @@ public sealed class BriefTests
         Assert.Single(brief.Split('\n'), l => l == "### A live screen");
         Assert.Contains("- `IChangeSignals`: ", brief[brief.IndexOf("### A live screen", StringComparison.Ordinal)..], StringComparison.Ordinal);
         // A rule is one line, its number and what it holds: its fix is the build's message and explain's, where the code is refused.
-        foreach (var rule in Explain.Rules().Keys)
-        {
-            Assert.Contains($"\n- {rule}: ", brief, StringComparison.Ordinal);
-        }
+        var rules = brief[(brief.IndexOf("\n## Rules\n", StringComparison.Ordinal) + 1)..].Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal));
+        Assert.Equal(Brief.Rules().Select(r => $"- {r.Id}: {r.Title}"), rules);
+        Assert.Equal(Explain.Rules().Keys.Order(StringComparer.Ordinal), Brief.Rules().Select(r => r.Id));
+        Assert.EndsWith($"- {Brief.Rules()[^1].Id}: {Brief.Rules()[^1].Title}\n", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("\n### LEVEE", brief, StringComparison.Ordinal);
         Assert.DoesNotContain("- Fix: ", brief, StringComparison.Ordinal);
         Assert.Contains("`dotnet levee explain LEVEEnnn` has", brief, StringComparison.Ordinal);

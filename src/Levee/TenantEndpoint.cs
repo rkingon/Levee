@@ -10,7 +10,7 @@ namespace Levee;
 /// points. Every sealed credential on the same row is held to its origin: a changed endpoint leaves them unopenable.
 /// </summary>
 [Brief("A vendor's API over HTTP",
-    Shape = "A TenantEndpoint (TenantEndpoint.Of(url), taken [property: Secret]) on the connection; AddLeveeEndpointProvider<YourClient>(); ProviderRequest.Post(endpoint, body).WithCredential(ProviderCredential.Signed([c.SecretA, c.SecretB], s => s.Secret)), Acts.ByKey. Never a URL string through a port.",
+    Shape = "A TenantEndpoint (TenantEndpoint.Of(url), taken [property: Secret]) on the connection; AddLeveeEndpointProvider<YourClient>(); ProviderRequest.Post(endpoint, body).WithCredential(ProviderCredential.Signed([c.SecretA, c.SecretB], s => s.Secret)), Acts.ByKey; a test adds AddLeveeEndpointResolver().Resolves(host, address). Never a URL string through a port.",
     Index = "a tenant's URL: `TenantEndpoint`, sent through `AddLeveeEndpointProvider`",
     Doc = "docs/connections.md#A tenant's endpoint")]
 public sealed class TenantEndpoint
