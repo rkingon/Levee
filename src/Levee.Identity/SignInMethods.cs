@@ -92,11 +92,12 @@ public sealed class SignInMethods
     }
 
     /// <summary>
-    /// Trusts the external login <paramref name="scheme"/> to vouch for an email an invitation matches (<c>IVerifiedAddresses</c>),
-    /// and nothing else: the address never finds, signs into or links an account, since only a code confirms one.
-    /// <paramref name="email"/> reads the provider's last answer for a login (its claims, as its handler made them) and answers
-    /// the address it vouches for, or null; it's asked each time an invitation is matched, so trust withdrawn or narrowed
-    /// holds at once, and what the provider says is learned at each sign-in with the login.
+    /// Trusts the external login <paramref name="scheme"/> to vouch for an email (<c>IVerifiedAddresses</c>) that an invitation
+    /// and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds,
+    /// signs into or links an account, since only a code confirms one. <paramref name="email"/> reads the provider's last
+    /// answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked
+    /// each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned
+    /// at each sign-in with the login.
     /// </summary>
     public SignInMethods EmailVouchedBy(string scheme, Func<ClaimsPrincipal, string?> email)
     {

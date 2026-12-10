@@ -194,14 +194,8 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Contains("Fix: name a role of the app's own there", refused.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A Host that signs people in with Levee.Identity, as its project references it.</summary>
-    private Dev.Runnable SigningHost(string? development = null, string name = "Api")
-    {
-        var host = Host(development: development, name: name);
-        File.WriteAllText(host.Project, "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup>"
-            + "<ItemGroup><PackageReference Include=\"Levee.Identity\" /></ItemGroup></Project>");
-        return host;
-    }
+    /// <summary>A Host that signs people in with Levee.Identity, as its evaluated references say.</summary>
+    private Dev.Runnable SigningHost(string? development = null, string name = "Api") => Host(development: development, name: name) with { SignsIn = true };
 
     [Fact]
     public void A_Host_signing_people_in_is_given_sign_ins_role_as_it_names_it_and_the_others_none()
@@ -220,7 +214,7 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal(new DevDatabase.Roles("app", "jobs"), DevDatabase.Named([worker], jobs: true, None));
         Assert.Equal("identity", new DevDatabase.Roles("app", "jobs", "identity").Of(DevDatabase.IdentityLogin));
         // A Host signing people in is given sign-in's login, so it's none for the developer to set.
-        Assert.Empty(DevDatabase.Others(SigningHost("""{ "Postgres": { "Logins": { "identity": { "Username": "" } } } }""", "Desk").Project, None));
+        Assert.Empty(DevDatabase.Others(SigningHost("""{ "Postgres": { "Logins": { "identity": { "Username": "" } } } }""", "Desk"), None));
     }
 
     [Fact]
@@ -236,8 +230,8 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Equal("drain", new DevDatabase.Roles("app", "jobs").Of(DevDatabase.DrainLogin));
         // Made by dev once the app drains, so it's none for the developer to set; left to them where the app registers none.
         var named = Host("""{ "Postgres": { "Logins": { "drain": { "Username": "" } } } }""", name: "Named");
-        Assert.Empty(DevDatabase.Others(named.Project, None, drains: true));
-        Assert.Equal(["drain"], DevDatabase.Others(named.Project, None));
+        Assert.Empty(DevDatabase.Others(named, None, drains: true));
+        Assert.Equal(["drain"], DevDatabase.Others(named, None));
     }
 
     [Fact]
@@ -275,7 +269,7 @@ public sealed class DevDatabaseTests : IDisposable
     {
         var host = Host("""{ "Postgres": { "Host": "", "Logins": { "app": { "Username": "" }, "identity": { "Username": "" }, "drain": { "Username": "" } } } }""");
 
-        Assert.Equal(["identity"], DevDatabase.Others(host.Project, v => v == "Postgres__Logins__drain__Username" ? "drain" : null));
+        Assert.Equal(["identity"], DevDatabase.Others(host, v => v == "Postgres__Logins__drain__Username" ? "drain" : null));
     }
 
     [Fact]

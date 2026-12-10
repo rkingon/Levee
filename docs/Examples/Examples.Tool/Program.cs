@@ -9,9 +9,21 @@ using Microsoft.Extensions.Hosting;
 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 // end-snippet
-// Levee:Webs:Site is unset until dotnet levee dev knows the web's URL; a later run registers it.
+
+// begin-snippet: tool-settings
+// The roles it makes and grants, by the names the Hosts connect as (Postgres:Logins:<login>:Username, dev's defaults where
+// none is set), and the clients it registers at the identity provider, each its id and secret from the Tool's settings.
+var app = builder.Configuration["Postgres:Logins:app:Username"] ?? "app";
+var jobs = builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs";
+var identity = builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity";
+// A web's redirects are its URL's: dev gives the Tool Levee:Webs:Site once it knows it, so a later run registers it, and a
+// deploy sets the same key.
 var web = builder.Configuration["Identity:Web:ClientId"] is { Length: > 0 } id && builder.Configuration["Levee:Webs:Site"] is { Length: > 0 } site
     ? new WebClient(id, builder.Configuration["Identity:Web:Secret"]!, new Uri($"{site.TrimEnd('/')}/signin-oidc"), new Uri($"{site.TrimEnd('/')}/signout-callback-oidc"))
     : null;
-await OwnerWork.RunAsync(owner, builder.Configuration["Postgres:Logins:app:Username"] ?? "app", builder.Configuration["Postgres:Logins:jobs:Username"] ?? "jobs",
-    builder.Configuration["Postgres:Logins:identity:Username"] ?? "identity", web, args, CancellationToken.None);
+var platform = builder.Configuration["Identity:Platform:ClientId"] is { Length: > 0 } platformId
+    ? new PlatformClient(platformId, builder.Configuration["Identity:Platform:Secret"]!)
+    : null;
+// A release task runs to its end, or fails the rollout with its exception.
+await OwnerWork.RunAsync(owner, app, jobs, identity, web, platform, args, CancellationToken.None);
+// end-snippet

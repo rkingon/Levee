@@ -55,7 +55,7 @@ public sealed class TextsInbound : IInboundSource<VendorText>
         }
         return received.IsSuccess ? Unit.Value : received.Error;
 
-        ReceiveText Receive(string project) => new(project, delivery.Connection, delivery.EventId, text.Line, text.Phone, text.Body);
+        ReceiveText Receive(string project) => new(project, delivery.EventId, text.Line, text.Phone, text.Body);
     }
 
     private static string? Member(InboundEnvelope envelope, string name)
@@ -74,6 +74,40 @@ public sealed class TextsInbound : IInboundSource<VendorText>
 ```
 <!-- end-snippet -->
 
+What the hook sends names no connection: its handler takes the one the delivery came for from its caller,
+`context.PrincipalAs<ConnectionInScope>().Connection` (`ConnectionUnderParent`, for a parent's, as here), the root's key the
+route named. The database holds the write to the connection's scope or parent, but not the connection a row names: a foreign
+key is checked across every tenant's rows, so one an input named could be another tenant's.
+
+<!-- snippet: parent-handed-write-handler -->
+```csharp
+internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) : IOperationHandler<ReceiveText, TextReceived>
+{
+    public async Task<Result<TextReceived>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
+    {
+        // The line is the caller's, never an input's: the database holds the write to the organization, but a foreign key
+        // finds any organization's line.
+        var line = context.PrincipalAs<ConnectionUnderParent>().Connection;
+        // Once per delivery across the organization: a redelivery is answered, and written nowhere.
+        if (!(await claims.ClaimAsync(ClaimKind.Dedup, $"event:{line}:{operation.EventId}", ct)).Acquired)
+        {
+            return new TextReceived(Duplicate: true);
+        }
+        // The conversation stays where it began: begun in another project since the route was read, this write fails, its
+        // claims rolled back with it, and the route sends it there.
+        var route = await claims.ClaimAsync(ClaimKind.Route, $"conversation:{operation.Line}:{operation.Phone}", ct);
+        if (route.Partition != context.Scope.Partition)
+        {
+            return Error.Conflict("routing.elsewhere", "The conversation began in another project.")
+                with { Fields = new Dictionary<string, IReadOnlyList<string>> { ["project"] = [route.Partition] } };
+        }
+        await inbox.AddAsync(context.NewId(), operation.Project, $"{line}", operation.EventId, operation.Line, operation.Phone, operation.Body, ct);
+        return new TextReceived(Duplicate: false);
+    }
+}
+```
+<!-- end-snippet -->
+
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
 sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
 kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
@@ -82,8 +116,8 @@ package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes
 shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
 
 ```xml
-<!-- Directory.Packages.props -->
-<PackageVersion Include="Oxbow.DataProtection" Version="<the Oxbow version Levee.Oxbow takes>" />
+<!-- Directory.Packages.props: Oxbow's version as `dotnet list package --include-transitive` prints it for the Host -->
+<PackageVersion Include="Oxbow.DataProtection" Version="<Oxbow's version>" />
 <!-- the Composition project (the Host, where there's none) -->
 <PackageReference Include="Oxbow.DataProtection" />
 ```
@@ -189,7 +223,8 @@ As a delivery is accepted, and again as it's processed, Levee reads the root in 
 platform, one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
 own isolation" before it's found. In that transaction it:
 
-- **finds the row** by its key, and asks the app's `where` of it;
+- **finds the row** by its key, through the model's own query of its entity (its query filters, then the app's `where`,
+  if any), as listing the roots does;
 - **proves the table's isolation** from its policies, once per database: row-level security forced, and exactly the
   policies one of Levee's installers writes (their commands, roles, predicates as Postgres prints them, and dependencies on
   Levee's own functions and the owner's column). `EnableScopeIsolation` binds the delivery `InScope` the row's owner;
@@ -839,7 +874,11 @@ public sealed class ShortCodeInbound : IInboundSource<ShortCodeText>
 ## How a delivery ends
 
 - **Processed:** the hook succeeded. Its payload and what it decided are dropped.
-- **Refused:** the hook answered a refusal (`Error.Transient` false), kept with its code.
+- **Refused:** the hook answered a refusal (`Error.Transient` false), kept with its code. A write another delivery may
+  have won the race to is retried first, since deliveries run at once and a fresh run reads what won
+  ([A status by its age](#a-status-by-its-age)): `store.stale` while attempts last, `conflict` (a duplicate of a unique
+  key) once, and refused `conflict` again on that fresh run, the duplicate is the write's own. Either ends refused with
+  its code, never `inbound.attempts_spent`.
 - **Failed:** a failure that may pass, every time, until the source's `MaxAttempts` are spent (`inbound.attempts_spent`,
   the last failure's code beside it). A failure's own wait (`RetryAfter`) is honoured, and spends an attempt.
 - **Rejected:** a payload that doesn't read as the record, or names no event. One that doesn't read is logged at
@@ -926,7 +965,8 @@ timestampHeader, separator)` signs as `InboundSignatures.Ed25519` verifies with 
 the kept vector still holds `Verify` to the vendor's bytes.
 
 A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule, since a poll would take the answers
-another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, with
+another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, or one child of it,
+`await wire.PollAsync("<source>", connection, root: null, child: "<child>", ct)`, with
 the poll's page queued on the wire its read goes through, then waits for what processing commits
 ([Testing](testing.md#polls-and-a-faked-wire)).
 
@@ -945,7 +985,8 @@ A connection read on a schedule into the inbox its webhook feeds: a backstop for
 vendor's outage, an endpoint it disabled), or the only way in for a vendor with none. Each event a page names is kept under
 the key its webhook's delivery would be, in the connection's namespace, so what both bring is one delivery, processed once.
 
-The poll, in a Projection, reads the connection's events since its cursor and answers them with the next cursor. Its one
+The poll, in a Projection (one that only polls serves no route, so it references Contracts alone: no ASP.NET Core
+framework, no `Levee.AspNetCore`), reads the connection's events since its cursor and answers them with the next cursor. Its one
 way to the vendor is a read sent as the connection, held to where its deliveries are bound, so a billed read is the
 connection's scope's. The poll is held as the hook is, so a Composition service it calls that sends as its own is refused
 before that send runs:
@@ -957,7 +998,7 @@ before that send runs:
 public sealed class AcmeEventsPoll : IInboundPoll<AcmeEvent>
 {
     public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, "events", poll.Cursor), ct))
+        (await poll.ReadAsync(new ReadAcmeFeed("events", poll.Cursor), ct))
             .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(i.Id, new AcmeEvent(i.Note, i.Message)))], page.Next));
 }
 ```
@@ -966,10 +1007,10 @@ public sealed class AcmeEventsPoll : IInboundPoll<AcmeEvent>
 <!-- snippet: inbound-poll-contract -->
 ```csharp
 // A page of one of Acme's feeds for the tenant's account, since a cursor: the read a connection's poll sends as the connection,
-// in its own scope, so a billed read is the tenant's.
+// in its own scope, so a billed read is the tenant's, and of the caller's own account, which no input names.
 [Operation("acme.feed", "acme-events", Summary = "A page of one of Acme's feeds for the tenant's account.", Internal = true, CallerScoped = true,
     Errors = ["acme.unknown_connection"])]
-public sealed record ReadAcmeFeed(Guid Connection, string Feed, string? Cursor) : IOperation<AcmeFeedPage>;
+public sealed record ReadAcmeFeed(string Feed, string? Cursor) : IOperation<AcmeFeedPage>;
 
 public sealed record AcmeFeedPage(IReadOnlyList<AcmeFeedItem> Items, string? Next);
 
@@ -987,7 +1028,7 @@ vendor with no webhook connects from its root with no key, `o.PollFrom<TRoot>(wh
 public sealed class AcmeStatementsInbound : IInboundHook<AcmeEvent>, IInboundPoll<AcmeEvent>
 {
     public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, "statements", poll.Cursor), ct))
+        (await poll.ReadAsync(new ReadAcmeFeed("statements", poll.Cursor), ct))
             .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(i.Id, new AcmeEvent(i.Note, i.Message)))], page.Next));
 
     public async Task<Result<Unit>> DeliverAsync(AcmeEvent statement, InboundDelivery delivery, InboundSender send, CancellationToken ct)
@@ -1016,7 +1057,14 @@ public static IServiceCollection AddAcmeStatementsInbox(this IServiceCollection 
 A connection read per number, mailbox or channel under it is polled per child, each a row of the app's own under the root
 (`o.PolledPer<TRoot, TChild>(c => c.<YourRootKey>, c => c.<YourVendorName>, where)`): each its own cursor, lease and back-off,
 so a child the vendor refuses holds back no other, and `InboundPoll.Child` names the one being read. A root polled per child
-isn't polled whole.
+isn't polled whole. Its key, its name and its age are read as the model maps them, through a converter where one is
+configured, so `InboundPoll.Child` is the name the app's model holds, never the text it's stored as.
+
+A source polls a root per one kind of child. A connection read for two (a texting account's numbers, polled for inbound
+texts, and the messages it sent, polled by age for their statuses) is two sources over the one root, each
+`o.PollFrom<TRoot>(where)` with its own `PolledPer` and its own poll, as this mailbox source and
+[the statuses'](#a-status-by-its-age) are over `TenantConnection`; so is a root polled whole and per child. Each source keeps
+its own cursors and inbox.
 
 <!-- snippet: inbound-children-registration -->
 ```csharp
@@ -1043,7 +1091,7 @@ from 1 is named by the child and its number, each escaped, on the poll and the w
 public sealed class AcmeMailboxPoll : IInboundPoll<AcmeEvent>
 {
     public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"mailboxes/{poll.Child}", poll.Cursor), ct))
+        (await poll.ReadAsync(new ReadAcmeFeed($"mailboxes/{poll.Child}", poll.Cursor), ct))
             .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(
                 $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Id)}", new AcmeEvent(i.Note, i.Message)))], page.Next));
 }
@@ -1053,8 +1101,9 @@ public sealed class AcmeMailboxPoll : IInboundPoll<AcmeEvent>
 A child is listed only where its owner is its connection's: its table isolated as Levee isolates one, and its row's owner the
 scope, partition, parent or platform its root's deliveries are bound to (a scope of the partition, for a partition's root),
 so no tenant's row names another's connection to be polled for it. One that isn't is logged and left out. A child that's an
-aggregate's part is named by its own key to its own root. A child gone, or left out by `where`, is no longer polled, and its
-cursor is swept.
+aggregate's part is named by its own key to its own root. A child is a row the model's own query for it takes, its query
+filters and `where` alike, `where` given or not. A child gone, or left out by them, is no longer polled, and its cursor is
+swept.
 
 <!-- snippet: inbound-child-root -->
 ```csharp
@@ -1110,26 +1159,79 @@ public static IServiceCollection AddAcmeStatusInbox(this IServiceCollection serv
 ```
 <!-- end-snippet -->
 
-The poll stays a read: it answers the item's status as an event, named by the item and the status, with the status as its
-cursor, so a status read again is its duplicate. The status is written by the hook, `send.WriteAsync("status", ...)`,
-held to the connection's binding, kept once per step and retried with the delivery's attempts; the item's aggregate keeps a
-later status over an earlier one's retry, since each status is a delivery of its own.
+The poll stays a read, of the vendor's changes to the item since the one its cursor names: it answers each as an event,
+named by the item and the vendor's own number for the change, with the last as its cursor, so a change read again is its
+duplicate. The status is written by the hook, `send.WriteAsync("status", ...)`, held to the connection's binding, kept once
+per step and retried with the delivery's attempts.
+
+Each status is a delivery of its own, and a page's deliveries run at once, on the Host's workers: three statuses of one item
+on a page are three writes to its aggregate together. The one that saves first wins; each other is refused `store.stale` (the
+aggregate changed since it read it) and retried with the delivery's attempts, as a failure that may pass is, so its fresh run
+reads what won. So the item's aggregate decides what a status does to it, never the order its deliveries ran in: it keeps
+the latest by the vendor's own time or sequence on each status, so an earlier status's delivery retried after a later one's
+is kept below it. A fixed ranking of statuses (queued, sent, delivered, failed) keeps the highest instead, never the latest:
+a carrier that reports failed, then delivered, would end failed.
+
+<!-- snippet: inbound-status-contract -->
+```csharp
+// A sent message's status, as Acme reports it and numbered by Acme: written by the status hook in its caller's scope, to a
+// message of its caller's own connection, which no input names.
+[Operation("acme.message_status", "acme-events", Summary = "Tracks a sent message's status as Acme reports it.", Internal = true, CallerScoped = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["acme.unknown_message"])]
+public sealed record TrackAcmeMessage(string AcmeId, long Sequence, string Status) : IOperation<Unit>;
+
+// A sent message's statuses at Acme since the one last seen, oldest first: the read its status poll sends as the connection,
+// of the caller's own account.
+[Operation("acme.message_statuses", "acme-events", Summary = "A sent message's statuses at Acme since the one last seen.", Internal = true, CallerScoped = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record ReadAcmeStatuses(string AcmeId, string? Since) : IOperation<AcmeStatuses>;
+
+public sealed record AcmeStatuses(IReadOnlyList<AcmeStatusChange> Changes);
+
+// Acme numbers a message's changes from 1, in the order the carrier made them, whatever order they're read or delivered in.
+public sealed record AcmeStatusChange(long Sequence, string Status);
+```
+<!-- end-snippet -->
+
+Its handler finds the item among its caller's connection's, never by a connection its input names
+([You write](#you-write)):
+
+<!-- snippet: inbound-status-handler -->
+```csharp
+// A message its caller's connection sent, found by the caller, never an input: the tenant's scope holds the write to the
+// tenant, not to the account the status came for.
+internal sealed class TrackAcmeMessageHandler(ISentMessages messages) : IOperationHandler<TrackAcmeMessage, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(TrackAcmeMessage operation, OperationContext context, CancellationToken ct)
+    {
+        if (await messages.FindAsync(context.PrincipalAs<ConnectionInScope>().Connection, operation.AcmeId, ct) is not { } message)
+        {
+            return Error.NotFound("acme.unknown_message", "The tenant sent no such message.");
+        }
+        message.Track(operation.Sequence, operation.Status);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
 
 <!-- snippet: inbound-status-source -->
 ```csharp
-// Each sent message's status, read from Acme's statuses for it since the last one seen, as the connection: an event per change,
-// named by the message and the status, so a status read twice is one delivery. The hook's write is the status's, held to the
-// tenant's scope and kept once per step; the aggregate keeps a later status over an earlier one's retry.
+// Each sent message's status, read from Acme's changes to it since the last one seen, as the connection: an event per change,
+// named by the message and Acme's number for it, so a change read twice is one delivery, and the last its cursor. The hook's
+// write is the change's, held to the tenant's scope and kept once per step; a page's changes are delivered at once, and the
+// one whose write loses the race to the message is retried, reading what won.
 public sealed class AcmeStatusesInbound : IInboundHook<AcmeStatus>, IInboundPoll<AcmeStatus>
 {
     public async Task<Result<InboundPage<AcmeStatus>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"messages/{poll.Child}/statuses", poll.Cursor), ct))
-            .Map(page => new InboundPage<AcmeStatus>([.. page.Items.Select(i => new InboundPolled<AcmeStatus>(
-                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Message)}", new AcmeStatus(poll.Child!, i.Message)))], page.Next));
+        (await poll.ReadAsync(new ReadAcmeStatuses(poll.Child!, poll.Cursor), ct))
+            .Map(read => new InboundPage<AcmeStatus>([.. read.Changes.Select(change => new InboundPolled<AcmeStatus>(
+                $"{Uri.EscapeDataString(poll.Child!)}/{change.Sequence}", new AcmeStatus(poll.Child!, change.Sequence, change.Status)))],
+                read.Changes is [.., var last] ? $"{last.Sequence}" : poll.Cursor));
 
     public async Task<Result<Unit>> DeliverAsync(AcmeStatus status, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
-        var tracked = await send.WriteAsync("status", new TrackAcmeMessage(status.Message, status.Status), ct);
+        var tracked = await send.WriteAsync("status", new TrackAcmeMessage(status.Message, status.Sequence, status.Status), ct);
         return tracked.IsSuccess ? Unit.Value : tracked.Error;
     }
 }
@@ -1138,12 +1240,11 @@ public sealed class AcmeStatusesInbound : IInboundHook<AcmeStatus>, IInboundPoll
 
 <!-- snippet: inbound-status-root -->
 ```csharp
-// A message a tenant's Acme account sent, its status tracked with Acme until it settles. A status never moves back, so an
-// earlier status's delivery retried after a later one's keeps the later.
+// A message a tenant's Acme account sent, its status tracked with Acme until it settles: the latest Acme reported, by the number
+// Acme gave each change, never the order the deliveries ran in. So an earlier status's delivery retried after a later one's is
+// kept below it, and a carrier's failed, then delivered, ends delivered.
 public sealed class SentMessage : IAggregateRoot
 {
-    private static readonly string[] Order = ["queued", "sent", "delivered", "failed"];
-
     private SentMessage(Guid id, Guid connection, string tenant, string acmeId, DateTimeOffset sentAt)
     {
         Id = id;
@@ -1166,16 +1267,19 @@ public sealed class SentMessage : IAggregateRoot
 
     public string Status { get; private set; }
 
+    public long StatusSequence { get; private set; }
+
     public bool Settled { get; private set; }
 
     public uint Version { get; private set; }
 
     public static SentMessage Sent(Guid id, Guid connection, string tenant, string acmeId, DateTimeOffset sentAt) => new(id, connection, tenant, acmeId, sentAt);
 
-    public void Track(string status)
+    public void Track(long sequence, string status)
     {
-        if (Array.IndexOf(Order, status) > Array.IndexOf(Order, Status))
+        if (sequence > StatusSequence)
         {
+            StatusSequence = sequence;
             Status = status;
             Settled = status is "delivered" or "failed";
         }
@@ -1183,6 +1287,19 @@ public sealed class SentMessage : IAggregateRoot
 }
 ```
 <!-- end-snippet -->
+
+A hook's write that finds a row or creates it (the conversation a sender's first text starts) races the same way: two first
+texts on one page both find none and both create it, and the store refuses the second as a duplicate of its unique key
+(`conflict`). That delivery is retried once, and its fresh run finds the first's row and writes to it: the store refuses
+a duplicate only once its writer has committed, so every racer for the key reads it then. So the write is find-or-create
+in the handler, over a unique key the store holds, never a create the hook assumes is the first: a create refused
+`conflict` on its fresh run too is the write's own duplicate, and ends the delivery refused `conflict`. A `conflict` the
+app declares under a code of its own, and `store.constraint`, stay refusals: a fresh read doesn't change them.
+
+A test polls an item with every status it means to deliver on one page: once a poll of it is kept, its next isn't due until
+its age's step has passed (a minute, for a young one, on the database's clock, which a test's `TimeProvider` doesn't move),
+so a test's poll of it before then answers `InboundPollEnd.Held`. A later status is a later poll's in production; in a
+test it's another item's.
 
 ### How a poll runs
 
@@ -1193,8 +1310,9 @@ public sealed class SentMessage : IAggregateRoot
   none, as its webhook's deliveries start a new namespace. A fan-out or a poll left running by a node that died holds back
   the next only for its `every` or its lease, not until Oxbow rescues it.
 - **A lease, then the vendor, then the page.** A poll reads nothing when its root, connection or child isn't one now, or its
-  connection's namespace isn't the one its fan-out listed. It takes its connection's (or its child's) lease in a short
-  transaction of its own, reads the vendor in none, and is cancelled before the lease ends. Then one transaction holds the
+  connection's namespace isn't the one its fan-out listed; it answers `Held` while another poll holds it, while it backs off,
+  or, for a child polled by age, until its age's step has passed since its last kept poll. It takes its connection's (or its
+  child's) lease in a short transaction of its own, reads the vendor in none, and is cancelled before the lease ends. Then one transaction holds the
   root, and its child, for share, checks it's still the connection the poll read for (its row, its owner, `where`; the child
   still its own, taken by its `where`, its owner fitting, within its ages), that the lease is still this poll's and the cursor
   the one it read from, keeps the page's events and advances the cursor. If any of it fails, none of the page is kept and
@@ -1364,7 +1482,7 @@ in a transaction that can't hold the claim.
   several roots any of them unnamed or two named alike, a `ConnectFrom` whose keys, key member or account
   aren't selections of the root's own members (or whose key member isn't `[Secret]`), a hook alone that takes webhooks, a
   poll from settings, by body or of another record, a `PollFrom` with no poll, a `PolledPer` of no root of the source, twice
-  for one, with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
+  for one (two kinds of child are [two sources](#per-child)), with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
   aged child, a held socket from settings, by body or over several roots, through
   a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
   bounds, or a source registered twice stop the app as it composes; a Host with a source and no args protector, over an inbox from before
@@ -1391,4 +1509,5 @@ operation's result in its answer is a hand-written route ([A webhook](clients.md
 
 ## Not here
 
-None yet.
+- [A delivery's connection as a Guid](decisions/a-deliverys-connection-as-a-guid.md): held; a hook's write takes its
+  connection from its caller, `context.PrincipalAs<ConnectionInScope>().Connection`.

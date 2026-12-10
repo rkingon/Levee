@@ -1002,7 +1002,7 @@ public sealed class MessageTests
         Assert.Contains("var result = await <yourDispatcher>.{2}(new {1}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>);", Fix("LEVEE127", "no test here sends it"), StringComparison.Ordinal);
         Assert.Contains("Outcomes.Failed(await <yourDispatcher>.SendAsync(new {2}(<YourArguments>), <YourPrincipal>, <yourCancellationToken>), ErrorKind.<YourKind>, \"{1}\");",
             Fix("LEVEE127", "asserts it by its kind and code"), StringComparison.Ordinal);
-        Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+        Assert.Contains("on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",
             Fix("LEVEE127", "on {0}'s wire"), StringComparison.Ordinal);
     }
 
@@ -1011,6 +1011,24 @@ public sealed class MessageTests
     {
         Assert.Contains("var result = await <yourDispatcher>.{2}; Outcomes.Failed(result, ErrorKind.<YourKind>, \"{0}\");", Fix("LEVEE128", "which no dispatcher's send or subscription here answered"), StringComparison.Ordinal);
         Assert.Contains("Outcomes.Failed(<yourResult>, ErrorKind.<YourKind>, \"<YourCode>\");", Fix("LEVEE128", "isn't a constant"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_long_ports_property_or_event_is_told_to_be_a_method_taking_the_steps_token()
+    {
+        var message = Rules.Where(r => r.Id == "LEVEE142").Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
+            .Single(m => m.Contains("whose accessors take no CancellationToken", StringComparison.Ordinal));
+
+        Assert.Contains("a port that runs long declares only methods and indexers, each taking the step's token", message, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);",
+            message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_long_ports_method_that_answers_no_task_is_told_to_answer_one()
+    {
+        Assert.StartsWith("Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);",
+            Fix("LEVEE142", "the long step waits only for a task"), StringComparison.Ordinal);
     }
 
     private static string Fix(string id, string? saying = null)

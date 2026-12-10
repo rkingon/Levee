@@ -25,7 +25,7 @@ internal static class DevTool
                 + "Fix: dotnet levee new --tool writes one, as src/<YourApp>.Tool; add it to the app's solution."),
             _ => throw new CliException(DevDatabase.SeveralTools(app.Tools)),
         };
-        var all = Dev.Find(root);
+        var all = await DevDatabase.SigningAsync(Dev.Find(root), ct);
         Dev.OneKeyPerName(all);
         var given = DevDatabase.Unset(all, app.Jobs, Environment.GetEnvironmentVariable, app.Drains);
         if (given.Count == 0)

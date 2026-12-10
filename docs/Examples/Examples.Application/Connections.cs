@@ -94,30 +94,44 @@ internal sealed class KeepAcmePaymentHandler(INotes notes) : IOperationHandler<K
 public interface IAcmeFeeds
 {
     Task<Result<AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct);
+
+    Task<Result<AcmeStatuses>> StatusesAsync(string acmeId, string? since, Sealed<AcmeAccount> account, CancellationToken ct);
+}
+
+internal sealed class ReadAcmeStatusesHandler(ITenantConnections connections, IAcmeFeeds feeds) : IOperationHandler<ReadAcmeStatuses, AcmeStatuses>
+{
+    public async Task<Result<AcmeStatuses>> HandleAsync(ReadAcmeStatuses operation, OperationContext context, CancellationToken ct) =>
+        await connections.FindAsync(context.PrincipalAs<ConnectionInScope>().Connection, ct) is { } connection
+            ? await feeds.StatusesAsync(operation.AcmeId, operation.Since, connection.Account, ct)
+            : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
 }
 
 internal sealed class ReadAcmeFeedHandler(ITenantConnections connections, IAcmeFeeds feeds) : IOperationHandler<ReadAcmeFeed, AcmeFeedPage>
 {
     public async Task<Result<AcmeFeedPage>> HandleAsync(ReadAcmeFeed operation, OperationContext context, CancellationToken ct) =>
-        await connections.FindAsync(operation.Connection, ct) is { } connection
+        await connections.FindAsync(context.PrincipalAs<ConnectionInScope>().Connection, ct) is { } connection
             ? await feeds.PageAsync(operation.Feed, operation.Cursor, connection.Account, ct)
             : Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
 }
 
 public interface ISentMessages : IRepository<SentMessage>
 {
-    Task<SentMessage?> FindAsync(string acmeId, CancellationToken ct);
+    Task<SentMessage?> FindAsync(Guid connection, string acmeId, CancellationToken ct);
 }
 
+// begin-snippet: inbound-status-handler
+// A message its caller's connection sent, found by the caller, never an input: the tenant's scope holds the write to the
+// tenant, not to the account the status came for.
 internal sealed class TrackAcmeMessageHandler(ISentMessages messages) : IOperationHandler<TrackAcmeMessage, Unit>
 {
     public async Task<Result<Unit>> HandleAsync(TrackAcmeMessage operation, OperationContext context, CancellationToken ct)
     {
-        if (await messages.FindAsync(operation.AcmeId, ct) is not { } message)
+        if (await messages.FindAsync(context.PrincipalAs<ConnectionInScope>().Connection, operation.AcmeId, ct) is not { } message)
         {
             return Error.NotFound("acme.unknown_message", "The tenant sent no such message.");
         }
-        message.Track(operation.Status);
+        message.Track(operation.Sequence, operation.Status);
         return Unit.Value;
     }
 }
+// end-snippet

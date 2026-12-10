@@ -292,9 +292,11 @@ internal static partial class NewApp
                 Assert.Null(await Authorize("member", Ada, new WorkScope("acme", ReadOnly: false)));
 
             [Fact]
-            public async Task An_owners_work_is_granted_only_in_a_tenant_where_their_role_is_checked()
+            public async Task An_owners_work_is_granted_only_where_the_database_checks_their_role()
             {
                 Assert.Null(await Authorize("owner", Ada, new WorkScope("acme", ReadOnly: false)));
+                Assert.Null(await Authorize("owner", Ada, new WorkScope(null, ReadOnly: false) { Parent = "globex" }));
+                Assert.Equal("access.unconfigured", (await Authorize("owner", Ada, new WorkScope(null, ReadOnly: false)))?.Code);
                 Assert.Equal("access.unconfigured", (await Authorize("owner", Ada, new WorkScope(null, ReadOnly: false) { Unscoped = true }))?.Code);
                 Assert.Equal("access.unconfigured", (await new AccessPolicy().AuthorizeAsync(
                     AccessRequests.For("owner", Ada, new WorkScope("acme", ReadOnly: false), Join.Invited), TestContext.Current.CancellationToken))?.Code);
@@ -359,7 +361,9 @@ internal static partial class NewApp
         /// The app's authorization: who may act, and in which scope. Refuses every access it doesn't know, so a new one is
         /// closed until it's written here. A member is granted by their kind: the database admits them only to a tenant they
         /// belong to, by what their role there grants (scope.member, scope.role), so no tenant comparison is the policy's.
-        /// No caller is 401, and a caller it doesn't grant 403.
+        /// No caller is 401, and a caller it doesn't grant 403 (access.unconfigured). Where a caller may act at all is Levee's,
+        /// judged before this is asked: a member sending a platform operation (every tenant's rows) is scope.member, whatever
+        /// this grants.
         /// </summary>
         [Refuses("access.unconfigured")]
         {{visibility}} sealed class AccessPolicy : IAccessPolicy
@@ -372,9 +376,10 @@ internal static partial class NewApp
                     ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
                     // In a tenant, the database holds a member to their membership and its role; in no one's scope, to nothing.
                     ("member", Member) => null,
-                    // An owner's work is a tenant's, where their role is checked: never in no one's scope, or a write that makes its
-                    // caller a member, whose role is the one it joins as.
-                    ("owner", Member) when request.Scope.Key is not null && request.Operation.Joins == Join.None => null,
+                    // An owner's work is a tenant's or a parent's (an organization's, at its level), where the database checks their
+                    // role there: never across every scope or in no one's, or a write that makes its caller a member, whose role is
+                    // the one it joins as.
+                    ("owner", Member) when (request.Scope.Key ?? request.Scope.Parent) is not null && request.Operation.Joins == Join.None => null,
                     (var access, AnonymousPrincipal) => Error.Unauthenticated($"'{access}' needs a caller who's signed in: sign in first."),
                     {{(jobs ? JobArm + "\n            " : "")}}var (access, _) => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
                 });

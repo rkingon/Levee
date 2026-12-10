@@ -267,18 +267,19 @@ public static class LeveeIdentityServiceCollectionExtensions
             throw new InvalidOperationException(IdentityChecks.CertificateUnset.Format(purpose, environment.EnvironmentName));
         }
         var loaded = paths.Select(p => (p.Path, Certificate: Read(p.Key, p.Path, p.Password))).ToList();
-        // OpenIddict uses the valid one that expires last; held here to be the one issued last too, so a new certificate
-        // added beside a longer-lived old one never leaves the old one in use.
+        // OpenIddict orders the certificates once, as it starts, and uses the valid one that expires last (of two together, the
+        // one given first): none valid only from later and the newest outliving the rest is what keeps "the newest signs" true;
+        // an older one expired is never that one, so it's tolerated.
         var now = DateTime.Now;
-        var valid = loaded.Where(c => c.Certificate.NotBefore <= now && now <= c.Certificate.NotAfter).ToList();
-        if (valid.Count > 1)
+        if (loaded.FirstOrDefault(c => c.Certificate.NotBefore > now) is { Path: not null } staged)
         {
-            var newest = valid.MaxBy(c => c.Certificate.NotBefore);
-            var used = valid.MaxBy(c => c.Certificate.NotAfter);
-            if (newest.Certificate.NotAfter < used.Certificate.NotAfter)
-            {
-                throw new InvalidOperationException(IdentityChecks.CertificateOutlived.Format(purpose, used.Path, newest.Path));
-            }
+            throw new InvalidOperationException(IdentityChecks.CertificateStaged.Format(purpose, staged.Path,
+                staged.Certificate.NotBefore.ToUniversalTime().ToString("u", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        var newest = loaded.OrderByDescending(c => c.Certificate.NotBefore).ThenByDescending(c => c.Certificate.NotAfter).First();
+        if (loaded.FirstOrDefault(c => c.Certificate != newest.Certificate && c.Certificate.NotAfter >= newest.Certificate.NotAfter) is { Path: not null } outliving)
+        {
+            throw new InvalidOperationException(IdentityChecks.CertificateOutlived.Format(purpose, outliving.Path, newest.Path));
         }
         return [.. loaded.Select(c => c.Certificate)];
     }
@@ -365,8 +366,13 @@ internal static class IdentityChecks
         + "the ways it declares (a passkey, a code).");
 
     public static readonly StartupCheck CertificateOutlived = new("Security",
-        "AddLeveeIdentity's {0} certificate {1} expires after {2}, which was issued later, so {1} would still be the one in use. "
-        + "Fix: replace it with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
+        "AddLeveeIdentity's {0} certificate {1} expires no sooner than {2}, the one valid from last, so {1} would be the one in use. "
+        + "Fix: replace {2} with one that expires after every other, or take {1} out of Identity:{0} once nothing it issued is still honored.");
+
+    public static readonly StartupCheck CertificateStaged = new("Security",
+        "AddLeveeIdentity's {0} certificate {1} isn't valid until {2}, and OpenIddict chooses the certificate it uses once, as the Host starts, "
+        + "so a Host started before then would never move to it. "
+        + "Fix: add {1} to Identity:{0} once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.");
 
     public static readonly StartupCheck CertificateUnreadable = new("Security",
         "AddLeveeIdentity couldn't read the certificate {1} that {0}:Path names: {2} "

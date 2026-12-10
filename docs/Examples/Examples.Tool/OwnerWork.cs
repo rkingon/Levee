@@ -11,13 +11,24 @@ namespace Examples.Tool;
 /// <summary>The owner's work, before the app runs: the database's migrations, Oxbow's side, then each role's grants, every deploy.</summary>
 public static class OwnerWork
 {
+    // begin-snippet: tool-owner-work
+    // begin-snippet: tool-platform-access
+    // The back office's access words: its own operations' (platform-admin), and every word the top role grants (owner's:
+    // owner, member). A client grants and invites no role beyond its words (access.beyond_issuer), so without them it
+    // couldn't make an organization's first owner. The access policy still lets it send only what it grants the back office.
+    public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-admin", "owner", "member"];
+    // end-snippet
+
     /// <param name="owner">The schema owner's data source: the Tool runs as the owner, never the app's role.</param>
     /// <param name="app">The app's runtime role.</param>
     /// <param name="jobs">The role that works the queue.</param>
     /// <param name="identity">Sign-in's store's role.</param>
     /// <param name="web">The web the identity provider signs people in for, registered as its client; null where none is set.</param>
-    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, string[] args, CancellationToken ct)
+    /// <param name="platform">The platform's own back office, registered as its client; null where none is set.</param>
+    public static async Task RunAsync(NpgsqlDataSource owner, string app, string jobs, string identity, WebClient? web, PlatformClient? platform,
+        string[] args, CancellationToken ct)
     {
+        // The app's migrations first, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())
         {
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
@@ -57,7 +68,8 @@ public static class OwnerWork
 
         // begin-snippet: tool-identity
         // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
-        // the identity role's grants (that schema, and nothing of the app's), and the web the provider signs people in for.
+        // the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
+        // platform's back office, limited to the access words it's registered for (PlatformAccess).
         await LeveeIdentitySetup.MigrateAsync(owner, ct);
         await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
         {
@@ -66,6 +78,10 @@ public static class OwnerWork
         if (web is not null)
         {
             await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
+        }
+        if (platform is not null)
+        {
+            await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, PlatformAccess, ct);
         }
         // end-snippet
 
@@ -134,6 +150,7 @@ public static class OwnerWork
         }
         // end-snippet
     }
+    // end-snippet
 }
 
 /// <summary>A native app's client, for an app that ships one.</summary>
@@ -150,3 +167,6 @@ public static class NativeApp
 
 /// <summary>A web's client at the identity provider: its id and secret, where it's sent back signed in, and signed out.</summary>
 public sealed record WebClient(string ClientId, string Secret, Uri Redirect, Uri SignedOut);
+
+/// <summary>The platform's own server's client at the identity provider: its id and secret.</summary>
+public sealed record PlatformClient(string ClientId, string Secret);

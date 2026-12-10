@@ -41,7 +41,7 @@ public sealed partial class CliTests
     }
 
     [Fact]
-    public async Task Generate_into_a_folder_that_wasnt_there_writes_each_project_it_wrote_into_again_as_it_was_for_a_running_watch()
+    public async Task Generate_into_a_folder_that_wasnt_there_touches_each_project_it_wrote_into_for_a_running_watch_writing_none()
     {
         await Run(_dir, "new", "Acme", "--no-build");
         var app = Path.Combine(_dir, "Acme");
@@ -57,12 +57,22 @@ public sealed partial class CliTests
         Assert.Equal(0, (await Run(app, "generate", "operation", "health.other", "Other", "--access", "anyone", "--unscoped", "--summary", "Other.")).Code);
         Assert.All(projects, p => Assert.Equal(longAgo, File.GetLastWriteTimeUtc(Path.Combine(app, "src", p, $"{p}.csproj"))));
 
-        Assert.Equal(0, (await Run(app, "generate", "operation", "billing.charge", "Charge", "--access", "anyone", "--unscoped", "--summary", "Charges.")).Code);
+        // Read-only, so a write of their contents, which would lose an edit saved meanwhile, fails the command.
+        foreach (var project in projects)
+        {
+            File.SetAttributes(Path.Combine(app, "src", project, $"{project}.csproj"), FileAttributes.ReadOnly);
+        }
+        var (code, _, error) = await Run(app, "generate", "operation", "billing.charge", "Charge", "--access", "anyone", "--unscoped", "--summary", "Charges.");
+        foreach (var project in projects)
+        {
+            File.SetAttributes(Path.Combine(app, "src", project, $"{project}.csproj"), FileAttributes.Normal);
+        }
 
+        Assert.True(code == 0, error);
         Assert.All(projects, p =>
         {
             var csproj = Path.Combine(app, "src", p, $"{p}.csproj");
-            Assert.True(File.GetLastWriteTimeUtc(csproj) > longAgo, $"{p} wasn't written again.");
+            Assert.True(File.GetLastWriteTimeUtc(csproj) > longAgo, $"{p} wasn't touched.");
             Assert.Equal(before[p], File.ReadAllBytes(csproj));
         });
     }
@@ -157,6 +167,82 @@ public sealed partial class CliTests
         Assert.Contains("IOperationHandler<CountInvoices, int>", Read("Acme", "src", "Acme.Application", "Invoices", "CountInvoicesHandler.cs"), StringComparison.Ordinal);
     }
 
+    /// <summary>Levee's types are told by name and arity, as C# tells them: <c>FeedPage</c> is the app's, <c>FeedPage&lt;T&gt;</c> Levee's.</summary>
+    [Fact]
+    public async Task Generate_answers_with_Levees_own_type_declaring_none_of_the_apps_beside_it()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+
+        var (code, _, error) = await Run(app, "generate", "operation", "sign_in.decide", "DecideSignIn", "--access", "sign-in", "--summary", "Decides who signs in.",
+            "--unscoped", "--result", "SignInAs");
+        var (page, _, pageError) = await Run(app, "generate", "operation", "feeds.page", "PageFeed", "--access", "member", "--summary", "A page of the feed.",
+            "--unscoped", "--result", "FeedPage");
+        var (rows, _, rowsError) = await Run(app, "generate", "operation", "notes.feed", "FeedNotes", "--access", "member", "--summary", "A page of notes.",
+            "--unscoped", "--result", "FeedPage<NoteRow>");
+
+        Assert.Equal((0, "", 0, "", 0, ""), (code, error, page, pageError, rows, rowsError));
+        var contract = Read("Acme", "src", "Acme.Contracts", "SignIn", "DecideSignIn.cs");
+        Assert.Contains(": IOperation<SignInAs>", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record SignInAs", contract, StringComparison.Ordinal);
+        var own = Read("Acme", "src", "Acme.Contracts", "Feeds", "PageFeed.cs");
+        Assert.Contains(": IOperation<FeedPage>", own, StringComparison.Ordinal);
+        Assert.Contains("public sealed record FeedPage();", own, StringComparison.Ordinal);
+        var levees = Read("Acme", "src", "Acme.Contracts", "Notes", "FeedNotes.cs");
+        Assert.Contains(": IOperation<FeedPage<NoteRow>>", levees, StringComparison.Ordinal);
+        Assert.Contains("public sealed record NoteRow();", levees, StringComparison.Ordinal);
+        Assert.DoesNotContain("record FeedPage", levees, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A generic of the app's is found by its arity, and one the app doesn't declare is refused before anything's written: the
+    /// generator declares a record with no type parameters, which the contract couldn't name with arguments (CS0308).
+    /// </summary>
+    [Fact]
+    public async Task Generate_finds_the_apps_generic_by_arity_and_refuses_one_it_cant_declare()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+        var app = Path.Combine(_dir, "Acme");
+        var contracts = Path.Combine(app, "src", "Acme.Contracts");
+        File.WriteAllText(Path.Combine(contracts, "Pairs.cs"), "namespace Acme.Contracts;\n\npublic sealed record Pair(string Left);\n");
+
+        var (unknown, _, unknownError) = await Run(app, "generate", "operation", "feeds.page", "PageFeed", "--access", "member", "--summary", "A page of the feed.",
+            "--unscoped", "--result", "FeedPage<int,string>");
+        var (other, _, otherError) = await Run(app, "generate", "operation", "pairs.get", "GetPair", "--access", "member", "--summary", "A pair.",
+            "--unscoped", "--result", "Pair<int>");
+
+        Assert.Equal((1, 1), (unknown, other));
+        Assert.Contains("--result FeedPage<int,string> names FeedPage with 2 type arguments, which the Contracts project doesn't declare", unknownError, StringComparison.Ordinal);
+        Assert.Contains("Fix: declare it in the Contracts project first, public sealed record FeedPage<T1, T2>(<YourMembers>);", unknownError, StringComparison.Ordinal);
+        Assert.Contains("public sealed record Pair<T>(<YourMembers>);", otherError, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(contracts, "Feeds")));
+        Assert.False(Directory.Exists(Path.Combine(contracts, "Pairs")));
+
+        File.WriteAllText(Path.Combine(contracts, "FeedPages.cs"), "namespace Acme.Contracts.Paging;\n\npublic sealed record FeedPage<TItem, TCursor>(TItem Item, TCursor Cursor);\n");
+        var (declared, _, declaredError) = await Run(app, "generate", "operation", "feeds.page", "PageFeed", "--access", "member", "--summary", "A page of the feed.",
+            "--unscoped", "--result", "FeedPage<int,string>");
+
+        Assert.Equal((0, ""), (declared, declaredError));
+        var contract = Read("Acme", "src", "Acme.Contracts", "Feeds", "PageFeed.cs");
+        Assert.Contains(": IOperation<FeedPage<int,string>>", contract, StringComparison.Ordinal);
+        Assert.Contains("using Acme.Contracts.Paging;", contract, StringComparison.Ordinal);
+        Assert.DoesNotContain("record FeedPage", contract, StringComparison.Ordinal);
+    }
+
+    /// <summary>The namespace is the operation name's: a dotted type is refused with the name alone to write.</summary>
+    [Fact]
+    public async Task Generate_refuses_a_dotted_type_saying_its_namespace_is_the_operation_names()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "reports.create", "Reports.CreateReport", "--access", "member",
+            "--summary", "Creates a report.", "--unscoped");
+
+        Assert.Equal(1, code);
+        Assert.Contains("the type's namespace comes from the operation name's prefix (reports.create puts it in each project's Reports namespace)", error, StringComparison.Ordinal);
+        Assert.Contains("Fix: dotnet levee generate operation reports.create CreateReport ...", error, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Generate_a_subscription_its_handler_watching_reading_then_following()
     {
@@ -213,6 +299,37 @@ public sealed partial class CliTests
         Assert.Contains("public sealed record ListTenants() : IOperation<Unit>;", contract, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Generate_at_a_parents_level_its_input_naming_the_parent()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "organizations.grant", "GrantOrganizationMember", "--access", "owner",
+            "--summary", "Changes a member's role in the organization.", "--parent-by", "Organization", "--writes", "--idempotency", "idempotent");
+
+        Assert.True(code == 0, error);
+        var contract = Read("Acme", "src", "Acme.Contracts", "Organizations", "GrantOrganizationMember.cs");
+        Assert.Contains("""[Operation("organizations.grant", "owner", Summary = "Changes a member's role in the organization.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Level = ScopeLevel.Parent)]""", contract, StringComparison.Ordinal);
+        Assert.Contains("public sealed record GrantOrganizationMember(string Organization) : IOperation<Unit>, IParentScopedOperation", contract, StringComparison.Ordinal);
+        Assert.Contains("string IParentScopedOperation.ParentKey => Organization;", contract, StringComparison.Ordinal);
+        var test = Read("Acme", "tests", "Acme.Tests", "Organizations", "GrantOrganizationMemberTests.cs");
+        Assert.Contains("Assert.Equal(ScopeLevel.Parent, operation.Level);", test, StringComparison.Ordinal);
+        Assert.Contains("""new GrantOrganizationMember(Unwritten<string>("the Organization it's sent in"))""", test, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Generate_refuses_a_subscription_at_a_parents_level_as_LEVEE124_would()
+    {
+        await Run(_dir, "new", "Acme", "--no-build");
+
+        var (code, _, error) = await Run(Path.Combine(_dir, "Acme"), "generate", "operation", "organizations.watch", "WatchOrganization", "--access", "member",
+            "--summary", "s", "--parent-by", "Organization", "--subscription", "--result", "OrganizationView");
+
+        Assert.Equal(1, code);
+        Assert.Contains("LEVEE124", error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_dir, "Acme", "src", "Acme.Contracts", "Organizations")));
+    }
+
     [Theory]
     [InlineData("--unscoped", "Unscoped = true")]
     [InlineData("--caller-scoped", "CallerScoped = true")]
@@ -230,6 +347,8 @@ public sealed partial class CliTests
     [InlineData("--summary", "s", "--unscoped", "--platform")]
     [InlineData("--summary", "s", "--writes", "--idempotency", "none")]
     [InlineData("--summary", "s", "--platform", "--scoped-by", "Tenant")]
+    [InlineData("--summary", "s", "--parent-by", "Organization", "--scoped-by", "Tenant")]
+    [InlineData("--summary", "s", "--parent-by", "organization id")]
     [InlineData("--summary", "s", "--platform", "--writes")]
     [InlineData("--summary", "s", "--platform", "--idempotency", "none")]
     [InlineData("--summary", "s", "--platform", "--writes", "--idempotency", "maybe")]

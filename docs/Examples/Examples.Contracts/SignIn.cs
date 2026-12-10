@@ -28,11 +28,15 @@ public sealed record DecideSignIn(string Subject, string Client, bool Guest, boo
 // end-snippet
 
 // begin-snippet: staff-grant
-// The platform's grant of staff: to one address, or to every verified email at a domain. Whoever it matches as they sign in
-// is staff where the sign-in decision admits them, held to the grant from then on.
-[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address, or to every address at a domain.", Platform = true,
+// The platform's grants of staff: to one address, or to every verified email at a domain. Whoever one matches as they sign
+// in is staff where the sign-in decision admits them, held to the grant from then on.
+[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address.", Platform = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantStaff([property: Personal] string? Address, string? Domain) : IOperation<StaffGranted>;
+public sealed record GrantStaff([property: Personal] string Address) : IOperation<StaffGranted>;
+
+[Operation("staff.grant_domain", "platform-admin", Summary = "Grants staff to every verified email at a domain.", Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaffDomain(string Domain) : IOperation<StaffGranted>;
 
 public sealed record StaffGranted(Guid Grant);
 // end-snippet

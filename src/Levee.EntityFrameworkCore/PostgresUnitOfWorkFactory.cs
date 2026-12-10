@@ -587,7 +587,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         PostgresErrorCodes.ReadOnlySqlTransaction => Error.Forbidden(LeveeErrors.UndeclaredWrite, "It tried to write, but its contract declares only reads."),
                         PostgresErrorCodes.UniqueViolation => Error.Conflict(LeveeErrors.Conflict, $"That already exists ({pg.ConstraintName})."),
                         LeveeSchema.AggregateStaleState => Error.Conflict(LeveeErrors.Stale, "The aggregate changed since its caller read it."),
-                        LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave no holder of the top role here."),
+                        LeveeSchema.LastOwnerState => Error.Conflict(LeveeErrors.LastOwner, "It would leave members here and none holding the top role: it takes "
+                            + "that role from its last holder, or grants a lesser one where no one holds it yet. Fix: grant someone the top role first, in this "
+                            + "write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
                         LeveeSchema.UninvitedState => Error.Forbidden(LeveeErrors.Uninvited, "No pending invitation here names one of the caller's verified addresses."),
                         PostgresErrorCodes.InsufficientPrivilege when pg.MessageText.Contains("row-level security", StringComparison.Ordinal) =>
@@ -753,12 +755,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.ParentLevelNotInstalled.Format(string.Join(", ", atParent), atParent.Count == 1 ? "runs" : "run", Schema));
                 }
-                // Every Host reads and registers clients through 0.12.0's functions (IRegisteredClients, the identity provider's
-                // token endpoint), so one against a schema without them doesn't start rather than fail its first client.
-                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""
-                        select coalesce(has_function_privilege(to_regprocedure('{Schema}.levee_registered_client_take(text)'), 'execute')
-                          and has_function_privilege(to_regprocedure('{Schema}.levee_registered_client_hand_over(uuid)'), 'execute'), false) as "Value"
-                        """)).SingleAsync(ct))
+                // Every Host reads and registers clients through these functions (IRegisteredClients, the identity provider's
+                // token endpoint), so one whose role can't run each doesn't start rather than fail its first client.
+                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {string.Join(" and ", LeveeSchema.ClientFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
+                    .SingleAsync(ct))
                 {
                     problems.Add(PostgresChecks.HandedOverClientsNotInstalled.Format(Schema));
                 }

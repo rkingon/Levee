@@ -175,7 +175,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     /// <summary>
     /// A call sent from inside another (its handler, or a check) does nothing its sender doesn't declare: a bug, thrown before
-    /// its handler runs (see <see cref="Sender.Exceeds"/>).
+    /// its handler runs (see <see cref="Sender.Exceeds"/>). The sender is the one <see cref="Observe"/> read: from then on the
+    /// call's own observation holds no operation current.
     /// </summary>
     private static void HoldToSender(OperationDescriptor descriptor, Observation observed)
     {
@@ -183,7 +184,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             throw new InvalidOperationException(exceeds);
         }
-        if (AmbientOperation.Current is { Scope.Parent: not null, Descriptor.ReadOnly: false } from)
+        if (observed.SentBy is { Scope.Parent: not null, Descriptor.ReadOnly: false } from)
         {
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(from.Descriptor.Name, $"sends {descriptor.Name}",
                 "send it from the caller once this write has committed, or from a partition's write"));
@@ -194,7 +195,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException(MembershipChecks.ParentTurnHeldSend.Format(holder.Descriptor.Name, descriptor.Name));
         }
         // Sent from inside another operation, it could wait on a membership row its sender holds until it commits.
-        if (descriptor.Level == ScopeLevel.Parent && !descriptor.ReadOnly && AmbientOperation.Current is { } sender)
+        if (descriptor.Level == ScopeLevel.Parent && !descriptor.ReadOnly && observed.SentBy is { } sender)
         {
             throw new InvalidOperationException(MembershipChecks.ParentWriteSent.Format(sender.Descriptor.Name, descriptor.Name));
         }

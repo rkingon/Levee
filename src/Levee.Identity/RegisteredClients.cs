@@ -42,6 +42,36 @@ internal sealed class RegisteredClientUnit(Dispatcher dispatcher)
 }
 
 /// <summary>
+/// Who a client-credentials token is issued to: a client bound to its scope key or its parent, or the platform's, bound to
+/// neither. Its caller claim and the claim that binds it come from the one it is, so a token never pairs one with another's.
+/// </summary>
+internal abstract record ClientCaller
+{
+    private ClientCaller()
+    {
+    }
+
+    public static ClientCaller Platform { get; } = new PlatformCaller();
+
+    public static ClientCaller Bound(ClientBinding binding) => new BoundCaller(binding);
+
+    /// <summary>Its caller claim, then the claim that binds it, if any.</summary>
+    public abstract IReadOnlyList<(string Type, string Value)> Claims { get; }
+
+    private sealed record PlatformCaller : ClientCaller
+    {
+        public override IReadOnlyList<(string Type, string Value)> Claims => [(LeveeClaims.Caller, LeveeClaims.Of(Caller.Platform))];
+    }
+
+    private sealed record BoundCaller(ClientBinding Binding) : ClientCaller
+    {
+        public override IReadOnlyList<(string Type, string Value)> Claims => Binding.Match<IReadOnlyList<(string, string)>>(
+            scope => [(LeveeClaims.Caller, LeveeClaims.Of(Caller.Client)), (LeveeClaims.Scope, scope)],
+            parent => [(LeveeClaims.Caller, LeveeClaims.Of(Caller.ParentClient)), (LeveeClaims.Parent, parent)]);
+    }
+}
+
+/// <summary>
 /// The hand-over, before OpenIddict authenticates a client-credentials request: a live row, let in, whose secret the request
 /// presents gets the provider's copy (an application of the token endpoint, the client-credentials grant and its access words as
 /// scopes alone, marked with the row's id), made with that secret, so no secret is kept or carried anywhere else; a copy whose row
@@ -200,9 +230,9 @@ internal sealed partial class ClientAdmissions(SignInMethods methods, Dispatcher
 
     /// <summary>A registered client's row: a scope's asked as any scope's client is, a parent's at its parent.</summary>
     public Task<Admitted> AdmitAsync(StoredClient row, string clientId, IReadOnlyCollection<string> access, CancellationToken ct) =>
-        row.Parent is { } parent
-            ? AdmitAsync(new ParentClientAttempt(clientId, parent, access.ToHashSet(StringComparer.Ordinal)), ct)
-            : AdmitAsync(new ClientAttempt(clientId, row.ScopeKey!, access.ToHashSet(StringComparer.Ordinal)), ct);
+        row.Binding.Match(
+            scope => AdmitAsync(new ClientAttempt(clientId, scope, access.ToHashSet(StringComparer.Ordinal)), ct),
+            parent => AdmitAsync(new ParentClientAttempt(clientId, parent, access.ToHashSet(StringComparer.Ordinal)), ct));
 
     public async Task<Admitted> AdmitAsync(ClientAttempt attempt, CancellationToken ct)
     {

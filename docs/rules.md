@@ -98,7 +98,8 @@ and `TimeString` are the wall clock, like `DateTime.Now`.
 ## LEVEE004: Only the dispatcher saves and commits
 
 One operation is one transaction, committed once, after the handler and the audit. A `SaveChanges` or a transaction
-of your own commits half an operation, or commits what the audit never saw.
+of your own commits half an operation, or commits what the audit never saw. A Test project is exempt: its SQL sets
+what row-level security trusts to prove a policy holds, as the app's role.
 
 Wrong:
 
@@ -899,6 +900,7 @@ part of it judged the same way:
 - **Each leaf is text the culture can't change:** a string, a `Guid`, a `bool`, a `char`, or an unsigned integer. A
   signed number (Swedish writes `-5` with U+2212, Persian with a direction mark), an enum (a value no member names is
   written as a signed number), a `decimal`, a float or a date is written one way on one worker and another on the next.
+  The key is a string, so a leaf that isn't one is a hole (`.WithIdempotencyKey($"{orderId}")`), never passed as it is.
 
 So these are refused, each where it's written:
 
@@ -3131,14 +3133,21 @@ constructor's parameter, local, `ref` or `out` parameter, nor what a method answ
 function captures it, since it may run once the step has ended; no locator resolves it; its adapter isn't made by hand; its members, those it inherits included, aren't made a delegate. It's handed on only as itself: not as an interface it
 extends, `object` or a type parameter (a member it inherits is still called on it, `((IRuns)builds).RunAsync(t)`), since
 nothing follows it there; a method or delegate handed as the step's run takes it as the port, and a pattern that names
-it (`builds is { } alias`) keeps it in a local. Each of its methods takes a `CancellationToken`,
-and is passed the one it was handed (the lambda's, or a helper's own parameter, never written), as is a helper the port is handed to, never
+it (`builds is { } alias`) keeps it in a local. Its instance members, those it inherits included, are only methods and
+indexers, each taking a `CancellationToken`: a property's or an event's accessors can't take one, and run the adapter all
+the same, so what a property would answer, or an event tell the step, is a method's (`Task<Result<string>> StartedAsync(CancellationToken ct)`).
+Each method answers `Task`, `Task<T>`, `ValueTask` or `ValueTask<T>`, never `void` or anything else, so no adapter's is
+`async void`, which the step couldn't wait for (an indexer's accessor is never async). A static member runs no adapter, so
+it's none of this rule's: it's declared and called as any static member is. Each
+is passed the token it was handed (the lambda's, or a helper's own parameter, never written: no assignment, deconstruction,
+`ref` or `out`, or `ref` taken to it), as is a helper the port is handed to, never
 `CancellationToken.None`, `default`, one captured from outside the step or a source of its own, so the run's timeout, the node's shutdown and the run's cancellation reach it. A
 deadline of the adapter's own is linked to that token inside the adapter.
 
 The step disposes the port's adapter as its run completes, so the port's task is the step's to wait for: awaited where
 it's called, or what a function that isn't async returns, which is that function's own completion. Kept in a local,
-discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`), it can outlive
+discarded, handed to `Task.WhenAll` or `ContinueWith`, or returned where cleanup runs first (a `finally`, a `using`, a `foreach`
+disposing its enumerator, which one over an array, a string or a span doesn't), it can outlive
 the step: whatever runs between the call and its await may end the step first. A helper the port is handed to is
 waited for the same way, so it's never `async void` or an iterator. A `nameof` names the port without running anything.
 

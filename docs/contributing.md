@@ -75,7 +75,8 @@ internal sealed class CreateNoteHandler(INotes notes) : IOperationHandler<Create
 A page names it on a line of its own: `<!-- snippet: operation-handler -->`. `npm run snippets` (in `site/`) writes a
 copy beneath it, up to `<!-- end-snippet -->`, so the page reads whole on GitHub and in `dotnet levee explain`;
 `npm test` fails on a copy that isn't the source's, and the site's build always reads the source. A page naming a
-snippet that doesn't exist fails both.
+snippet that doesn't exist fails both. A snippet may hold others (a method whole, and a step of it a page shows apart),
+and its copy leaves their markers out.
 
 A wrong shape is a file of its own in `docs/Examples/Wrong/`, outside every project, opening with the rule it breaks
 and the role it's in:

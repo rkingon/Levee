@@ -46,7 +46,9 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
 
     private static async Task<StaffSeen> GrantAsync(Dispatcher dispatcher, string? address = null, string? domain = null)
     {
-        var granted = await dispatcher.SendAsync(new GrantStaff(address, domain), Admin, Ct);
+        var granted = address is not null
+            ? await dispatcher.SendAsync(new GrantStaff(address), Admin, Ct)
+            : await dispatcher.SendAsync(new GrantStaffDomain(domain!), Admin, Ct);
         Assert.True(granted.IsSuccess, granted.Error?.Message);
         return granted.Value;
     }
@@ -77,9 +79,9 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         var (cys, dis) = (await staff.MatchAsync(cy, ["CY@TEAM.CORP.TEST"], Ct), await staff.MatchAsync(di, ["+15550100", "DI@TEAM.CORP.TEST"], Ct));
         var listed = (await dispatcher.SendAsync(new ListStaff(), Admin, Ct)).Value;
 
-        Assert.Equal((byAddress.Id, "ADA@CORP.TEST", (string?)null), (again.Id, byAddress.Address, byAddress.Domain));
+        Assert.Equal((byAddress.Id, StaffTarget.Address, "ADA@CORP.TEST"), (again.Id, byAddress.Target, byAddress.To));
         Assert.Empty(byAddress.Subjects);
-        Assert.Equal("TEAM.CORP.TEST", byDomain.Domain);
+        Assert.Equal((StaffTarget.Domain, "TEAM.CORP.TEST"), (byDomain.Target, byDomain.To));
         Assert.Equal((byAddress.Id, (Guid?)null, byAddress.Id), (first, second, later));
         Assert.Equal((byDomain.Id, byDomain.Id), (cys, dis));
         Assert.Equal([ada], listed.Single(g => g.Id == byAddress.Id).Subjects);
@@ -95,6 +97,29 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         var regranted = await GrantAsync(dispatcher, domain: "team.corp.test");
         Assert.Equal(regranted.Id, await staff.MatchAsync(cy, ["CY@TEAM.CORP.TEST"], Ct));
         Assert.False(await staff.LiveAsync(byDomain.Id, cy, Ct));
+    }
+
+    [Fact]
+    public async Task A_person_staff_by_a_domain_takes_an_address_grant_made_since_so_no_one_else_can()
+    {
+        var (app, _) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var staff = new StaffUnit(dispatcher);
+        var (ada, bo) = (Unique("ada"), Unique("bo"));
+        var byDomain = await GrantAsync(dispatcher, domain: "corp.test");
+        var before = await staff.MatchAsync(ada, ["ADA@CORP.TEST"], Ct);
+
+        var byAddress = await GrantAsync(dispatcher, address: "ada@corp.test");
+        var again = await staff.MatchAsync(ada, ["ADA@CORP.TEST"], Ct);
+        Assert.True((await dispatcher.SendAsync(new RevokeStaff(byDomain.Id), Admin, Ct)).Value);
+        var bos = await staff.MatchAsync(bo, ["ADA@CORP.TEST"], Ct);
+        var adas = await staff.MatchAsync(ada, [], Ct);
+
+        Assert.Equal((byDomain.Id, byDomain.Id), (before, again));
+        Assert.Null(bos);
+        Assert.Equal(byAddress.Id, adas);
+        Assert.Equal([ada], (await dispatcher.SendAsync(new ListStaff(), Admin, Ct)).Value.Single(g => g.Id == byAddress.Id).Subjects);
     }
 
     [Fact]
@@ -151,7 +176,7 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
 
         // A run-time check of Levee's: refused as internal, its message in the log.
         var inTenant = await dispatcher.SendAsync(new GrantStaffInTenant("acme", "eve@corp.test"), new Member("ada", "acme"), Ct);
-        var notADomain = await dispatcher.SendAsync(new GrantStaff(null, "corp"), Admin, Ct);
+        var notADomain = await dispatcher.SendAsync(new GrantStaffDomain("corp"), Admin, Ct);
         await using var connection = new NpgsqlConnection(app);
         await connection.OpenAsync(Ct);
         var direct = await Assert.ThrowsAsync<PostgresException>(async () =>
@@ -171,13 +196,32 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
+    public async Task A_kept_read_reaching_the_staff_list_through_another_is_never_kept_past_a_sign_in()
+    {
+        var (app, _) = await DatabaseAsync();
+        using var host = Build(app);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        await GrantAsync(dispatcher, address: "fay@corp.test");
+        var fay = Unique("fay");
+
+        var before = await dispatcher.SendAsync(new KeptStaff("acme"), new Member("ada", "acme"), Ct);
+        // Matched as she signs in, outside any operation, so no generation moves: only an answer never kept sees her.
+        await new StaffUnit(dispatcher).MatchAsync(fay, ["FAY@CORP.TEST"], Ct);
+        var after = await dispatcher.SendAsync(new KeptStaff("acme"), new Member("ada", "acme"), Ct);
+
+        Assert.True(before.IsSuccess, before.Error?.Message);
+        Assert.Empty(before.Value);
+        Assert.Equal([fay], after.Value);
+    }
+
+    [Fact]
     public async Task Staff_undeclared_are_refused_at_their_first_grant_and_declared_need_the_schema_that_keeps_them()
     {
         var (app, owner) = await DatabaseAsync();
         using (var undeclared = Build(app, declared: false))
         {
             await undeclared.StartAsync(Ct);
-            var refused = await undeclared.Services.GetRequiredService<Dispatcher>().SendAsync(new GrantStaff("eve@corp.test", null), Admin, Ct);
+            var refused = await undeclared.Services.GetRequiredService<Dispatcher>().SendAsync(new GrantStaff("eve@corp.test"), Admin, Ct);
             Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
             await undeclared.StopAsync(Ct);
         }

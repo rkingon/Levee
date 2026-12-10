@@ -47,29 +47,37 @@ export function unbuilt(file, projects = built(), exists = (p) => fs.existsSync(
 	return `${file} is in no project, so nothing compiles it: put it in an example project of its role, or a wrong shape in ${examples}/Wrong.`;
 }
 
+/**
+ * One file's snippets, added to `found` by name. A snippet may hold others (a whole method, and each step of it a page
+ * shows apart), and its copy leaves their markers out.
+ */
+export function regions(file, text, found = new Map(), projects = built()) {
+	const lines = text.split('\n');
+	const open = [];
+	lines.forEach((line, i) => {
+		const named = begin.exec(line);
+		if (named) {
+			const taken = found.get(named[1])?.file ?? (open.some((o) => o.name === named[1]) ? file : undefined);
+			if (taken) throw new Error(`${file}:${i + 1}: snippet ${named[1]} is also in ${taken}.`);
+			open.push({ name: named[1], from: i + 1 });
+		} else if (end.test(line)) {
+			const closed = open.pop();
+			if (!closed) throw new Error(`${file}:${i + 1}: end-snippet with no snippet open.`);
+			const outside = unbuilt(file, projects);
+			if (outside) throw new Error(`Snippet ${closed.name}: ${outside}`);
+			const code = lines.slice(closed.from, i).filter((l) => !begin.test(l) && !end.test(l));
+			found.set(closed.name, { file, code: dedent(code), language: languages[path.extname(file)] });
+		}
+	});
+	if (open.length) throw new Error(`${file}: snippet ${open[0].name} never ends.`);
+	return found;
+}
+
 /** Every snippet in docs/Examples, by name: its code and the file it's in. */
 export function snippets() {
 	const found = new Map();
 	const projects = built();
-	for (const file of files(examples)) {
-		const lines = read(file).split('\n');
-		let open;
-		lines.forEach((line, i) => {
-			const named = begin.exec(line);
-			if (named) {
-				if (open) throw new Error(`${file}:${i + 1}: snippet ${named[1]} begins inside ${open.name}.`);
-				if (found.has(named[1])) throw new Error(`${file}:${i + 1}: snippet ${named[1]} is also in ${found.get(named[1]).file}.`);
-				open = { name: named[1], from: i + 1 };
-			} else if (end.test(line)) {
-				if (!open) throw new Error(`${file}:${i + 1}: end-snippet with no snippet open.`);
-				const outside = unbuilt(file, projects);
-				if (outside) throw new Error(`Snippet ${open.name}: ${outside}`);
-				found.set(open.name, { file, code: dedent(lines.slice(open.from, i)), language: languages[path.extname(file)] });
-				open = undefined;
-			}
-		});
-		if (open) throw new Error(`${file}: snippet ${open.name} never ends.`);
-	}
+	for (const file of files(examples)) regions(file, read(file), found, projects);
 	return found;
 }
 

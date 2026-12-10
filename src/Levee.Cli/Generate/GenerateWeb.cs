@@ -87,7 +87,7 @@ internal static partial class GenerateWeb
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var version = central is null ? GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts)) : null;
         // An app whose Host signs people in with Levee.Identity: the web signs in through it everywhere, Development too.
-        var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(DevDatabase.SignsIn);
+        var signsIn = !isPublic && Files.ProjectsOf(app.Root, "Host").Any(h => File.ReadAllText(h).Contains("Levee.Identity", StringComparison.Ordinal));
         // An app made before its caller was a member alone reads a tenant claim too: its new web's Development sign-in asks for it.
         var readsTenant = !isPublic && !signsIn && Files.ProjectsOf(app.Root, "Host").Concat(Files.ProjectsOf(app.Root, "Composition"))
             .SelectMany(p => Directory.EnumerateFiles(Path.GetDirectoryName(p)!, "*.cs", SearchOption.AllDirectories)

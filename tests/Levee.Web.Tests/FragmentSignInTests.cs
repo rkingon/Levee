@@ -16,6 +16,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.Net.Http.Headers;
@@ -57,6 +58,9 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     /// <summary>How long the slow fragment's load takes on the web's clock, and whether it's then refused as unavailable.</summary>
     private TimeSpan _slow = TimeSpan.FromSeconds(3);
     private bool _slowFails;
+
+    /// <summary>What a live request's response is written through, in place of its own.</summary>
+    private Func<Stream, Stream>? _body;
 
     /// <summary>The subscription's answers in turn, the last for every one after; one that ends at once by default.</summary>
     private readonly Queue<Func<HttpResponseMessage>> _events = new();
@@ -172,6 +176,10 @@ public sealed class FragmentSignInTests : IAsyncDisposable
             if (http.Request.Path.StartsWithSegments("/live", StringComparison.Ordinal))
             {
                 _time.Advance(Once(ref _asItOpens));
+                if (_body is not null)
+                {
+                    http.Response.Body = _body(http.Response.Body);
+                }
             }
             return next(http);
         });
@@ -196,13 +204,23 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     private Task<string> SessionAsync() => LeveeWebSession.CookieAsync(_web!.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person"));
 
     /// <summary>A session as the provider issued it, refreshable: a fifteen-minute access token and a refresh token.</summary>
-    private async Task<string> RefreshableAsync(string? access = "first-access", bool expires = true)
+    private async Task<string> RefreshableAsync(string? access = "first-access", bool expires = true, bool inSeconds = false)
     {
         await using var scope = _web!.Services.CreateAsyncScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
         var now = _time.GetUtcNow();
         var properties = new AuthenticationProperties();
-        LeveeSignIn.Begin(properties, now, scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>());
+        var options = scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>();
+        if (inSeconds)
+        {
+            // As 0.11.0 began a session.
+            properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            properties.Items["levee.session_ends"] = (now + options.SessionLifetime).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        }
+        else
+        {
+            LeveeSignIn.Begin(properties, now, options);
+        }
         properties.StoreTokens([
             .. access is null ? Array.Empty<AuthenticationToken>() : [new AuthenticationToken { Name = "access_token", Value = access }],
             new AuthenticationToken { Name = "refresh_token", Value = "first-refresh" },
@@ -479,13 +497,16 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     }
 
     /// <summary>
-    /// A recheck shorter than the time a refresh's answer is shared, and a provider that keeps the refresh token: the stream
-    /// opened past it is refreshed anew, not handed the answer from a recheck ago, which would leave it nothing to push.
+    /// A recheck shorter than the time a refresh's answer is shared, and a provider that keeps the refresh token, saying none
+    /// or the same one back: the stream opened past it is refreshed anew, not handed the answer from a recheck ago, which
+    /// would leave it nothing to push.
     /// </summary>
-    [Fact]
-    public async Task A_stream_opened_a_recheck_after_the_last_refresh_is_refreshed_anew_and_pushes()
+    [Theory]
+    [InlineData("""{"access_token":"next-access","expires_in":900}""")]
+    [InlineData("""{"access_token":"next-access","refresh_token":"first-refresh","expires_in":900}""")]
+    public async Task A_stream_opened_a_recheck_after_the_last_refresh_is_refreshed_anew_and_pushes(string answer)
     {
-        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"next-access","expires_in":900}""", Encoding.UTF8, "application/json") };
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
         await WebAsync(recheck: TimeSpan.FromSeconds(5));
         var cookie = await RefreshableAsync();
         _time.Advance(TimeSpan.FromSeconds(5));
@@ -496,6 +517,122 @@ public sealed class FragmentSignInTests : IAsyncDisposable
 
         Assert.Contains("event: notes", body, StringComparison.Ordinal);
         Assert.Equal(2, _asked.Count);
+    }
+
+    /// <summary>
+    /// Refreshed between seconds and opened again on the second its recheck would be due had the instant been cut to it: the
+    /// cookie, the shared answer and the stream's deadline count the same instant, so the stream isn't due, and pushes.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"access_token":"next-access","expires_in":900}""")]
+    [InlineData("""{"access_token":"next-access","refresh_token":"first-refresh","expires_in":900}""")]
+    public async Task A_stream_opened_short_of_a_recheck_after_a_refresh_between_seconds_pushes(string answer)
+    {
+        _provider = () => new(HttpStatusCode.OK) { Content = new StringContent(answer, Encoding.UTF8, "application/json") };
+        await WebAsync(recheck: TimeSpan.FromSeconds(5));
+        var cookie = await RefreshableAsync();
+        _time.Advance(TimeSpan.FromMilliseconds(5750));
+        using var refreshed = await SendAsync("/acme/notes/held", cookie);
+        _time.Advance(TimeSpan.FromMilliseconds(4250));
+
+        var body = await (await SendAsync("/live?levee-reopened=1", Cookies(refreshed.Headers.GetValues("Set-Cookie")), As.Stream)).Content.ReadAsStringAsync(Ct);
+
+        Assert.Contains("event: notes", body, StringComparison.Ordinal);
+        Assert.Single(_asked);
+    }
+
+    /// <summary>A cookie 0.11.0 wrote, its instants in Unix seconds alone, is read as it says: not yet due, then due.</summary>
+    [Fact]
+    public async Task A_session_whose_cookie_holds_its_instants_in_seconds_is_refreshed_as_it_says()
+    {
+        await WebAsync(recheck: TimeSpan.FromSeconds(5));
+        var cookie = await RefreshableAsync(inSeconds: true);
+        _time.Advance(TimeSpan.FromSeconds(4));
+        using var held = await SendAsync("/acme/notes/held", cookie);
+        var unasked = _asked.Count;
+        _time.Advance(TimeSpan.FromSeconds(1));
+        using var due = await SendAsync("/acme/notes/held", cookie);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (held.StatusCode, due.StatusCode));
+        Assert.Equal((0, 1), (unasked, _asked.Count));
+        Assert.Equal(["first-access", "next-access"], Bearers("/ops/notes.list"));
+    }
+
+    /// <summary>
+    /// A rolling deploy, a 0.11.0 replica beside this one: the browser's cookie keeps its session on both, as it begins, once
+    /// this replica refreshes it, and once that one does, which rewrites its seconds and leaves their tick behind.
+    /// </summary>
+    [Fact]
+    public async Task A_session_holds_on_a_replica_of_0_11_0_beside_this_one_whichever_refreshes_it()
+    {
+        var recheck = TimeSpan.FromSeconds(5);
+        await WebAsync(recheck: recheck);
+        _time.Advance(TimeSpan.FromMilliseconds(750));
+        var begun = await RefreshableAsync();
+        var asBegun = Eleven(begun, recheck);
+        _time.Advance(TimeSpan.FromMilliseconds(5500));
+        using var refreshed = await SendAsync("/acme/notes/held", begun);
+        var ours = Cookies(refreshed.Headers.GetValues("Set-Cookie"));
+        var asOurs = Eleven(ours, recheck);
+        _time.Advance(TimeSpan.FromMilliseconds(5500));
+        var asDue = Eleven(ours, recheck);
+        var theirs = ElevenRefreshes(ours, "eleven-access");
+        var asTheirs = Eleven(theirs, recheck);
+        // Short of a recheck after 0.11.0's refresh, though well past this replica's, whose tick it left behind.
+        _time.Advance(TimeSpan.FromMilliseconds(3750));
+
+        using var after = await SendAsync("/acme/notes/held", theirs);
+
+        Assert.Equal(("kept", "kept", "due", "kept"), (asBegun, asOurs, asDue, asTheirs));
+        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
+        Assert.Single(_asked);
+        Assert.Equal(["next-access", "eleven-access"], Bearers("/ops/notes.list"));
+    }
+
+    private CookieAuthenticationOptions CookieOptions =>
+        _web!.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+
+    private AuthenticationTicket Ticket(string cookie)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Headers.Cookie = cookie;
+        return CookieOptions.TicketDataFormat.Unprotect(CookieOptions.CookieManager.GetRequestCookie(http, CookieOptions.Cookie.Name!))
+            ?? throw new InvalidOperationException("The cookie isn't a session.");
+    }
+
+    /// <summary>
+    /// What a 0.11.0 replica's validation makes of the cookie now, as its <c>Times</c> reads it: ended, due a refresh, or kept
+    /// as it is.
+    /// </summary>
+    private string Eleven(string cookie, TimeSpan recheck)
+    {
+        var properties = Ticket(cookie).Properties;
+        var now = _time.GetUtcNow();
+        var expires = properties.GetTokenValue("expires_at") is { } at && DateTimeOffset.TryParse(at, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var e) ? e : DateTimeOffset.MinValue;
+        var refreshed = properties.Items.TryGetValue("levee.refreshed", out var r) && long.TryParse(r, CultureInfo.InvariantCulture, out var s) ? DateTimeOffset.FromUnixTimeSeconds(s) : DateTimeOffset.MinValue;
+        var ends = properties.Items.TryGetValue("levee.session_ends", out var d) && long.TryParse(d, CultureInfo.InvariantCulture, out var u) ? DateTimeOffset.FromUnixTimeSeconds(u) : DateTimeOffset.MinValue;
+        return now >= ends || properties.GetTokenValue("access_token") is not { Length: > 0 } ? "ended"
+            : expires - now > LeveeSignIn.NearExpiry(expires - refreshed) && now - refreshed < recheck ? "kept"
+            : "due";
+    }
+
+    /// <summary>The cookie as a 0.11.0 replica renews it on a refresh answered now: its tokens and its refresh in Unix seconds, every other item as it was.</summary>
+    private string ElevenRefreshes(string cookie, string access)
+    {
+        var ticket = Ticket(cookie);
+        var properties = ticket.Properties;
+        var now = _time.GetUtcNow();
+        var ends = DateTimeOffset.FromUnixTimeSeconds(long.Parse(properties.Items["levee.session_ends"]!, CultureInfo.InvariantCulture));
+        properties.StoreTokens([
+            new AuthenticationToken { Name = "access_token", Value = access },
+            new AuthenticationToken { Name = "refresh_token", Value = properties.GetTokenValue("refresh_token")! },
+            new AuthenticationToken { Name = "expires_at", Value = now.AddSeconds(900).ToString("o", CultureInfo.InvariantCulture) },
+        ]);
+        properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
+        var http = new DefaultHttpContext();
+        CookieOptions.CookieManager.AppendResponseCookie(http, CookieOptions.Cookie.Name!, CookieOptions.TicketDataFormat.Protect(ticket), CookieOptions.Cookie.Build(http));
+        return Cookies(http.Response.Headers.SetCookie);
     }
 
     /// <summary>
@@ -575,6 +712,105 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Contains("event: notes\ndata: <p>Ship it</p>", feed, StringComparison.Ordinal);
         Assert.Empty(Bearers("/ops/notes.list"));
         Assert.Empty(_asked);
+    }
+
+    /// <summary>
+    /// A stream whose callback made a push, then nothing: it ends as its token is due a refresh, for the browser to open it
+    /// again, not at its next push, however long that is.
+    /// </summary>
+    [Fact]
+    public async Task An_idle_stream_whose_callback_pushed_ends_as_its_token_is_due_a_refresh()
+    {
+        await WebAsync(recheck: TimeSpan.FromMinutes(5), live: o => (o.LiveCoalesce, o.LiveRecheck, o.LiveKeepAlive) = (TimeSpan.Zero, TimeSpan.FromDays(1), TimeSpan.FromHours(1)));
+        var cookie = await RefreshableAsync();
+        var held = new System.IO.Pipelines.Pipe();
+        _events.Enqueue(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } });
+        await held.Writer.WriteAsync(Encoding.UTF8.GetBytes(Following + Note), Ct);
+
+        using var stream = await SendAsync("/live/each", cookie, As.Stream, completion: HttpCompletionOption.ResponseHeadersRead);
+        await using var body = await stream.Content.ReadAsStreamAsync(Ct);
+        var said = new StringBuilder();
+        await ReadAsync(body, said, s => Pushes(s) == 1);
+        var pushed = said.Length;
+        // Its end, or a keep-alive an hour on, which would be the stream held open past the token.
+        var rest = ReadAsync(body, said, s => s.IndexOf("levee:keepalive", pushed, StringComparison.Ordinal) >= 0);
+        for (var waited = 0; !rest.IsCompleted; waited += 20)
+        {
+            Assert.True(waited < 5_000, "It didn't end.");
+            _time.Advance(TimeSpan.FromMinutes(6));
+            await Task.Delay(20, Ct);
+        }
+        await rest;
+        await held.Writer.CompleteAsync();
+
+        Assert.DoesNotContain("levee:keepalive", said.ToString()[pushed..], StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", said.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A burst rendered in time, its first push's write held up by the browser past the token's refresh: the stream ends
+    /// there, its next push not sent.
+    /// </summary>
+    [Fact]
+    public async Task A_push_whose_turn_comes_past_the_tokens_refresh_is_not_sent_though_it_rendered_in_time()
+    {
+        var (cookie, past) = await DueAsync(Deadline.TokensRefresh);
+        _slow = TimeSpan.Zero;
+        var paused = new Paused("event: notes");
+        _body = response => paused.Over(response);
+
+        var streaming = SendAsync("/live/two", cookie, As.Stream);
+        await paused.Reached.WaitAsync(Ct);
+        _time.Advance(past);
+        paused.Release();
+        var body = await (await streaming).Content.ReadAsStringAsync(Ct);
+
+        Assert.Equal(2, Bearers("/ops/notes.list").Count());
+        Assert.Contains("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>A response that holds the first write saying <paramref name="awaited"/> until it's released, as a browser slow to read does.</summary>
+    private sealed class Paused(string awaited)
+    {
+        private readonly string _awaited = awaited;
+        private readonly TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Reached => _reached.Task;
+
+        public void Release() => _released.TrySetResult();
+
+        public Stream Over(Stream response) => new Writes(this, response);
+
+        private sealed class Writes(Paused paused, Stream response) : Stream
+        {
+            public override bool CanRead => false;
+            public override bool CanSeek => false;
+            public override bool CanWrite => true;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+            public override void Flush() => response.Flush();
+            public override Task FlushAsync(CancellationToken cancellationToken) => response.FlushAsync(cancellationToken);
+            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+            public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+                WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+            public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                await response.WriteAsync(buffer, cancellationToken);
+                if (Encoding.UTF8.GetString(buffer.Span).Contains(paused._awaited, StringComparison.Ordinal) && paused._reached.TrySetResult())
+                {
+                    await response.FlushAsync(cancellationToken);
+                    await paused._released.Task.WaitAsync(cancellationToken);
+                }
+            }
+        }
     }
 
     [Fact]

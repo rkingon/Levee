@@ -410,3 +410,7 @@ and whether a read whose count can't be taken runs, are the app's. Everything el
 - [A paid vendor call's record that outlives a rollback](decisions/vendor-call-record-as-internal-operation.md): an
   internal operation of its own ([above](#a-record-that-outlives-its-operations-rollback)); a billed send's is Levee's.
 - [Helpers and constants public from Composition](decisions/composition-exposes-only-registration.md): only registration.
+- [A `--joins` flag on `generate operation`](decisions/generate-operation-joins.md): held; `Joins = Join.Found` or
+  `Join.Invited` on the generated write.
+- [A `Guid` scope key from `generate operation`](decisions/generate-operation-a-guid-scope-key.md): held; change the
+  generated `string` to `Guid` and its key to `.ToString()`.

@@ -9,7 +9,7 @@ namespace Examples.Projection;
 public sealed class AcmeEventsPoll : IInboundPoll<AcmeEvent>
 {
     public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, "events", poll.Cursor), ct))
+        (await poll.ReadAsync(new ReadAcmeFeed("events", poll.Cursor), ct))
             .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(i.Id, new AcmeEvent(i.Note, i.Message)))], page.Next));
 }
 // end-snippet
@@ -19,7 +19,7 @@ public sealed class AcmeEventsPoll : IInboundPoll<AcmeEvent>
 public sealed class AcmeStatementsInbound : IInboundHook<AcmeEvent>, IInboundPoll<AcmeEvent>
 {
     public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, "statements", poll.Cursor), ct))
+        (await poll.ReadAsync(new ReadAcmeFeed("statements", poll.Cursor), ct))
             .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(i.Id, new AcmeEvent(i.Note, i.Message)))], page.Next));
 
     public async Task<Result<Unit>> DeliverAsync(AcmeEvent statement, InboundDelivery delivery, InboundSender send, CancellationToken ct)
@@ -36,29 +36,31 @@ public sealed class AcmeStatementsInbound : IInboundHook<AcmeEvent>, IInboundPol
 public sealed class AcmeMailboxPoll : IInboundPoll<AcmeEvent>
 {
     public async Task<Result<InboundPage<AcmeEvent>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"mailboxes/{poll.Child}", poll.Cursor), ct))
+        (await poll.ReadAsync(new ReadAcmeFeed($"mailboxes/{poll.Child}", poll.Cursor), ct))
             .Map(page => new InboundPage<AcmeEvent>([.. page.Items.Select(i => new InboundPolled<AcmeEvent>(
                 $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Id)}", new AcmeEvent(i.Note, i.Message)))], page.Next));
 }
 // end-snippet
 
-/// <summary>A sent message's status as Acme reports it.</summary>
-public sealed record AcmeStatus(string Message, string Status);
+/// <summary>A sent message's status as Acme reports it, numbered by Acme in the order the carrier made its changes.</summary>
+public sealed record AcmeStatus(string Message, long Sequence, string Status);
 
 // begin-snippet: inbound-status-source
-// Each sent message's status, read from Acme's statuses for it since the last one seen, as the connection: an event per change,
-// named by the message and the status, so a status read twice is one delivery. The hook's write is the status's, held to the
-// tenant's scope and kept once per step; the aggregate keeps a later status over an earlier one's retry.
+// Each sent message's status, read from Acme's changes to it since the last one seen, as the connection: an event per change,
+// named by the message and Acme's number for it, so a change read twice is one delivery, and the last its cursor. The hook's
+// write is the change's, held to the tenant's scope and kept once per step; a page's changes are delivered at once, and the
+// one whose write loses the race to the message is retried, reading what won.
 public sealed class AcmeStatusesInbound : IInboundHook<AcmeStatus>, IInboundPoll<AcmeStatus>
 {
     public async Task<Result<InboundPage<AcmeStatus>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
-        (await poll.ReadAsync(new ReadAcmeFeed(poll.Connection, $"messages/{poll.Child}/statuses", poll.Cursor), ct))
-            .Map(page => new InboundPage<AcmeStatus>([.. page.Items.Select(i => new InboundPolled<AcmeStatus>(
-                $"{Uri.EscapeDataString(poll.Child!)}/{Uri.EscapeDataString(i.Message)}", new AcmeStatus(poll.Child!, i.Message)))], page.Next));
+        (await poll.ReadAsync(new ReadAcmeStatuses(poll.Child!, poll.Cursor), ct))
+            .Map(read => new InboundPage<AcmeStatus>([.. read.Changes.Select(change => new InboundPolled<AcmeStatus>(
+                $"{Uri.EscapeDataString(poll.Child!)}/{change.Sequence}", new AcmeStatus(poll.Child!, change.Sequence, change.Status)))],
+                read.Changes is [.., var last] ? $"{last.Sequence}" : poll.Cursor));
 
     public async Task<Result<Unit>> DeliverAsync(AcmeStatus status, InboundDelivery delivery, InboundSender send, CancellationToken ct)
     {
-        var tracked = await send.WriteAsync("status", new TrackAcmeMessage(status.Message, status.Status), ct);
+        var tracked = await send.WriteAsync("status", new TrackAcmeMessage(status.Message, status.Sequence, status.Status), ct);
         return tracked.IsSuccess ? Unit.Value : tracked.Error;
     }
 }

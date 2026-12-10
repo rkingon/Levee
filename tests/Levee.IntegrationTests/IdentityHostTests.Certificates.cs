@@ -6,13 +6,19 @@ using System.Text.Json;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// A certificate replaced beside the one it replaces: the one that expires last signs and encrypts, and every one configured
-/// still validates and decrypts what it issued, until it's taken out.
+/// A certificate replaced beside the one it replaces: the newest signs and encrypts, every one configured still validates and
+/// decrypts what it issued until it's taken out, and one not yet valid refuses the start.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
     private static string Kid(string jwt) =>
         JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(Padded(jwt.Split('.')[0]))).GetProperty("kid").GetString()!;
+
+    private static string Thumbprint(string path)
+    {
+        using var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, "test");
+        return certificate.Thumbprint;
+    }
 
     private static string Padded(string segment)
     {
@@ -63,7 +69,8 @@ public sealed partial class IdentityHostTests
         Assert.True(refreshed.TryGetProperty("id_token", out var idToken), refreshed.ToString());
         Assert.Equal(2, keys.Count);
         Assert.Contains(Kid(idToken.GetString()!), keys);
-        Assert.NotEqual(Kid(issued.GetProperty("id_token").GetString()!), Kid(idToken.GetString()!));
+        Assert.Equal(Thumbprint(newSigning), Kid(idToken.GetString()!));
+        Assert.Equal(Thumbprint(oldSigning), Kid(issued.GetProperty("id_token").GetString()!));
         Assert.Equal(HttpStatusCode.Unauthorized, afterRetired.Status);
         Assert.Equal(HttpStatusCode.OK, newAccess.Status);
         // Signed and encrypted with the new pair alone.
@@ -96,6 +103,45 @@ public sealed partial class IdentityHostTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
 
-        Assert.Contains($"certificate {outliving} expires after {issuedLater}", refused.Message, StringComparison.Ordinal);
+        Assert.Contains($"certificate {outliving} expires no sooner than {issuedLater}", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_new_certificate_an_old_one_expires_with_is_refused_at_start_naming_both()
+    {
+        var db = await DatabaseAsync();
+        var expires = DateTimeOffset.UtcNow.AddDays(2);
+        var older = Certificate("signing", X509KeyUsageFlags.DigitalSignature, minutesValid: 60, expires: expires);
+        var issuedLater = Certificate("signing", X509KeyUsageFlags.DigitalSignature, expires: expires);
+        var settings = Pair(older, Certificate("encryption", X509KeyUsageFlags.KeyEncipherment));
+        settings["Identity:Signing:0:Path"] = issuedLater;
+        settings["Identity:Signing:0:Password"] = "test";
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: settings));
+
+        Assert.Contains($"certificate {older} expires no sooner than {issuedLater}", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_certificate_not_yet_valid_is_refused_at_start_naming_it_even_one_outliving_every_other()
+    {
+        var db = await DatabaseAsync();
+        var from = DateTimeOffset.UtcNow.AddHours(1);
+        var signing = Certificate("signing", X509KeyUsageFlags.DigitalSignature);
+        var encryption = Certificate("encryption", X509KeyUsageFlags.KeyEncipherment);
+        var stagedSigning = Certificate("signing", X509KeyUsageFlags.DigitalSignature, days: 60, from: from);
+        var stagedEncryption = Certificate("encryption", X509KeyUsageFlags.KeyEncipherment, days: 60, from: from);
+        var signingStaged = Pair(signing, encryption);
+        signingStaged["Identity:Signing:0:Path"] = stagedSigning;
+        signingStaged["Identity:Signing:0:Password"] = "test";
+        var encryptionStaged = Pair(signing, encryption);
+        encryptionStaged["Identity:Encryption:0:Path"] = stagedEncryption;
+        encryptionStaged["Identity:Encryption:0:Password"] = "test";
+
+        var refusedSigning = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: signingStaged));
+        var refusedEncryption = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, settings: encryptionStaged));
+
+        Assert.StartsWith($"AddLeveeIdentity's Signing certificate {stagedSigning} isn't valid until", refusedSigning.Message, StringComparison.Ordinal);
+        Assert.StartsWith($"AddLeveeIdentity's Encryption certificate {stagedEncryption} isn't valid until", refusedEncryption.Message, StringComparison.Ordinal);
     }
 }

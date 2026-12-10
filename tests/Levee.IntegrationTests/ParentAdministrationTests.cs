@@ -127,6 +127,9 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         Assert.Equal(LeveeErrors.LastOwner, demoted.Error?.Code);
         Assert.Equal(LeveeErrors.LastOwner, revoked.Error?.Code);
         Assert.Equal(LeveeErrors.LastOwner, readerFirst.Error?.Code);
+        // One message for both: a grant to an organization with no owner removes no one, so it says so, and what to do.
+        Assert.Equal(demoted.Error?.Message, readerFirst.Error?.Message);
+        Assert.Contains("or grants a lesser one where no one holds it yet. Fix: grant someone the top role first", readerFirst.Error?.Message, StringComparison.Ordinal);
         Assert.True(ownerFirst.IsSuccess, ownerFirst.Error?.Message);
         Assert.Equal("ada:owner,bo:reader", await OrgMembersAsync(db, Acme));
         Assert.Equal("dee:owner", await OrgMembersAsync(db, Globex));

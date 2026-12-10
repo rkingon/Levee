@@ -42,8 +42,8 @@ internal sealed class TokenHolds(GuestStore guests, RegisteredClientUnit registe
         {
             return "The sign-in this token was issued under has ended.";
         }
-        if (token.GetClaim(StaffUnit.Claim) is { } held
-            && (subject is null || !Guid.TryParse(held, out var grant) || !await staff.LiveAsync(grant, subject, ct)))
+        if (token.GetClaim(StaffUnit.Claim) is not null
+            && (subject is null || StaffUnit.HeldBy(token) is not { } grant || !await staff.LiveAsync(grant, subject, ct)))
         {
             return "The staff grant this token was issued under is revoked.";
         }

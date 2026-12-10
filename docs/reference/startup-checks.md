@@ -608,7 +608,7 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 ### Handed over clients not installed
 
 ```text wrap
-…'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted levee_registered_client_take and levee_registered_client_hand_over, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+…'s Levee schema has no registered client's hand-over, nor a client at a parent's level (an installation from before 0.12.0), or the runtime role isn't granted every function it reaches registered clients through, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
 ```
 
 ### Internal service provider
@@ -808,7 +808,13 @@ The drain … is given both o.ConnectionString and o.DataSource, so which it rea
 ### Certificate outlived
 
 ```text wrap
-AddLeveeIdentity's … certificate … expires after …, which was issued later, so … would still be the one in use. Fix: replace it with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+AddLeveeIdentity's … certificate … expires no sooner than …, the one valid from last, so … would be the one in use. Fix: replace … with one that expires after every other, or take … out of Identity:… once nothing it issued is still honored.
+```
+
+### Certificate staged
+
+```text wrap
+AddLeveeIdentity's … certificate … isn't valid until …, and OpenIddict chooses the certificate it uses once, as the Host starts, so a Host started before then would never move to it. Fix: add … to Identity:… once it's valid, and restart or deploy the Host; the ones beside it keep validating what they issued.
 ```
 
 ### Certificate unreadable
@@ -869,6 +875,12 @@ AddLeveeIdentity declares guests and no way for one to verify who it is, so none
 
 ```text wrap
 AddLeveeIdentity takes third-party clients and its issuer isn't an https origin, so the URLs it tells them (its discovery, a resource's metadata, the resource a token is for) would be whatever host a request names. Fix: set the issuer to the Host's public origin, AddLeveeIdentity(configuration, environment, o => { o.Issuer = new Uri("https://<your-host>/"); o.ThirdPartyClients(); }).
+```
+
+### Lifetime too short
+
+```text wrap
+IdempotencyKeyLifetime is …, and … sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, while the dispatcher still answers it as its first: under …, a send that failed could pass that before a sweep comes, and never be sent. Fix: keep the lifetime at … or more (24 hours by default), builder.Services.AddLeveeOperations(builder.Configuration, o => o.IdempotencyKeyLifetime = TimeSpan.FromHours(24)).
 ```
 
 ### Localhost outside development

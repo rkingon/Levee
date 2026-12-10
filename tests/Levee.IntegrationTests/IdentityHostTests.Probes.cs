@@ -41,7 +41,7 @@ internal sealed class IdentityAccess : IAccessPolicy
             // The database holds an organization's client to the projects under it, and Levee to its own words.
             ("integration" or "signed-in" or "anywhere", OrgIntegration) => null,
             ("partition-names", SystemPrincipal { Subject: "levee.identity" }) => null,
-            ("staff-admin", SystemPrincipal { Subject: "platform-admin" }) when request.Scope.Platform => null,
+            ("staff-admin", SystemPrincipal { Subject: "platform-admin" } or Backoffice) when request.Scope.Platform => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
             ("integration" or "keys", Integration client) when request.Scope.Key == client.ScopeKey => null,

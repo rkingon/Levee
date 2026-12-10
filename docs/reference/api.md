@@ -470,7 +470,7 @@ there to write it with.
 
 - `ScopeKey { get; } -> string!`
 
-**`Levee.IStaff`**: The platform's staff, granted by address or by email domain: Levee's one table, declared with `o.Staff()`, granted and revoked in the platform's write. Levee.Identity matches a person to a grant as they sign in (an address they verified, or one in the domain), from then on by their subject, and tells the app's sign-in decision (`attempt.Staff`); a grant revoked ends a staff token it issued from its next call.
+**`Levee.IStaff`**: The platform's staff, granted by address or by email domain: Levee's one table, declared with `o.Staff()`, granted and revoked in the platform's write. With no staff yet, the first grant is sent by the platform's own server (its client registered by the Tool, `LeveeIdentitySetup.PlatformClientAsync`); the owner writes none. Levee.Identity matches a person to a grant as they sign in (an address they verified, or one in the domain), from then on by their subject, and tells the app's sign-in decision (`attempt.Staff`); a grant revoked ends a staff token it issued from its next call.
 
 - `GrantAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!`: Grants staff to the person who first signs in with `address` (an email or a phone number) verified, or answers the grant already live for it. From the platform's write. Refused with `LeveeErrors.InvalidInput` for an address that's neither.
 - `GrantDomainAsync(string! domain, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!`: Grants staff to everyone who signs in with a verified email at `domain` (`example.com`), or answers the grant already live for it. From the platform's write. Refused with `LeveeErrors.InvalidInput` for what isn't a domain.
@@ -816,7 +816,7 @@ there to write it with.
 **`Levee.LeveeErrors`**: The codes Levee fails with itself. Any operation may fail with these, besides those it declares.
 
 - `const AccessBeyondIssuer = "access.beyond_issuer" -> string!`: A key would get an access word its issuer lacks (a member's role, a key's own access): nothing was issued.
-- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read, whatever the policy grants.
+- `const AccessNotGranted = "access.not_granted" -> string!`: The caller's credential (an API key, a registered client) lacks the operation's access word: nothing was read. Asked once the access policy grants the call, so it holds whatever the policy grants; a call the policy refuses is its refusal.
 - `const AccessUnknown = "access.unknown" -> string!`: A key would get an access word no operation declares, or none: nothing was issued.
 - `static All { get; } -> System.Collections.Generic.IReadOnlySet<string!>!`
 - `const AnswersOnce = "operation.answers_once" -> string!`: An operation that answers once, subscribed to: send it.
@@ -845,7 +845,7 @@ there to write it with.
 - `const InvalidInput = "input.invalid" -> string!`: Input malformed, mistyped or missing a member, or refused by its validation; the error's fields say where.
 - `const InvalidValue = "store.invalid_value" -> string!`: A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug.
 - `const JobDeadlinePassed = "job.deadline_passed" -> string!`: The job's `JobOptions.Deadline` passed: not run, and none of it that changes a vendor sent. Repeating it can't help.
-- `const LastOwner = "scope.last_owner" -> string!`: It would leave the partition no holder of its top role (the first `LeveeOptions.Membership` declares): nothing was written.
+- `const LastOwner = "scope.last_owner" -> string!`: It would leave members and no holder of the top role (the first `LeveeOptions.Membership` declares), in a partition or at a parent's level: a change that takes it from its last holder, or a lesser role granted where no one holds it yet. Nothing was written.
 - `const NotAMember = "scope.member" -> string!`: An `IMemberPrincipal`'s work for a partition it isn't a member of as the unit of work opened: nothing was read.
 - `const NotImplemented = "not_implemented" -> string!`: A generated handler not written yet.
 - `const ParentElsewhere = "scope.parent" -> string!`: An `IParentScopedPrincipal`'s work for a partition not under its parent as the unit of work opened, or where no parent holds it: nothing was read. Or a call counted by its parent's quota (`QuotaBy.Parent`) where it runs under none: nothing was counted, and its handler didn't run.
@@ -1375,21 +1375,26 @@ there to write it with.
 - `Refused = 0 -> Levee.SignInAs`: Not into this client: the default, so an answer the handler never set refuses.
 - `Staff = 2 -> Levee.SignInAs`: The platform's own staff (`Caller.Staff`), granted by the access policy, holding no membership.
 
-**`Levee.SignedInAttribute`**: On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a token's claims to it is generated (`LeveeSignIn.Principal`), never written by hand. One record per kind, in Composition or the Host (LEVEE044).
+**`Levee.SignedInAttribute`**: On an app's principal record: which caller Levee's identity provider signs in it stands for, so the mapping from a token's claims to it is generated (`LeveeSignIn.Principal`, in `Levee.Generated`, where the records are), never written by hand. One record per kind, in Composition or the Host (LEVEE044).
 
 - `Caller { get; } -> Levee.Caller`
 - `SignedInAttribute(Levee.Caller caller) -> void`
 
-**`Levee.StaffGrant`**: A grant of staff: to an address (canonical: an email upper-cased, a phone its `+` and digits) or an email domain (upper-cased), who granted it and when, when it was revoked, and the subjects it matched.
+**`Levee.StaffGrant`**: A grant of staff: to one target, `To` an address or a domain as `Target` says, who granted it and when, when it was revoked, and the subjects it matched.
 
-- `Address { get; init; } -> string?`
-- `Domain { get; init; } -> string?`
 - `GrantedAt { get; init; } -> System.DateTimeOffset`
 - `GrantedBy { get; init; } -> string!`
 - `Id { get; init; } -> System.Guid`
 - `RevokedAt { get; init; } -> System.DateTimeOffset?`
-- `StaffGrant(System.Guid Id, string? Address, string? Domain, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void`
+- `StaffGrant(System.Guid Id, Levee.StaffTarget Target, string! To, string! GrantedBy, System.DateTimeOffset GrantedAt, System.DateTimeOffset? RevokedAt, System.Collections.Generic.IReadOnlyList<string!>! Subjects) -> void`
 - `Subjects { get; init; } -> System.Collections.Generic.IReadOnlyList<string!>!`
+- `Target { get; init; } -> Levee.StaffTarget`
+- `To { get; init; } -> string!`
+
+**`Levee.StaffTarget`**: What a staff grant is to: one, never both.
+
+- `Address = 0 -> Levee.StaffTarget`: An address, canonical (an email upper-cased, a phone its `+` and digits): the first person to sign in with it verified.
+- `Domain = 1 -> Levee.StaffTarget`: An email domain, upper-cased: each person who signs in with a verified email there.
 
 **`Levee.SubjectKind`**: Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's operators.
 
@@ -1538,7 +1543,7 @@ there to write it with.
 - `static EnablePlatformOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.PlatformOnly`.
 - `static EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Isolation`.
 - `static EnableScopeParentIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ParentIsolation`: `table` a parent's own rows (an organization's members), read by every partition whose parent `column` names, written by the platform alone.
-- `static EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ScopeParents`: `table` names each partition's parent, a row per partition (a project, in `partitionColumn`, under its organization, in `parentColumn`). After the table's own `LeveeMigrationBuilderExtensions.EnableScopeParentIsolation`.
+- `static EnableScopeParents(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! partitionColumn, string! parentColumn, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.ScopeParents`: `table` names each partition's parent, a row per partition (a project, in `partitionColumn`, under its organization, in `parentColumn`). After the table's own policy, one only the platform writes: `LeveeMigrationBuilderExtensions.EnableScopePartitionReadOnly`, `LeveeMigrationBuilderExtensions.EnableScopeParentIsolation` or `LeveeMigrationBuilderExtensions.ShareAcrossScopes`.
 - `static EnableScopePartitionIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.PartitionIsolation`: `table` shared by every subscope of the partition its `column` names (a tenant's connections, read in its live and test modes alike).
 - `static EnableScopePartitionReadOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: `LeveeSchema.PartitionReadOnly`: `table` read by every subscope of the partition its `column` names (a project's own row, its plan), written by the platform alone.
 - `static HoldAggregates<TContext>(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`
@@ -1776,7 +1781,7 @@ there to write it with.
 - `CodesPerClientPerHour { get; set; } -> int`: How many codes one client address may ask for in an hour, whatever addresses it names.
 - `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
-- `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email an invitation matches (`IVerifiedAddresses`), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time an invitation is matched, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
+- `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email (`IVerifiedAddresses`) that an invitation and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
 - `Guests<TOperation>(System.Func<Levee.Identity.GuestPromotion!, TOperation>! promote) -> Levee.Identity.SignInMethods!`
@@ -2104,8 +2109,8 @@ there to write it with.
 
 **`Levee.Testing.InboundCallers`**: The callers a webhook's delivery runs as, which in production Levee alone makes from the connection a route names: for a test that sends a delivery's operation through the dispatcher as its connection would, so what it declares is asserted on the send (LEVEE127) and the access policy's grant to the connection is what admits it.
 
-- `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope.
-- `static UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!`: A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent.
+- `static InScope(string! source, string! table, System.Guid connection, string! scope) -> Levee.ConnectionInScope!`: A delivery to a connection a scope owns, as `source`'s route resolves it: in that scope. Its `table` is the root's table as the database names it, schema first (`public.tenant_connections`), never the entity's name: with the source and the key it's the caller's subject, as Levee makes it.
+- `static UnderParent(string! source, string! table, System.Guid connection, string! parent) -> Levee.ConnectionUnderParent!`: A delivery to a connection a parent owns (an organization's): its writes run in partitions under that parent. Its `table` is the root's table as `InboundCallers.InScope`'s is.
 
 **`Levee.Testing.InboundHoldEnd`**: How a hold a test drove ended.
 
@@ -2118,7 +2123,7 @@ there to write it with.
 
 - `Failed = 4 -> Levee.Testing.InboundPollEnd`: A failure that may pass: nothing kept, polled again from the same cursor.
 - `Gone = 1 -> Levee.Testing.InboundPollEnd`: No root, or one the source's `where` leaves out: nothing to poll.
-- `Held = 2 -> Levee.Testing.InboundPollEnd`: Another poll holds the connection, or it's backing off after a refusal.
+- `Held = 2 -> Levee.Testing.InboundPollEnd`: Another poll holds the connection, it's backing off after a refusal, or, for a child polled by its age, its age's step since its last kept poll hasn't passed, on the database's clock.
 - `Kept = 0 -> Levee.Testing.InboundPollEnd`: Its page kept and its cursor advanced; what it kept is processed on the Host's worker.
 - `Lapsed = 3 -> Levee.Testing.InboundPollEnd`: Its lease ran out while it read: nothing kept.
 - `Lost = 6 -> Levee.Testing.InboundPollEnd`: Its lease, cursor or root changed while it read: nothing kept.
@@ -2262,6 +2267,7 @@ there to write it with.
 - `PollAsync(string! source, System.Guid connection, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` by `source`, now: its lease, the vendor's read as the connection (answered as this test queued it), and its page kept with its cursor. What it keeps is processed on the Host's worker as a webhook's delivery is, so the test waits for what that commits. A Host with a faked wire polls only when a test says so.
 - `PollAsync(string! source, System.Guid connection, string? root, string? child, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Testing.InboundPollEnd>!`: One poll of `connection` of the root named `root` (null: the source's only root), whole or its `child` (null: whole), now, as the source's poll job runs it: `InboundPollEnd.Gone`, with no vendor read, for a root, connection or child that isn't one now.
 - `PollsInBackground() -> Levee.Testing.VendorWire!`: This Host polls its sources on their schedule after all, each poll taking the next answer queued here, for a fixture of its own whose tests share the poll's answers (`EveryTime()` on its page). Told during composition, where the schedule is made.
+- `Reset() -> void`: Drops every answer still queued, an `VendorWire.EveryTime` included, and what the wire was sent: called first by a test of a Host its collection shares, so an answer an earlier test queued and never had taken (it failed before its send) answers none of this test's sends, and `VendorWire.Sent` is this test's.
 - `Sent { get; } -> System.Collections.Generic.IReadOnlyList<Levee.Testing.VendorSend!>!`: Every send it was handed, oldest first: each attempt of each call, as it reached the wire.
 - `Streams(System.Net.HttpStatusCode status, System.Action<Levee.Testing.VendorEvents!>! events) -> Levee.Testing.VendorWire!`: The next send is answered `status` with a stream of server-sent events (`text/event-stream`), as `events` writes them: each record as the provider's wire writes it, in the order written, then the stream's end, its break or its silence.
 - `TimesOut() -> Levee.Testing.VendorWire!`: The next send is never answered: it waits until the attempt's timeout (`Calls:AttemptTimeout`, set short in the test's configuration) or its caller gives up.
@@ -2443,7 +2449,7 @@ there to write it with.
 - `static Fragment<TComponent>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
 - `static Invalid<TForm>(object? parameters = null) -> Microsoft.AspNetCore.Http.IResult!`
 
-**`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries.
+**`Levee.Web.LeveeSignIn`**: A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE, the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs out. The web keeps the session; the platform still decides who it is, from the token each call carries. The web's: the Host's `LeveeSignIn`, which makes the caller from that token, is generated in `Levee.Generated`.
 
 - `static AddLeveeSignIn(this Microsoft.AspNetCore.Authentication.AuthenticationBuilder! authentication, Microsoft.Extensions.Configuration.IConfiguration! configuration, System.Action<Levee.Web.LeveeSignInOptions!>? configure = null) -> Microsoft.AspNetCore.Authentication.AuthenticationBuilder!`: The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from `Identity:Authority`, `Identity:ClientId` and `Identity:ClientSecret`: the code flow with PKCE, `offline_access` for a refresh token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request refreshes the access token past `LeveeSignInOptions.Recheck` or near its expiry, one refresh shared by the requests that present the same refresh token; a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
 - `const GuestLinkPath = "/_levee/guest/link" -> string!`: Where a guest's page links for its way back (`?returnUrl=` a path of this web's): the provider's page that makes the guest a link it keeps, to come back to itself from another browser, short of verifying.

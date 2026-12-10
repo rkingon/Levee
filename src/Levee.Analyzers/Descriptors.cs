@@ -695,7 +695,7 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor OutcomeUnanswered = Rule(
         "LEVEE127", "What the catalog declares, a test asserts",
         "{0}'s {1} reads its answer by {2}, and no test here answers it on {0}'s wire, so what the adapter makes of it is held to nothing. "
-        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3});",
+        + "Fix: answer it on the wire AddLeveeVendorWire(\"{0}\") returned, kept in a field, property or local, before what sends {1}: <yourWire>.Answers({3}); or, with the body it reads, <yourWire>.AnswersJson({3}, <yourJson>);",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor OutcomeUntraced = Rule(
@@ -761,6 +761,21 @@ internal static class Descriptors
         "LEVEE142", "A port that runs long is called only from a long step",
         "{0}.{1} takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
         + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+
+    public static readonly DiagnosticDescriptor LongPortNotTask = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}.{1} returns {2}, and {0} runs for minutes outside the platform: the long step waits only for a task, so an adapter's {1} that answers anything else, an async void above all, may still run when the step ends and disposes it. "
+        + "Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> {1}(<YourArguments>, CancellationToken ct);");
+
+    public static readonly DiagnosticDescriptor LongPortIndexerUntimed = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}'s indexer takes no CancellationToken, and {0} runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. "
+        + "Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] {{ get; }}");
+
+    public static readonly DiagnosticDescriptor LongPortNotMethod = Rule(
+        "LEVEE142", "A port that runs long is called only from a long step",
+        "{0}.{1} is {2}, whose accessors take no CancellationToken, and {0} runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. "
+        + "Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> {1}Async(<YourArguments>, CancellationToken ct);");
 
     public static readonly DiagnosticDescriptor LongPortUncancelled = Rule(
         "LEVEE142", "A port that runs long is called only from a long step",

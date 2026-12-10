@@ -764,7 +764,7 @@ ProductEvent.… is compared to "…", a kind written by hand: a typo compiles, 
 ```
 
 ```text wrap
-…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…);
+…'s … reads its answer by …, and no test here answers it on …'s wire, so what the adapter makes of it is held to nothing. Fix: answer it on the wire AddLeveeVendorWire("…") returned, kept in a field, property or local, before what sends …: <yourWire>.Answers(…); or, with the body it reads, <yourWire>.AnswersJson(…, <yourJson>);
 ```
 
 ## LEVEE128: A code is asserted on the send that answered it
@@ -827,6 +827,18 @@ Outcomes.Failed asserts a code that isn't a constant, so the build can't read wh
 
 ```text wrap
 ….… takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
+….… returns …, and … runs for minutes outside the platform: the long step waits only for a task, so an adapter's … that answers anything else, an async void above all, may still run when the step ends and disposes it. Fix: return a task the step awaits, and take the step's token, last: Task<Result<<YourResult>>> …(<YourArguments>, CancellationToken ct);
+```
+
+```text wrap
+…'s indexer takes no CancellationToken, and … runs for minutes outside the platform: nothing stops it when its run times out, its node shuts down, or the run is cancelled. Fix: take the step's token, last, and stop on it: Task<Result<<YourResult>>> this[<YourArguments>, CancellationToken ct] { get; }
+```
+
+```text wrap
+….… is …, whose accessors take no CancellationToken, and … runs for minutes outside the platform: a port that runs long declares only methods and indexers, each taking the step's token, so nothing on it runs past its run's timeout, its node's shutdown or the run's cancellation. Fix: declare a method that takes the step's token, last, and answers what the step waits for: Task<Result<<YourResult>>> …Async(<YourArguments>, CancellationToken ct);
 ```
 
 ```text wrap

@@ -397,6 +397,45 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         Assert.Equal(0, await KeptAsync(db, "w1"));
     }
 
+    /// <summary>A root its model's query filter hides is no connection, a <c>where</c> given or not: its delivery answers 401, its poll reads nothing.</summary>
+    [Theory]
+    [InlineData("filtered")]
+    [InlineData("filtered-where")]
+    public async Task A_root_its_query_filter_hides_is_no_connection_to_a_delivery_or_a_poll_with_a_where_or_without(string source)
+    {
+        var db = await DatabaseAsync();
+        var app = Build(db, works: false, sources: services =>
+        {
+            services.AddLeveeInbound<FilteredHooks, HookBody>("filtered", o =>
+            {
+                o.ConnectFrom<FilteredLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks);
+                o.PolledBy<EmptyPoll>(TimeSpan.FromHours(1));
+            });
+            services.AddLeveeInbound<WhereFilteredHooks, HookBody>("filtered-where", o =>
+            {
+                o.ConnectFrom<FilteredLine, HookKey>([l => l.KeyA, l => l.KeyB], k => k.Secret, InboundKeyText.StandardWebhooks, where: l => l.Project != "");
+                o.PolledBy<EmptyPoll>(TimeSpan.FromHours(1));
+            });
+        });
+        app.MapLeveeWebhook<FilteredHooks>("/webhooks/filtered/{connection}");
+        app.MapLeveeWebhook<WhereFilteredHooks>("/webhooks/filtered-where/{connection}");
+        await app.StartAsync(Ct);
+        await using var host = new Host(app, app.Services.GetRequiredService<CountingRing>(), app.GetTestClient(), app.Services.GetRequiredService<Dispatcher>());
+        var poller = app.Services.GetRequiredService<InboundPoller>();
+        var polled = app.Services.GetServices<InboundSource>().Single(s => s.Name == source);
+        var (text, bytes) = Key();
+        var (on, off) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await ChangeAsync(host, new ChangeHookLine("filtered", on, "connect", "acme", text));
+        await ChangeAsync(host, new ChangeHookLine("filtered", off, "connect", "acme", text));
+        await ChangeAsync(host, new ChangeHookLine("filtered", off, "disable"));
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, source, on, bytes, "f1", new HookBody("acme", null, "on")));
+        Assert.Equal(HttpStatusCode.Unauthorized, await PostAsync(host, source, off, bytes, "f2", new HookBody("acme", null, "off")));
+        Assert.Equal(0, await KeptAsync(db, "f2"));
+        Assert.Equal(PollEnd.Accepted, await poller.PollAsync(polled, on, Ct));
+        Assert.Equal(PollEnd.Gone, await poller.PollAsync(polled, off, Ct));
+    }
+
     [Fact]
     public async Task During_a_rotation_both_keys_verify_and_once_it_ends_only_the_new_one_does()
     {

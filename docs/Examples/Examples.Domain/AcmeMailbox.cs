@@ -35,12 +35,11 @@ public sealed class AcmeMailbox : IAggregateRoot
 // end-snippet
 
 // begin-snippet: inbound-status-root
-// A message a tenant's Acme account sent, its status tracked with Acme until it settles. A status never moves back, so an
-// earlier status's delivery retried after a later one's keeps the later.
+// A message a tenant's Acme account sent, its status tracked with Acme until it settles: the latest Acme reported, by the number
+// Acme gave each change, never the order the deliveries ran in. So an earlier status's delivery retried after a later one's is
+// kept below it, and a carrier's failed, then delivered, ends delivered.
 public sealed class SentMessage : IAggregateRoot
 {
-    private static readonly string[] Order = ["queued", "sent", "delivered", "failed"];
-
     private SentMessage(Guid id, Guid connection, string tenant, string acmeId, DateTimeOffset sentAt)
     {
         Id = id;
@@ -63,16 +62,19 @@ public sealed class SentMessage : IAggregateRoot
 
     public string Status { get; private set; }
 
+    public long StatusSequence { get; private set; }
+
     public bool Settled { get; private set; }
 
     public uint Version { get; private set; }
 
     public static SentMessage Sent(Guid id, Guid connection, string tenant, string acmeId, DateTimeOffset sentAt) => new(id, connection, tenant, acmeId, sentAt);
 
-    public void Track(string status)
+    public void Track(long sequence, string status)
     {
-        if (Array.IndexOf(Order, status) > Array.IndexOf(Order, Status))
+        if (sequence > StatusSequence)
         {
+            StatusSequence = sequence;
             Status = status;
             Settled = status is "delivered" or "failed";
         }

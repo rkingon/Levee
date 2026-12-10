@@ -1067,6 +1067,15 @@ internal static partial class Run
             _ => new OperationUnavailableException(refusal),
         };
     }
+
+    /// <summary>The code the attempt before this one failed with, as <see cref="Ending(Error)"/> told Oxbow; null when it told none (a crash, a rescue).</summary>
+    internal static string? Told(IReadOnlyList<AttemptError> errors)
+    {
+        var told = errors.Count == 0 ? "" : errors[^1].Error;
+        var message = told.IndexOf(": ", StringComparison.Ordinal) is var at and >= 0 ? told[(at + 2)..] : told;
+        var code = message.Split(' ', 2)[0];
+        return System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$") ? code : null;
+    }
 }
 
 internal sealed class OperationUnavailableException(string message) : Exception(message);

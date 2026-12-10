@@ -163,14 +163,16 @@ public static class LeveeLive
 
         /// <param name="due">
         /// When the session's token is due a refresh the stream can't make (<see cref="LeveeSignInOptions.Recheck"/> after its
-        /// last, or near its expiry). Nothing is pushed past it, whatever a recheck of the browser's answered: the stream ends,
-        /// and the browser opens it again, its request refreshing the session (or sent to sign in again) and the page brought up
-        /// to date. A stream that pushes nothing (signals, a feed) goes on past it, since what it sends doesn't carry the token.
+        /// last, or near its expiry). Once it has a push to send, nothing is pushed past it, whatever a recheck of the browser's
+        /// answered: the stream ends at it, idle or not, and the browser opens it again, its request refreshing the session (or
+        /// sent to sign in again) and the page brought up to date. A stream that pushes nothing (signals, a feed) goes on past
+        /// it, since what it sends doesn't carry the token.
         /// </param>
         private async IAsyncEnumerable<SseItem<string>> Events(LeveeSubscription<TItem> stream, HttpContext http, LeveeWebOptions options,
             TimeProvider time, DateTimeOffset due, [EnumeratorCancellation] CancellationToken ct)
         {
-            var pushUntil = onChange?.Any(e => e.Kind == LiveEventKind.Push) == true ? due : DateTimeOffset.MaxValue;
+            // Armed by the first push batched, whether the overload names its events or its callback makes them.
+            var pushUntil = DateTimeOffset.MaxValue;
             // Something now, so the status goes out as the stream opens; a browser ignores an event with no data, but keeps its
             // id, which it sends back (Last-Event-ID) as it opens the stream again itself.
             yield return new SseItem<string>("", "levee:keepalive") { ReconnectionInterval = options.LiveRetry, EventId = "levee" };
@@ -178,6 +180,14 @@ public static class LeveeLive
             var reopened = http.Request.Headers.ContainsKey("Last-Event-ID") || http.Request.Query.ContainsKey(Reopened);
             var showed = reopened ? [] : FirstPaint.Read(http.Request.Query[FirstPaint.Key]);
             var batch = new List<Pending>();
+            void Add(Pending pending)
+            {
+                if (pending.Event.Kind == LiveEventKind.Push)
+                {
+                    pushUntil = due;
+                }
+                batch.Add(pending);
+            }
             var caughtUp = onChange is null;
             var flushAt = time.GetUtcNow();
             // Rendered once the subscription follows, so what commits after is a change it's sent: no window, and a push whose
@@ -193,8 +203,10 @@ public static class LeveeLive
                 {
                     flushAt = time.GetUtcNow() + options.LiveCoalesce;
                 }
-                batch.AddRange(onChange!.Select(made =>
-                    new Pending(made, made.Kind == LiveEventKind.Push && showed.TryGetValue(made.Event.Name, out var digest) ? digest : null)));
+                foreach (var made in onChange!)
+                {
+                    Add(new Pending(made, made.Kind == LiveEventKind.Push && showed.TryGetValue(made.Event.Name, out var digest) ? digest : null));
+                }
             }
             // The browser's sign-in can change under the credential the stream opened with: asked who it is as it goes. No one
             // signed in sees only what anyone may, so there's nothing to stop showing them.
@@ -269,6 +281,7 @@ public static class LeveeLive
                         await idle.CancelAsync();
                         continue;
                     }
+                    var ending = false;
                     if (woke != next)
                     {
                         if (ct.IsCancellationRequested || time.GetUtcNow() >= pushUntil)
@@ -280,82 +293,88 @@ public static class LeveeLive
                             yield return new SseItem<string>("", "levee:keepalive");
                             continue;
                         }
-                        var (sent, failure, expired) = await SendAsync(batch, http, time, due, ct);
-                        batch.Clear();
-                        foreach (var item in sent)
+                    }
+                    else
+                    {
+                        await idle.CancelAsync();
+                        SseItem<string>? last = null;
+                        bool more;
+                        try
                         {
-                            yield return item;
+                            more = await next;
                         }
-                        if (expired)
+                        catch (OperationFailedException failed)
+                        {
+                            more = false;
+                            last = Closing(failed.Error, http);
+                        }
+                        catch (OperationCanceledException) when (ct.IsCancellationRequested)
                         {
                             yield break;
                         }
-                        if (failure is not null)
+                        if (more)
                         {
-                            if (Closing(failure, http) is { } closed)
+                            // What it yields before it follows its changes is what the page shows already, for what a change sends.
+                            if (stream.Following || onChange is null)
+                            {
+                                if (batch.Count == 0)
+                                {
+                                    flushAt = time.GetUtcNow() + options.LiveCoalesce;
+                                }
+                                if (onChange is not null)
+                                {
+                                    foreach (var made in onChange)
+                                    {
+                                        Add(new Pending(made, null));
+                                    }
+                                }
+                                else
+                                {
+                                    Add(new Pending(await each!(items.Current, ct), null));
+                                }
+                            }
+                            next = items.MoveNextAsync().AsTask();
+                            continue;
+                        }
+                        // What changed before it ended is still sent, unless what ended it was the page's caller refused.
+                        CatchUp();
+                        if (last is not null || batch.Count == 0)
+                        {
+                            if (last is { } closed)
                             {
                                 yield return closed;
                             }
                             yield break;
                         }
-                        continue;
+                        ending = true;
                     }
-                    await idle.CancelAsync();
-                    SseItem<string>? last = null;
-                    bool more;
-                    try
+                    var (sent, failure, expired) = await SendAsync(batch, http, time, due, ct);
+                    batch.Clear();
+                    foreach (var (item, push) in sent)
                     {
-                        more = await next;
+                        // Rendered in time, a push can still be held up behind a write the browser is slow to take.
+                        if (push && time.GetUtcNow() >= due)
+                        {
+                            yield break;
+                        }
+                        yield return item;
                     }
-                    catch (OperationFailedException failed)
-                    {
-                        more = false;
-                        last = Closing(failed.Error, http);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    if (expired)
                     {
                         yield break;
                     }
-                    if (!more)
+                    if (failure is not null)
                     {
-                        // What changed before it ended is still sent, unless what ended it was the page's caller refused.
-                        CatchUp();
-                        if (batch.Count > 0 && last is null)
+                        if (Closing(failure, http) is { } closing)
                         {
-                            var (sent, failure, expired) = await SendAsync(batch, http, time, due, ct);
-                            foreach (var item in sent)
-                            {
-                                yield return item;
-                            }
-                            if (expired)
-                            {
-                                yield break;
-                            }
-                            last = failure is null ? null : Closing(failure, http);
-                        }
-                        if (last is { } closed)
-                        {
-                            yield return closed;
+                            yield return closing;
                         }
                         yield break;
                     }
-                    // What it yields before it follows its changes is what the page shows already, for what a change sends.
-                    if (stream.Following || onChange is null)
+                    if (ending)
                     {
-                        if (batch.Count == 0)
-                        {
-                            flushAt = time.GetUtcNow() + options.LiveCoalesce;
-                        }
-                        if (onChange is not null)
-                        {
-                            batch.AddRange(onChange.Select(made => new Pending(made, null)));
-                        }
-                        else
-                        {
-                            batch.Add(new Pending(await each!(items.Current, ct), null));
-                        }
+                        yield break;
                     }
-                    next = items.MoveNextAsync().AsTask();
                 }
             }
             finally
@@ -383,7 +402,7 @@ public static class LeveeLive
         /// burst is sent, whatever the render answered, and the stream ends there to be opened again, which brings the page up
         /// to date, rather than closed for good.
         /// </summary>
-        private static async Task<(IReadOnlyList<SseItem<string>> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
+        private static async Task<(IReadOnlyList<(SseItem<string> Item, bool Push)> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
             HttpContext http, TimeProvider time, DateTimeOffset due, CancellationToken ct)
         {
             var once = new List<Pending>();
@@ -407,12 +426,12 @@ public static class LeveeLive
                     once.Add(pending);
                 }
             }
-            var sent = new List<SseItem<string>>(once.Count);
+            var sent = new List<(SseItem<string>, bool)>(once.Count);
             foreach (var (made, showed) in once)
             {
                 if (made.Kind != LiveEventKind.Push)
                 {
-                    sent.Add(new SseItem<string>(made.Data!, made.Event.Name));
+                    sent.Add((new SseItem<string>(made.Data!, made.Event.Name), false));
                     continue;
                 }
                 if (time.GetUtcNow() >= due)
@@ -429,7 +448,7 @@ public static class LeveeLive
                     }
                     if (showed is null || digest != showed)
                     {
-                        sent.Add(new SseItem<string>(html, made.Event.Name));
+                        sent.Add((new SseItem<string>(html, made.Event.Name), true));
                     }
                 }
                 catch (FragmentFailedException failed)

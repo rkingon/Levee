@@ -165,7 +165,8 @@ request built in the send, `.WithIdempotencyKey(...)` on it, the key a tree of `
 values of the action's own parameters that nothing can change once made, one of them its send id, marked `[SendId]`.
 Each part is text the culture can't change (a string, a `Guid`, a `bool`, a `char`, an unsigned integer); anything else
 (a signed id, an amount, a date) is taken as a string the caller made, since a key written one way on one worker and
-another on the next is a new act at the vendor.
+another on the next is a new act at the vendor. The key itself is a string: a part that isn't one is interpolated, with no
+format (`.WithIdempotencyKey($"{orderId}")`, `$"capture-{orderId}"`), never passed as it is.
 [LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client) has the whole language.
 
 <!-- snippet: levee023-wrong -->
@@ -1289,3 +1290,7 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   recorded, both Levee's for client credentials ([above](#oauth-20-client-credentials)).
 - [An adapter chosen per call by mode and connection](decisions/adapter-chosen-per-call.md): a router of the app's over
   `IAdapters<TPort>`.
+- [`Naming` for a vendor whose members are PascalCase](decisions/a-providers-members-in-pascalcase.md): `[JsonPropertyName]`
+  on each member a record sends.
+- [`generate adapter` for a port that both sends and reads, or takes a sealed credential](decisions/generate-adapter-acts-per-method-and-a-sealed-port.md):
+  held; generate it for a port of one kind, or write the adapter by hand.

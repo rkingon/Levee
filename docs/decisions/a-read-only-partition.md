@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.12.0
 from: a consumer
 ---
 
@@ -32,3 +32,9 @@ schema founds a partition without looking at these rows.
 
 Not built: a read-only scope (the exact key, no partition). The partition is the whole key where it has no `:`, so a
 partition's read-only table already holds a scope without subscopes.
+
+Not supported: a connection's OAuth grant on a row of such a table. A user's consent is kept on a row its scope writes,
+so removing the row disconnects it; a read-only row is the platform's to write, and a grant is never the platform's. The
+grant's writer proves the table's isolation from its policy and refuses this one as it refuses an unisolated table
+(`LV004`), the refusal naming `EnableScopePartitionReadOnly`: keep a connection a tenant consents to on its own isolated
+table, with the platform's row beside it.

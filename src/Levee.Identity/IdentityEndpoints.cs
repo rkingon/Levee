@@ -309,7 +309,8 @@ public static class IdentityEndpoints
                 await EndAsync(authorizations, tokens, issued, http.RequestAborted);
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), decided.StaffGrant);
+            // The grant it was admitted by, held above: one a fresh match would pick now isn't the one a revocation of its own ends.
+            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued));
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
     }
@@ -494,7 +495,7 @@ public static class IdentityEndpoints
                 return refusal;
             }
             return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row && Narrowed(bound.Access, request) is { } granted
-                ? ClientToken(StoredClient.Subject(id), bound.Parent is null ? Caller.Client : Caller.ParentClient, bound.ScopeKey, bound.Parent, granted, bound.Id, request)
+                ? ClientToken(StoredClient.Subject(id), ClientCaller.Bound(bound.Binding), granted, bound.Id, request)
                 : Refused(Errors.InvalidClient, "The client isn't registered.");
         }
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
@@ -514,7 +515,7 @@ public static class IdentityEndpoints
         {
             return refused;
         }
-        return ClientToken(id, platform ? Caller.Platform : Caller.Client, platform ? null : scope, null, narrowed, null, request);
+        return ClientToken(id, platform ? ClientCaller.Platform : ClientCaller.Bound(new ClientBinding.AtScope(scope!)), narrowed, null, request);
     }
 
     // What a client-credentials token carries: every word the client was registered for when its request names no scope, or the
@@ -537,18 +538,13 @@ public static class IdentityEndpoints
         _ => null,
     };
 
-    private static IResult ClientToken(string subject, Caller kind, string? scope, string? parent, IReadOnlyCollection<string> access, Guid? row, OpenIddictRequest request)
+    private static IResult ClientToken(string subject, ClientCaller caller, IReadOnlyCollection<string> access, Guid? row, OpenIddictRequest request)
     {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
-            .SetClaim(Claims.Subject, subject)
-            .SetClaim(LeveeClaims.Caller, LeveeClaims.Of(kind));
-        if (scope is not null)
+            .SetClaim(Claims.Subject, subject);
+        foreach (var (type, value) in caller.Claims)
         {
-            claims.SetClaim(LeveeClaims.Scope, scope);
-        }
-        if (parent is not null)
-        {
-            claims.SetClaim(LeveeClaims.Parent, parent);
+            claims.SetClaim(type, value);
         }
         foreach (var word in access)
         {

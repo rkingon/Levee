@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.12.0
 from: a consumer
 ---
 
@@ -11,7 +11,7 @@ Built: an organization's member registers a client in a write at its level (`Lev
 `parent_client`, its organization `levee_parent` (told at introspection too), made the app's `[SignedIn(Caller.ParentClient)]`
 record, `(string Subject, string ParentKey, IReadOnlySet<string> Access)`, an `IParentScopedPrincipal` whose `ParentKey`
 LEVEE044 holds to the positional parameter. Each call names its project, and the unit of work holds it to one under its
-organization, as the existing parent hold does any caller held to a parent (`parent.elsewhere` otherwise); which of a
+organization, as the existing parent hold does any caller held to a parent (`scope.parent` otherwise); which of a
 project's modes it may reach is the app's `IAdmission`'s. `o.SignIn.AdmitsParentClients(...)` asks whether it gets a token,
 an internal read at its organization's level sent as a `ParentClientAdmitter`, a caller Levee alone makes, held to that
 organization, which the policy grants by type (`Levee.Testing`'s `SignInCallers.ParentClientAdmission` for a test).

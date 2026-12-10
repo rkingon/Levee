@@ -110,6 +110,16 @@ public sealed class SiteLine : HookLine
     public static SiteLine Of(Guid id, string project) => new() { Id = id, Project = project };
 }
 
+/// <summary>A project's line its model's query filter hides once it's turned off.</summary>
+public sealed class FilteredLine : HookLine
+{
+    public Guid Id { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public static FilteredLine Of(Guid id, string project) => new() { Id = id, Project = project };
+}
+
 /// <summary>A number under a project's line, polled on its own: an aggregate of its own, its owner the project's.</summary>
 public sealed class LineNumber : IAggregateRoot
 {
@@ -144,6 +154,116 @@ public sealed class SentText : IAggregateRoot
     public bool Settled { get; private set; }
 
     public uint Version { get; private set; }
+
+    private static readonly string[] Order = ["queued", "sent", "delivered", "failed"];
+
+    /// <summary>A status never moves back: a later one's write stays whatever an earlier one's retry writes after.</summary>
+    public void Track(string status)
+    {
+        if (Array.IndexOf(Order, status) > Array.IndexOf(Order, Status))
+        {
+            Status = status;
+            Settled = status is "delivered" or "failed";
+        }
+    }
+}
+
+/// <summary>A channel under a project's line, polled on its own, keyed by the vendor's bytes.</summary>
+public sealed class LineChannel : IAggregateRoot
+{
+    public byte[] Id { get; private set; } = [];
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A text whose age the model keeps as Unix seconds, through a converter.</summary>
+public sealed class AgedText : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string VendorId { get; private set; } = "";
+
+    public DateTimeOffset SentAt { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A thread under a project's line, polled on its own, keyed by the moment the vendor opened it.</summary>
+public sealed class LineThread : IAggregateRoot
+{
+    public DateTimeOffset Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A label under a project's line, polled on its own, its vendor name kept through a converter.</summary>
+public sealed class LineLabel : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>An extension under a project's line, polled on its own: one retired is hidden by its model's query filter.</summary>
+public sealed class LineExtension : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public Guid Line { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Name { get; private set; } = "";
+
+    public bool Active { get; private set; }
+
+    public uint Version { get; private set; }
+}
+
+/// <summary>A project's conversation with one sender, started by the first text the sender sends: one per sender.</summary>
+public sealed class Conversation : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Project { get; private set; } = "";
+
+    public string Sender { get; private set; } = "";
+
+    public int Received { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static Conversation Start(Guid id, string project, string sender) => new() { Id = id, Project = project, Sender = sender };
+
+    public void Receive() => Received++;
 }
 
 /// <summary>A tenant's line the platform keeps: read by its modes, written by the platform alone (EnableScopePartitionReadOnly).</summary>
@@ -191,11 +311,25 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
         create policy rogue_reads on rogue_lines for select using (true);
         create table site_lines (id uuid primary key, project text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
         {LeveeSchema.Isolation("site_lines", "project")}
+        create table filtered_lines (id uuid primary key, project text not null, key_a bytea, key_b bytea, newest_b boolean not null, enabled boolean not null);
+        {LeveeSchema.Isolation("filtered_lines", "project")}
         create table line_numbers (id uuid primary key, line uuid not null, project text not null, number text not null, active boolean not null);
         {LeveeSchema.Isolation("line_numbers", "project")}
         create table sent_texts (id uuid primary key, line uuid not null, project text not null, vendor_id text not null, sent_at timestamptz not null,
           status text not null, settled boolean not null);
         {LeveeSchema.Isolation("sent_texts", "project")}
+        create table line_channels (id bytea primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_channels", "project")}
+        create table aged_texts (id uuid primary key, line uuid not null, project text not null, vendor_id text not null, sent_at bigint not null);
+        {LeveeSchema.Isolation("aged_texts", "project")}
+        create table line_threads (id timestamptz primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_threads", "project")}
+        create table line_labels (id uuid primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_labels", "project")}
+        create table line_extensions (id uuid primary key, line uuid not null, project text not null, name text not null, active boolean not null);
+        {LeveeSchema.Isolation("line_extensions", "project")}
+        create table conversations (id uuid primary key, project text not null, sender text not null, received integer not null, unique (project, sender));
+        {LeveeSchema.Isolation("conversations", "project")}
         create table hooks (id uuid primary key, scope text not null, source text not null, event_id text not null, body text not null);
         {LeveeSchema.Isolation("hooks", "scope")}
         create table platform_hooks (id uuid primary key, source text not null, event_id text not null, body text not null);
@@ -265,6 +399,74 @@ internal sealed class InboundRootsDb(DbContextOptions<InboundRootsDb> options) :
             e.Property(t => t.Status).HasColumnName("status");
             e.Property(t => t.Settled).HasColumnName("settled");
         });
+        modelBuilder.Entity<LineChannel>(e =>
+        {
+            e.ToTable("line_channels");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Line).HasColumnName("line");
+            e.Property(c => c.Project).HasColumnName("project");
+            e.Property(c => c.Name).HasColumnName("name");
+            e.Property(c => c.Active).HasColumnName("active");
+        });
+        modelBuilder.Entity<AgedText>(e =>
+        {
+            e.ToTable("aged_texts");
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(t => t.Line).HasColumnName("line");
+            e.Property(t => t.Project).HasColumnName("project");
+            e.Property(t => t.VendorId).HasColumnName("vendor_id");
+            e.Property(t => t.SentAt).HasColumnName("sent_at").HasConversion(at => at.ToUnixTimeSeconds(), seconds => DateTimeOffset.FromUnixTimeSeconds(seconds));
+        });
+        modelBuilder.Entity<LineThread>(e =>
+        {
+            e.ToTable("line_threads");
+            e.HasKey(t => t.Id);
+            e.Property(t => t.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(t => t.Line).HasColumnName("line");
+            e.Property(t => t.Project).HasColumnName("project");
+            e.Property(t => t.Name).HasColumnName("name");
+            e.Property(t => t.Active).HasColumnName("active");
+        });
+        modelBuilder.Entity<LineLabel>(e =>
+        {
+            e.ToTable("line_labels");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Line).HasColumnName("line");
+            e.Property(l => l.Project).HasColumnName("project");
+            e.Property(l => l.Name).HasColumnName("name").HasConversion(name => "stored:" + name, stored => stored.Substring("stored:".Length));
+            e.Property(l => l.Active).HasColumnName("active");
+        });
+        modelBuilder.Entity<LineExtension>(e =>
+        {
+            e.ToTable("line_extensions");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(x => x.Line).HasColumnName("line");
+            e.Property(x => x.Project).HasColumnName("project");
+            e.Property(x => x.Name).HasColumnName("name");
+            e.Property(x => x.Active).HasColumnName("active");
+            e.HasQueryFilter(x => x.Active);
+        });
+        modelBuilder.Entity<Conversation>(e =>
+        {
+            e.ToTable("conversations");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(c => c.Project).HasColumnName("project");
+            e.Property(c => c.Sender).HasColumnName("sender");
+            e.Property(c => c.Received).HasColumnName("received");
+        });
+        modelBuilder.Entity<FilteredLine>(e =>
+        {
+            Line(e, "filtered_lines");
+            e.HasKey(l => l.Id);
+            e.Property(l => l.Id).HasColumnName("id").ValueGeneratedNever();
+            e.Property(l => l.Project).HasColumnName("project");
+            e.HasQueryFilter(l => l.Enabled);
+        });
         modelBuilder.Entity<KeptLine>(e =>
         {
             Line(e, "kept_lines");
@@ -304,8 +506,14 @@ public interface IHookLines
 
     Task WritePlatformAsync(Guid id, string source, string eventId, string body, CancellationToken ct);
 
-    /// <summary>A sent text's status, never moved back: a later one's write stays whatever an earlier one's retry writes after.</summary>
+    /// <summary>A sent text's status, tracked on its aggregate as read.</summary>
     Task TrackAsync(string vendorId, string status, CancellationToken ct);
+
+    /// <summary>A text from <paramref name="sender"/>, counted on its conversation, which the first text starts.</summary>
+    Task ReceiveAsync(Guid id, string project, string sender, CancellationToken ct);
+
+    /// <summary>A conversation with <paramref name="sender"/> started, never looked for first.</summary>
+    void Start(Guid id, string project, string sender);
 }
 
 [Adapter]
@@ -321,14 +529,30 @@ internal sealed class EfHookLines(InboundRootsDb db) : IHookLines
         "mode" => await db.Set<ModeLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "site" => await db.Set<SiteLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         "kept" => await db.Set<KeptLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
+        "filtered" => await db.Set<FilteredLine>().SingleOrDefaultAsync(l => l.Id == id, ct),
         _ => null,
     };
 
-    public Task TrackAsync(string vendorId, string status, CancellationToken ct) =>
-        db.Database.ExecuteSqlAsync($"""
-            update sent_texts set status = {status}, settled = {status} in ('delivered', 'failed')
-            where vendor_id = {vendorId} and array_position(array['queued', 'sent', 'delivered', 'failed'], status) < array_position(array['queued', 'sent', 'delivered', 'failed'], {status}::text)
-            """, ct);
+    public async Task TrackAsync(string vendorId, string status, CancellationToken ct)
+    {
+        var text = await db.Set<SentText>().SingleAsync(t => t.VendorId == vendorId, ct);
+        await Racing.ArriveAsync(vendorId, ct);
+        text.Track(status);
+    }
+
+    public async Task ReceiveAsync(Guid id, string project, string sender, CancellationToken ct)
+    {
+        var conversation = await db.Set<Conversation>().SingleOrDefaultAsync(c => c.Sender == sender, ct);
+        await Racing.ArriveAsync(sender, ct);
+        if (conversation is null)
+        {
+            conversation = Conversation.Start(id, project, sender);
+            db.Add(conversation);
+        }
+        conversation.Receive();
+    }
+
+    public void Start(Guid id, string project, string sender) => db.Add(Conversation.Start(id, project, sender));
 
     public Task WriteAsync(Guid id, string scope, string source, string eventId, string body, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"insert into hooks (id, scope, source, event_id, body) values ({id}, {scope}, {source}, {eventId}, {body})", ct);
@@ -355,6 +579,7 @@ internal sealed class ChangeHookLineHandler(IHookLines lines) : IOperationHandle
                 "platform" => PlatformAccount.Of(operation.Id, operation.Owner!),
                 "site" => SiteLine.Of(operation.Id, operation.Owner!),
                 "kept" => KeptLine.Of(operation.Id, operation.Owner!),
+                "filtered" => FilteredLine.Of(operation.Id, operation.Owner!),
                 _ => ModeLine.Of(operation.Id, operation.Owner!),
             };
             if (operation.Secret is { } first)
@@ -416,6 +641,38 @@ internal sealed class TrackSentTextHandler(IHookLines lines) : IOperationHandler
     }
 }
 
+/// <summary>A text from a sender, counted on the conversation it starts or continues, in the line's project.</summary>
+[Operation("probe.text_received", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ReceiveText(string Scope, string Sender) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class ReceiveTextHandler(IHookLines lines) : IOperationHandler<ReceiveText, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ReceiveText operation, OperationContext context, CancellationToken ct)
+    {
+        await lines.ReceiveAsync(context.NewId(), operation.Scope, operation.Sender, ct);
+        return Unit.Value;
+    }
+}
+
+/// <summary>A conversation with a sender started outright: a second for the same sender is a duplicate whatever runs first.</summary>
+[Operation("probe.conversation_started", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record StartConversation(string Scope, string Sender) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class StartConversationHandler(IHookLines lines) : IOperationHandler<StartConversation, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(StartConversation operation, OperationContext context, CancellationToken ct)
+    {
+        lines.Start(context.NewId(), operation.Scope, operation.Sender);
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
 /// <summary>A delivery's write that leaves the hook's record to a job: what the job writes is still the connection's.</summary>
 [Operation("probe.hook_later", "root.hook", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record RecordHookLater(string Scope, string Source, string EventId, string Body) : IOperation<Unit>, IScopedOperation
@@ -456,7 +713,7 @@ internal sealed class HookLineAccess : IAccessPolicy
         ValueTask.FromResult((request.Operation.Access, request.Principal) switch
         {
             ("root.setup", SystemPrincipal { Subject: "setup" }) => null,
-            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" }) => null,
+            ("root.hook", ConnectionInScope { Source: "projects" or "modes" or "kept" or "sockets" or "lines" or "statuses" or "multi" or "inbox" or "starts" or "threads" or "labels" or "extensions" or "extensions-where" or "filtered" or "filtered-where" }) => null,
             ("root.hook", ConnectionUnderParent { Source: "orgs" or "telnyx" or "telnyx-now" }) => null,
             // A job a project's connection enqueued: its own authority, never the system's.
             ("root.hook", JobPrincipal { System: false } job) when job.Subject.StartsWith("connection/projects/", StringComparison.Ordinal)
@@ -486,6 +743,17 @@ internal abstract class HookSource(string name) : IInboundSource<HookBody>
 }
 
 internal sealed class ProjectHooks() : HookSource("projects");
+
+internal sealed class FilteredHooks() : HookSource("filtered");
+
+internal sealed class WhereFilteredHooks() : HookSource("filtered-where");
+
+/// <summary>A connection's poll that finds nothing: whether it reads at all is what's asked of it.</summary>
+internal sealed class EmptyPoll : IInboundPoll<HookBody>
+{
+    public Task<Result<InboundPage<HookBody>>> PollAsync(InboundPoll poll, CancellationToken ct) =>
+        Task.FromResult<Result<InboundPage<HookBody>>>(new InboundPage<HookBody>([], poll.Cursor));
+}
 
 /// <summary>A partition's line: written where the body names, or, naming none, in the partition's live scope.</summary>
 internal class ModeHooks(string name = "modes") : HookSource(name)

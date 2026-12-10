@@ -53,6 +53,10 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller,
 ```
 <!-- end-snippet -->
 
+`LeveeSignIn` there is generated, in the namespace `Levee.Generated`, so the Host's `Program.cs` opens with
+`using Levee.Generated;`. It's the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
+`MapLeveeSignIn`), which has no `Principal`.
+
 The app's principals, one record of each kind a token is issued to, where the app composes; `LeveeSignIn.Principal` is
 generated from them ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)):
 
@@ -147,12 +151,14 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
 <!-- end-snippet -->
 
 The Tool sets the store up as the owner, every deploy, after Levee's grants
-([Setup, as the owner](postgres.md#setup-as-the-owner)):
+([Setup, as the owner](postgres.md#setup-as-the-owner)), its `owner`, `connection`, `identity`, `web` and `platform`
+each made as [the Tool, whole](postgres.md#the-tool-whole) shows:
 
 <!-- snippet: tool-identity -->
 ```csharp
 // Sign-in's store, every deploy, after Levee's grants: Identity's and OpenIddict's tables as this Levee release ships them,
-// the identity role's grants (that schema, and nothing of the app's), and the web the provider signs people in for.
+// the identity role's grants (that schema, and nothing of the app's), the web the provider signs people in for, and the
+// platform's back office, limited to the access words it's registered for (PlatformAccess).
 await LeveeIdentitySetup.MigrateAsync(owner, ct);
 await using (var identityGrants = new NpgsqlCommand(LeveeIdentitySetup.Grants(identity), connection))
 {
@@ -162,6 +168,22 @@ if (web is not null)
 {
     await LeveeIdentitySetup.WebClientAsync(owner, web.ClientId, web.Secret, web.Redirect, web.SignedOut, ct);
 }
+if (platform is not null)
+{
+    await LeveeIdentitySetup.PlatformClientAsync(owner, platform.ClientId, platform.Secret, PlatformAccess, ct);
+}
+```
+<!-- end-snippet -->
+
+The back office's words, where it administers organizations ([The platform administers an
+organization](security.md#the-platform-administers-an-organization)):
+
+<!-- snippet: tool-platform-access -->
+```csharp
+// The back office's access words: its own operations' (platform-admin), and every word the top role grants (owner's:
+// owner, member). A client grants and invites no role beyond its words (access.beyond_issuer), so without them it
+// couldn't make an organization's first owner. The access policy still lets it send only what it grants the back office.
+public static IReadOnlyCollection<string> PlatformAccess { get; } = ["platform-admin", "owner", "member"];
 ```
 <!-- end-snippet -->
 
@@ -293,10 +315,11 @@ what the guest made never goes unkept. Its usual body is `IMemberships.GrantAsyn
 partition the guest built becomes the member's. Whatever the guest held ends (its tokens, its cookie on another browser).
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
-on its sweep, the operation's answer replayed rather than sent again. Its operation is idempotent, internal, a write in an
-`IScopedOperation` keyed by the guest's partition. A client address starts ten guests an hour (`GuestsPerAddressPerHour`;
-the address is what the Host sees, so behind a proxy it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30
-days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
+on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
+decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
+after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A
+client address starts ten guests an hour (`GuestsPerAddressPerHour`; the address is what the Host sees, so behind a proxy
+it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30 days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
 
 A guest isn't held to one browser. A web links its guest to `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's
 page makes a link back to it, on request. Opened on another device, or here after the cookie is cleared, the link signs
@@ -349,7 +372,8 @@ Levee sends it as the system (`levee.identity`, which the access policy grants i
 subject, the client (a web's or a device's client id), how the provider's sign-in was proved (`pwd`, `pwd+otp`, `otp`,
 `passkey`, `external`, `guest`) and, when it was an external login, that login's scheme and the claims its handler made
 (`attempt.Login?.Claims`, each its type and value, as of that sign-in), so a staff domain or group the provider names can
-decide it. It carries what Levee reads as it's asked, as the person is now:
+decide it. It carries what Levee reads as it's asked, as the person is now, memberships and invitations as of one moment,
+so an acceptance committing as they're read shows its invitation or the membership it became, never neither:
 
 - **`attempt.Memberships`:** their partitions and organizations, each with its role and `Level`, as
   `IMemberships.MineAsync` answers them.
@@ -406,11 +430,15 @@ email at a domain:
 
 <!-- snippet: staff-grant -->
 ```csharp
-// The platform's grant of staff: to one address, or to every verified email at a domain. Whoever it matches as they sign in
-// is staff where the sign-in decision admits them, held to the grant from then on.
-[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address, or to every address at a domain.", Platform = true,
+// The platform's grants of staff: to one address, or to every verified email at a domain. Whoever one matches as they sign
+// in is staff where the sign-in decision admits them, held to the grant from then on.
+[Operation("staff.grant", "platform-admin", Summary = "Grants staff to an email address.", Platform = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record GrantStaff([property: Personal] string? Address, string? Domain) : IOperation<StaffGranted>;
+public sealed record GrantStaff([property: Personal] string Address) : IOperation<StaffGranted>;
+
+[Operation("staff.grant_domain", "platform-admin", Summary = "Grants staff to every verified email at a domain.", Platform = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record GrantStaffDomain(string Domain) : IOperation<StaffGranted>;
 
 public sealed record StaffGranted(Guid Grant);
 ```
@@ -422,21 +450,47 @@ internal sealed class GrantStaffHandler(IStaff staff) : IOperationHandler<GrantS
 {
     public async Task<Result<StaffGranted>> HandleAsync(GrantStaff operation, OperationContext context, CancellationToken ct)
     {
-        var granted = operation.Address is { } address ? await staff.GrantAsync(address, ct) : await staff.GrantDomainAsync(operation.Domain ?? "", ct);
+        var granted = await staff.GrantAsync(operation.Address, ct);
+        return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
+    }
+}
+
+internal sealed class GrantStaffDomainHandler(IStaff staff) : IOperationHandler<GrantStaffDomain, StaffGranted>
+{
+    public async Task<Result<StaffGranted>> HandleAsync(GrantStaffDomain operation, OperationContext context, CancellationToken ct)
+    {
+        var granted = await staff.GrantDomainAsync(operation.Domain, ct);
         return granted.IsSuccess ? new StaffGranted(granted.Value.Id) : granted.Error;
     }
 }
 ```
 <!-- end-snippet -->
 
+The first grant comes before there's any staff to send it, so it's sent by the platform's own server: a client the Tool
+registers, `LeveeIdentitySetup.PlatformClientAsync(owner, "backoffice", secret, PlatformAccess, ct)`
+([above](#you-write), [Clients](#clients)), asks `connect/token` by client credentials and sends `POST /ops/staff.grant` with
+`{"address": "kim@corp.example"}`, or `POST /ops/staff.grant_domain` with `{"domain": "corp.example"}`
+([Over HTTP](clients.md#over-http)), with its token, made the app's `[SignedIn(Caller.Platform)]` record, which the
+policy grants `platform-admin` at the platform's scope. An app whose admission holds such a caller to a table of its
+own admits it there first: the docs' app holds an operator to its `operators` table, so its Tool seeds the back office
+as its first operator (`first-operator backoffice`, [the Tool whole](postgres.md#the-tool-whole)). Staff it matched send the next grants where the policy grants
+them `platform-admin` too. There's no grant the Tool writes as the owner: a grant is the platform's write, recorded as
+whoever sent it (`StaffGrant.GrantedBy`). A grant is to one target, never both: `StaffGrant.Target` says which
+(`StaffTarget.Address` or `StaffTarget.Domain`) and `StaffGrant.To` holds it, canonical: an address trimmed and upper-cased, as an invitation's is, a domain
+upper-cased, so a test compares it as Levee answers it.
+
 A grant matches a person as they sign in, by the same verified addresses an invitation is matched against (a confirmed
 email or phone, an email a trusted provider vouches for): an address's grant the first person to sign in with it, and no
-one else after; a domain's each person with a verified email there. Once matched, a person is staff by their subject,
-whatever becomes of the address. The sign-in decision is told (`attempt.Staff`) and still says which web admits staff
-([above](#staff-and-who-signs-into-which-web)): admitted as `SignInAs.Staff`, the session is held to that grant, so
-revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
-under it included, whatever grant matches them later; their next sign-in is decided afresh. `IStaff.ListAsync` lists
-every grant with whom it matched. Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
+one else after; a domain's each person with a verified email there. A sign-in records every grant it matches, whatever
+grant the person already holds, so an address's grant made for someone already staff by their domain is theirs at their
+next sign-in. Once matched, a person is staff by their subject, whatever becomes of the address. The sign-in decision is
+told (`attempt.Staff`) and still says which web admits staff ([above](#staff-and-who-signs-into-which-web)): admitted as
+`SignInAs.Staff`, the session is held to that grant, so revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
+under it included: a refresh keeps the grant it was admitted by, whatever grant matches since. Their next sign-in is
+decided afresh. That holds once every Host that validates or introspects a staff token runs 0.12.0: a 0.11.0 Host knows
+`Caller.Staff` but holds no token to a grant, so it honors a revoked grant's access tokens until they expire.
+`IStaff.ListAsync` lists every grant with whom it matched, which a sign-in changes outside any operation, so neither it
+nor a read that reaches it through others is ever kept (`[Cached]`). Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
 where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
 Staff the app decides from a table of its own are held as before, to its decision at each refresh.
 
@@ -460,13 +514,15 @@ page, plain, and the first sign-in through it lands the person in the tenant:
   invitation is theirs.
 
 A provider vouches for an email only where the app says it may, per scheme, and how its answer vouches is the app's to
-say. The address is matched by an invitation and nothing else: it never finds an account, signs anyone in by a code or
-links a login, and it isn't the account's confirmed address, which only a code makes.
+say. The address is matched by an invitation and by the platform's staff grants ([above](#staff-granted-by-the-platform)),
+an address's or its domain's, and nothing else: it never finds an account, signs anyone in by a code or links a login,
+and it isn't the account's confirmed address, which only a code makes. So a provider trusted to vouch for a domain's
+mailboxes makes staff of whoever it vouches for there, where the platform grants staff that domain.
 
 <!-- snippet: vouched-email -->
 ```csharp
 // Google's word on an email, as Google says to take it: verified, and its own mailbox or its Workspace domain's. It
-// matches an invitation and nothing else: never an account's address, which only a code confirms.
+// matches an invitation and a staff grant, nothing else: never an account's address, which only a code confirms.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .ExternalLogins()
         .EmailVouchedBy("Google", google => google.FindFirstValue("email_verified") == "true"
@@ -533,7 +589,10 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
 - **A tenant's server the tenant registers:** not the Tool's, but a scope's write's, `IRegisteredClients`
   ([below](#registered-clients)).
 - **The platform's own server:** `PlatformClientAsync(owner, id, secret, access, ct)`, its token the
-  `[SignedIn(Caller.Platform)]` record, granted what the access policy grants it among its access words.
+  `[SignedIn(Caller.Platform)]` record, granted what the access policy grants it among its access words. Its words are
+  also the most it hands on: a role it grants or invites (an organization's member, its first owner) grants no word the
+  client wasn't registered for, or it's refused `access.beyond_issuer`, so a back office that makes owners holds every
+  word the top role grants ([above](#you-write)).
 - **A resource server:** `ResourceServerAsync(owner, id, secret, ct)`, which checks the tokens presented to it
   ([below](#resource-servers)) and gets none of its own.
 - **A device:** `DeviceClientAsync(owner, id, displayName, ct)`, a public client with no secret, signed in as the person
@@ -547,7 +606,7 @@ Each is made again on every run, its secret the one given, so rotating one is a 
 
 In development the Tool reads them from its own settings, `src/Acme.Billing.Tool/appsettings.Development.json`, which
 `dotnet levee dev` reads as it runs the Tool from its directory ([in development](postgres.md#in-development)). The web's
-client, as the docs' Tool reads it:
+client and the platform's, as the docs' Tool reads them ([the Tool, whole](postgres.md#the-tool-whole)):
 
 ```json
 {
@@ -555,6 +614,10 @@ client, as the docs' Tool reads it:
     "Web": {
       "ClientId": "portal",
       "Secret": "portal-development-secret"
+    },
+    "Platform": {
+      "ClientId": "back-office",
+      "Secret": "back-office-development-secret"
     }
   }
 }
@@ -568,12 +631,15 @@ no URL for the web (it never ran it, and its `launchSettings.json` names no port
 registers the web on a later run. A client registered by hand (a tenant's server) is a verb of the
 Tool's, run against dev's database with `dotnet levee dev tool -- <args>`.
 
-A credential's access words are held by the dispatcher, not the policy: an operation whose access its caller's credential
-wasn't given is refused `access.not_granted`, and a scope's credential runs only in its own scope key, whole, or in no
-scope (`scope.violation`), whatever the policy grants. The record carries them, `(string Subject, string ScopeKey,
-IReadOnlySet<string> Access)` for a client and `(string Subject, IReadOnlySet<string> Access)` for the platform, as the
-positional parameter's own property, which LEVEE044 holds, so the policy may read them and no record can widen them. A
-job or a process the caller enqueues keeps them, and runs held to them, whatever the app's `IJobPrincipals` restores.
+A credential's access words are held by the dispatcher, not the policy, once the policy has granted the call: an
+operation the policy grants its record but whose access its credential wasn't given is refused `access.not_granted`, and
+a scope's credential runs only in its own scope key, whole, or in no scope (`scope.violation`), whatever the policy
+grants. The policy is asked first, so a call it grants nothing (an access written for no record of that kind) is its own
+refusal, `access.unconfigured` in the scaffold's, whatever the credential was issued. The record carries them,
+`(string Subject, string ScopeKey, IReadOnlySet<string> Access)` for a client and `(string Subject, IReadOnlySet<string>
+Access)` for the platform, as the positional parameter's own property, which LEVEE044 holds, so the policy may read them
+and no record can widen them. A job or a process the caller enqueues keeps them, and runs held to them, whatever the
+app's `IJobPrincipals` restores.
 
 ## API keys
 
@@ -799,7 +865,9 @@ internal sealed class HandOverClientHandler(IRegisteredClients clients) : IOpera
 issued with `IssueAsync`, and every client registered before 0.12.0, was let in as it was issued.
 
 An organization's server is one client for every project under the organization, registered by its member in a write at
-its level (`Level = ScopeLevel.Parent`), within what their role there grants, and listed and revoked there:
+its level (`Level = ScopeLevel.Parent`), within what their role there grants, and listed and revoked there; the access
+policy grants that write at the organization's level, where the scope's `Parent` is set and its `Key` null
+([Security](security.md#membership-at-a-parents-level)):
 
 <!-- snippet: organization-client-contract -->
 ```csharp
@@ -845,7 +913,7 @@ internal sealed class AdmitOrganizationClientHandler(ITenantStanding standing) :
 
 Its token makes the app's `[SignedIn(Caller.ParentClient)]` record, `(string Subject, string ParentKey, IReadOnlySet<string>
 Access)`, an `IParentScopedPrincipal` (its token's `levee_parent`, told at introspection too): each call names its project,
-and the database holds it to one under its organization as the unit of work opens (`parent.elsewhere` otherwise), in any of
+and the database holds it to one under its organization as the unit of work opens (`scope.parent` otherwise), in any of
 that project's modes, which one being the app's `IAdmission`'s to judge. It reads at its organization's level, writes
 nothing there, and never runs across every scope, enqueues work or opens a stream, as every caller held to a parent.
 `o.SignIn.AdmitsParentClients(...)` asks whether it's issued a token, an internal read at its organization's level sent as a
@@ -912,7 +980,8 @@ public static async Task<Result<DeviceTokens>> SignInAsync(HttpClient host, Text
 The access token is the bearer of a `LeveeClient` from then on, and `RefreshAsync(tokens.RefreshToken)` the next one
 before it expires. Where the app decides who signs in ([above](#staff-and-who-signs-into-which-web)), the device's token
 is the kind it decides for the device's client, asked as the person approves it and at each refresh; a guest approves no
-device. The page is Levee's, on the sign-in
+device. A decision that can't answer as they allow it denies nothing: the page says to try again, and the code stays
+pending. The page is Levee's, on the sign-in
 pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
 in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
 the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
@@ -1164,6 +1233,11 @@ approves no device and signs into no web until its person signs in again. Anothe
 browser, a device's approval) goes on. A sign-out revokes no other sign-in; signing out everywhere moves the security
 stamp ([Revoking](#revoking-and-whats-immediate)).
 
+A sign-in ends for every client from when the provider and every Host run 0.12.0. During a rolling deploy from 0.11.0, a
+revocation or a sign-out a 0.11.0 provider handles records no ended `sid`, then or later: it ends what 0.11.0 did (that
+web's session, the browser's cookie), and every other client the sign-in reached goes on. A 0.11.0 Host or provider
+reads no ended `sid`, so it honors an ended sign-in's tokens as 0.11.0 did.
+
 An app that keeps something per sign-in (what's open, a draft) is told once as its person signs out:
 `o.SignIn.SignsOut(...)` names its internal, unscoped, idempotent write, sent as the system with the session that ended:
 
@@ -1180,8 +1254,9 @@ declared where sign-in composes, `.SignsOut(ended => new SignedOut(ended.Subject
 It's sent once per sign-in, under a key of its session, after a confirmed sign-out alone: a sign-in a web's revocation
 ended, its cookie gone and no hint naming it, isn't one its person confirmed. A send that fails is sent again by the
 provider's sweep while the dispatcher still answers a repeat from its first (`IdempotencyKeyLifetime`), and logged at
-Error once past it. An ended sign-in is kept, not swept: what bounds every credential that could still carry it isn't
-recorded.
+Error once past it. Each sweep tries every one waiting, once; a lifetime under 20 minutes, which leaves no sweep inside
+that window, refuses the start, with `SignsOut` or `Guests` declared. An ended sign-in is kept, not swept: what bounds
+every credential that could still carry it isn't recorded.
 
 ## Certificates
 
@@ -1190,8 +1265,12 @@ The provider signs its tokens with one certificate and encrypts its access token
 (`Identity:Signing:0:Path`, `Identity:Signing:1:Path`, with their `Password`s): the newest signs and encrypts from then on,
 and every one configured still validates and decrypts what it issued. The old one comes out once nothing it issued is
 still honored (an access token's lifetime after the new one went in; a refresh token is its session's, re-issued under
-the new one at its next refresh). The newest is the one issued last, which must also expire last: a configuration where an
-older certificate outlives it, so OpenIddict would keep using the older one, refuses to start, naming both.
+the new one at its next refresh). No certificate configured may be valid only from later, and the newest must expire
+after every other; an older one past its expiry is tolerated, as the newest outlives it and it's never the one in use.
+OpenIddict picks the one it signs and encrypts with once, as the Host starts: a replacement staged ahead, valid from
+later, would never be picked by a Host already running, so it refuses to start, naming it; add it once it's valid, and
+restart or deploy. An older one that outlives the newest, or expires with it, would be the one in
+use, so it refuses to start, naming both.
 
 ## In development
 
@@ -1200,9 +1279,12 @@ older certificate outlives it, so OpenIddict would keep using the older one, ref
 login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
 dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http (or https,
 as the Host's launch profile names) `dev` serves the Host on, which a
-web's `AddLeveeSignIn` takes in Development alone; Development's stand-in
+web's `AddLeveeSignIn` takes in Development alone: `dev` sets it as each web's `Identity:Authority`
+(`http://localhost:<port>`, the host name the provider issues its tokens as). Development's stand-in
 (`AddLeveeDevelopment` on the Host, `AddLeveeDevelopmentSignIn` on the web, [Webs](web.md#signing-in)) stays for an app
-whose people sign in with an external provider.
+whose people sign in with an external provider. So does `dotnet levee token`, whose token only `AddLeveeDevelopment`
+reads: a command line signs a person in to a Host on Levee.Identity as a device does ([A device](#a-device), its client
+registered by the Tool), and the platform's own work calls as its client, by client credentials ([Clients](#clients)).
 
 ## From the scaffold
 
@@ -1215,13 +1297,23 @@ steps, in this order, each building:
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).
 3. **The Host:** `AddLeveeIdentity` with the methods it declares, then `UseAuthentication`, `UseAuthorization`,
-   `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))` ([You write](#you-write)); its MCP
+   `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`, `LeveeSignIn` the generated one
+   (`using Levee.Generated;`, [You write](#you-write)); its MCP
    takes `LeveeSignIn.Principal(request.User)` where it took `Authentication.Principal(request.User)`
    ([Third-party clients](#third-party-clients)). `AddLeveeDevelopment` and `Authentication.cs` go.
 4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
    its own ([Security](security.md#you-write)).
-5. **The Tool:** the store migrated and granted every deploy ([You write](#you-write)).
-6. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
+5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
+   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients),
+   [the Tool, whole](postgres.md#the-tool-whole)).
+6. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
+   `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the
+   client the Tool registers) in its settings, and `Identity:Authority` (the Host's URL) in each environment's but
+   Development's, where `dotnet levee dev` gives the web the Host's URL as it serves it; its test signing in
+   with `LeveeWebSession.CookieAsync` ([Webs](web.md#signing-in), the steps under "Adding Levee.Identity to an app whose
+   web already exists"). With `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the
+   stand-in signs no one in to it. A web `generate web` writes once the Host references Levee.Identity is written this way.
+7. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
 
@@ -1340,8 +1432,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
-  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, or a newer one an older
-  outlives; staff declared where the database doesn't keep them; a second factor with no
+  ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
+  outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
@@ -1373,8 +1465,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **The provider:** Levee.Identity, or an external one with the app's own delegate.
 - **The methods:** which, declared on `o.SignIn`; a password's second factor; the operations that send a code and keep a
   guest's work, and their vendor.
-- **Which providers vouch for an email an invitation matches:** none unless the app says, and how each one's answer
-  vouches (`EmailVouchedBy`).
+- **Which providers vouch for an email an invitation or a staff grant matches:** none unless the app says, and how each
+  one's answer vouches (`EmailVouchedBy`).
 - **Who signs into which web, as what:** `o.SignIn.Decides(...)`, the app's read of its own data, the platform's staff
   grants, the person's memberships and invitations, and the provider's claims, per client.
 - **Who's staff:** grants by address or domain (`o.Staff()`, `IStaff`), or the app's own table read by its decision.
@@ -1412,3 +1504,9 @@ first token, as any client is, and read only by this release's Hosts.
 - [A third-party client acting in a partition's sub-scopes](decisions/a-delegate-in-a-sub-scope.md): consented in the key it
   acts in.
 - [`levee new` that scaffolds sign-in](decisions/levee-new-with-sign-in.md): the steps [from the scaffold](#from-the-scaffold).
+- [A `Levee.Testing` helper proving a staff grant matches at sign-in](decisions/a-staff-match-proved-in-a-pipeline-test.md): the
+  decision's operation sent with `Staff` true and false.
+- [A development stand-in that delivers sign-in codes](decisions/a-development-mailer-for-sign-in-codes.md): held; a
+  development adapter of the app's own mail port.
+- [A command-line sign-in as a person in development, on Levee.Identity](decisions/a-command-line-person-in-development-on-levee-identity.md):
+  held; the device grant, as any command line signs a person in.

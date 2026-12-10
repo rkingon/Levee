@@ -45,7 +45,8 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         {
             return null;
         }
-        if (root.Where is { } where && !await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, where, ct))
+        // The mapped query decides whether the row is a connection (its query filters, and where when given), as listing does.
+        if (!await RootQuery.Of(root.Type).TakesAsync(db, relation, keyColumn, key, root.Where, ct))
         {
             return null;
         }
@@ -144,9 +145,9 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
         (await ChildRowsAsync(source, root, new Dictionary<Guid, InboundBinding> { [key] = binding }, child, locking, ct)) is [var found] ? found : null;
 
     /// <summary>
-    /// The children of <paramref name="roots"/> (each by its key, with the binding it reads to now) <c>where</c> takes, whose owner
-    /// fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, each row of
-    /// <paramref name="child"/> is held for share until the transaction ends, before anything of it is read.
+    /// The children of <paramref name="roots"/> (each by its key, with the binding it reads to now) the child's mapped query takes,
+    /// whose owner fits that binding, each name once at its youngest row's age. When <paramref name="locking"/>, each row of
+    /// <paramref name="child"/> is held for share until the transaction ends, before anything of it is read or taken.
     /// </summary>
     private async Task<IReadOnlyList<PolledChild>> ChildRowsAsync(string source, InboundRoot root, IReadOnlyDictionary<Guid, InboundBinding> roots, string? child,
         bool locking, CancellationToken ct)
@@ -162,34 +163,43 @@ internal sealed partial class PostgresInboundRoots<TContext>(TContext db, Isolat
             isolation = proven ?? throw new RepeatedBugException(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
             isolated.Roots.TryAdd((type, sealing.Target), isolation);
         }
-        string ColumnOf(string property) => Column(type, type.FindProperty(property)
-            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property)));
+        IProperty PropertyOf(string property) => type.FindProperty(property)
+            ?? throw new RepeatedBugException(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, property));
+        string ColumnOf(string property) => Column(type, PropertyOf(property));
         var key = type.FindPrimaryKey()!.Properties[0];
+        var name = PropertyOf(children.Name);
+        var age = children.Age is { } aged ? PropertyOf(aged) : null;
+        var rootKey = Identifiers.Quote(ColumnOf(children.RootKey));
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = $"select {Identifiers.Quote(Column(type, key))}, {Identifiers.Quote(ColumnOf(children.RootKey))}, {Identifiers.Quote(ColumnOf(children.Name))}::text, "
-            + $"{(children.Age is { } age ? Identifiers.Quote(ColumnOf(age)) : "null::timestamptz")}, "
+        // The owner alone is read as the database holds it: it's what the table's policies compare.
+        command.CommandText = $"select {Identifiers.Quote(Column(type, key))}, {rootKey}, {Identifiers.Quote(Column(type, name))}, "
+            + $"{(age is null ? "null" : Identifiers.Quote(Column(type, age)))}, "
             + $"{(isolation.Column is { } owner ? $"{Identifiers.Quote(owner)}::text" : "null::text")} "
-            + $"from {relation} where {Identifiers.Quote(ColumnOf(children.RootKey))} = any(@levee_roots)"
-            + (child is null ? "" : $" and {Identifiers.Quote(ColumnOf(children.Name))}::text = @levee_child")
+            + $"from {relation} where {rootKey} = any(@levee_roots)"
+            + (child is null ? "" : $" and {Identifiers.Quote(Column(type, name))} = @levee_child")
             + $" order by 1{(locking ? " for share" : "")}";
         command.Parameters.Add(new NpgsqlParameter<Guid[]>("levee_roots", [.. roots.Keys]));
         if (child is not null)
         {
-            command.Parameters.Add(new NpgsqlParameter<string>("levee_child", child));
+            command.Parameters.Add(name.GetRelationalTypeMapping().CreateParameter(command, "levee_child", child));
         }
+        var (readKey, readName, readAge) = (Mapped.Reader(key), Mapped.Reader(name), age is null ? null : Mapped.Reader(age));
         var rows = new List<(object Key, Guid Root, string? Name, DateTimeOffset? Age, string? Owner)>();
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             while (await reader.ReadAsync(ct))
             {
-                rows.Add((reader.GetValue(0), reader.GetGuid(1), await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2),
-                    await reader.IsDBNullAsync(3, ct) ? null : reader.GetFieldValue<DateTimeOffset>(3), await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
+                rows.Add((readKey(reader, 0)!, reader.GetGuid(1), (string?)readName(reader, 2), (DateTimeOffset?)readAge?.Invoke(reader, 3),
+                    await reader.IsDBNullAsync(4, ct) ? null : reader.GetString(4)));
             }
         }
-        if (children.Where is { } where && rows.Count > 0)
+        // Which rows exist is the mapped query's answer alone (its query filters, and where when given), so leaving where out
+        // never lists a row the model hides.
+        if (rows.Count > 0)
         {
-            var taken = await ChildQuery.Of(children.Type).TakenAsync(db, relation, key, Column(type, key), [.. rows.Select(r => r.Key)], where, ct);
+            var taken = await ChildQuery.Of(children.Type).TakenAsync(db, relation, ColumnOf(children.RootKey), [.. roots.Keys], key, child is null ? null : (name, child),
+                children.Where, ct);
             rows = [.. rows.Where(r => taken.Contains(r.Key))];
         }
         var fitting = new List<PolledChild>();
@@ -364,16 +374,20 @@ internal static class Identifiers
     public static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
 }
 
-/// <summary>Whether the app's <c>where</c> takes the row: its root's own query, over the row its key names.</summary>
+/// <summary>Whether a root's model takes the row: its own query, query filters and all, over the row its key names.</summary>
 internal abstract class RootQuery
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, RootQuery> Made = new();
 
     public static RootQuery Of(Type root) => Made.GetOrAdd(root, r => (RootQuery)Activator.CreateInstance(typeof(RootQuery<>).MakeGenericType(r))!);
 
-    public abstract Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct);
+    /// <summary>Whether the root's mapped query, and <paramref name="where"/> when given, takes the row <paramref name="key"/> names.</summary>
+    public abstract Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression? where, CancellationToken ct);
 
-    /// <summary>The key of every row <paramref name="where"/> takes, as the database holds it (a typed id's Guid).</summary>
+    /// <summary>
+    /// The key of every row the root's mapped query, and <paramref name="where"/> when given, takes, as the database holds it (a
+    /// typed id's Guid).
+    /// </summary>
     public abstract Task<IReadOnlyList<Guid>> KeysAsync(DbContext db, string relation, IProperty key, LambdaExpression? where, CancellationToken ct);
 }
 
@@ -385,18 +399,12 @@ internal sealed class RootQuery<TRoot> : RootQuery
 
     private static string All(string relation) => "select * from " + relation;
 
-    public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression where, CancellationToken ct) =>
-        db.Set<TRoot>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter<Guid>("levee_key", key))
-            .Where((Expression<Func<TRoot, bool>>)where)
-            .AnyAsync(ct);
+    public override Task<bool> TakesAsync(DbContext db, string relation, string keyColumn, Guid key, LambdaExpression? where, CancellationToken ct) =>
+        Taken(db, Sql(relation, keyColumn), where, new NpgsqlParameter<Guid>("levee_key", key)).AnyAsync(ct);
 
     public override async Task<IReadOnlyList<Guid>> KeysAsync(DbContext db, string relation, IProperty key, LambdaExpression? where, CancellationToken ct)
     {
-        var rows = db.Set<TRoot>().FromSqlRaw(All(relation)).AsNoTracking();
-        if (where is not null)
-        {
-            rows = rows.Where((Expression<Func<TRoot, bool>>)where);
-        }
+        var rows = Taken(db, All(relation), where);
         var read = typeof(RootQuery<TRoot>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
             .MakeGenericMethod(key.ClrType);
         var keys = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
@@ -404,48 +412,78 @@ internal sealed class RootQuery<TRoot> : RootQuery
         return [.. keys.Select(k => (Guid)(converter is null ? k : converter.ConvertToProvider(k))!)];
     }
 
+    /// <summary>The rows the root's model takes, query filters and all, and <paramref name="where"/> when given: one query for a row and for all.</summary>
+    private static IQueryable<TRoot> Taken(DbContext db, string sql, LambdaExpression? where, params object[] parameters)
+    {
+        var rows = db.Set<TRoot>().FromSqlRaw(sql, parameters).AsNoTracking();
+        return where is null ? rows : rows.Where((Expression<Func<TRoot, bool>>)where);
+    }
+
     private static async Task<List<object?>> Keys<TKey>(IQueryable<TRoot> rows, string name, CancellationToken ct) =>
         [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
 }
 
-/// <summary>Which of a child's rows the app's <c>where</c> takes: its own query, over the rows its keys name.</summary>
+/// <summary>Which of a child's rows its model takes: its own query, query filters and all, over the rows the listing reads.</summary>
 internal abstract class ChildQuery
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ChildQuery> Made = new();
 
     public static ChildQuery Of(Type child) => Made.GetOrAdd(child, c => (ChildQuery)Activator.CreateInstance(typeof(ChildQuery<>).MakeGenericType(c))!);
 
-    /// <summary>The keys, as the database holds them, of the rows of <paramref name="keys"/> <paramref name="where"/> takes.</summary>
-    public abstract Task<HashSet<object>> TakenAsync(DbContext db, string relation, IProperty key, string keyColumn, IReadOnlyList<object> keys, LambdaExpression where,
-        CancellationToken ct);
+    /// <summary>
+    /// The keys, as the model holds and compares them, of the children of <paramref name="roots"/> (of those, the one
+    /// <paramref name="named"/> names, when given) that the child's mapped query takes, and <paramref name="where"/> when given.
+    /// </summary>
+    public abstract Task<HashSet<object>> TakenAsync(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key,
+        (IProperty Property, string Value)? named, LambdaExpression? where, CancellationToken ct);
 }
 
 internal sealed class ChildQuery<TChild> : ChildQuery
     where TChild : class
 {
-    public override async Task<HashSet<object>> TakenAsync(DbContext db, string relation, IProperty key, string keyColumn, IReadOnlyList<object> keys, LambdaExpression where,
-        CancellationToken ct)
+    public override async Task<HashSet<object>> TakenAsync(DbContext db, string relation, string rootKeyColumn, Guid[] roots, IProperty key,
+        (IProperty Property, string Value)? named, LambdaExpression? where, CancellationToken ct)
     {
-        var stored = Array.CreateInstance(keys[0].GetType(), keys.Count);
-        for (var i = 0; i < keys.Count; i++)
+        var rows = db.Set<TChild>().FromSqlRaw(Sql(relation, rootKeyColumn), new NpgsqlParameter<Guid[]>("levee_roots", roots)).AsNoTracking();
+        if (where is not null)
         {
-            stored.SetValue(keys[i], i);
+            rows = rows.Where((Expression<Func<TChild, bool>>)where);
         }
-        var rows = db.Set<TChild>().FromSqlRaw(Sql(relation, keyColumn), new NpgsqlParameter("levee_keys", stored))
-            .AsNoTracking()
-            .Where((Expression<Func<TChild, bool>>)where);
+        if (named is ({ } property, { } value))
+        {
+            var name = property.Name;
+            rows = rows.Where(r => EF.Property<string?>(r, name) == value);
+        }
         var read = typeof(ChildQuery<TChild>).GetMethod(nameof(Keys), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
             .MakeGenericMethod(key.ClrType);
         var taken = await (Task<List<object?>>)read.Invoke(null, [rows, key.Name, ct])!;
-        var converter = key.GetTypeMapping().Converter;
-        return [.. taken.Select(k => converter is null ? k! : converter.ConvertToProvider(k)!)];
+        return new HashSet<object>(taken.Select(k => k!), key.GetKeyValueComparer());
     }
 
-    // Names the model holds, quoted; the keys are a parameter.
-    private static string Sql(string relation, string keyColumn) => "select * from " + relation + " where " + Identifiers.Quote(keyColumn) + " = any(@levee_keys)";
+    // Names the model holds, quoted; the roots are a parameter.
+    private static string Sql(string relation, string rootKeyColumn) => "select * from " + relation + " where " + Identifiers.Quote(rootKeyColumn) + " = any(@levee_roots)";
 
     private static async Task<List<object?>> Keys<TKey>(IQueryable<TChild> rows, string name, CancellationToken ct) =>
         [.. (await rows.Select(r => EF.Property<TKey>(r, name)).ToListAsync(ct)).Select(k => (object?)k)];
+}
+
+/// <summary>
+/// A column read as its property's mapping reads it: as the type the mapping takes from the store, through its converter where
+/// it has one, so it's the value the app's model holds (a name stored otherwise, an age kept as Unix seconds, a key kept as
+/// <c>timestamptz</c>) and compares as the model compares it.
+/// </summary>
+internal static class Mapped
+{
+    public static Func<DbDataReader, int, object?> Reader(IProperty property)
+    {
+        var mapping = property.GetTypeMapping();
+        return (Func<DbDataReader, int, object?>)typeof(Mapped).GetMethod(nameof(Through), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .MakeGenericMethod(mapping.Converter?.ProviderClrType ?? mapping.ClrType).Invoke(null, [mapping.Converter])!;
+    }
+
+    private static Func<DbDataReader, int, object?> Through<TStored>(Microsoft.EntityFrameworkCore.Storage.ValueConversion.ValueConverter? converter) =>
+        (reader, ordinal) => reader.IsDBNull(ordinal) ? null
+            : converter is null ? reader.GetFieldValue<TStored>(ordinal) : converter.ConvertFromProvider(reader.GetFieldValue<TStored>(ordinal));
 }
 
 /// <summary>

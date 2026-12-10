@@ -43,10 +43,22 @@ public sealed record KeepAcmeEvent(Guid Note, string Message) : IOperation<Unit>
 // end-snippet
 
 // begin-snippet: inbound-status-contract
-// A sent message's status, as Acme reports it: written in its caller's scope, the tenant's connection, by the status hook.
+// A sent message's status, as Acme reports it and numbered by Acme: written by the status hook in its caller's scope, to a
+// message of its caller's own connection, which no input names.
 [Operation("acme.message_status", "acme-events", Summary = "Tracks a sent message's status as Acme reports it.", Internal = true, CallerScoped = true,
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["acme.unknown_message"])]
-public sealed record TrackAcmeMessage(string AcmeId, string Status) : IOperation<Unit>;
+public sealed record TrackAcmeMessage(string AcmeId, long Sequence, string Status) : IOperation<Unit>;
+
+// A sent message's statuses at Acme since the one last seen, oldest first: the read its status poll sends as the connection,
+// of the caller's own account.
+[Operation("acme.message_statuses", "acme-events", Summary = "A sent message's statuses at Acme since the one last seen.", Internal = true, CallerScoped = true,
+    Errors = ["acme.unknown_connection"])]
+public sealed record ReadAcmeStatuses(string AcmeId, string? Since) : IOperation<AcmeStatuses>;
+
+public sealed record AcmeStatuses(IReadOnlyList<AcmeStatusChange> Changes);
+
+// Acme numbers a message's changes from 1, in the order the carrier made them, whatever order they're read or delivered in.
+public sealed record AcmeStatusChange(long Sequence, string Status);
 // end-snippet
 
 // begin-snippet: connection-partition-contract
@@ -62,10 +74,10 @@ public sealed record KeepAcmePayment(string Scope, Guid Payment, decimal Amount)
 
 // begin-snippet: inbound-poll-contract
 // A page of one of Acme's feeds for the tenant's account, since a cursor: the read a connection's poll sends as the connection,
-// in its own scope, so a billed read is the tenant's.
+// in its own scope, so a billed read is the tenant's, and of the caller's own account, which no input names.
 [Operation("acme.feed", "acme-events", Summary = "A page of one of Acme's feeds for the tenant's account.", Internal = true, CallerScoped = true,
     Errors = ["acme.unknown_connection"])]
-public sealed record ReadAcmeFeed(Guid Connection, string Feed, string? Cursor) : IOperation<AcmeFeedPage>;
+public sealed record ReadAcmeFeed(string Feed, string? Cursor) : IOperation<AcmeFeedPage>;
 
 public sealed record AcmeFeedPage(IReadOnlyList<AcmeFeedItem> Items, string? Next);
 

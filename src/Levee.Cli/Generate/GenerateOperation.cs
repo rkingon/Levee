@@ -23,7 +23,11 @@ internal static partial class GenerateOperation
         }
         if (!TypeName().IsMatch(type))
         {
-            throw new CliException($"'{type}' isn't a type name.");
+            var last = type.Split('.')[^1];
+            throw new CliException(type.Contains('.', StringComparison.Ordinal) && TypeName().IsMatch(last)
+                ? $"'{type}' isn't a type name: the type's namespace comes from the operation name's prefix ({name} puts it in each project's {Area(name)} namespace), "
+                    + $"so the type is named alone. Fix: dotnet levee generate operation {name} {last} ..., or start the operation's name with the area it belongs to."
+                : $"'{type}' isn't a type name: one PascalCase name, like CreateNote.");
         }
         var access = args.Required("access", "what the caller needs, as the app's access policy names it");
         var summary = args.Required("summary", "what the operation does, for every projection and agent that lists it");
@@ -31,17 +35,25 @@ internal static partial class GenerateOperation
         var unscoped = args.Flag("unscoped");
         var callerScoped = args.Flag("caller-scoped");
         var scopedBy = args.Option("scoped-by");
-        if (new[] { platform, unscoped, callerScoped, scopedBy is not null }.Count(declared => declared) != 1)
+        var parentBy = args.Option("parent-by");
+        if (new[] { platform, unscoped, callerScoped, scopedBy is not null, parentBy is not null }.Count(declared => declared) != 1)
         {
-            throw new CliException("Say whose rows it sees, exactly one: --scoped-by <Property> (its input names the tenant, e.g. Tenant), --caller-scoped "
-                + "(the caller's credentials carry it), --unscoped (no tenant's rows: anyone's) or --platform (every tenant's rows: an operator's).");
+            throw new CliException("Say whose rows it sees, exactly one: --scoped-by <Property> (its input names the tenant, e.g. Tenant), --parent-by <Property> "
+                + "(its input names the parent above the tenants, e.g. Organization), --caller-scoped (the caller's credentials carry it), --unscoped "
+                + "(no tenant's rows: anyone's) or --platform (every tenant's rows: an operator's).");
         }
-        if (scopedBy is not null && !TypeName().IsMatch(scopedBy))
+        var keyedBy = scopedBy ?? parentBy;
+        if (keyedBy is not null && !TypeName().IsMatch(keyedBy))
         {
-            throw new CliException($"'{scopedBy}' isn't a property name.");
+            throw new CliException($"'{keyedBy}' isn't a property name.");
         }
         var writes = args.Flag("writes");
         var subscription = args.Flag("subscription");
+        if (subscription && parentBy is not null)
+        {
+            throw new CliException("A subscription opens no transaction for the database to hold to a parent (LEVEE124). Fix: --scoped-by the partition it "
+                + "streams, and read the parent's rows with a --parent-by read the stream sends.");
+        }
         if (subscription && writes)
         {
             throw new CliException("A subscription only reads: it streams what changes, and the operations that change it write. Fix: drop --writes, or generate the write as an operation of its own.");
@@ -99,6 +111,10 @@ internal static partial class GenerateOperation
         {
             metadata.Add("Platform = true");
         }
+        if (parentBy is not null)
+        {
+            metadata.Add("Level = ScopeLevel.Parent");
+        }
         if (unscoped)
         {
             metadata.Add("Unscoped = true");
@@ -111,11 +127,12 @@ internal static partial class GenerateOperation
         {
             metadata.Add($"Errors = [{string.Join(", ", errors.Select(Literal))}]");
         }
-        var parameters = scopedBy is null ? "" : $"string {scopedBy}";
-        var scopeKey = scopedBy is null ? ";" : $$"""
+        var parameters = keyedBy is null ? "" : $"string {keyedBy}";
+        var keyedAs = scopedBy is not null ? "IScopedOperation" : parentBy is not null ? "IParentScopedOperation" : null;
+        var scopeKey = keyedBy is null ? ";" : $$"""
 
             {
-                string IScopedOperation.ScopeKey => {{scopedBy}};
+                string {{keyedAs}}.{{(scopedBy is null ? "ParentKey" : "ScopeKey")}} => {{keyedBy}};
             }
             """;
         // A type another operation already declared (a view two operations answer with) is reused, not declared again; one
@@ -124,10 +141,17 @@ internal static partial class GenerateOperation
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Select(File.ReadAllText)
             .ToList();
-        var own = named.Where(n => char.IsUpper(n[0]) && !Known.Contains(n)).Distinct(StringComparer.Ordinal).ToList();
-        var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Regex.IsMatch(text, $@"\b(record|class|struct|interface|enum)\s+{Regex.Escape(n)}\b")),
-            StringComparer.Ordinal);
-        if (Keyword(name, area, contractsNamespace, type, [.. own.Where(n => declaredIn[n] is null)]) is { } keyword)
+        var own = TypeShape(result)!.Where(n => char.IsUpper(n.Name[0]) && !Known.Contains(n)).Distinct().ToList();
+        var declaredIn = own.ToDictionary(n => n, n => sources.FirstOrDefault(text => Declares(text, n)));
+        // What it declares is a record with no type parameters: a generic of the app's is the app's to declare, with its members.
+        if (own.FirstOrDefault(n => n.Arity > 0 && declaredIn[n] is null) is ({ } generic, var arity))
+        {
+            var typeParameters = arity == 1 ? "T" : string.Join(", ", Enumerable.Range(1, arity).Select(i => $"T{i}"));
+            throw new CliException($"--result {result} names {generic} with {arity} type argument{(arity == 1 ? "" : "s")}, which the Contracts project doesn't declare, "
+                + $"and the generator declares a record with none. Fix: declare it in the Contracts project first, public sealed record {generic}<{typeParameters}>(<YourMembers>);, "
+                + $"or answer a type of the operation's own, --result {generic}View.");
+        }
+        if (Keyword(name, area, contractsNamespace, type, [.. own.Where(n => declaredIn[n] is null).Select(n => n.Name)]) is { } keyword)
         {
             throw new CliException(keyword);
         }
@@ -138,7 +162,7 @@ internal static partial class GenerateOperation
             .Where(ns => ns != contractsNamespace).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var resultDeclaration = string.Concat(own.Where(n => declaredIn[n] is null).Select(n => $"""
 
-            public sealed record {n}();
+            public sealed record {n.Name}();
 
             """));
 
@@ -196,7 +220,7 @@ internal static partial class GenerateOperation
                 namespace {{contractsNamespace}};
                 {{resultDeclaration}}
                 [Operation({{Literal(name)}}, {{Literal(access)}}, {{string.Join(", ", metadata)}})]
-                public sealed record {{type}}({{parameters}}) : {{(subscription ? "ISubscription" : "IOperation")}}<{{result}}>{{(scopedBy is null ? "" : ", IScopedOperation")}}{{scopeKey}}
+                public sealed record {{type}}({{parameters}}) : {{(subscription ? "ISubscription" : "IOperation")}}<{{result}}>{{(keyedAs is null ? "" : $", {keyedAs}")}}{{scopeKey}}
 
                 """,
             [Path.Combine(Path.GetDirectoryName(application)!, area, $"{type}Handler.cs")] = handler,
@@ -211,11 +235,14 @@ internal static partial class GenerateOperation
                         var operation = LeveeComposition.Catalog.Find({{Literal(name)}});
 
                         Assert.NotNull(operation);
-                        Assert.Equal(({{Literal(access)}}, Effects.{{(writes ? "Write" : "Read")}}, {{Bool(platform)}}, {{Bool(unscoped)}}, {{Bool(callerScoped)}}), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped));
+                        Assert.Equal(({{Literal(access)}}, Effects.{{(writes ? "Write" : "Read")}}, {{Bool(platform)}}, {{Bool(unscoped)}}, {{Bool(callerScoped)}}), (operation.Access, operation.Effects, operation.Platform, operation.Unscoped, operation.CallerScoped));{{(parentBy is null ? "" : """
+
+                            Assert.Equal(ScopeLevel.Parent, operation.Level);
+                    """)}}
                     }
                 """;
             files[Path.Combine(Path.GetDirectoryName(tests[0])!, area, $"{type}Tests.cs")] = File.Exists(Path.Combine(Path.GetDirectoryName(tests[0])!, "PipelineFixture.cs"))
-                ? PipelineTests(testsNamespace, contractsNamespace, type, name, scopedBy, subscription, errors, catalogTest)
+                ? PipelineTests(testsNamespace, contractsNamespace, type, name, keyedBy, subscription, errors, catalogTest)
                 : $$"""
                 using Levee;
                 using Levee.Generated;
@@ -250,9 +277,9 @@ internal static partial class GenerateOperation
     /// each declared code asserted on its send, so the build holds them (LEVEE127); each red until its arguments, its caller
     /// and the kind each code is failed with are written.
     /// </summary>
-    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? scopedBy, bool subscription, string[] errors, string catalogTest)
+    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? keyedBy, bool subscription, string[] errors, string catalogTest)
     {
-        var arguments = scopedBy is null ? "" : $"Unwritten<string>(\"the {scopedBy} it's sent in\")";
+        var arguments = keyedBy is null ? "" : $"Unwritten<string>(\"the {keyedBy} it's sent in\")";
         var send = subscription ? "SubscribeAsync" : "SendAsync";
         var principal = "Unwritten<Principal>(\"a caller its access policy admits\")";
         var sent = subscription
@@ -368,13 +395,30 @@ internal static partial class GenerateOperation
         "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal)
             .Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal) + "\"";
 
-    /// <summary>The BCL's and Levee's types a result may name, which the app never declares.</summary>
-    private static readonly HashSet<string> Known = new(StringComparer.Ordinal)
-    {
-        "Unit", "Guid", "DateTime", "DateTimeOffset", "DateOnly", "TimeOnly", "TimeSpan", "Uri", "Nullable", "KeyValuePair",
-        "IReadOnlyList", "IReadOnlyCollection", "IReadOnlyDictionary", "IReadOnlySet", "IEnumerable", "IList", "ICollection", "List",
-        "IDictionary", "Dictionary", "ISet", "HashSet", "ImmutableArray", "ImmutableList",
-    };
+    /// <summary>
+    /// The BCL's and Levee's types a result may name, which the app never declares, by name and arity, as C# tells them apart:
+    /// every file it writes opens with <c>using Levee;</c>, so a record of the app's named as one of Levee's (<c>SignInAs</c>)
+    /// would be ambiguous wherever both are, while one named as a generic of Levee's (<c>FeedPage</c>, beside
+    /// <c>FeedPage&lt;T&gt;</c>) is the app's to declare.
+    /// </summary>
+    private static readonly HashSet<(string Name, int Arity)> Known =
+    [
+        .. new[]
+        {
+            typeof(Guid), typeof(DateTime), typeof(DateTimeOffset), typeof(DateOnly), typeof(TimeOnly), typeof(TimeSpan), typeof(Uri),
+            typeof(Nullable<>), typeof(KeyValuePair<,>), typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>), typeof(IReadOnlyDictionary<,>),
+            typeof(IReadOnlySet<>), typeof(IEnumerable<>), typeof(IList<>), typeof(ICollection<>), typeof(List<>), typeof(IDictionary<,>),
+            typeof(Dictionary<,>), typeof(ISet<>), typeof(HashSet<>), typeof(System.Collections.Immutable.ImmutableArray<>),
+            typeof(System.Collections.Immutable.ImmutableList<>),
+        }
+        .Concat(typeof(Unit).Assembly.GetExportedTypes().Where(t => t.Namespace == nameof(Levee) && !t.IsNested))
+        .Select(t => (t.Name.Split('`')[0], t.IsGenericTypeDefinition ? t.GetGenericArguments().Length : 0)),
+    ];
+
+    /// <summary>Whether <paramref name="source"/> declares a type of <paramref name="shape"/>'s name with its arity, as C# tells two of one name apart.</summary>
+    private static bool Declares(string source, (string Name, int Arity) shape) =>
+        Regex.Matches(source, $@"\b(?:record|class|struct|interface|enum)\s+{Regex.Escape(shape.Name)}\b\s*(<[^<>]*>)?")
+            .Any(m => (m.Groups[1].Success ? m.Groups[1].Value.Count(c => c == ',') + 1 : 0) == shape.Arity);
 
     /// <summary>The contract language's scalars C# names by a keyword (<c>int</c>, <c>string</c>): the only lowercase names a result holds.</summary>
     private static readonly HashSet<string> Keyworded = new(ContractLanguage.ScalarNames.Values.Where(n => char.IsLower(n[0])), StringComparer.Ordinal);
@@ -390,29 +434,35 @@ internal static partial class GenerateOperation
     /// The names a type is made of, outermost first (<c>IReadOnlyList&lt;NoteView&gt;</c> is IReadOnlyList and NoteView), or
     /// null when it isn't a name or a generic of names, each nullable at most once; a scalar's keyword takes no arguments.
     /// </summary>
-    internal static IReadOnlyList<string>? TypeNames(string type)
+    internal static IReadOnlyList<string>? TypeNames(string type) => TypeShape(type)?.Select(n => n.Name).ToList();
+
+    /// <summary>The names <see cref="TypeNames"/> reads, each with the number of type arguments it's given there.</summary>
+    private static List<(string Name, int Arity)>? TypeShape(string type)
     {
         // Spaces only beside a bracket or a comma: between two names they're no type.
         type = Regex.Replace(type.Trim(), @"\s*([<>,?])\s*", "$1");
-        var names = new List<string>();
-        var depth = 0;
+        var names = new List<(string Name, int Arity)>();
+        var open = new Stack<int>();
         var expectName = true;
+        var afterName = false;
         var nullable = false;
         foreach (Match token in TypeToken().Matches(type))
         {
             var text = token.Value;
             switch (text)
             {
-                case "<" when !expectName && !nullable && !Keyworded.Contains(names[^1]):
-                    depth++;
+                case "<" when afterName && !Keyworded.Contains(names[^1].Name):
+                    open.Push(names.Count - 1);
+                    names[^1] = (names[^1].Name, 1);
                     expectName = true;
                     break;
-                case "," when !expectName && depth > 0:
+                case "," when !expectName && open.Count > 0:
+                    names[open.Peek()] = (names[open.Peek()].Name, names[open.Peek()].Arity + 1);
                     expectName = true;
                     nullable = false;
                     break;
-                case ">" when !expectName && depth > 0:
-                    depth--;
+                case ">" when !expectName && open.Count > 0:
+                    open.Pop();
                     nullable = false;
                     break;
                 case "?" when !expectName && !nullable:
@@ -423,13 +473,15 @@ internal static partial class GenerateOperation
                     {
                         return null;
                     }
-                    names.Add(text);
+                    names.Add((text, 0));
                     expectName = false;
-                    break;
+                    afterName = true;
+                    continue;
             }
+            afterName = false;
         }
         var whole = string.Concat(TypeToken().Matches(type).Select(m => m.Value));
-        return names.Count > 0 && depth == 0 && !expectName && whole == type ? names : null;
+        return names.Count > 0 && open.Count == 0 && !expectName && whole == type ? names : null;
     }
 
     [GeneratedRegex(@"[A-Za-z_][A-Za-z0-9_]*|[<>,?]")]

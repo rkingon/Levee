@@ -1,0 +1,15 @@
+---
+status: held
+release: 0.12.0
+from: a consumer
+---
+
+# A development stand-in that delivers sign-in codes under `dotnet levee dev`
+
+Held: Levee sends no mail. A code's delivery is the app's own operation (`o.SignIn.EmailCodes(code => ...)`), through its
+own mail port, so in development the app binds that port to an adapter of its own that shows the code (a console, a local
+mail catcher), chosen by its setting in `appsettings.Development.json` ([Providers](../providers.md#you-write)). An
+invitation and a staff grant match the address that adapter's code verified, as they would production's.
+
+**Why:** the port, the vendor and what a message says are the app's, and Levee holds no mailer to stand in for; a stand-in
+of Levee's would be a second delivery path beside the app's, one the app's own operation and its audit never see.

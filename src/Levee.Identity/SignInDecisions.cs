@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
 
@@ -133,4 +134,7 @@ internal sealed class StaffUnit(Dispatcher dispatcher)
 
     /// <summary>A staff token's claim naming the platform's grant it was issued under, read as it's used.</summary>
     public const string Claim = "levee_staff";
+
+    /// <summary>The platform's grant <paramref name="token"/> was issued under; null when it names none, or none that's a grant's id.</summary>
+    public static Guid? HeldBy(ClaimsPrincipal token) => Guid.TryParse(token.GetClaim(Claim), out var grant) ? grant : null;
 }

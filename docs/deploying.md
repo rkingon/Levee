@@ -98,6 +98,19 @@ so it reads its own settings.
   Protection key ring: every replica that seals or opens one shares it, persisted, under one application name, its keys
   protected at rest as the hosting allows ([the key ring](connections.md#the-key-ring)). A ring each replica made for
   itself opens nothing another sealed.
+- **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
+  its cookie ([Webs](web.md#signing-in)): about 10 KB, which ASP.NET Core splits into chunks of 4 KB (`<name>C1`,
+  `<name>C2`, ...). The browser sends them in one `Cookie` header, and the web sets them in a response's `Set-Cookie`
+  headers, both past a proxy's default 8 KB: nginx answers a signed-in request `400 Request Header Or Cookie Too Large`,
+  or a sign-in `502` (`upstream sent too big header`). Raise both, in nginx:
+
+  ```nginx
+  large_client_header_buffers 4 16k;  # a request's Cookie header
+  proxy_buffer_size 16k;              # a response's Set-Cookie headers
+  proxy_buffers 8 16k;
+  ```
+
+  A load balancer or ingress in front sets its own header limit the same way.
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
 
@@ -118,5 +131,7 @@ protects its keys; where the settings and secrets come from.
 ## Not here
 
 - [A generated image](decisions/a-generated-image.md): the app writes its own, as above.
+- [A session cookie under a proxy's default header limit](decisions/a-session-cookie-under-a-proxys-header-limit.md):
+  held; raise the proxy's limit, as above.
 - [`check` scanning what's published](decisions/check-scans-published-output.md): LEVEE037 already refuses a secret
   setting in any appsettings file, and what else an image copies is the image's.

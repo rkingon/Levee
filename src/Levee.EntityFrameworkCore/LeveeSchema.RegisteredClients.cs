@@ -211,10 +211,13 @@ public static partial class LeveeSchema
             do $levee$
             begin
               if to_regprocedure('{{schema}}.levee_runtime()') is not null then
-                execute format('grant execute on function {{string.Join(", ", RegisteredClientFunctions(schema))}}, {{string.Join(", ", HandedOverClientFunctions(schema))}} to %I', {{schema}}.levee_runtime());
+                execute format('grant execute on function {{string.Join(", ", ClientFunctions(schema))}} to %I', {{schema}}.levee_runtime());
               end if;
             end $levee$;
             """;
+
+    /// <summary>Every function the runtime role reaches registered clients through: what an upgrade grants and a Host's start checks.</summary>
+    internal static string[] ClientFunctions(string schema) => [.. RegisteredClientFunctions(schema), .. HandedOverClientFunctions(schema)];
 
     /// <summary>
     /// The functions the runtime role reaches 0.12.0's registered clients through: a hand-over, a parent's clients, and the readers

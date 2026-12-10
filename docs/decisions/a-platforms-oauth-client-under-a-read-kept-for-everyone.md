@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.12.0
 from: a consumer
 ---
 
@@ -23,4 +23,6 @@ tenant's.
 
 Not yet:
 - **A signed send's rotation sent through the pipeline under a fill:** its all-platform check is held on its own, as
-  0.10 left it.
+  0.10 left it (`SealedTests`: a rotation's two slots are the platform's only when both rows are). Proving it through
+  the pipeline takes a signed read of its own, a wire that checks both signatures and a rotation's rows on each kind of
+  table: a test suite's worth, not a release gate's.

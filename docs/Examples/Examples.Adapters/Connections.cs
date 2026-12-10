@@ -61,7 +61,8 @@ internal sealed class EfTenantConnections(AppDbContext db) : ITenantConnections
 
 internal sealed class EfSentMessages(AppDbContext db) : ISentMessages
 {
-    public Task<SentMessage?> FindAsync(string acmeId, CancellationToken ct) => db.Set<SentMessage>().SingleOrDefaultAsync(m => m.AcmeId == acmeId, ct);
+    public Task<SentMessage?> FindAsync(Guid connection, string acmeId, CancellationToken ct) =>
+        db.Set<SentMessage>().SingleOrDefaultAsync(m => m.Connection == connection && m.AcmeId == acmeId, ct);
 }
 
 // begin-snippet: connection-send
@@ -83,6 +84,9 @@ internal sealed class AcmeFeeds(AcmeLookupsApi lookups) : IAcmeFeeds
 {
     public Task<Result<Examples.Contracts.AcmeFeedPage>> PageAsync(string feed, string? cursor, Sealed<AcmeAccount> account, CancellationToken ct) =>
         lookups.FeedAsync(feed, cursor, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct);
+
+    public Task<Result<Examples.Contracts.AcmeStatuses>> StatusesAsync(string acmeId, string? since, Sealed<AcmeAccount> account, CancellationToken ct) =>
+        lookups.StatusesAsync(acmeId, since, ProviderCredential.Headers(account, ("X-Acme-Account", a => a.Account), ("X-Acme-Key", a => a.Key)), ct);
 }
 
 // begin-snippet: connection-basic
