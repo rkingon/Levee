@@ -1052,6 +1052,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### List cached
 
 ```text wrap
+… listed staff from a [Cached] read, and a grant's match is recorded as someone signs in, outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
+```
+
+### List cached
+
+```text wrap
 … listed API keys from a [Cached] read, and a key's last use is recorded outside any write's generation, so a kept answer would go stale. Fix: take [Cached] off the read.
 ```
 
@@ -1082,7 +1088,7 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### No verified addresses
 
 ```text wrap
-… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or register the provider's own, services.AddScoped<IVerifiedAddresses, <YourVerifiedAddresses>>(), answering only confirmed addresses.
+… needs the calling person's verified addresses, and no IVerifiedAddresses is registered. Fix: sign people in with Levee.Identity (AddLeveeIdentity registers it), or read them from the caller the Host makes from another provider's token, services.AddLeveeVerifiedAddresses<<YourMember>>(m => [m.<YourVerifiedEmail>]), its record carrying only addresses the provider verified.
 ```
 
 ### Not a person
@@ -1106,6 +1112,12 @@ IMemberships was asked to … outside an operation's handler (an access policy, 
 ### Outside handler
 
 ```text wrap
+IStaff was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.
+```
+
+### Outside handler
+
+```text wrap
 IApiKeys was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. Fix: issue, revoke and list keys in the handler of the scope's operation, awaited before it returns.
 ```
 
@@ -1119,6 +1131,12 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 
 ```text wrap
 … asked IMemberships to … …: a membership is a partition's or, at its level, a parent's. Fix: ….
+```
+
+### Outside platform
+
+```text wrap
+… asked IStaff to … …: staff are the platform's to grant. Fix: ….
 ```
 
 ### Outside scope
@@ -1161,6 +1179,12 @@ A password was set, and AddLeveeIdentity declares no passwords, so none is hashe
 
 ```text wrap
 … ran as … and asked for a partition's membership, and no membership roles are declared, so none grants anything. Fix: declare the roles once where the app composes, AddLevee(o => o.Membership(m => m.Role("<YourTopRole>", "<YourAccess>"))), the first the role no partition is left without.
+```
+
+### Undeclared
+
+```text wrap
+… asked IStaff to …, and AddLeveeOperations doesn't declare staff, so no grant would match anyone. Fix: declare it where the app composes its operations, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Staff()).
 ```
 
 ### Undeclared role

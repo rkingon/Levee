@@ -57,4 +57,17 @@ public sealed class LeveeOptions
         roles(Roles);
         return this;
     }
+
+    /// <summary>
+    /// Declares that Levee keeps the platform's staff (<see cref="IStaff"/>): granted by address or email domain in the
+    /// platform's write, matched as each person signs in through Levee.Identity, and held as each staff token is used. The
+    /// Host's start checks that the database holds them.
+    /// </summary>
+    public LeveeOptions Staff()
+    {
+        StaffDeclared = true;
+        return this;
+    }
+
+    internal bool StaffDeclared { get; private set; }
 }

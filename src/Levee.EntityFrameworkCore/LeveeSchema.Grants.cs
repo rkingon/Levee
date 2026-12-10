@@ -177,6 +177,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_registered_client_resolve(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", RegisteredClientFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.12.0 keeps no staff until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_staff_match(text, text[])') is not null then
+                execute 'grant execute on function {string.Join(", ", StaffFunctions(schema))} to {role}';
+              end if;
               -- An installation from before 0.12.0 hands over no client, and registers none at a parent, until the owner upgrades it.
               if to_regprocedure('{schema}.levee_registered_client_take(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", HandedOverClientFunctions(schema))} to {role}';

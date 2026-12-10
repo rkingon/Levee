@@ -186,68 +186,6 @@ internal sealed class RegisteredClientCopies(RegisteredClientUnit registered, IS
 }
 
 /// <summary>
-/// A registered client's token is honored while its row is live, read as each request uses it, so a client revoked stops at
-/// once; a stream it opened is ended as it's rechecked. The Tool's clients' tokens carry no row and are validated locally.
-/// </summary>
-internal sealed class RegisteredClientTokens(RegisteredClientUnit registered, TimeProvider time)
-    : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
-{
-    public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
-        .CreateBuilder<OpenIddictValidationEvents.ProcessAuthenticationContext>()
-        .UseScopedHandler<RegisteredClientTokens>()
-        .SetOrder(int.MaxValue - 90_000)
-        .SetType(OpenIddictValidationHandlerType.Custom)
-        .Build();
-
-    public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
-    {
-        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || principal.GetClaim(RegisteredClientUnit.RegisteredProperty) is not { } claimed)
-        {
-            return;
-        }
-        if (!Guid.TryParse(claimed, out var row) || !await registered.LiveAsync(row, context.CancellationToken))
-        {
-            context.Reject(Errors.InvalidToken, "The client this token was issued to is revoked.");
-            return;
-        }
-        if (context.Transaction.GetHttpRequest()?.HttpContext is { } http)
-        {
-            http.Features.Set<IRecheckedCredential>(new Rechecked(registered, row, principal.GetExpirationDate(), time));
-        }
-    }
-
-    private sealed class Rechecked(RegisteredClientUnit registered, Guid row, DateTimeOffset? expires, TimeProvider time) : IRecheckedCredential
-    {
-        public async Task<bool> HoldsAsync(CancellationToken ct) =>
-            (expires is not { } at || at > time.GetUtcNow()) && await registered.LiveAsync(row, ct);
-    }
-}
-
-/// <summary>A registered client's token revoked since is <c>active: false</c> at introspection, as it's refused at the Host.</summary>
-internal sealed class RegisteredClientIntrospection(RegisteredClientUnit registered)
-    : IOpenIddictServerHandler<OpenIddictServerEvents.ValidateIntrospectionRequestContext>
-{
-    public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
-        .CreateBuilder<OpenIddictServerEvents.ValidateIntrospectionRequestContext>()
-        .UseScopedHandler<RegisteredClientIntrospection>()
-        .SetOrder(OpenIddictServerHandlers.Introspection.ValidateAuthorizedParty.Descriptor.Order + 500)
-        .SetType(OpenIddictServerHandlerType.Custom)
-        .Build();
-
-    public async ValueTask HandleAsync(OpenIddictServerEvents.ValidateIntrospectionRequestContext context)
-    {
-        if (context.IsRejected || context.GenericTokenPrincipal?.GetClaim(RegisteredClientUnit.RegisteredProperty) is not { } claimed)
-        {
-            return;
-        }
-        if (!Guid.TryParse(claimed, out var row) || !await registered.LiveAsync(row, context.CancellationToken))
-        {
-            context.Reject(Errors.InvalidToken, "The client this token was issued to is revoked.");
-        }
-    }
-}
-
-/// <summary>
 /// Asks the app whether a scope's client, or a parent's, is issued a token now: its admission read, sent as the system in the
 /// client's scope key, whole, or as a caller held to its parent at that parent's level, never cached; undeclared, every client is.
 /// </summary>

@@ -197,6 +197,16 @@ unit of work, the handler, the audit and the commit. The test constructs the pri
 Host for that) and sends as it: how a request becomes a principal is the Host's authentication, not the operation's.
 HTTP and MCP are projections of the catalog with no logic of their own, so an operation's test needs neither.
 
+An invitation's acceptance (`Joins = Join.Invited`) is matched against the person's verified addresses, which are the
+provider's; a pipeline test of it gives each person theirs, in place of the provider's, with Levee.Testing's book:
+
+<!-- snippet: verified-address-book -->
+```csharp
+var addresses = services.AddLeveeVerifiedAddressBook(); // in place of the provider's
+addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation sent as them is matched against it
+```
+<!-- end-snippet -->
+
 A failure is asserted by its kind and code, the contract a client branches on, never by its message:
 `Outcomes.Failed(created, ErrorKind.Validation, "notes.too_long")`, from Levee.Testing, on the send's own result (inline,
 or the local the send initializes), returning the error for whatever else the test asserts of it. A subscription's
