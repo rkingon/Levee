@@ -40,6 +40,46 @@ public sealed partial class SealedCredentialTests
     }
 
     /// <summary>
+    /// The platform's own OAuth client, sealed on a table only the platform writes, sent under a read kept for everyone through
+    /// the pipeline, its token exchanged once: loaded by the fill, the second caller is answered from what it kept; loaded by a
+    /// platform read the fill sends, the second caller's is sent again under the same token. A tenant's own client under the
+    /// same fill, after the platform's token is held, is still refused.
+    /// </summary>
+    [Theory]
+    [InlineData(SharedRateVia.PlatformClient)]
+    [InlineData(SharedRateVia.NestedPlatformClient)]
+    public async Task A_read_kept_for_everyone_is_sent_with_the_platforms_own_oauth_client_and_a_tenants_is_still_refused(SharedRateVia via)
+    {
+        var (host, dispatcher, tenant, ada) = await StartAsync();
+        using var _ = host;
+        var platform = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new ConnectPlatformLedger(platform, "platform-client", "platform-secret"), Platform, Ct)).IsSuccess);
+        var tenants = Guid.CreateVersion7();
+        Assert.True((await dispatcher.SendAsync(new ConnectLedger(tenants, tenant, "tenant-client", "tenant-secret"), ada, Ct)).IsSuccess);
+        _ledger.Token = _ => Task.FromResult(LedgerWire.Issued("platform-token", 3600));
+        _ledger.Api = _ => Task.FromResult(LedgerWire.Json(System.Net.HttpStatusCode.OK, """{"balance":7}"""));
+        var point = $"zip-{Guid.CreateVersion7():N}";
+
+        var paid = await dispatcher.SendAsync(new ReadSharedRate(point, platform, via), Platform, Ct);
+        var second = await dispatcher.SendAsync(new ReadSharedRate(point, platform, via), new SystemPrincipal("another"), Ct);
+        var (exchanges, calls) = (_ledger.Exchanges.Count(), _ledger.Calls.Count());
+        var refused = await dispatcher.SendAsync(new ReadSharedRate(point, tenants, SharedRateVia.NestedTenantClient), Platform, Ct);
+
+        Assert.Equal((7m, 7m), (paid.Value, second.Value));
+        Assert.Equal($"Basic {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("platform-client:platform-secret"))}",
+            Assert.Single(_ledger.Exchanges).Authorization);
+        // A platform read reaches beyond what every scope shares, so the fill that sends it keeps nothing, as any read's.
+        Assert.Equal(via == SharedRateVia.NestedPlatformClient ? 2 : 1, calls);
+        Assert.All(_ledger.Calls, c => Assert.Equal("Bearer platform-token", c.Authorization));
+        Assert.Equal(_ledger.Calls.Count(), await postgres.CountAsync("select count(*) from levee_billed_send where connection = $1",
+            $"public.{MeterConnectionsDb.PlatformLedgerTable}/{platform:D}"));
+        Assert.Equal(LeveeErrors.Internal, refused.Error!.Code);
+        Refused("a read kept AcrossScopes");
+        Assert.Equal((exchanges, calls), (_ledger.Exchanges.Count(), _ledger.Calls.Count()));
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where connection like $1", $"%/{tenants:D}"));
+    }
+
+    /// <summary>
     /// A tenant's row a platform read reaches, one on a table only the platform reaches, and one an exchange hands back are no
     /// credential the platform's table proves: each refused before it opens, under the fill however many sends down.
     /// </summary>

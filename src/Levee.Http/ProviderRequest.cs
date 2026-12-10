@@ -14,6 +14,7 @@ public sealed class ProviderRequest
     private readonly object? _body;
     private readonly Type? _bodyType;
     private readonly bool _form;
+    private bool _written;
     private KeyValuePair<string, string>[] _query = [];
     private KeyValuePair<string, string>[] _headers = [];
     private string? _key;
@@ -55,6 +56,7 @@ public sealed class ProviderRequest
         _key = key ?? _key,
         _credential = credential ?? _credential,
         _exchange = exchange ?? _exchange,
+        _written = _written,
         _connection = _connection,
         _endpoint = _endpoint,
         _opened = _opened,
@@ -84,6 +86,10 @@ public sealed class ProviderRequest
         ArgumentNullException.ThrowIfNull(form);
         return new(HttpMethod.Post, Relative(path), form, typeof(TForm), form: true);
     }
+
+    /// <summary>A form posted to a token endpoint at its path and query as the app wrote them, sent untouched (<see cref="TokenEndpointPath"/>).</summary>
+    internal static ProviderRequest PostFormTo<TForm>(string written, TForm form)
+        where TForm : notnull => new(HttpMethod.Post, written, form, typeof(TForm), form: true) { _written = true };
 
     public static ProviderRequest Post<TBody>(string path, TBody body)
         where TBody : notnull => With(HttpMethod.Post, path, body);
@@ -322,14 +328,14 @@ public sealed class ProviderRequest
     /// </summary>
     internal ProviderRequest Connected(string connection) => new(_method, _path, _body, _bodyType, _form)
     {
-        _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
+        _written = _written, _query = _query, _headers = _headers, _key = _key, _connection = connection, _endpoint = _endpoint, _opened = _opened, _once = _once,
         _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
     };
 
     /// <summary>The request with the credential its exchange had for one send.</summary>
     internal ProviderRequest Had(ProviderCredential credential) => new(_method, _path, _body, _bodyType, _form)
     {
-        _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
+        _written = _written, _query = _query, _headers = _headers, _key = _key, _credential = credential, _endpoint = _endpoint, _opened = _opened, _once = _once,
         _taken = _taken, _streamed = _streamed, _seen = _seen, _holding = _holding, _started = _started, _sdk = _sdk,
     };
 
@@ -438,7 +444,7 @@ public sealed class ProviderRequest
         }
         var query = string.Join('&', queried.Select(q => $"{Uri.EscapeDataString(q.Key)}={Uri.EscapeDataString(q.Value)}"));
         string Addressed(string path) => query.Length == 0 ? path : $"{path}{(path.Contains('?', StringComparison.Ordinal) ? '&' : '?')}{query}";
-        var target = new Uri(baseAddress, Addressed(Pathed(action, provider)));
+        var target = _written ? TokenEndpointPath.At(baseAddress, Addressed(Pathed(action, provider))) : new Uri(baseAddress, Addressed(Pathed(action, provider)));
         if (!ProviderSnapshot.OnOrigin(target, baseAddress))
         {
             throw new InvalidOperationException(
