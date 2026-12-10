@@ -1307,7 +1307,7 @@ steps, in this order, each building:
    (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients)). The
    scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
    the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
-   `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`), as [the Tool, whole](postgres.md#the-tool-whole) does, in
+   `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`, the last two `Levee.Oxbow`'s, which the Tool then references), as [the Tool, whole](postgres.md#the-tool-whole) does, in
    [the owner's order](postgres.md#setup-as-the-owner).
 6. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
    `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the

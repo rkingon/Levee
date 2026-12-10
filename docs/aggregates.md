@@ -173,9 +173,9 @@ modelBuilder.Entity<Member>(e =>
 ```
 <!-- end-snippet -->
 
-`AddLeveeConventions()` maps every root's version, and every child's, to Postgres's `xmin`; auto-includes each child
-collection; and leaves a child's `Guid` id the app's (`context.NewId()`), where EF's convention would take a new child
-with its id set for one already written.
+`AddLeveeConventions()` maps every root's version, and every child's, to Postgres's `xmin` (an `xid`, which a query
+compares by `==` and `!=` alone); auto-includes each child collection; and leaves a child's `Guid` id the app's
+(`context.NewId()`), where EF's convention would take a new child with its id set for one already written.
 
 A handler reaches a team through its repository, a port declared in Application: `IRepository<T>` of the root, with no
 `[Port]`, its methods the app's own ([LEVEE010](rules.md#levee010-ports-are-declared-in-application)):

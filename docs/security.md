@@ -999,8 +999,8 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 <!-- end-snippet -->
 
 - **One rule, two ways in.** The calls are a member's at the organization's level, with the organization named: the same
-  turn per organization, the same `scope.last_owner` (a grant or revoke never leaves members and no owner; an organization with
-  none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
+  turn per organization, the same `scope.last_owner` (a grant or revoke never takes the last owner, its revoke included; an
+  organization with none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
   inviter the platform's caller.
 - **A client grants no more than it holds.** A caller limited to access words (the back office's client, an
   `IAccessLimitedPrincipal`) grants and invites only a role whose every word it holds, or it's refused

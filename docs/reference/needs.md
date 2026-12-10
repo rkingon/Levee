@@ -238,7 +238,7 @@ what's still missing as Levee's gap.
 
 ### A tenant the platform seeds, and its first member
 
-- `LeveeOwner`: A verb of the Tool's: LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "&lt;top role>", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member &lt;tenant> &lt;subject> in development. Every later member through an operation. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+- `LeveeOwner`: A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "&lt;top role>", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member &lt;tenant> &lt;subject> in development. Every later member through an operation. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
 
 ### A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)
 
