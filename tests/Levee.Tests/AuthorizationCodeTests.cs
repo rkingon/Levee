@@ -475,7 +475,7 @@ public sealed class AuthorizationCodeTests : IDisposable
         var consented = await Consent("code-1");
 
         Assert.StartsWith("drive's token endpoint is https://auth.drive.test/oauth/", Assert.Single(problems), StringComparison.Ordinal);
-        Assert.Contains("are sent exactly as written", problems[0], StringComparison.Ordinal);
+        Assert.Contains("exactly as given", problems[0], StringComparison.Ordinal);
         Assert.Equal(problems[0], refused.Message);
         Assert.DoesNotContain("marked-query-value", problems[0], StringComparison.Ordinal);
         // The refused consent recorded nothing spent: the same code is exchanged once the endpoint is one that can be sent.

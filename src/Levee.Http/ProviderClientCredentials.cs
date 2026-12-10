@@ -263,7 +263,7 @@ internal static class ClientCredentialsChecks
         + "Fix: set the setting the ClientCredentials' token endpoint is read from to the vendor's https address, https://<your-vendor>/<your-token-path>.");
 
     public static readonly StartupCheck EndpointUnwritten = new("Vendor calls",
-        "{0}'s token endpoint is {1}, and its path and query are sent exactly as written, since a vendor may match them byte for byte: one with a fragment, "
+        "{0}'s token endpoint is {1}, and Levee writes its path and query into the token request exactly as given, since a vendor may match them byte for byte: one with a fragment, "
         + "or a character a request carries only escaped (a space, a letter outside ASCII, a % that begins no escape), can't be. "
         + "Fix: write the token endpoint as the vendor documents it, percent-encoded and with no fragment, https://<your-vendor>/<your-token-path>.");
 

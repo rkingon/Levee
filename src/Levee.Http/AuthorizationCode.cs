@@ -31,7 +31,7 @@ public sealed class AuthorizationCodeClient
         RedirectUri = redirectUri;
     }
 
-    /// <summary>The vendor's token endpoint, absolute and https, its path and query sent as written: <c>https://auth.acme.example/oauth/token</c>.</summary>
+    /// <summary>The vendor's token endpoint, absolute and https, its path and query written into the token request as given: <c>https://auth.acme.example/oauth/token</c>.</summary>
     public Uri TokenEndpoint { get; }
 
     /// <summary>The app's client id at the vendor.</summary>

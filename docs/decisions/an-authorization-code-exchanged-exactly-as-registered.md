@@ -11,8 +11,8 @@ canonical form of it, and a token request goes to the token endpoint's path and 
 client-credentials token's too: no dot segment resolved, no escape undone, no empty segment collapsed, and a first
 segment with a colon sent as a path, never read as a scheme. A token endpoint that can't be sent as written (a fragment,
 which RFC 6749 gives a token endpoint none of, or a character a request carries only escaped) stops the Host at the start,
-and one its settings move to after is refused before a code is spent. What a request's trace and logs show of its path is
-the path as sent. A client-credentials endpoint's client is a named one the app may add a handler to, and one that rewrites
+and one its settings move to after is refused before a code is spent. A request's trace and logs now show the path as Levee
+wrote it, its dot segments and escapes included, where they showed .NET's canonical form. A client-credentials endpoint's client is a named one the app may add a handler to, and one that rewrites
 the path is the app's own, as before; an authorization code's endpoint has no handler but Levee's.
 
 **Why:** 0.11.0's release audit found both normalized. A vendor that compares the redirect URI byte for byte refuses an

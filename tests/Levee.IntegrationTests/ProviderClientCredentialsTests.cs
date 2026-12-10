@@ -592,7 +592,7 @@ public sealed class ProviderClientCredentialsTests : IDisposable
         var refused = Assert.ThrowsAny<InvalidOperationException>(() => services.GetRequiredService<LedgerApi>());
 
         Assert.StartsWith("ledger's token endpoint is https://auth.ledger.test/oauth2/", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("are sent exactly as written", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("exactly as given", refused.Message, StringComparison.Ordinal);
         Assert.Empty(_wire.Sent);
     }
 

@@ -40,9 +40,10 @@ public sealed partial class SealedCredentialTests
     }
 
     /// <summary>
-    /// The platform's own OAuth client, sealed on a table only the platform writes, fills a read kept for everyone through the
-    /// pipeline: its token exchanged once and sent as the platform's, every caller answered from it, and a tenant's own client
-    /// still refused under the same fill after the platform's token is held.
+    /// The platform's own OAuth client, sealed on a table only the platform writes, sent under a read kept for everyone through
+    /// the pipeline, its token exchanged once: loaded by the fill, the second caller is answered from what it kept; loaded by a
+    /// platform read the fill sends, the second caller's is sent again under the same token. A tenant's own client under the
+    /// same fill, after the platform's token is held, is still refused.
     /// </summary>
     [Theory]
     [InlineData(SharedRateVia.PlatformClient)]
@@ -60,11 +61,11 @@ public sealed partial class SealedCredentialTests
         var point = $"zip-{Guid.CreateVersion7():N}";
 
         var paid = await dispatcher.SendAsync(new ReadSharedRate(point, platform, via), Platform, Ct);
-        var saved = await dispatcher.SendAsync(new ReadSharedRate(point, platform, via), new SystemPrincipal("another"), Ct);
+        var second = await dispatcher.SendAsync(new ReadSharedRate(point, platform, via), new SystemPrincipal("another"), Ct);
         var (exchanges, calls) = (_ledger.Exchanges.Count(), _ledger.Calls.Count());
         var refused = await dispatcher.SendAsync(new ReadSharedRate(point, tenants, SharedRateVia.NestedTenantClient), Platform, Ct);
 
-        Assert.Equal((7m, 7m), (paid.Value, saved.Value));
+        Assert.Equal((7m, 7m), (paid.Value, second.Value));
         Assert.Equal($"Basic {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("platform-client:platform-secret"))}",
             Assert.Single(_ledger.Exchanges).Authorization);
         // A platform read reaches beyond what every scope shares, so the fill that sends it keeps nothing, as any read's.

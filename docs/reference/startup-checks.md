@@ -915,7 +915,7 @@ Each is read by its key, or by the environment variable after it (… for …). 
 ### Endpoint unwritten
 
 ```text wrap
-…'s token endpoint is …, and its path and query are sent exactly as written, since a vendor may match them byte for byte: one with a fragment, or a character a request carries only escaped (a space, a letter outside ASCII, a % that begins no escape), can't be. Fix: write the token endpoint as the vendor documents it, percent-encoded and with no fragment, https://<your-vendor>/<your-token-path>.
+…'s token endpoint is …, and Levee writes its path and query into the token request exactly as given, since a vendor may match them byte for byte: one with a fragment, or a character a request carries only escaped (a space, a letter outside ASCII, a % that begins no escape), can't be. Fix: write the token endpoint as the vendor documents it, percent-encoded and with no fragment, https://<your-vendor>/<your-token-path>.
 ```
 
 ### Grant twice
