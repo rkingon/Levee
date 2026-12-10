@@ -918,6 +918,12 @@ Each is read by its key, or by the environment variable after it (… for …). 
 … sends to tenants' endpoints, and is registered with client credentials, a token Levee would have from a vendor's token endpoint and hand a host the tenant chose. Fix: take AddLeveeClientCredentials or AddLeveeConnectionClientCredentials off …; a send to a tenant's endpoint is authenticated by a credential on its own row, ProviderCredential.Signed([<yourConnection>.<YourSecret>], s => s.<YourSecretMember>).
 ```
 
+### Endpoint unwritten
+
+```text wrap
+…'s token endpoint is …, and Levee writes its path and query into the token request exactly as given, since a vendor may match them byte for byte: one with a fragment, or a character a request carries only escaped (a space, a letter outside ASCII, a % that begins no escape), can't be. Fix: write the token endpoint as the vendor documents it, percent-encoded and with no fragment, https://<your-vendor>/<your-token-path>.
+```
+
 ### Grant twice
 
 ```text wrap
