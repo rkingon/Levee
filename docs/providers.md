@@ -690,7 +690,9 @@ provider, a tenant's endpoint's and a token endpoint's included, and for a body 
 billed send's record keeps the vendor's status, since the vendor answered. The total timeout is the call's one deadline:
 the client's own `HttpClient.Timeout` is off, whatever its registration sets. A streamed answer is held to them up to its first byte; after
 it, to `StreamIdleTimeout` (30 seconds with nothing reaching its reader, a vendor's keep-alive included) and
-`MaxStreamBytes` (16 MiB) instead, so a long answer outlives the total timeout. A model slow to its first token raises
+`MaxStreamBytes` (16 MiB) instead, so a long answer outlives the total timeout. Both timeouts run on the composition's
+`TimeProvider`: a test registers a `FakeTimeProvider` and advances it past `StreamIdleTimeout` once the events before the
+silence are read. A model slow to its first token raises
 `AttemptTimeout`. `ProviderOptions` sets them per
 deployment, checked as the client is registered.
 
