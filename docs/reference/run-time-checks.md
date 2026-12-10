@@ -865,6 +865,12 @@ Work in … runs as …, a member (IMemberPrincipal), and …'s Levee schema can
 The app's DbContext ran a command outside an operation's unit of work (…), so it's not authorized, scoped or audited. Fix: send an operation through the Dispatcher; a Tool's owner work runs inside LeveeOwner.Run().
 ```
 
+### Parent admin not installed
+
+```text wrap
+… asked … to … the parent …, and …'s Levee schema can't do it for the platform (an installation from before 0.12.0), or the runtime role isn't granted what does (an earlier release's grants rerun since), so nothing is changed. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).
+```
+
 ### Parent hold not installed
 
 ```text wrap
@@ -1155,6 +1161,24 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 
 ```text wrap
 … is enqueued, and it runs at a parent's level (Level = ScopeLevel.Parent), held to the parent by the unit of work as it's sent, which nothing keeps with a job. Fix: send it as the caller does, or enqueue a partition's operation instead.
+```
+
+### Parent named outside platform
+
+```text wrap
+… asked … to … the parent … by its key, which is the platform's to do, from an operation across every scope (Platform = true)…. Fix: ….
+```
+
+### Parent named sent
+
+```text wrap
+… asked … to … the parent …, and it was sent from inside …, whose transaction may hold the parent's turn until it commits, so the change could wait on it forever. Fix: make the change in …'s own handler, which shares its transaction, or send … from the caller as its own request.
+```
+
+### Parent turn held send
+
+```text wrap
+… changed a parent's membership or invitations by naming it, which holds the parent's turn and the rows it changed until … commits, and it sends …, a write, whose own transaction could wait on them forever. Fix: send … from the caller once … has committed, or before … names the parent.
 ```
 
 ### Parent write sent

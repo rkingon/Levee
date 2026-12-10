@@ -948,6 +948,63 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Upgrading.** Every Host and worker runs this release before an organization's first member is granted: an earlier one
   pins a project's own members alone, so it refuses (and a worker cancels) what an organization's role admits.
 
+### The platform administers an organization
+
+The platform's staff, a back-office client or the platform's own work manage an organization they're no member of by naming
+it, from a platform operation (`Platform = true`), whoever the access policy lets send it: `IMemberships.ListAsync(organization)`,
+`GrantAsync(organization, subject, role)`, `RevokeAsync(organization, subject)`, and `IInvitations.InviteAsync(organization,
+address, role, expiresAt)`, `RevokeAsync(organization, id)`, `ListAsync(organization)`:
+
+<!-- snippet: organization-administration-contract -->
+```csharp
+// The platform's staff administer an organization by naming it: across every scope, never at its level, so no membership
+// of theirs is needed.
+[Operation("organizations.admin_members", "platform-admin", Summary = "An organization's members, for the platform's staff.", Platform = true)]
+public sealed record AdminOrganizationMembers(string Organization) : IOperation<IReadOnlyList<OrganizationMember>>;
+
+[Operation("organizations.admin_invite", "platform-admin", Summary = "Invites someone to an organization by address, its first owner included.",
+    Platform = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record AdminInviteToOrganization(string Organization, [property: Personal] string Address, MemberRole Role) : IOperation<Guid>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: organization-administration-handlers -->
+```csharp
+internal sealed class AdminOrganizationMembersHandler(IMemberships memberships) : IOperationHandler<AdminOrganizationMembers, IReadOnlyList<OrganizationMember>>
+{
+    // The same call a member makes at the organization's level, naming it.
+    public async Task<Result<IReadOnlyList<OrganizationMember>>> HandleAsync(AdminOrganizationMembers operation, OperationContext context, CancellationToken ct) =>
+        Result<IReadOnlyList<OrganizationMember>>.Success([.. (await memberships.ListAsync(operation.Organization, ct)).Select(m => new OrganizationMember(m.Subject, m.Role))]);
+}
+
+internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations) : IOperationHandler<AdminInviteToOrganization, Guid>
+{
+    // An organization with no member yet is invited its owner by address: accepting it at the organization's level makes them one.
+    public async Task<Result<Guid>> HandleAsync(AdminInviteToOrganization operation, OperationContext context, CancellationToken ct) =>
+        (await invitations.InviteAsync(operation.Organization, operation.Address, operation.Role == MemberRole.Owner ? "owner" : "member",
+            context.Now.AddDays(14), ct)).Map(i => i.Id);
+}
+```
+<!-- end-snippet -->
+
+- **One rule, two ways in.** The calls are a member's at the organization's level, with the organization named: the same
+  turn per organization, the same `scope.last_owner` (a grant or revoke never leaves members and no owner; an organization with
+  none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
+  inviter the platform's caller. A credential limited to access words grants and invites no role beyond them
+  (`access.beyond_issuer`), as a member's invitation can't.
+- **A first owner with no account.** An organization with no member yet is invited its owner by address; the invitee signs in
+  with it and accepts at the organization's level (`Joins = Join.Invited`), as any invitee does. `FoundParentAsync` stays the
+  founding of one whose owner has a subject already.
+- **The platform's alone.** Naming an organization from any other operation, or changing one from a read, is refused as a bug,
+  with the fix. A change sent from inside another operation's handler is refused too: that handler's transaction may hold the
+  organization's turn until it commits, so the change would wait on it forever; make it in the handler itself, which shares
+  its transaction. For the same reason, a write that changed an organization this way sends no other write until it commits.
+- **A decision that reads them.** An unscoped read sent as the system (Levee.Identity's sign-in decision) sends an internal
+  platform read naming the organization, and answers from it.
+- **Upgrading.** The calls are this release's (0.12.0): on a schema the owner hasn't upgraded, or whose runtime role an earlier
+  release's grants have since reset, each call is refused with the fix, upgrade then grants. Nothing an app declares tells the
+  Host it names an organization, so it's asked on each call, not at start.
+
 ## What holds it
 
 - **The build** refuses every way it knows for the app's code to step around the pipeline: committing, opening a
