@@ -469,12 +469,15 @@ public static partial class LeveeSchema
         end $levee$;
         """;
 
-    /// <summary>Drops each of Levee's own policies on the table <paramref name="table"/> (a plpgsql regclass) names, inside a <c>do</c> block.</summary>
-    internal static string DropLevees(string table) => string.Join("\n", LeveePolicies.Select(p => $"  execute format('drop policy if exists {p} on %s', {table});"));
-
     /// <summary>Every policy one of Levee's installers writes on an app's table.</summary>
-    internal static readonly string[] LeveePolicies =
+    private static readonly string[] LeveePolicies =
         ["levee_scope", "levee_shared_read", "levee_shared_write", "levee_parent_read", "levee_parent_write", "levee_platform_only", "levee_partition_read", "levee_partition_write"];
+
+    /// <summary><see cref="LeveePolicies"/> as SQL's list of literals.</summary>
+    private static string LeveePolicyList => string.Join(", ", LeveePolicies.Select(p => $"'{p}'"));
+
+    /// <summary>Drops each of Levee's own policies on the table <paramref name="table"/> (a plpgsql regclass) names, inside a <c>do</c> block.</summary>
+    private static string DropLevees(string table) => string.Join("\n", LeveePolicies.Select(p => $"  execute format('drop policy if exists {p} on %s', {table});"));
 
     /// <summary>Refuses every update and delete on <paramref name="table"/>, whoever asks.</summary>
     public static string AppendOnly(string table, string schema = "public")

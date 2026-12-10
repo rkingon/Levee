@@ -113,7 +113,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             throw new NoParentToCountException(null);
         }
         await using var beside = scope.ReadOnly ? await BesideConnectionAsync(db, ct) : null;
-        await using var counting = beside is null ? null : await OpenScopedAsync(beside, ct, pin);
+        await using var counting = beside is null ? null : await OpenScopedAsync(beside, pin, ct);
         var (function, arguments) = (quota.By, value) switch
         {
             (QuotaBy.Parent or QuotaBy.Platform, _) => ("levee_quota_take_across", "$1, $2, $3, $4"),
@@ -159,7 +159,7 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         return wait is double seconds ? TimeSpan.FromSeconds(Math.Max(1, Math.Ceiling(seconds))) : null;
     }
 
-    private async Task<NpgsqlTransaction> OpenScopedAsync(NpgsqlConnection beside, CancellationToken ct, string? parent = null)
+    private async Task<NpgsqlTransaction> OpenScopedAsync(NpgsqlConnection beside, string? parent, CancellationToken ct)
     {
         await beside.OpenAsync(ct);
         var counting = await beside.BeginTransactionAsync(ct);

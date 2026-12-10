@@ -195,7 +195,7 @@ public static partial class LeveeSchema
               -- audit) stay its own role's.
               for t in select distinct p.polrelid::regclass from pg_policy p
                        join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_proc'::regclass
-                       where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write', 'levee_platform_only', 'levee_partition_read', 'levee_partition_write')
+                       where p.polname in ({LeveePolicyList})
                          and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure) loop
                 execute format('grant usage on schema %I to {role}', (select n.nspname from pg_class c join pg_namespace n on n.oid = c.relnamespace where c.oid = t));
                 execute format(case when t in ('{schema}.{AuditTable}'::regclass, to_regclass('{schema}.{AuditAggregateTable}'), to_regclass('{schema}.{AuditPartTable}'),
@@ -212,7 +212,7 @@ public static partial class LeveeSchema
               ), ours as (
                 select distinct p.polrelid as oid from pg_policy p
                 join pg_depend d on d.classid = 'pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_proc'::regclass
-                where p.polname in ('levee_scope', 'levee_shared_read', 'levee_shared_write', 'levee_parent_read', 'levee_parent_write', 'levee_platform_only', 'levee_partition_read', 'levee_partition_write')
+                where p.polname in ({LeveePolicyList})
                   and d.refobjid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure)
               )
               select string_agg(distinct c.oid::regclass::text, ', ') into reached from pg_class c
