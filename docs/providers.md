@@ -170,6 +170,7 @@ another on the next is a new act at the vendor.
 
 <!-- snippet: levee023-wrong -->
 ```csharp
+// Wrong: a fresh key on every attempt, so a retry the vendor already took is charged again.
 [ProviderAction("charges.create", Acts.ByKey)]
 public Task<Result<AcmeCharge>> ChargeAsync(AcmeChargeRequest charge, CancellationToken ct) =>
     acme.SendAsync<AcmeCharge>(ProviderRequest.Post("charges", charge).WithIdempotencyKey(Guid.NewGuid().ToString()), ct);
@@ -1154,7 +1155,8 @@ A streamed answer is tested as it's read, its break included:
 [Fact]
 public async Task A_reply_is_read_as_Acme_streams_it_and_one_cut_off_fails_its_reader()
 {
-    _acme.Streams(HttpStatusCode.OK, events => events.Event(new AcmeDelta("Hel")).Event(new AcmeDelta("lo")))
+    // As Acme writes each event on the wire: its records are the adapter's own, internal to it.
+    _acme.Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").EventData("""{"text":"lo"}"""))
         .Streams(HttpStatusCode.OK, events => events.EventData("""{"text":"Hel"}""").BreaksOff());
     var replies = _services.GetRequiredService<IReplies>();
 

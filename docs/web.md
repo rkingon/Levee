@@ -313,8 +313,8 @@ One command to a signed-in page: `dotnet levee dev` at the app's root, with Dock
 installs the webs' packages, builds, starts the app's development Postgres and sets it up as its owner would (the roles,
 Levee's schema, Oxbow's tables, the app's migrations, the grants: [Postgres](postgres.md#in-development)), gives the Host
 its connection strings, and runs the Host and every web under `dotnet watch`. Once each listens it lists where; open a
-web, sign in at `/_levee/sign-in` with a subject and a tenant, and a page sends a member's operations through the Host,
-in that tenant, on that database. It says what it did to the database in one line:
+web, sign in at `/_levee/sign-in` with a subject, and a page sends that person's operations through the Host, in the
+tenants their memberships name, on that database. It says what it did to the database in one line:
 
 ```text
 Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_billing, made, migrated (Levee's schema made, Oxbow's tables installed, no migrations yet, app and jobs granted); Host connects as app, its jobs as jobs. Its owner is postgres, password levee. dotnet levee dev --reset-database starts it empty; dotnet levee dev down stops it.
@@ -1124,10 +1124,14 @@ else
   a platform's failure. An endpoint of the app's own (a post from elsewhere) answers the same way with
   `LeveeResults.Answer(result, ok, invalid)` and `LeveeResults.Invalid<TForm>()`.
 - **A failure, to htmx,** is the problem (`application/problem+json`) at its kind's status, which `<levee-failure>`
-  shows with its trace. Signed out, the page reloads so the sign-in takes over. **To a whole page** it's the status
-  alone, for the app's status pages (`UseStatusCodePagesWithReExecute`).
+  shows with its trace. Signed out (a visitor posting a form whose operation needs a caller), the browser goes to the
+  web's sign-in and back to the page, Development's or the identity provider's alike; a web with neither (a public
+  site) reloads the page. **To a whole page** it's the status alone, for the app's status pages
+  (`UseStatusCodePagesWithReExecute`).
 - **Focus follows the refusal:** `<levee-focus>` moves to the first field marked `aria-invalid="true"` in the form the
-  answer brought, whose description is its error: the element htmx settled, never the form the swap took away.
+  answer brought, whose description is its error: the element htmx settled, never the form the swap took away. Focus
+  already on a refused field stays there; anywhere else (the submit button htmx gave it back to, a field that wasn't
+  refused) it moves.
 - **A form sent twice is written once:** `HxForm` carries an idempotency key, fresh each time it's shown and kept
   across its own 422, and a signed-in visitor's post sends each write under it, with no code of the post fragment's:
   `Platform.SendAsync(op, ct)` takes it (a second write of the same operation in one post, the key numbered, `key/2`, in
@@ -1146,7 +1150,7 @@ over the app's identity provider) and keeps the access token the sign-in saved; 
 project, sends it with each platform call as a bearer token (`await http.GetTokenAsync("access_token")`) when the
 caller signed in, and nothing when they didn't, so what anyone may do goes through as no one, with or without an
 identity provider configured. The Host authenticates the token and makes the principal (`Authentication.Principal`, a
-`Member` of the token's tenant, as the scaffold writes it). No web decides who anyone is, and a browser never sends the
+`Member` of the token's `sub`, as the scaffold writes it, a member of the tenants their memberships name). No web decides who anyone is, and a browser never sends the
 platform a credential of its own. [Sign-in](sign-in.md) has production's end to end, the provider an external one or
 the app's own.
 
@@ -1157,8 +1161,9 @@ named in the web and read by the Host's own code ([the decision](decisions/web-d
 - **The web:** `AddAuthentication().AddLeveeDevelopmentSignIn(fields)` and `app.MapLeveeDevelopmentSignIn()`.
   `/_levee/sign-in` asks for each field, no password, and signs you in with a cookie holding a Development token that
   carries them, which `ForwardCredentials` forwards as it would the provider's. Each field is a claim the Host reads,
-  named as the identity provider's token names it: the scaffold's are `new("sub", "Subject", "ada")` and
-  `new("tenant", "Tenant", "acme")` (a name, a label, what the form holds before you type). A field left empty is
+  named as the identity provider's token names it: the scaffold's is `new DevelopmentSignInField("sub", "Subject", "ada")`
+  (a name, a label, what the form holds before you type), the subject alone, since where a person belongs is their
+  memberships, never a claim. A field left empty is
   left out; none at all is the form again. `POST /_levee/sign-out` signs out. The cookie is named for the web
   (`.Levee.DevelopmentSignIn.<ApplicationName>`): an app's webs all run on localhost in development, where a browser
   sends each the cookies the others set, so signing into one never signs you out of another.
@@ -1271,7 +1276,7 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
   and the test that posted to `/_levee/sign-in` sends the cookie above instead, asserting the platform was sent
   `Bearer the-callers-token`. A web generated after the Host references Levee.Identity is written this way.
 - **A caller with no web** (curl, an MCP client, a test over HTTP) sends a Development token itself, as
-  `Authorization: Bearer <token>`: `dotnet levee token sub=ada tenant=acme` prints one carrying those claims, in order,
+  `Authorization: Bearer <token>`: `dotnet levee token sub=ada` prints one carrying those claims, in order,
   the first who signed in, and a test makes one with `Levee.Testing`'s `LeveeDevelopmentToken`. It's the token a web's
   sign-in makes, honored by the Host's `AddLeveeDevelopment()` alone, so only in Development:
 
@@ -1279,12 +1284,12 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
 ```csharp
 using var http = host.GetTestClient();
 // Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
-http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")));
+http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada")));
 ```
 <!-- end-snippet -->
 
 ```shell
-curl -H "Authorization: Bearer $(dotnet levee token sub=ada tenant=acme)" http://localhost:5100/ops/health.ping
+curl -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://localhost:5100/ops/health.ping
 ```
 
 - **No sign-in at all:** a `--public` web, and every web `new` writes for a Host that serves no HTTP, forwards no

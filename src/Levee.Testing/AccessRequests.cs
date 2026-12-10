@@ -2,8 +2,7 @@ namespace Levee.Testing;
 
 /// <summary>
 /// What the dispatcher asks an app's <see cref="IAccessPolicy"/>, for the policy's own tests: the policy is the app's, so no
-/// rule of Levee's can know its tenancy, and its tests are what fail when a grant stops comparing the caller's tenant with
-/// the scope.
+/// rule of Levee's can know what it grants, and its tests are what fail when a grant widens.
 /// </summary>
 public static class AccessRequests
 {
@@ -14,14 +13,20 @@ public static class AccessRequests
     /// caller held to a parent, its parent's level (<c>new WorkScope(null, ReadOnly: true) { Parent = "org-1" }</c>).
     /// A read-only scope is a read's, any other a write's.
     /// </summary>
-    public static AccessRequest For(string access, Principal principal, WorkScope scope)
+    public static AccessRequest For(string access, Principal principal, WorkScope scope) => For(access, principal, scope, Join.None);
+
+    /// <summary>
+    /// As <see cref="For(string, Principal, WorkScope)"/>, for a write that makes its caller a member as it opens
+    /// (<paramref name="joins"/>): its caller's role there is the one it joins as, so no role of theirs is checked.
+    /// </summary>
+    public static AccessRequest For(string access, Principal principal, WorkScope scope, Join joins)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(access);
         ArgumentNullException.ThrowIfNull(principal);
         ArgumentNullException.ThrowIfNull(scope);
         var descriptor = new OperationDescriptor<Asked, Unit>("access.test", "An access policy's own test.", access, scope.ReadOnly ? Effects.Read : Effects.Write,
             scope.ReadOnly ? Idempotency.Safe : Idempotency.Idempotent, platform: scope.Platform, @internal: false, metadata: [], errors: [],
-            callerScoped: false, unscoped: scope.Unscoped, resultNullable: false, scope.Parent is null ? ScopeLevel.Partition : ScopeLevel.Parent);
+            callerScoped: false, unscoped: scope.Unscoped, resultNullable: false, scope.Parent is null ? ScopeLevel.Partition : ScopeLevel.Parent, joins);
         return new AccessRequest(principal, descriptor, new Asked(), scope);
     }
 

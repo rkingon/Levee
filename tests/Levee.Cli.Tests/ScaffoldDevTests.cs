@@ -7,8 +7,9 @@ namespace Levee.Cli.Tests;
 
 /// <summary>
 /// A fresh scaffold with two webs, run by <c>dotnet levee dev</c> with nothing configured: dev provisions its database in
-/// Docker, and the Host it starts answers a member's operation through the pipeline, as the app's role, on Levee's packages
-/// packed from this build. Skipped without Docker.
+/// Docker, and the Host it starts answers a member's operation through the pipeline, as the app's role, in a tenant the owner
+/// made them a member of, on Levee's packages packed from this build; and serves an operation generated into a new folder
+/// while it runs. Skipped without Docker.
 /// </summary>
 public sealed partial class ScaffoldDevTests : IDisposable
 {
@@ -40,7 +41,8 @@ public sealed partial class ScaffoldDevTests : IDisposable
     internal const int Timeout = 35 * 60_000;
 
     // dev's own steps: the webs' install, the solution's build on a cold cache, three watches building and starting.
-    internal static Steps Plan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)), ("dev", TimeSpan.FromMinutes(15)), ("operation", TimeSpan.FromMinutes(1)));
+    internal static Steps Plan() => new(Timeout, ("pack", TimeSpan.FromMinutes(4)), ("dev", TimeSpan.FromMinutes(15)), ("operation", TimeSpan.FromMinutes(1)),
+        ("watch", TimeSpan.FromMinutes(4)));
 
     private readonly Steps _steps = Plan();
 
@@ -77,7 +79,7 @@ public sealed partial class ScaffoldDevTests : IDisposable
     }
 
     [Fact(Timeout = Timeout)]
-    public async Task Dev_with_nothing_configured_provisions_the_database_and_the_Host_answers_a_members_operation()
+    public async Task Dev_with_nothing_configured_provisions_the_database_and_the_Host_answers_a_members_operation_and_one_generated_as_it_runs()
     {
         if (Docker() is { } why)
         {
@@ -116,11 +118,25 @@ public sealed partial class ScaffoldDevTests : IDisposable
         try
         {
             await UntilListening(running, said, _steps.Next("dev"));
-            Assert.Matches($@"Postgres: {Database.Container} on 127\.0\.0\.1:\d+, database {Database.Database}, made, migrated \(Levee's schema made, Oxbow's tables installed", said.Text);
+            var provisioned = Provisioned().Match(said.Text);
+            Assert.True(provisioned.Success, said.Text);
+            Assert.Equal((Database.Container, Database.Database), (provisioned.Groups["container"].Value, provisioned.Groups["database"].Value));
             var host = HostUrl().Match(said.Text).Groups[1].Value;
+            // The first member of acme, as the app's Tool would make one: the token names a subject alone.
+            await using (var owner = new Npgsql.NpgsqlConnection(new Npgsql.NpgsqlConnectionStringBuilder
+                {
+                    Host = "127.0.0.1", Port = int.Parse(provisioned.Groups["port"].Value, CultureInfo.InvariantCulture), Database = Database.Database,
+                    Username = DevDatabase.Owner, Password = OwnerSetup.Password,
+                }.ConnectionString))
+            {
+                await owner.OpenAsync(Ct);
+                await using var transaction = await owner.BeginTransactionAsync(Ct);
+                Assert.True(await global::Levee.EntityFrameworkCore.LeveeOwner.GrantMembershipAsync(transaction, "acme", "ada", "owner", Ct));
+                await transaction.CommitAsync(Ct);
+            }
 
             using var http = new HttpClient { BaseAddress = new Uri(host), Timeout = _steps.Next("operation") };
-            var token = "levee-dev." + Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"sub":"ada","tenant":"acme"}""")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            var token = "levee-dev." + Convert.ToBase64String(Encoding.UTF8.GetBytes("""{"sub":"ada"}""")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             using var request = new HttpRequestMessage(HttpMethod.Post, "/ops/health.greet") { Content = new StringContent("""{"tenant":"acme"}""", Encoding.UTF8, "application/json") };
             request.Headers.Authorization = new("Bearer", token);
             using var answered = await http.SendAsync(request, Ct);
@@ -132,10 +148,39 @@ public sealed partial class ScaffoldDevTests : IDisposable
             other.Headers.Authorization = new("Bearer", token);
             using var refused = await http.SendAsync(other, Ct);
             Assert.Equal(403, (int)refused.StatusCode);
-            Assert.Contains("\"access.denied\"", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            Assert.Contains("\"scope.member\"", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
             // No caller is 401, not the 403 of one the policy doesn't grant.
             using var anonymous = await http.PostAsync("/ops/health.greet", new StringContent("""{"tenant":"acme"}""", Encoding.UTF8, "application/json"), Ct);
             Assert.Equal(401, (int)anonymous.StatusCode);
+
+            // An operation generated into folders the running Host's projects didn't have: the watch rebuilds it, and the Host
+            // serves its handler, not yet implemented, where it answered operation.unknown.
+            await Levee(app, "generate", "operation", "billing.charge", "Charge", "--access", "anyone", "--unscoped", "--summary", "Checks the watch.");
+            var watching = _steps.Next("watch");
+            using var watch = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            watch.CancelAfter(watching);
+            var served = "";
+            try
+            {
+                while (!served.Contains("\"not_implemented\"", StringComparison.Ordinal))
+                {
+                    await Task.Delay(1000, watch.Token);
+                    try
+                    {
+                        using var charge = await http.PostAsync("/ops/billing.charge", new StringContent("{}", Encoding.UTF8, "application/json"), watch.Token);
+                        served = await charge.Content.ReadAsStringAsync(watch.Token);
+                    }
+                    // Restarting, the Host isn't listening for a moment.
+                    catch (HttpRequestException restarting)
+                    {
+                        served = restarting.Message;
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (!Ct.IsCancellationRequested)
+            {
+                Assert.Fail($"dev didn't serve billing.charge within {watching}; it last answered: {served}\n{said.Text}");
+            }
         }
         finally
         {
@@ -237,6 +282,9 @@ public sealed partial class ScaffoldDevTests : IDisposable
 
     [GeneratedRegex(@"\n  Host +(http://localhost:\d+)")]
     private static partial Regex HostUrl();
+
+    [GeneratedRegex(@"Postgres: (?<container>\S+) on 127\.0\.0\.1:(?<port>\d+), database (?<database>\S+), made, migrated \(Levee's schema made, Oxbow's tables installed")]
+    private static partial Regex Provisioned();
 
     /// <summary>Why Docker can't run a container here, or null when it can.</summary>
     internal static string? Docker()

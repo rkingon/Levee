@@ -61,9 +61,9 @@ internal static partial class NewApp
               dotnet test                        # the pipeline test, on Postgres in Docker
               {(webs.Count > 0
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
-                  : "dotnet levee dev                   # the Host under dotnet watch, on the app's Postgres in Docker\n  dotnet levee generate web Site      # a web: pages through the typed client, its Vite project, a test")}
+                  : "dotnet levee dev                   # the Host under dotnet watch, on the app's Postgres in Docker\n  dotnet levee generate web Site     # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
-              dotnet levee db schema{jobs,-7}     # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
+              dotnet levee db schema{jobs,-7}      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
               dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
             """);
         return 0;
@@ -583,12 +583,14 @@ internal static partial class NewApp
                 packages: ["Levee.Testing", "Microsoft.AspNetCore.Mvc.Testing", "Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.runner.visualstudio"], test: true),
             [$"tests/{name}.Tests/PipelineFixture.cs"] = $$"""
                 using Levee;
+                using Levee.EntityFrameworkCore;
                 using Levee.Testing;
                 using Microsoft.AspNetCore.Hosting;
                 using Microsoft.AspNetCore.Mvc.Testing;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.DependencyInjection;
                 using Microsoft.Extensions.Logging;
+                using Npgsql;
                 using {{name}}.Adapters;
                 using {{name}}.Host;
 
@@ -609,8 +611,26 @@ internal static partial class NewApp
 
                     public WebApplicationFactory<Entry> Host { get; private set; } = null!;
 
+                    /// <summary>The database's owner, as the app's Tool connects: what a test reads past row-level security with.</summary>
+                    public string Owner => _postgres!.Owner;
+
                     /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
                     public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
+
+                    /// <summary>
+                    /// Makes <paramref name="subject"/> a member of <paramref name="tenant"/> as <paramref name="role"/>, as the database's
+                    /// owner: a test's first member, before anyone is there to grant one through an operation (the Tool's
+                    /// LeveeOwner.GrantMembershipAsync, or a person founding their own tenant).
+                    /// </summary>
+                    public async Task MemberAsync(string tenant, string subject, string role = "owner")
+                    {
+                        var ct = TestContext.Current.CancellationToken;
+                        await using var owner = new NpgsqlConnection(Owner);
+                        await owner.OpenAsync(ct);
+                        await using var transaction = await owner.BeginTransactionAsync(ct);
+                        await LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, role, ct);
+                        await transaction.CommitAsync(ct);
+                    }
 
                     public async ValueTask InitializeAsync()
                     {
@@ -704,7 +724,8 @@ internal static partial class NewApp
     }
 
     /// <summary>
-    /// The catalog each release's scaffold wrote for its app, oldest first; the last is the one <c>new</c> writes, and
+    /// The catalog each release's scaffold wrote for its app, oldest first save one a later release wrote again, which moves
+    /// last; the last is the one <c>new</c> writes, and
     /// ScaffoldCatalogTests proves it's what the scaffold's build serves. An app scaffolded by any release may still hold its
     /// own, so one is added here when the scaffold's catalog changes, never replaced.
     /// </summary>
@@ -750,8 +771,6 @@ internal static partial class NewApp
             ]
 
             """,
-        // 0.8.0
-        Catalog080,
         // 0.11.0: the policy refuses a member elsewhere access.denied.
         name => Catalog080(name).Replace("""
                   "refusals": [
@@ -761,6 +780,8 @@ internal static partial class NewApp
                     "access.denied",
                     "access.unconfigured"
             """, StringComparison.Ordinal),
+        // 0.8.0, and 0.12.0's again: the database holds a member to their tenants, so the policy refuses no member elsewhere.
+        Catalog080,
     ];
 
     private static string Catalog080(string name) => $$"""

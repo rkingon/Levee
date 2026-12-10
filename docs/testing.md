@@ -232,12 +232,14 @@ fails when an outcome a test asserted, still declared, is asserted by none
 
 ## The access policy's own tests
 
-The access policy is the app's, so no rule knows whose scope a caller may act in: its tests do. The scaffold's
-`AccessPolicyTests` holds its default to it (a member granted their own tenant's scope, refused another's and the
-platform's; an anonymous caller refused all but no one's scope), so deleting the tenant comparison fails a test, not
-the build. `AccessRequests.For("member", new Member("ada", "acme"), new WorkScope("globex", ReadOnly: false))`, from
-Levee.Testing, is the request the dispatcher asks; each grant the policy gains gets its tests the same way, the scope
-it's for and the scopes it isn't ([the decision](decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md)).
+The access policy is the app's, so no rule knows what a caller may do: its tests do. The scaffold's member is a person
+the database holds to their memberships, so its `AccessPolicyTests` holds what's the policy's (a member granted by kind;
+an owner's work only in a tenant, where a role is checked; an anonymous caller refused all but no one's scope; a job
+nothing restores refused naming `IJobPrincipals`), and widening a grant fails a test, not the build; which tenant a
+member reaches is a pipeline test's, through a membership the fixture grants (`pipeline.MemberAsync(tenant, subject,
+role)`, as the owner). `AccessRequests.For("owner", new Member("ada"), new WorkScope(null, ReadOnly: false) { Unscoped =
+true })`, from Levee.Testing, is the request the dispatcher asks; each grant the policy gains gets its tests the same way,
+the scope it's for and the scopes it isn't ([the decision](decisions/the-policy-is-the-apps-the-scaffold-tests-its-default.md)).
 
 ## Only declared errors
 

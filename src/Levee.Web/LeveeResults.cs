@@ -2,6 +2,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Web;
 
@@ -31,8 +33,8 @@ public static class LeveeResults
 
     /// <summary>
     /// An operation's failure, at its kind's status. To htmx it's the problem, which the layout's <c>&lt;levee-failure&gt;</c>
-    /// shows (signed out, the page reloads so the sign-in takes over); to a whole page it's the status alone, so the app's
-    /// status pages (<c>UseStatusCodePagesWithReExecute</c>) render it.
+    /// shows (signed out, the browser goes to the web's sign-in and back to its page); to a whole page it's the status alone,
+    /// so the app's status pages (<c>UseStatusCodePagesWithReExecute</c>) render it.
     /// </summary>
     public static IResult Failure(Error error)
     {
@@ -77,6 +79,12 @@ public static class LeveeResults
             {
                 response.HxRedirect(signIn);
             }
+            // Signed out, to the web's sign-in and back to the page: a reload would show a page that doesn't ask for one the same
+            // form again, empty. Signed in, the session's own sign-in (its refresh, its guard) takes over as the page reloads.
+            else if (error.Kind == ErrorKind.Unauthenticated && !httpContext.User.SignedIn() && SignInMapped(httpContext))
+            {
+                response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPath}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
+            }
             else if (error.Kind == ErrorKind.Unauthenticated)
             {
                 response.HxRefresh();
@@ -84,6 +92,12 @@ public static class LeveeResults
             response.ContentType = "application/problem+json";
             await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
         }
+
+        // Development's sign-in and Levee.Identity's both answer at SignInPath, taking returnUrl; a public web maps neither.
+        private static bool SignInMapped(HttpContext http) =>
+            http.RequestServices.GetService<EndpointDataSource>()?.Endpoints.Any(e => e is RouteEndpoint route
+                && string.Equals(route.RoutePattern.RawText, LeveeSignIn.SignInPath, StringComparison.OrdinalIgnoreCase)
+                && route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains(HttpMethods.Get) == true) == true;
     }
 }
 

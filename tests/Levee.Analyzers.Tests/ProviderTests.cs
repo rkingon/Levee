@@ -91,19 +91,19 @@ public sealed class ProviderTests
     [InlineData("public static class Calls { public static object Go(IHttpMessageHandlerFactory f) => f.CreateHandler(\"x\"); }", "IHttpMessageHandlerFactory.CreateHandler")]
     [InlineData("#pragma warning disable SYSLIB0014\npublic static class Calls { public static object Go() => new WebClient(); }", "new WebClient")]
     [InlineData("#pragma warning disable SYSLIB0014\npublic static class Calls { public static object Go() => WebRequest.Create(\"https://x\"); }", "WebRequest.Create")]
-    [InlineData("public sealed class Typed(HttpClient http) { public Uri? At => http.BaseAddress; }", "Typed.http, a HttpClient,")]
-    [InlineData("public sealed class Kept { private readonly Lazy<HttpClient> _http = new(() => null!); public object Http => _http; }", "Kept._http, a HttpClient,")]
-    [InlineData("public sealed class Handed { public HttpClient? Http { get; init; } }", "Handed.Http, a HttpClient,")]
-    [InlineData("public sealed class Maker(IHttpClientFactory clients) { public object Clients => clients; }", "Maker.clients, a IHttpClientFactory,")]
-    [InlineData("public static class Calls { public static object Go(HttpClient http) => http; }", "Calls.http, a HttpClient,")]
-    [InlineData("public static class Calls { public static object Go(Func<HttpClient> make) => make; }", "Calls.make, a HttpClient,")]
+    [InlineData("public sealed class Typed(HttpClient http) { public Uri? At => http.BaseAddress; }", "Typed.http, an HttpClient,")]
+    [InlineData("public sealed class Kept { private readonly Lazy<HttpClient> _http = new(() => null!); public object Http => _http; }", "Kept._http, an HttpClient,")]
+    [InlineData("public sealed class Handed { public HttpClient? Http { get; init; } }", "Handed.Http, an HttpClient,")]
+    [InlineData("public sealed class Maker(IHttpClientFactory clients) { public object Clients => clients; }", "Maker.clients, an IHttpClientFactory,")]
+    [InlineData("public static class Calls { public static object Go(HttpClient http) => http; }", "Calls.http, an HttpClient,")]
+    [InlineData("public static class Calls { public static object Go(Func<HttpClient> make) => make; }", "Calls.make, an HttpClient,")]
     [InlineData("public static class Calls { public static object Go(object held) => ((HttpClient)held).GetAsync(\"x\"); }", "HttpClient.GetAsync")]
     [InlineData("public static class Calls { public static object Go(object held) => ((HttpMessageInvoker)held).SendAsync(new HttpRequestMessage(), default); }", "HttpMessageInvoker.SendAsync")]
     [InlineData("public static class Calls { public static object Go(object held) => System.Net.Http.Json.HttpClientJsonExtensions.GetFromJsonAsync<Quote>((HttpClient)held, \"x\"); }", "HttpClientJsonExtensions.GetFromJsonAsync")]
     [InlineData("#pragma warning disable SYSLIB0014\npublic sealed class Legacy(WebClient web) { public Task<string> Go() => web.DownloadStringTaskAsync(\"https://x\"); }", "Legacy.web, a WebClient,")]
     [InlineData("#pragma warning disable SYSLIB0014\npublic sealed class Legacy(WebClient web) { public Task<string> Go() => web.DownloadStringTaskAsync(\"https://x\"); }", "WebClient.DownloadStringTaskAsync")]
     [InlineData("public static class Calls { public static object Go(IServiceProvider s) => Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<HttpClient>(s); }", "ServiceProviderServiceExtensions.GetRequiredService")]
-    [InlineData("public interface IClients { HttpClient Make(); }", "IClients.Make, a HttpClient,")]
+    [InlineData("public interface IClients { HttpClient Make(); }", "IClients.Make, an HttpClient,")]
     [InlineData("public static class Calls { public static Func<HttpClient, Uri?> Go() => c => c.BaseAddress; }", "HttpClient.BaseAddress")]
     [InlineData("""
         public static class Registration
@@ -118,7 +118,7 @@ public sealed class ProviderTests
         {
             var output = await Compile(role, source);
 
-            Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal) && m.Contains($"in a {role} project", StringComparison.Ordinal));
+            Assert.Contains(Raw(output), m => m.StartsWith(named, StringComparison.Ordinal) && m.Contains($"in an {role} project", StringComparison.Ordinal));
         }
     }
 

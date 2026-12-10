@@ -193,6 +193,7 @@ internal static partial class GenerateAdapter
                 }
             }
             List<string> written = [];
+            var fresh = Files.Unfoldered(changes.Select(c => c.Key));
             foreach (var (path, read) in changes)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -219,6 +220,7 @@ internal static partial class GenerateAdapter
                     throw new CliException($"{Display(path)} changed as this wrote it, so it wasn't written{(written.Count == 0 ? ", nor anything else" : $"; {string.Join(", ", written)} was")}. Fix: look at it, then run it again.");
                 }
             }
+            Files.Announce(fresh);
         }
 
         /// <summary>The file's text if it's UTF-8 (a byte-order mark aside), or null.</summary>

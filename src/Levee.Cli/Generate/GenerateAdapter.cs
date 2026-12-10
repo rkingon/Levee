@@ -410,9 +410,12 @@ internal static partial class GenerateAdapter
 
     private static string Unticked(string name) => name.IndexOf('`', StringComparison.Ordinal) is var tick and >= 0 ? name[..tick] : name;
 
-    /// <summary>A type as a message names it: <c>Task&lt;int&gt;</c>.</summary>
-    private static string Shown(Type type) => type.IsGenericType
-        ? $"{Unticked(type.Name)}<{string.Join(", ", type.GetGenericArguments().Select(Shown))}>"
+    /// <summary>A type as a message names it, as C# writes it: <c>Task&lt;Result&lt;int?&gt;&gt;</c>.</summary>
+    private static string Shown(Type type) =>
+        type.IsArray ? $"{Shown(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]"
+        : Keyword(type) is { } keyword ? keyword
+        : type.IsGenericType && type.GetGenericTypeDefinition().FullName == "System.Nullable`1" ? Shown(type.GetGenericArguments()[0]) + "?"
+        : type.IsGenericType ? $"{Unticked(type.Name)}<{string.Join(", ", type.GetGenericArguments().Select(Shown))}>"
         : type.Name;
 
     /// <summary>A port's name without its interface's I: IShippingRates is ShippingRates.</summary>

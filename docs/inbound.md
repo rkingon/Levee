@@ -75,7 +75,18 @@ public sealed class TextsInbound : IInboundSource<VendorText>
 <!-- end-snippet -->
 
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
-sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)).
+sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
+kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
+package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes, and `.AddArgsEncryption(...)` on
+`AddLeveeOxbow(...).AddLeveeJobs()` ([Operations](operations.md#you-write) shows it whole), over the key ring every node
+shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
+
+```xml
+<!-- Directory.Packages.props -->
+<PackageVersion Include="Oxbow.DataProtection" Version="<the Oxbow version Levee.Oxbow takes>" />
+<!-- the Composition project (the Host, where there's none) -->
+<PackageReference Include="Oxbow.DataProtection" />
+```
 
 <!-- snippet: inbound-registration -->
 ```csharp
@@ -148,8 +159,10 @@ public sealed partial class TenantConnection
 ```
 <!-- end-snippet -->
 
-The registration names the slots and the member that's the key, each a selection, never computed; `where` is which roots
-take deliveries (one it leaves out answers 401); `text` is how the member's text is the key's bytes (`Utf8`, the default,
+The registration is Composition's: it names the Domain root the connection is kept in, which a Host never names
+([LEVEE013](rules.md#levee013-the-host-reaches-the-application-only-through-the-dispatcher), whose section has the steps
+for an app made without a Composition project). It names the slots and the member that's the key, each a selection, never
+computed; `where` is which roots take deliveries (one it leaves out answers 401); `text` is how the member's text is the key's bytes (`Utf8`, the default,
 for an HMAC secret; `Base64` or `Hex` for a key issued encoded, an Ed25519 public key; `StandardWebhooks` for a `whsec_`
 secret):
 
@@ -903,6 +916,14 @@ Webhooks source, `secret` the `whsec_` text its connection is given, sent with t
 ([Testing](testing.md#jobs-and-processes)). A source signed another way is posted as its vendor documents, its `Verify`
 held to a vector the vendor publishes, never one signed by the code under test; where the vendor publishes none (Telnyx,
 Discord), to one signed apart from the app (`openssl pkeyutl -sign -rawin`), the exact bytes it signed kept with the test.
+
+A kept vector's timestamp is outside the five-minute window minutes after it was signed, so it can't go through the route
+(and moving the Host's clock moves its job store's with it). An Ed25519 source's route test signs a delivery itself, at the
+Host's time, with a key of the test's own: `LeveeEd25519Webhook.Delivery(path, privateKey, body, signatureHeader, text,
+timestampHeader, separator)` signs as `InboundSignatures.Ed25519` verifies with the same arguments (Telnyx's
+`telnyx-signature-ed25519`, `Base64`, `telnyx-timestamp`, `"|"`), and the connection is given
+`LeveeEd25519Webhook.PublicKey(privateKey)` as it's given the vendor's. That proves the route, not the vendor's signing:
+the kept vector still holds `Verify` to the vendor's bytes.
 
 A Host with a vendor's wire faked (`AddLeveeVendorWire`) polls nothing on its schedule, since a poll would take the answers
 another test queued; a test polls a connection when it means to, `await wire.PollAsync("<source>", connection, ct)`, with

@@ -18,6 +18,23 @@ of its own. It references Kernel, Contracts, Client and other webs (LEVEE002), p
 `Levee.Client`, OpenTelemetry and pure libraries it allows by name (LEVEE008), and does no I/O (LEVEE012): what a page
 shows, the platform answered, through `Levee.Client`.
 
+A Projection is the app's own public API ([A public API](clients.md#a-public-api)): routes on ASP.NET Core, so a
+library that takes the framework by reference, and Levee.AspNetCore, seeing only Kernel, Contracts and other
+Projections:
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>Projection</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Levee.AspNetCore" />
+    <ProjectReference Include="../<YourApp>.Contracts/<YourApp>.Contracts.csproj" />
+  </ItemGroup>
+</Project>
+```
+
 Kernel, Contracts, Domain and Application reference nothing outside the app but the BCL,
 `Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008), or a pure package (no I/O, no framework) allowed by name or
 prefix:

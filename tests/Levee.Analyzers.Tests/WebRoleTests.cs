@@ -310,7 +310,7 @@ public sealed class WebRoleTests
     [InlineData("public static class Calls { public static object Go() => new HttpClient(); }", "new HttpClient")]
     [InlineData("public static class Calls { public static object Go() => new HttpMessageInvoker(new SocketsHttpHandler()); }", "new HttpMessageInvoker")]
     [InlineData("public static class Calls { public static object Go(IHttpClientFactory f) => f.CreateClient(); }", "HttpClientFactoryExtensions.CreateClient")]
-    [InlineData("public sealed class Typed(HttpClient http) { public Uri? At => http.BaseAddress; }", "Typed.http, a HttpClient,")]
+    [InlineData("public sealed class Typed(HttpClient http) { public Uri? At => http.BaseAddress; }", "Typed.http, an HttpClient,")]
     [InlineData("public static class Wired { public static void Add(IServiceCollection s, Uri at) => s.AddHttpClient(\"x\", http => http.BaseAddress = at); }", "HttpClient.BaseAddress")]
     [InlineData("public static class Calls { public static string Go() => File.ReadAllText(\"page.md\"); }", "File")]
     [InlineData("public static class Calls { public static object Go() => new StreamReader(\"page.md\"); }", "StreamReader.new")]

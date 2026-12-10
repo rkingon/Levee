@@ -24,7 +24,7 @@ public sealed class DevelopmentTokenTests
         // begin-snippet: development-token
         using var http = host.GetTestClient();
         // Signed in as a web's Development sign-in signs in: each value a claim the Host's principal is made from.
-        http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada"), ("tenant", "acme")));
+        http.DefaultRequestHeaders.Authorization = new("Bearer", LeveeDevelopmentToken.For(("sub", "ada")));
         // end-snippet
 
         Assert.Equal("ada", await http.GetStringAsync("/who", ct));

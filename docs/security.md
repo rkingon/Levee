@@ -1066,8 +1066,9 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 - **Who may do what:** the app's one `IAccessPolicy`, before the transaction opens, and an `IAdmission` for a check that
   needs it (a membership row, a lease); each declares what it refuses with `[Refuses]`. What each caller is shown is the
   same policy's `ListsAsync`, or everything when it doesn't answer it. No rule knows the app's tenancy, so the policy's
-  own tests hold it: the scaffold's test its default (another tenant's scope, the platform's and an anonymous caller each
-  refused), and `Levee.Testing`'s `AccessRequests.For` makes the request for each grant the app adds.
+  own tests hold it: the scaffold's test its default (a member granted by kind, whom the database holds to their
+  memberships; an owner's work only in a tenant; an anonymous caller refused), and `Levee.Testing`'s `AccessRequests.For`
+  makes the request for each grant the app adds.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **Where a parent's work goes:** the routing (keywords, a conversation's first project) is the app's; a caller held to
   a parent is an `IParentScopedPrincipal`, and its keys are claimed through `IPartitionClaims`.
