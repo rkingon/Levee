@@ -5,6 +5,9 @@ bump: minor
 ## Upgrading
 - **The Tool's `LeveeIdentitySetup.MigrateAsync` adds `identity.levee_ended_sessions`**, then `LeveeIdentitySetup.Grants`
   gives it to the identity role, as every deploy runs them.
+- **A sign-in ends for every client from when the provider and every Host run 0.12.0:** a revocation or sign-out a
+  0.11.0 provider handles during the rolling deploy records no ended `sid`, then or later, so the sign-in's other clients
+  go on; a 0.11.0 Host or provider honors an ended sign-in's tokens as 0.11.0 did.
 
 ## Levee.Identity
 - **A sign-in (`sid`) ends for every client it reached** when a web revokes its refresh token or its person signs out:

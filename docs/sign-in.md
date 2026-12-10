@@ -912,7 +912,8 @@ public static async Task<Result<DeviceTokens>> SignInAsync(HttpClient host, Text
 The access token is the bearer of a `LeveeClient` from then on, and `RefreshAsync(tokens.RefreshToken)` the next one
 before it expires. Where the app decides who signs in ([above](#staff-and-who-signs-into-which-web)), the device's token
 is the kind it decides for the device's client, asked as the person approves it and at each refresh; a guest approves no
-device. The page is Levee's, on the sign-in
+device. A decision that can't answer as they allow it denies nothing: the page says to try again, and the code stays
+pending. The page is Levee's, on the sign-in
 pages' one layout (`_LeveeIdentityLayout`), and an app restyles it as any of them, with a page of its own at the same path
 in the Host. Whoever isn't signed in is sent to sign in, however the app signs people in, and back. It names the device by
 the display name it was registered with, and asks the person to allow or deny it; allowed, the device's token is the
@@ -1164,6 +1165,11 @@ approves no device and signs into no web until its person signs in again. Anothe
 browser, a device's approval) goes on. A sign-out revokes no other sign-in; signing out everywhere moves the security
 stamp ([Revoking](#revoking-and-whats-immediate)).
 
+A sign-in ends for every client from when the provider and every Host run 0.12.0. During a rolling deploy from 0.11.0, a
+revocation or a sign-out a 0.11.0 provider handles records no ended `sid`, then or later: it ends what 0.11.0 did (that
+web's session, the browser's cookie), and every other client the sign-in reached goes on. A 0.11.0 Host or provider
+reads no ended `sid`, so it honors an ended sign-in's tokens as 0.11.0 did.
+
 An app that keeps something per sign-in (what's open, a draft) is told once as its person signs out:
 `o.SignIn.SignsOut(...)` names its internal, unscoped, idempotent write, sent as the system with the session that ended:
 
@@ -1191,7 +1197,8 @@ The provider signs its tokens with one certificate and encrypts its access token
 and every one configured still validates and decrypts what it issued. The old one comes out once nothing it issued is
 still honored (an access token's lifetime after the new one went in; a refresh token is its session's, re-issued under
 the new one at its next refresh). The newest is the one issued last, which must also expire last: a configuration where an
-older certificate outlives it, so OpenIddict would keep using the older one, refuses to start, naming both.
+older certificate outlives it or expires with it, so OpenIddict could keep using the older one, refuses to start, naming
+both.
 
 ## In development
 
@@ -1341,7 +1348,7 @@ first token, as any client is, and read only by this release's Hosts.
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, or a newer one an older
-  outlives; staff declared where the database doesn't keep them; a second factor with no
+  outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is

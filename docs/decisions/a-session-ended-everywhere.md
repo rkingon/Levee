@@ -14,6 +14,10 @@ registered client's is, and its cookie signs no one in. `SignInAttempt.Session` 
 sweep within the dispatcher's replay window. One rule (`TokenHolds`) holds every token to its guest, its registered
 client, its sign-in and its staff grant, wherever it's used. Ended sign-ins are kept, not swept.
 
+It holds from when the provider and every Host run 0.12.0: a revocation or sign-out a 0.11.0 provider handles during a
+rolling deploy records no ended `sid`, then or later, and a 0.11.0 Host or provider reads none. No start check holds it:
+a 0.12.0 Host can't see which release the others run, so the upgrade's order is the operator's.
+
 **Why:** revoking a web's refresh token ended that client's session alone: the other webs one sign-in reached, and the
 access tokens of all of them, lived on. Holding each token to its sign-in where it's used, by one rule beside the others
 it's held to, means no handler overwrites another's recheck, and a stream, introspection and a refresh agree. What bounds
