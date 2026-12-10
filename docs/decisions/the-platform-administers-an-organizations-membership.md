@@ -24,8 +24,8 @@ turn this way is refused for the same reason. A founding sent from one that foun
 
 For the sign-in decision (Levee.Identity's `o.SignIn.Decides`, an unscoped read the identity provider sends as the system): its
 handler sends an internal platform read naming the organization it already knows, and answers from that read's
-`ListAsync(parent)` calls. The members' and invitations' reads both mark every read above them as unkept, since an invitation
-expires with no write. A subject's memberships and invitations across every organization, without naming one, are the sign-in
+`ListAsync(parent)` calls. The invitations' read leaves every read above it unkept, since an invitation expires with no
+write; every change to a membership moves the generation every kept read holds. A subject's memberships and invitations across every organization, without naming one, are the sign-in
 decision's own item, not this one.
 
 **Why:** an organization's membership was changed only by its members, at its level, so the platform's staff couldn't add an

@@ -89,8 +89,7 @@ internal sealed class PostgresMemberships<TContext>(TContext db, CurrentOperatio
     public async Task<IReadOnlyList<PartitionMember>> ListAsync(string parent, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(parent);
-        var context = await ParentAdministration.OpenAsync(db, Running("list a parent's members"), nameof(IMemberships), "list the members of", parent, write: false, ct);
-        context.ReadsBeyondEveryPartition();
+        await ParentAdministration.OpenAsync(db, Running("list a parent's members"), nameof(IMemberships), "list the members of", parent, write: false, ct);
         return await db.Database.SqlQuery<PartitionMember>(FormattableStringFactory.Create(
             $"select subject as \"Subject\", role as \"Role\" from {Schema}.levee_parent_membership_admin_list({{0}})", parent)).ToListAsync(ct);
     }
