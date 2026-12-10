@@ -29,6 +29,9 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
     /// <summary>Why a code entered wasn't one to approve, said alike for every reason.</summary>
     public string? Refused { get; private set; }
 
+    /// <summary>Why allowing didn't go through this time, the code still pending.</summary>
+    public string? Unanswered { get; private set; }
+
     /// <summary>The approval's outcome.</summary>
     public string? Answered { get; private set; }
 
@@ -83,7 +86,15 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         }
         // The device is a session of its own, outliving the browser that approved it; how the person proved who they are is this browser's.
         var proof = Proof.Of(cookie, guest: false) with { Session = Guid.NewGuid().ToString("N") };
-        if (await decisions.DecideAsync(proof.Attempt(user.Id, pending.Id), HttpContext.RequestAborted) is not { Kind: { } kind } decided)
+        var decided = await decisions.DecideAsync(proof.Attempt(user.Id, pending.Id), HttpContext.RequestAborted);
+        if (decided.Unanswered)
+        {
+            // Not a refusal: the code stays pending, so the person can allow it again.
+            (Client, UserCode, Unanswered) = (pending.Name, HttpContext.GetOpenIddictServerRequest()?.UserCode,
+                "Whether the device may sign in as you couldn't be decided just now. Try again.");
+            return Page();
+        }
+        if (decided.Kind is not { } kind)
         {
             return Forbid(Answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }

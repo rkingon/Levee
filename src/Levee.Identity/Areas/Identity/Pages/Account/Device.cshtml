@@ -10,6 +10,10 @@
 }
 else if (Model.Client is { } client)
 {
+    @if (Model.Unanswered is { } unanswered)
+    {
+        <p role="alert">@unanswered</p>
+    }
     <p><strong>@client</strong> asks to sign in as you. Make sure it shows the code <strong>@Model.UserCode</strong>.</p>
     <form method="post">
         @Html.AntiForgeryToken()
