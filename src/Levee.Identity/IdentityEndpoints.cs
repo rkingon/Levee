@@ -309,7 +309,8 @@ public static class IdentityEndpoints
                 await EndAsync(authorizations, tokens, issued, http.RequestAborted);
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), decided.StaffGrant);
+            // The grant it was admitted by, held above: one a fresh match would pick now isn't the one a revocation of its own ends.
+            return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued));
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
     }

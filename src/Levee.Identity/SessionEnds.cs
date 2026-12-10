@@ -56,26 +56,13 @@ internal sealed partial class SessionEnds(LeveeUsersDb db, SignInMethods methods
             return;
         }
         var settled = time.GetUtcNow() - SignInCaller.Settle;
-        var after = new Untold { Subject = "", Session = "", SignedOutAt = DateTimeOffset.UnixEpoch };
-        while (true)
-        {
-            var untold = await db.Database.SqlQuery<Untold>($"""
+        await SweepPages.VisitAsync<Untold>(async (after, size, token) => await db.Database.SqlQuery<Untold>($"""
                 select subject as "Subject", session as "Session", signed_out_at as "SignedOutAt" from identity.levee_ended_sessions
                 where signed_out_at is not null and told_at is null and stranded_at is null and signed_out_at < {settled}
-                  and (signed_out_at, session) > ({after.SignedOutAt}, {after.Session})
-                order by signed_out_at, session limit {page}
-                """).ToListAsync(ct);
-            foreach (var row in untold)
-            {
-                ct.ThrowIfCancellationRequested();
-                await TellAsync(row.Subject, row.Session, ct);
-            }
-            if (untold.Count < page)
-            {
-                return;
-            }
-            after = untold[^1];
-        }
+                  and (signed_out_at, session) > ({after?.SignedOutAt ?? DateTimeOffset.UnixEpoch}, {after?.Session ?? ""})
+                order by signed_out_at, session limit {size}
+                """).ToListAsync(token),
+            (row, token) => TellAsync(row.Subject, row.Session, token), page, ct);
     }
 
     private async Task TellAsync(string subject, string session, CancellationToken ct)

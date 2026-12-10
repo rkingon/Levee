@@ -15,10 +15,11 @@ bump: minor
 ## Levee.Identity
 - **A person matched to the platform's staff grant as they sign in** (`SignInAttempt.Staff`), by a verified address or its
   domain, a provider-vouched email's included; every grant a sign-in matches is recorded, so an address's grant made for
-  someone already staff by a domain is theirs alone. Admitted as staff, their session is held to the grant, refused from
-  the next call once it's revoked.
+  someone already staff by a domain is theirs alone. Admitted as staff, their session is held to the grant, a refresh
+  keeping it whatever grant matches since, and refused from the next call once it's revoked.
 
 ## Docs
 - **[Sign-in](docs/sign-in.md#staff-granted-by-the-platform):** staff granted by the platform, an operation per target,
   each sent with its own body (`{"address": ...}`, `{"domain": ...}`); a provider-vouched email matches a staff grant as
-  well as an invitation.
+  well as an invitation; a revoked grant refuses its session's next call once every Host that validates or introspects
+  its tokens runs 0.12.0.

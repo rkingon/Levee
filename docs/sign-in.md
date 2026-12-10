@@ -315,10 +315,11 @@ what the guest made never goes unkept. Its usual body is `IMemberships.GrantAsyn
 partition the guest built becomes the member's. Whatever the guest held ends (its tokens, its cookie on another browser).
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
-on its sweep, the operation's answer replayed rather than sent again. Its operation is idempotent, internal, a write in an
-`IScopedOperation` keyed by the guest's partition. A client address starts ten guests an hour (`GuestsPerAddressPerHour`;
-the address is what the Host sees, so behind a proxy it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30
-days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
+on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
+decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
+after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A
+client address starts ten guests an hour (`GuestsPerAddressPerHour`; the address is what the Host sees, so behind a proxy
+it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30 days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
 
 A guest isn't held to one browser. A web links its guest to `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's
 page makes a link back to it, on request. Opened on another device, or here after the cookie is cleared, the link signs
@@ -484,9 +485,11 @@ grant the person already holds, so an address's grant made for someone already s
 next sign-in. Once matched, a person is staff by their subject, whatever becomes of the address. The sign-in decision is
 told (`attempt.Staff`) and still says which web admits staff ([above](#staff-and-who-signs-into-which-web)): admitted as
 `SignInAs.Staff`, the session is held to that grant, so revoking it (`IStaff.RevokeAsync`) refuses every token it issued from its next call, a code or a refresh token issued
-under it included, whatever grant matches them later; their next sign-in is decided afresh. `IStaff.ListAsync` lists
-every grant with whom it matched, which a sign-in changes outside any operation, so neither it nor a read that reaches it
-through others is ever kept (`[Cached]`). Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
+under it included: a refresh keeps the grant it was admitted by, whatever grant matches since. Their next sign-in is
+decided afresh. That holds once every Host that validates or introspects a staff token runs 0.12.0: a 0.11.0 Host knows
+`Caller.Staff` but holds no token to a grant, so it honors a revoked grant's access tokens until they expire.
+`IStaff.ListAsync` lists every grant with whom it matched, which a sign-in changes outside any operation, so neither it
+nor a read that reaches it through others is ever kept (`[Cached]`). Undeclared, `IStaff` is refused and no one is matched; declared, the Host starts only
 where the database keeps staff (an installation from before 0.12.0 runs `UpgradeLeveeSchema` and its grants first).
 Staff the app decides from a table of its own are held as before, to its decision at each refresh.
 
@@ -1261,10 +1264,11 @@ The provider signs its tokens with one certificate and encrypts its access token
 (`Identity:Signing:0:Path`, `Identity:Signing:1:Path`, with their `Password`s): the newest signs and encrypts from then on,
 and every one configured still validates and decrypts what it issued. The old one comes out once nothing it issued is
 still honored (an access token's lifetime after the new one went in; a refresh token is its session's, re-issued under
-the new one at its next refresh). Every certificate configured must be valid as the Host starts, and the newest must
-expire after every other. OpenIddict picks the one it signs and encrypts with once, as the Host starts: a replacement
-staged ahead, valid from later, would never be picked by a Host already running, so it refuses to start, naming it; add it
-once it's valid, and restart or deploy. An older one that outlives the newest, or expires with it, would be the one in
+the new one at its next refresh). No certificate configured may be valid only from later, and the newest must expire
+after every other; an older one past its expiry is tolerated, as the newest outlives it and it's never the one in use.
+OpenIddict picks the one it signs and encrypts with once, as the Host starts: a replacement staged ahead, valid from
+later, would never be picked by a Host already running, so it refuses to start, naming it; add it once it's valid, and
+restart or deploy. An older one that outlives the newest, or expires with it, would be the one in
 use, so it refuses to start, naming both.
 
 ## In development
