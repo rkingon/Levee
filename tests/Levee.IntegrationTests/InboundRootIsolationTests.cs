@@ -47,6 +47,14 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant", "uuid")}", "Partition", "tenant" },
         { $"create table lines (id uuid primary key, org varchar(40) not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
         { $"create table lines (id uuid primary key, org uuid not null);\n{LeveeSchema.ParentIsolation("lines", "org", "uuid")}", "Parent", "org" },
+        { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, tenant varchar(40) not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}", "Partition", "tenant" },
+        { $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant", "uuid")}", "Partition", "tenant" },
+        // Over a partition's own isolation, whose policy it takes the place of.
+        {
+            $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}",
+            "Partition", "tenant"
+        },
     };
 
     [Theory]
@@ -57,6 +65,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
 
         Assert.True(isolation is not null, problem);
         Assert.Equal((level, column), (isolation.Level.ToString(), isolation.Column));
+        Assert.Equal(level is "Parent" or "Platform" || sql.Contains("levee_partition_read", StringComparison.Ordinal), isolation.OnlyPlatformWrites);
     }
 
     [Fact]
@@ -99,6 +108,18 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
             + $"{LeveeSchema.Shared("lines")}\ndrop policy levee_shared_write on lines;\n"
             + "create policy levee_shared_write on lines for all using (evil.levee_platform()) with check (evil.levee_platform());",
             "evil, public", "aren't the ones ShareAcrossScopes writes"
+        },
+        {
+            $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}\n"
+            + "drop policy levee_partition_write on lines;\ncreate policy levee_partition_write on lines for all using (public.levee_platform() or tenant is not null) "
+            + "with check (public.levee_platform() or tenant is not null);",
+            null, "aren't the ones EnableScopePartitionReadOnly writes"
+        },
+        {
+            // Read by every scope: a partition's read-only rows are its own alone.
+            $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionReadOnly("lines", "tenant")}\n"
+            + "drop policy levee_partition_read on lines;\ncreate policy levee_partition_read on lines for select using (true);",
+            null, "its policies (levee_partition_read, levee_partition_write) aren't one of Levee's isolations"
         },
         {
             $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}\nalter table lines no force row level security;",

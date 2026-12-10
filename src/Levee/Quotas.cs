@@ -31,7 +31,8 @@ internal static partial class Quotas
             { WindowSeconds: < 1 or > LongestWindow } => $"its WindowSeconds is {quota.WindowSeconds}, outside 1 to {LongestWindow} (31 days)",
             { By: QuotaBy.Scope } when operation.Platform || operation.Unscoped || operation.Level == ScopeLevel.Parent =>
                 "it counts by scope, and it runs in no partition's",
-            { By: not (QuotaBy.Subject or QuotaBy.Scope or QuotaBy.Member) } => $"its By is {(int)quota.By}, which isn't a QuotaBy",
+            { By: QuotaBy.Parent } when operation.Platform || operation.Unscoped => "it counts by its parent, and it runs under none",
+            { By: not (QuotaBy.Subject or QuotaBy.Scope or QuotaBy.Member or QuotaBy.Parent or QuotaBy.Platform) } => $"its By is {(int)quota.By}, which isn't a QuotaBy",
             { By: not QuotaBy.Member, Member: { } named } => $"it names Member = {named}, which only By = QuotaBy.Member counts by",
             { By: QuotaBy.Member, Member: null } => "it counts by a member and names none",
             { By: QuotaBy.Member } when operation.Level == ScopeLevel.Parent => "it counts by a member at its parent's level, where no one scope keeps its count",
@@ -142,13 +143,17 @@ internal static partial class Quotas
     }
 }
 
+/// <summary>A count by parent taken where the call runs under none: nothing to count by, so the call is refused, never let through uncounted.</summary>
+internal sealed class NoParentToCountException(Exception? cause) : Exception("A quota counted by its parent was taken under none.", cause);
+
 internal static class QuotaChecks
 {
     private const string Area = "Operations";
 
     public static readonly StartupCheck Unfit = new(Area,
         "{0} is counted against the quota {1}, but {2}. Fix: [Quota(\"<your.quota>\", By = QuotaBy.Subject, Limit = <YourLimit>, WindowSeconds = <YourWindow>)] "
-        + "on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Member with "
+        + "on an operation that answers once; By = QuotaBy.Scope only where it runs in a tenant's scope, By = QuotaBy.Parent only where it runs in a "
+        + "partition's scope or at its parent's level, By = QuotaBy.Member with "
         + "Member = nameof(<YourInput>.<YourMember>) only of a string, Guid, int or long (or a value object written as one) that's never null, "
         + "and WhenUncounted = Uncounted.Allow only on a read.");
 

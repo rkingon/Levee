@@ -20,8 +20,11 @@ internal enum RootLevel
     Platform,
 }
 
-/// <summary>A root's table's isolation, proven from its policies: the level, and the column that names the owner (none for the platform's).</summary>
-internal sealed record RootIsolation(RootLevel Level, string? Column);
+/// <summary>
+/// A root's table's isolation, proven from its policies: the level, the column that names the owner (none for the platform's),
+/// and whether only platform operations write its rows, so the caller a row binds can read it and never write it.
+/// </summary>
+internal sealed record RootIsolation(RootLevel Level, string? Column, bool OnlyPlatformWrites);
 
 /// <summary>
 /// A connection root read by Levee, in the read-only unit <see cref="InboundSource.ConnectAsync"/> opens as the platform, one
@@ -373,6 +376,7 @@ internal static class InboundRootIsolation
     {
         var names = string.Join(", ", policies.Select(p => p.Name));
         const string Writes = "levee_platform()";
+        const string Partition = "NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)";
         // A policy for every command checks a write as it reads (its WITH CHECK its USING); a read's has none.
         bool Is(Policy p, string command, IReadOnlyCollection<string> @using, string[] columns, params long[] functions) =>
             p.Command == command && p.Permissive && p.Public && p.Plain && p.Using is { } predicate && @using.Contains(predicate)
@@ -381,22 +385,27 @@ internal static class InboundRootIsolation
         switch (policies)
         {
             case [{ Name: "levee_scope", Columns: [var column], Printed: [var printed], Types: [var type] } only]:
-                return Is(only, "*", Owned(printed, type, "NULLIF(levee_scope(), ''::text)"), [column], platform, scope) ? (new(RootLevel.Scope, column), "")
-                    : Is(only, "*", Owned(printed, type, "NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)"), [column], platform, scope)
-                        ? (new(RootLevel.Partition, column), "")
+                return Is(only, "*", Owned(printed, type, "NULLIF(levee_scope(), ''::text)"), [column], platform, scope) ? (new(RootLevel.Scope, column, false), "")
+                    : Is(only, "*", Owned(printed, type, Partition), [column], platform, scope)
+                        ? (new(RootLevel.Partition, column, false), "")
                     : (null, "its levee_scope policy isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes");
             case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_parent_write" } write]:
                 return Is(read, "r", Owned(printed, type, "NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)"), [column], platform, parent)
                     && Is(write, "*", [Writes], [], platform)
-                    ? (new(RootLevel.Parent, column), "")
+                    ? (new(RootLevel.Parent, column, true), "")
                     : (null, "its levee_parent_read and levee_parent_write policies aren't the ones EnableScopeParentIsolation writes");
+            // Bound as a partition's root is, its writes the platform's: no fill kept for everyone takes it as the platform's.
+            case [{ Name: "levee_partition_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_partition_write" } write]:
+                return Is(read, "r", Owned(printed, type, Partition), [column], platform, scope) && Is(write, "*", [Writes], [], platform)
+                    ? (new(RootLevel.Partition, column, true), "")
+                    : (null, "its levee_partition_read and levee_partition_write policies aren't the ones EnableScopePartitionReadOnly writes");
             case [{ Name: "levee_shared_read" } read, { Name: "levee_shared_write" } write]:
                 return Is(read, "r", ["true"], []) && Is(write, "*", [Writes], [], platform)
-                    ? (new(RootLevel.Platform, null), "")
+                    ? (new(RootLevel.Platform, null, true), "")
                     : (null, "its levee_shared_read and levee_shared_write policies aren't the ones ShareAcrossScopes writes");
             case [{ Name: "levee_platform_only" } only] when platformOnly:
                 return Is(only, "*", [Writes], [], platform)
-                    ? (new(RootLevel.Platform, null), "")
+                    ? (new(RootLevel.Platform, null, true), "")
                     : (null, "its levee_platform_only policy isn't the one EnablePlatformOnly writes");
             default:
                 return (null, policies.Count == 0 ? "it has no policy" : $"its policies ({names}) aren't one of Levee's isolations");
@@ -442,6 +451,7 @@ internal static class InboundRootChecks
     public static readonly StartupCheck RootUnisolated = new(Area,
         "The inbound source {0} connects from {1}, but its table {2} isn't isolated as Levee's own policies isolate a table: {3}. A delivery is "
         + "bound where the row's isolation puts it, so it's proven before any delivery is. Fix: in the migration that creates the table, "
-        + "migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourOwnerColumn>\") for a scope's connection, EnableScopeParentIsolation for a "
-        + "parent's, or ShareAcrossScopes for the platform's, and no policy of its own beside it.");
+        + "migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourOwnerColumn>\") for a scope's connection, EnableScopePartitionIsolation or "
+        + "EnableScopePartitionReadOnly for a partition's, EnableScopeParentIsolation for a parent's, or ShareAcrossScopes for the platform's, and no "
+        + "policy of its own beside it.");
 }

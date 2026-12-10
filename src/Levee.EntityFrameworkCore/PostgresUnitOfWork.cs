@@ -100,26 +100,42 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     /// <summary>
     /// A write's call counted in its own transaction; a read's, which may not write there, in a transaction of its own on a
     /// connection beside it, in the read's scope, where the read's resolve, committed before its handler runs. A member's
-    /// value is keyed in the database, by a secret no Host holds, so every Host counts it alike.
+    /// value is keyed in the database, by a secret no Host holds, so every Host counts it alike. A read's count by parent is
+    /// taken under the parent its own transaction reads as, pinned in the count's: none there is none here, never a fresh lookup.
     /// </summary>
     public async Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(quota);
+        var pin = scope.ReadOnly && quota.By == QuotaBy.Parent ? await ParentAsync(ct) : null;
+        // Known before anything is opened beside it: a read under no parent is refused, never let through as a count that failed.
+        if (pin is "")
+        {
+            throw new NoParentToCountException(null);
+        }
         await using var beside = scope.ReadOnly ? await BesideConnectionAsync(db, ct) : null;
-        await using var counting = beside is null ? null : await OpenScopedAsync(beside, ct);
-        var function = value is null ? "levee_quota_take" : "levee_quota_take_value";
-        await using var command = new NpgsqlCommand($"select {Schema}.{function}($1, $2, $3, $4, $5)",
+        await using var counting = beside is null ? null : await OpenScopedAsync(beside, pin, ct);
+        var (function, arguments) = (quota.By, value) switch
+        {
+            (QuotaBy.Parent or QuotaBy.Platform, _) => ("levee_quota_take_across", "$1, $2, $3, $4"),
+            (_, null) => ("levee_quota_take", "$1, $2, $3, $4, $5"),
+            _ => ("levee_quota_take_value", "$1, $2, $3, $4, $5"),
+        };
+        await using var command = new NpgsqlCommand($"select {Schema}.{function}({arguments})",
             beside ?? (NpgsqlConnection)db.Database.GetDbConnection(), counting ?? (NpgsqlTransaction)tx.GetDbTransaction());
         command.Parameters.Add(new() { Value = quota.Name });
-        if (value is null)
+        switch (quota.By)
         {
-            command.Parameters.Add(new() { Value = quota.By == QuotaBy.Scope ? "scope" : "subject" });
-            command.Parameters.Add(new() { Value = subject });
-        }
-        else
-        {
-            command.Parameters.Add(new() { Value = scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scope" });
-            command.Parameters.Add(new() { Value = value });
+            case QuotaBy.Parent or QuotaBy.Platform:
+                command.Parameters.Add(new() { Value = quota.By == QuotaBy.Parent ? "parent" : "platform" });
+                break;
+            case QuotaBy.Member:
+                command.Parameters.Add(new() { Value = scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scope" });
+                command.Parameters.Add(new() { Value = value! });
+                break;
+            default:
+                command.Parameters.Add(new() { Value = quota.By == QuotaBy.Scope ? "scope" : "subject" });
+                command.Parameters.Add(new() { Value = subject });
+                break;
         }
         command.Parameters.Add(new() { Value = quota.Limit });
         command.Parameters.Add(new() { Value = quota.WindowSeconds });
@@ -132,6 +148,10 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         {
             throw new InvalidOperationException(PostgresChecks.QuotaUncounted.Format(quota.Name, Schema, function), e);
         }
+        catch (PostgresException e) when (e.SqlState == LeveeSchema.QuotaNoParentState)
+        {
+            throw new NoParentToCountException(e);
+        }
         if (counting is not null)
         {
             await counting.CommitAsync(ct);
@@ -139,12 +159,28 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
         return wait is double seconds ? TimeSpan.FromSeconds(Math.Max(1, Math.Ceiling(seconds))) : null;
     }
 
-    private async Task<NpgsqlTransaction> OpenScopedAsync(NpgsqlConnection beside, CancellationToken ct)
+    private async Task<NpgsqlTransaction> OpenScopedAsync(NpgsqlConnection beside, string? parent, CancellationToken ct)
     {
         await beside.OpenAsync(ct);
         var counting = await beside.BeginTransactionAsync(ct);
         await PostgresBilledSendLedger.ScopeAsync(beside, counting, scope, target, ct);
+        if (parent is not null)
+        {
+            await using var pin = new NpgsqlCommand("select set_config('levee.parent', $1, true)", beside, counting)
+            {
+                Parameters = { new() { Value = LeveeSchema.PinnedParent + parent } },
+            };
+            await pin.ExecuteNonQueryAsync(ct);
+        }
         return counting;
+    }
+
+    /// <summary>The parent this transaction reads as (<c>levee_parent()</c>, its pin and its membership's held to it), or '' for none.</summary>
+    private async Task<string> ParentAsync(CancellationToken ct)
+    {
+        await using var read = new NpgsqlCommand($"select coalesce({Schema}.levee_parent(), '')",
+            (NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)tx.GetDbTransaction());
+        return (string)(await read.ExecuteScalarAsync(ct))!;
     }
 
     private string Schema => db.LeveeSchemaName();
