@@ -150,7 +150,8 @@ internal static partial class Docs
         var found = file is not null
             ? Decisions.FirstOrDefault(d => d.File == file)
             : heading is null ? null
-            : Decisions.FirstOrDefault(d => Brief.Anchor(d.Title) == heading || string.Equals(d.Title, heading, StringComparison.OrdinalIgnoreCase));
+            : Anchored(whyNot ? ["declined", "held"] : Statuses).GetValueOrDefault(heading)
+                ?? Decisions.FirstOrDefault(d => string.Equals(d.Title, heading, StringComparison.OrdinalIgnoreCase));
         if (found is not null)
         {
             return found.Markdown;
@@ -162,6 +163,44 @@ internal static partial class Docs
         var listed = Decisions.Where(d => !whyNot || d.Status is "held" or "declined");
         return Files.Lf($"# Decisions\n\nEach is read with `dotnet levee docs decisions/<file>.md`.\n\n"
             + string.Concat(listed.Select(d => $"- `decisions/{d.File}.md`: {d.Title} ({d.Status})\n")));
+    }
+
+    /// <summary>The order the site's decisions page lists the statuses in, each a heading of its own.</summary>
+    private static readonly string[] Statuses = ["open", "built", "held", "declined"];
+
+    /// <summary>
+    /// Each decision by the anchor the site's page gives its title: under each status's heading, in the page's order, a title
+    /// another heading took first suffixed <c>-1</c>, <c>-2</c>, as github-slugger does, so two decisions of one title (one
+    /// superseding the other) open as the site's links do.
+    /// </summary>
+    private static Dictionary<string, Decision> Anchored(string[] statuses)
+    {
+        var labels = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["open"] = "Open", ["built"] = "Built", ["held"] = "Held: the consumer changes", ["declined"] = "Declined",
+        };
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        var anchored = new Dictionary<string, Decision>(StringComparer.Ordinal);
+        foreach (var status in statuses.Where(s => Decisions.Any(d => d.Status == s)))
+        {
+            Unique(labels[status]);
+            foreach (var decision in Decisions.Where(d => d.Status == status))
+            {
+                anchored[Unique(decision.Title)] = decision;
+            }
+        }
+        return anchored;
+
+        string Unique(string heading)
+        {
+            var anchor = Brief.Anchor(heading);
+            var unique = anchor;
+            for (var n = 1; !taken.Add(unique); n++)
+            {
+                unique = $"{anchor}-{n}";
+            }
+            return unique;
+        }
     }
 
     private static (string Slug, string? Heading) Parse(string target)
@@ -229,7 +268,9 @@ internal static partial class Docs
                 // A decision links its siblings by file alone; read here, each names where it is, as a page's link does.
                 var body = Sibling().Replace(match.Groups[3].Value.TrimEnd(), "](decisions/$1)");
                 var when = release == "next" ? "the next release" : release;
-                return new Decision(file, match.Groups[2].Value, status, $"# {match.Groups[2].Value}\n\n_{Capitalized(status)}, {when}._\n\n{body}\n");
+                var supersedes = fields.TryGetValue("supersedes", out var earlier) ? $"; supersedes `decisions/{earlier}.md`" : "";
+                return new Decision(file, match.Groups[2].Value, status,
+                    $"# {match.Groups[2].Value}\n\n_{Capitalized(status)}, {when}{supersedes}._\n\n{body}\n");
             })];
 
         static string Capitalized(string status) => string.Concat(status[..1].ToUpperInvariant(), status[1..]);

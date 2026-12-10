@@ -55,6 +55,29 @@ public sealed class DocsCommandTests
         Assert.StartsWith("# A partition's rows it reads and only the platform writes\n\n_Built, 0.12.0._\n\nBuilt: ", Docs.Read(target), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Two decisions of one title, the later superseding the earlier: the site lists built before held, so its unsuffixed anchor
+    /// is the one that holds now, and the other takes <c>-1</c>.
+    /// </summary>
+    [Fact]
+    public void A_title_two_decisions_share_opens_each_at_the_anchor_the_site_gives_it()
+    {
+        const string Anchor = "decisions#a-vendors-connection-held-open-by-one-node-at-a-time";
+
+        Assert.Equal(Docs.Read("decisions/a-vendors-socket-held-for-a-term.md"), Docs.Read(Anchor));
+        Assert.Equal(Docs.Read("decisions/a-vendors-held-connection.md"), Docs.Read(Anchor + "-1"));
+        Assert.Contains("; supersedes `decisions/a-vendors-held-connection.md`._", Docs.Read(Anchor), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Why_not_lists_what_levee_held_or_declined_and_nothing_else()
+    {
+        var listed = Docs.Read("decisions/why-not").Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal)).ToList();
+
+        Assert.Equal(Docs.Decisions.Count(d => d.Status is "held" or "declined"), listed.Count);
+        Assert.All(listed, l => Assert.True(l.EndsWith("(held)", StringComparison.Ordinal) || l.EndsWith("(declined)", StringComparison.Ordinal), l));
+    }
+
     [Fact]
     public void Every_decision_ships_in_the_tool_its_siblings_linked_where_the_tool_reads_them_and_the_list_names_each()
     {
