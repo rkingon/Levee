@@ -215,6 +215,13 @@ public sealed record SignInAttempt(string Subject, string Client, string Method,
     public IReadOnlyList<PendingInvitation> Invitations { get; init; } = [];
 
     /// <summary>
+    /// Whether the platform's grant (<c>IStaff</c>, declared <c>o.Staff()</c>) holds the person: matched now by a verified
+    /// address or its domain, or before. Admitted as <see cref="SignInAs.Staff"/>, their session is held to that grant, ended
+    /// from the next call once it's revoked.
+    /// </summary>
+    public bool Staff { get; init; }
+
+    /// <summary>
     /// A member consenting to a third-party client (an MCP connector), whose token acts for them as a delegate: admitted only as
     /// <see cref="SignInAs.Person"/>, since a delegate holds no more than its member's memberships.
     /// </summary>

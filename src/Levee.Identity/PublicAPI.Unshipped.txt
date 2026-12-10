@@ -5,3 +5,5 @@ Levee.Identity.SignInAttempt.Memberships.get -> System.Collections.Generic.IRead
 Levee.Identity.SignInAttempt.Memberships.init -> void
 Levee.Identity.SignInAttempt.Session.get -> string?
 Levee.Identity.SignInAttempt.Session.init -> void
+Levee.Identity.SignInAttempt.Staff.get -> bool
+Levee.Identity.SignInAttempt.Staff.init -> void

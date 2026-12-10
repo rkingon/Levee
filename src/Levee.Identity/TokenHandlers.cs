@@ -42,32 +42,6 @@ internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationMana
     }
 }
 
-/// <summary>
-/// A guest's token is honored while it's still a guest: once it's promoted (its subject a person's now) or merged and gone,
-/// any token still claiming it's a guest is refused, one minted as it went included.
-/// </summary>
-internal sealed class GuestTokens(GuestStore guests) : IOpenIddictValidationHandler<OpenIddictValidationEvents.ProcessAuthenticationContext>
-{
-    public static OpenIddictValidationHandlerDescriptor Descriptor { get; } = OpenIddictValidationHandlerDescriptor
-        .CreateBuilder<OpenIddictValidationEvents.ProcessAuthenticationContext>()
-        .UseScopedHandler<GuestTokens>()
-        .SetOrder(int.MaxValue - 100_000)
-        .SetType(OpenIddictValidationHandlerType.Custom)
-        .Build();
-
-    public async ValueTask HandleAsync(OpenIddictValidationEvents.ProcessAuthenticationContext context)
-    {
-        if (context.IsRejected || context.AccessTokenPrincipal is not { } principal || principal.GetClaim(LeveeClaims.Caller) != LeveeClaims.Of(Caller.Guest))
-        {
-            return;
-        }
-        if (principal.GetClaim(Claims.Subject) is not { } subject || await guests.FindAsync(subject, context.CancellationToken) is not { Live: true, Member: null })
-        {
-            context.Reject(Errors.InvalidToken, "The guest this token was issued to isn't a guest any more.");
-        }
-    }
-}
-
 /// <summary>A guest grant past its hour's count is told so as HTTP says it: 429, as a quota is.</summary>
 internal sealed class GuestsTooMany : IOpenIddictServerHandler<OpenIddictServerEvents.ApplyTokenResponseContext>
 {

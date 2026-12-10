@@ -91,6 +91,8 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
+        services.TryAddSingleton<StaffUnit>();
+        services.AddScoped<TokenHolds>();
         services.AddScoped<ClientAdmissions>();
         services.TryAddSingleton<RegisteredClientUnit>();
         services.AddHttpContextAccessor();
@@ -144,7 +146,7 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(EndSessionHint.Descriptor);
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
-                o.AddEventHandler(RegisteredClientIntrospection.Descriptor);
+                o.AddEventHandler(HeldTokens.Introspected);
                 composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
@@ -174,10 +176,9 @@ public static class LeveeIdentityServiceCollectionExtensions
             {
                 o.UseLocalServer();
                 o.AddAudiences(Audience);
-                // A guest's token is read against its row (guests' tokens alone), so a guest promoted or merged away writes no more.
-                o.AddEventHandler(GuestTokens.Descriptor);
-                // A registered client's token is read against its row (those tokens alone), so a client revoked stops at once.
-                o.AddEventHandler(RegisteredClientTokens.Descriptor);
+                // A token is read against whatever it's held to (its guest, its registered client, its staff grant, its session) as
+                // it's used, so what's revoked stops at once.
+                o.AddEventHandler(HeldTokens.Validated);
                 o.UseAspNetCore();
                 if (options.ThirdParty is not null)
                 {

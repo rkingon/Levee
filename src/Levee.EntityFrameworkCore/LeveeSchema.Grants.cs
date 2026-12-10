@@ -172,6 +172,10 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_registered_client_resolve(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", RegisteredClientFunctions(schema))} to {role}';
               end if;
+              -- An installation from before 0.12.0 keeps no staff until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_staff_match(text, text[])') is not null then
+                execute 'grant execute on function {string.Join(", ", StaffFunctions(schema))} to {role}';
+              end if;
               -- alpha.6's writer, which forwards to this release's: granted where it's there, so an instance of alpha.6 still records.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text), '

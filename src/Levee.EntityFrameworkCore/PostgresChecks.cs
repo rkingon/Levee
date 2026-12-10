@@ -105,6 +105,11 @@ internal static class PostgresChecks
         + "before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, "
         + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
+    public static readonly StartupCheck StaffNotInstalled = new(Area,
+        "AddLeveeOperations declares staff (o.Staff()), and {0}'s Levee schema keeps none (an installation from before 0.12.0), or the runtime role "
+        + "isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() "
+        + "in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
+
     public static readonly StartupCheck ParentLevelNotInstalled = new(Area,
         "{0} {1} at the caller's parent's level (Level = ScopeLevel.Parent), and {2}'s Levee schema can't hold a caller to its parent (an installation "
         + "from before 0.0.1-alpha.6.6), or the runtime role isn't granted what does, so the app doesn't start. Fix: as the schema's owner, run "
