@@ -223,7 +223,8 @@ As a delivery is accepted, and again as it's processed, Levee reads the root in 
 platform, one snapshot throughout: the route names only the row's key, not its owner, so the row can't be read "under its
 own isolation" before it's found. In that transaction it:
 
-- **finds the row** by its key, and asks the app's `where` of it;
+- **finds the row** by its key, through the model's own query of its entity (its query filters, then the app's `where`,
+  if any), as listing the roots does;
 - **proves the table's isolation** from its policies, once per database: row-level security forced, and exactly the
   policies one of Levee's installers writes (their commands, roles, predicates as Postgres prints them, and dependencies on
   Levee's own functions and the owner's column). `EnableScopeIsolation` binds the delivery `InScope` the row's owner;
