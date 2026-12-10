@@ -110,10 +110,41 @@ public sealed record ParentClientAdmitter : Principal, IParentScopedPrincipal
 }
 
 /// <summary>
-/// A client as Levee's clients unit reads it, bound to a scope key or a parent, never both; <see cref="HandedOver"/> false while it
-/// awaits its hand-over. A revoked one is found too, so the id it held is never taken for another client.
+/// What a registered client is bound to: the scope key it was issued in, whole, or the parent a member's write at its level issued
+/// it at. One or the other, so its admission and its token each take the one it is.
 /// </summary>
-internal sealed record StoredClient(Guid Id, byte[] Hash, string? ScopeKey, string? Parent, string[] Access, bool HandedOver, bool Revoked)
+internal abstract record ClientBinding
+{
+    private ClientBinding()
+    {
+    }
+
+    /// <summary>From a row's two columns, which the table holds to exactly one.</summary>
+    public static ClientBinding Of(string? scopeKey, string? parent) => (scopeKey, parent) switch
+    {
+        ({ Length: > 0 } scope, null) => new AtScope(scope),
+        (null, { Length: > 0 } key) => new AtParent(key),
+        _ => throw new InvalidOperationException("A registered client's row is bound to one scope key or one parent, never both or neither."),
+    };
+
+    public abstract T Match<T>(Func<string, T> scope, Func<string, T> parent);
+
+    public sealed record AtScope(string ScopeKey) : ClientBinding
+    {
+        public override T Match<T>(Func<string, T> scope, Func<string, T> parent) => scope(ScopeKey);
+    }
+
+    public sealed record AtParent(string Parent) : ClientBinding
+    {
+        public override T Match<T>(Func<string, T> scope, Func<string, T> parent) => parent(Parent);
+    }
+}
+
+/// <summary>
+/// A client as Levee's clients unit reads it; <see cref="HandedOver"/> false while it awaits its hand-over. A revoked one is found
+/// too, so the id it held is never taken for another client.
+/// </summary>
+internal sealed record StoredClient(Guid Id, byte[] Hash, ClientBinding Binding, string[] Access, bool HandedOver, bool Revoked)
 {
     /// <summary>Whether a token may be issued to it now, its secret holding.</summary>
     public bool Live => HandedOver && !Revoked;

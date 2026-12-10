@@ -200,9 +200,9 @@ internal sealed partial class ClientAdmissions(SignInMethods methods, Dispatcher
 
     /// <summary>A registered client's row: a scope's asked as any scope's client is, a parent's at its parent.</summary>
     public Task<Admitted> AdmitAsync(StoredClient row, string clientId, IReadOnlyCollection<string> access, CancellationToken ct) =>
-        row.Parent is { } parent
-            ? AdmitAsync(new ParentClientAttempt(clientId, parent, access.ToHashSet(StringComparer.Ordinal)), ct)
-            : AdmitAsync(new ClientAttempt(clientId, row.ScopeKey!, access.ToHashSet(StringComparer.Ordinal)), ct);
+        row.Binding.Match(
+            scope => AdmitAsync(new ClientAttempt(clientId, scope, access.ToHashSet(StringComparer.Ordinal)), ct),
+            parent => AdmitAsync(new ParentClientAttempt(clientId, parent, access.ToHashSet(StringComparer.Ordinal)), ct));
 
     public async Task<Admitted> AdmitAsync(ClientAttempt attempt, CancellationToken ct)
     {

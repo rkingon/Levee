@@ -494,7 +494,9 @@ public static class IdentityEndpoints
                 return refusal;
             }
             return await registered.ActivateAsync(id, ct) is { } bound && bound.Id == row && Narrowed(bound.Access, request) is { } granted
-                ? ClientToken(StoredClient.Subject(id), bound.Parent is null ? Caller.Client : Caller.ParentClient, bound.ScopeKey, bound.Parent, granted, bound.Id, request)
+                ? bound.Binding.Match(
+                    scope => ClientToken(StoredClient.Subject(id), Caller.Client, scope, null, granted, bound.Id, request),
+                    parent => ClientToken(StoredClient.Subject(id), Caller.ParentClient, null, parent, granted, bound.Id, request))
                 : Refused(Errors.InvalidClient, "The client isn't registered.");
         }
         var scope = properties.TryGetValue(ScopeProperty, out var key) && key.ValueKind == JsonValueKind.String ? key.GetString() : null;
