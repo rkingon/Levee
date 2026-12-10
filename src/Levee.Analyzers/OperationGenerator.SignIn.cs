@@ -14,6 +14,7 @@ public sealed partial class OperationGenerator
     private const string ScopeClaim = "levee_scope";
     private const string AccessClaim = "levee_access";
     private const string ClientClaim = "levee_client";
+    private const string ParentClaim = "levee_parent";
     private const string AccessLimited = "Levee.IAccessLimitedPrincipal";
     private const string Delegated = "Levee.IDelegatePrincipal";
 
@@ -39,6 +40,10 @@ public sealed partial class OperationGenerator
         // Staff hold no membership and no credential's scope: what they reach is the access policy's alone.
         (5, "Staff", "staff", ["Subject"], [], ["Levee.IMemberPrincipal", "Levee.IScopedPrincipal", "Levee.IParentScopedPrincipal", AccessLimited, Delegated], true,
             "{1} sealed record {0}(string Subject) : Principal(Subject) {{ public override SubjectKind Kind => SubjectKind.Operator; }}"),
+        // Held to its parent's partitions by the database as each call's unit of work opens, never bound to one scope key.
+        (6, "ParentClient", "parent_client", ["Subject", "ParentKey", "Access"], ["Levee.IParentScopedPrincipal", AccessLimited],
+            ["Levee.IScopedPrincipal", "Levee.IMemberPrincipal", Delegated], false,
+            "{1} sealed record {0}(string Subject, string ParentKey, IReadOnlySet<string> Access) : Principal(Subject), IParentScopedPrincipal, IAccessLimitedPrincipal;"),
     ];
 
     /// <summary>
@@ -143,13 +148,15 @@ public sealed partial class OperationGenerator
             var name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
             var made = string.Join(", ", caller.Parameters.Concat(session ? ["SessionId"] : []).Select(p => p switch
             {
-                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", "SessionId" => "SessionId: session", _ => "Access: access",
+                "Subject" => "Subject: subject", "ScopeKey" => "ScopeKey: scope", "Client" => "Client: client", "ParentKey" => "ParentKey: parent", "SessionId" => "SessionId: session", _ => "Access: access",
             }));
             // A guest's scope is its own partition, its subject: a token claiming any other is no one's.
             var held = caller.Name == "Guest" ? $"scope == subject && !Several(user, \"{ScopeClaim}\")"
                 : caller.Parameters.Contains("ScopeKey")
                 ? $"scope is not null && !Several(user, \"{ScopeClaim}\")"
                 : $"!user.HasClaim(c => c.Type == \"{ScopeClaim}\")";
+            // Only a parent's client's token names a parent, and it names one alone.
+            held += caller.Parameters.Contains("ParentKey") ? $" && Single(user, \"{ParentClaim}\") is {{ }} parent" : $" && !user.HasClaim(c => c.Type == \"{ParentClaim}\")";
             if (caller.Parameters.Contains("Client"))
             {
                 held += $" && Single(user, \"{ClientClaim}\") is {{ }} client";
@@ -197,7 +204,9 @@ public sealed partial class OperationGenerator
         }
         if (caller.Never.FirstOrDefault(i => type.AllInterfaces.Any(a => a.ToDisplayString() == i)) is { } never)
         {
-            return $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach";
+            return caller.Name == "Staff"
+                ? $"it's an {never.Substring("Levee.".Length)}, and staff hold no membership and no credential's scope: the access policy grants them what they reach"
+                : $"it's an {never.Substring("Levee.".Length)}, and a parent's client is held to its parent's partitions, never one scope key, a membership or a member's consent";
         }
         if (!Constructor(type, caller.Parameters) && !(caller.Session && Constructor(type, [.. caller.Parameters, "SessionId"])))
         {
@@ -220,7 +229,7 @@ public sealed partial class OperationGenerator
     {
         string Of(string[] names) => names.Length == 1 ? "the subject alone"
             : string.Join(", ", names.Take(names.Length - 1).Select(Said)) + " and " + Said(names[names.Length - 1]);
-        string Said(string name) => name switch { "Subject" => "the subject", "ScopeKey" => "the scope key", "Client" => "the client", "SessionId" => "the session id", _ => "the access words" };
+        string Said(string name) => name switch { "Subject" => "the subject", "ScopeKey" => "the scope key", "Client" => "the client", "ParentKey" => "the parent key", "SessionId" => "the session id", _ => "the access words" };
         string Typed(string[] names) => "(" + string.Join(", ", names.Select(n => (n == "Access" ? "IReadOnlySet<string> " : "string ") + n)) + ")";
         string[] with = [.. parameters, "SessionId"];
         return $"{Of(parameters)}, {Typed(parameters)}" + (session ? $", or {Of(with)}, {Typed(with)}" : "");
@@ -270,9 +279,11 @@ public sealed partial class OperationGenerator
         foreach (var (name, contract, what) in new[]
         {
             ("Access", AccessLimited, "other words"), ("ScopeKey", "Levee.IScopedPrincipal", "another scope"), ("Client", Delegated, "another client"),
+            ("ParentKey", "Levee.IParentScopedPrincipal", "another parent"),
         })
         {
-            if (!parameters.Contains(name) || (name != "Access" && !parameters.Contains("Client")))
+            // The database holds a parent's client to the parent its interface answers, so that's the token's, always.
+            if (!parameters.Contains(name) || (name is not ("Access" or "ParentKey") && !parameters.Contains("Client")))
             {
                 continue;
             }

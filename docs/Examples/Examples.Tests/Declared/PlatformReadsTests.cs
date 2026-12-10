@@ -84,6 +84,23 @@ public sealed class PlatformReadsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_vaulted_client_is_let_in_by_its_hand_over_alone_once()
+    {
+        var ada = NewMember();
+        var id = Guid.CreateVersion7();
+
+        var registered = await Dispatcher.SendAsync(new RegisterVaultedClient(id, ada.Tenant), ada, Ct);
+        var handed = await Dispatcher.SendAsync(new HandOverClient(id, ada.Tenant), ada, Ct);
+        var again = await Dispatcher.SendAsync(new HandOverClient(id, ada.Tenant), ada, Ct);
+        var listed = await Dispatcher.SendAsync(new ListClients(ada.Tenant), ada, Ct);
+
+        Assert.StartsWith("lvs_", registered.Value.ClientId, StringComparison.Ordinal);
+        Assert.True(handed.Value);
+        Assert.False(again.Value);
+        Assert.True(Assert.Single(listed.Value).Pending);
+    }
+
+    [Fact]
     public async Task A_tenants_client_is_admitted_in_its_live_mode_alone()
     {
         var tenant = $"acme-{Guid.NewGuid():N}";

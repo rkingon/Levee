@@ -1,1 +1,18 @@
 #nullable enable
+Levee.Identity.ParentClientAttempt
+Levee.Identity.ParentClientAttempt.<Clone>$() -> Levee.Identity.ParentClientAttempt!
+Levee.Identity.ParentClientAttempt.Access.get -> System.Collections.Generic.IReadOnlySet<string!>!
+Levee.Identity.ParentClientAttempt.Access.init -> void
+Levee.Identity.ParentClientAttempt.Client.get -> string!
+Levee.Identity.ParentClientAttempt.Client.init -> void
+Levee.Identity.ParentClientAttempt.Deconstruct(out string! Client, out string! Parent, out System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.ParentClientAttempt.Equals(Levee.Identity.ParentClientAttempt? other) -> bool
+Levee.Identity.ParentClientAttempt.Parent.get -> string!
+Levee.Identity.ParentClientAttempt.Parent.init -> void
+Levee.Identity.ParentClientAttempt.ParentClientAttempt(string! Client, string! Parent, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void
+Levee.Identity.SignInMethods.AdmitsParentClients<TOperation>(System.Func<Levee.Identity.ParentClientAttempt!, TOperation>! admit) -> Levee.Identity.SignInMethods!
+override Levee.Identity.ParentClientAttempt.Equals(object? obj) -> bool
+override Levee.Identity.ParentClientAttempt.GetHashCode() -> int
+override Levee.Identity.ParentClientAttempt.ToString() -> string!
+static Levee.Identity.ParentClientAttempt.operator !=(Levee.Identity.ParentClientAttempt? left, Levee.Identity.ParentClientAttempt? right) -> bool
+static Levee.Identity.ParentClientAttempt.operator ==(Levee.Identity.ParentClientAttempt? left, Levee.Identity.ParentClientAttempt? right) -> bool

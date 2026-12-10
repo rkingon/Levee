@@ -92,6 +92,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<GuestPromotions>();
         services.AddScoped<SignInDecisions>();
         services.AddScoped<ClientAdmissions>();
+        services.AddSingleton<IPostConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ClientScopes>();
         services.TryAddSingleton<RegisteredClientUnit>();
         services.AddHttpContextAccessor();
         services.TryAddScoped<IRequestCredential, IdentityRequestCredential>();
@@ -145,6 +146,7 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(DeviceCodeTries.Descriptor);
                 o.AddEventHandler(RegisteredClientCopies.Descriptor);
                 o.AddEventHandler(RegisteredClientIntrospection.Descriptor);
+                o.AddEventHandler(ClientScopesUnlisted.Descriptor);
                 composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
