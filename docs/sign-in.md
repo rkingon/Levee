@@ -1399,6 +1399,10 @@ web's `AddLeveeSignIn` takes in Development alone: `dev` sets it as each web's `
 whose people sign in with an external provider. So does `dotnet levee token`, whose token only `AddLeveeDevelopment`
 reads: a command line signs a person in to a Host on Levee.Identity as a device does ([A device](#a-device), its client
 registered by the Tool), and the platform's own work calls as its client, by client credentials ([Clients](#clients)).
+A sign-in code is delivered by the app's own operation in development too: Levee sends no mail, so the app binds its mail
+port to an adapter of its own that shows the code (a console, a local mail catcher), chosen by its setting in
+`appsettings.Development.json` ([Providers](providers.md#you-write),
+[why Levee has no stand-in](decisions/a-development-mailer-for-sign-in-codes.md)).
 
 ## From the scaffold
 
@@ -1418,7 +1422,8 @@ steps, in this order, each building:
 4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
    its own ([Security](security.md#you-write)).
 5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
-   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients)). The
+   (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
+   server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)). The
    scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
    the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
    `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),
@@ -1431,6 +1436,9 @@ steps, in this order, each building:
    web already exists"). With `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the
    stand-in signs no one in to it. A web `generate web` writes once the Host references Levee.Identity is written this way.
 7. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
+
+A Host that takes third-party clients also serves https with an https `Identity:Issuer`, in development too
+([Third-party clients](#third-party-clients)).
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
 
