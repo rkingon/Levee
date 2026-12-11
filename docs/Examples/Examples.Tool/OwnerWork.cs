@@ -137,6 +137,19 @@ public static class OwnerWork
         }
         // end-snippet
 
+        // begin-snippet: tool-persona
+        // A persona a stage's people and tests sign in as: the person holding the address confirmed, made where no one does, the same
+        // subject every run however the address is written. They sign in by a code to it, so the Host declares that code method
+        // (SmsCodes for a phone number, EmailCodes for an email); a member of the tenant they'll use, granted as any seed is.
+        if (args is ["persona", { } address, { } workspace])
+        {
+            var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
+            await using var seed = await connection.BeginTransactionAsync(ct);
+            await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+            await seed.CommitAsync(ct);
+        }
+        // end-snippet
+
         // begin-snippet: tool-claims-backfill
         // Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
         // route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the

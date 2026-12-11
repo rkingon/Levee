@@ -41,6 +41,7 @@ what's still missing as Levee's gap.
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
+- [A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)](#a-persons-own-verified-email-or-phone-a-profiles-row-a-vendors-check-of-a-number-they-proved) → `ICallerAddresses.MineAsync` in the handler
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`
 - [A rate limit (lookups per hour, invitations per day)](#a-rate-limit-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input, `QuotaBy.Parent` across an organization
 - [A record of how every operation ended, a refusal included](#a-record-of-how-every-operation-ended-a-refusal-included) → an `IOperationOutcome`, keeping through an operation
@@ -99,6 +100,7 @@ what's still missing as Levee's gap.
 - [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
+- [Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)](#who-holds-an-email-or-phone-number-for-the-platforms-own-work-suppression-by-address-a-support-lookup) → `IAddressHolders.HolderAsync` in a platform operation
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
 - [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
 - [Work outside the platform that runs for minutes (a CLI, a build, a model's loop)](#work-outside-the-platform-that-runs-for-minutes-a-cli-a-build-a-models-loop) → `[Port(RunsLong = true)]`, called from `context.LongStepAsync`
@@ -202,6 +204,10 @@ what's still missing as Levee's gap.
 
 - `Fragment<TData>`: A Razor component: @inherits Fragment&lt;IReadOnlyList&lt;NoteView>>, protected override Task&lt;Result&lt;IReadOnlyList&lt;NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data. Never an awaiting OnInitializedAsync (LEVEE036). ([Webs: Fragments](../web.md#fragments))
 - `[Fragment]`: A Razor component, @attribute [Fragment("/{tenant}/notes/list")] (Method = FragmentMethod.Post for a form's or button's), each {name} a [Parameter], wired by its URL: &lt;HxRegion Get="@NoteList.For(Tenant)">, &lt;HxForm Post="@...">, &lt;HxButton Post="@...">. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand. ([Webs: Fragments](../web.md#fragments))
+
+### A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)
+
+- `ICallerAddresses`: ICallerAddresses in the handler: (await addresses.MineAsync(ct)).FirstOrDefault(a => a.Kind == AddressKind.Phone)?.Address, Verification Confirmed or Vouched; sent by the person (an IMemberPrincipal), from a read that isn't [Cached] (LEVEE162). ([Security: A caller's own addresses](../security.md#a-callers-own-addresses))
 
 ### A public API of the app's own design (routes, versions)
 
@@ -458,6 +464,10 @@ what's still missing as Levee's gap.
 ### Who changed a record, and when
 
 - `IAggregateHistory`: OfAsync(the root's id) in a handler, read from the audit every write records, held to the operation's scope. No history table of the app's. ([Postgres & RLS: Per operation](../postgres.md#per-operation))
+
+### Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)
+
+- `IAddressHolders`: IAddressHolders in the handler of an [Operation(..., Platform = true, Internal = true)] the system, staff or the platform's client sends: await holders.HolderAsync(address, ct) is { } subject; never in a [Cached] read (LEVEE162). Levee.Identity's. ([Security: Who holds an address](../security.md#who-holds-an-address))
 
 ### Who may do what
 

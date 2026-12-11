@@ -944,3 +944,9 @@ Long step … answers …, which carries a secret (…), and what a long step an
 ```text wrap
 … … what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.
 ```
+
+## LEVEE162: A cached read reads no verified address
+
+```text wrap
+… answers …, which is [Cached], but it reads …, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. Fix: take [Cached] off …; or read the address in an operation of its own that isn't [Cached]
+```

@@ -39,6 +39,7 @@ public static class LeveeServiceCollectionExtensions
         services.TryAddScoped<IExternalEffects, ExternalEffects>();
         services.AddScoped<CurrentOperation>();
         services.AddScoped<CurrentSubscription>();
+        services.TryAddScoped<ICallerAddresses, CallerAddresses>();
         return services;
     }
 

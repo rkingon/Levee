@@ -287,6 +287,34 @@ a second factor's code only for the password it follows. The operation that send
 internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
 job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
 
+## A persona the Tool makes
+
+A stage's people and tests sign in as personas, who hold an address the way anyone does: the Tool asks for the person
+holding it, made where no one does ([the decision](decisions/a-person-made-by-the-tool.md)).
+
+<!-- snippet: tool-persona -->
+```csharp
+// A persona a stage's people and tests sign in as: the person holding the address confirmed, made where no one does, the same
+// subject every run however the address is written. They sign in by a code to it, so the Host declares that code method
+// (SmsCodes for a phone number, EmailCodes for an email); a member of the tenant they'll use, granted as any seed is.
+if (args is ["persona", { } address, { } workspace])
+{
+    var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
+    await using var seed = await connection.BeginTransactionAsync(ct);
+    await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+    await seed.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+`LeveeIdentitySetup.PersonAsync` answers the same subject however the address is written (`+1 (555) 010-0100` and
+`+15550100100` are one person), however many Tools run at once, and beside live sign-in: whatever confirms an address takes
+one claim on it, so a code's sign-in racing the Tool signs into the persona, and an address a guest is confirming for itself
+just now is refused the Tool until it's the guest's, when the Tool answers the guest. The address's form is its method, and
+the persona signs in by a code to it, so the Host declares that method (`SmsCodes` for a phone number, `EmailCodes` for an
+email): one seeded for a method the Host doesn't declare has no way in. Seed once every Host runs this release, since an
+earlier one decides a guest's promotion without the claim.
+
 ## An external login added to an account
 
 A person who signed up by a code and then tries a provider gets no second account: the page their provider sends them back
@@ -566,6 +594,11 @@ back to its client (an unknown client id, a redirect not registered): the error,
 id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it
 ([the decision](decisions/a-provider-error-with-no-client-to-return-to.md)). A request that doesn't take `text/html`
 is answered OpenIddict's plain text, and an error that can go back to the client still does.
+
+A client that knows who's arriving says so with the authorization's `login_hint` (an email, or a phone number its `+`
+encoded as `%2B`): the Login page prefills the code field of its kind, for a code method the Host declares, and does
+nothing else with it. No code is sent, no account looked up, no one signed in, and a hint that's no address, of a method
+not declared, or given twice is ignored ([the decision](decisions/a-sign-in-hinted-by-its-client.md)).
 
 An app restyles them by a layout of its own at the layout's path, which restyles every page at once. A page of its own at
 a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same
