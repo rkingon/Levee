@@ -77,6 +77,9 @@ public static partial class LeveeSignIn
     /// <summary>The authorization request's parameter that starts a guest, as Levee.Identity reads it.</summary>
     private const string GuestParameter = "levee_guest";
 
+    /// <summary>Where an app's own sign-in began, kept in the challenge's state for its failure page.</summary>
+    private const string StartedAt = "levee.started_at";
+
     /// <summary>The scheme that answers a request whose session ended as it was authenticated, before anything else runs.</summary>
     private const string SessionScheme = "Levee.Session";
 
@@ -146,10 +149,16 @@ public static partial class LeveeSignIn
                 {
                     context.ProtocolMessage.SetParameter(GuestParameter, guest);
                 }
+                if (Started(context.Request) is { } started)
+                {
+                    context.Properties.Items[StartedAt] = started;
+                }
                 return Task.CompletedTask;
             };
             o.Events.OnTicketReceived = context =>
             {
+                // The failure page's alone: not carried into the session's cookie.
+                context.Properties!.Items.Remove(StartedAt);
                 Begin(context.Properties!, Now(context.HttpContext), options);
                 return Task.CompletedTask;
             };
@@ -454,11 +463,14 @@ public static partial class LeveeSignIn
         var trace = System.Diagnostics.Activity.Current?.Id ?? http.TraceIdentifier;
         LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)), context.Failure, trace);
         context.HandleResponse();
-        // Started again as it was: a guest's start or its way back as a guest's, anyone else's as a sign-in.
+        // Started again as it was: an app's own start from where it began, so the person passes through what it asked and
+        // carried on the way (a consent, a draft) again; a guest's start or its way back as a guest's; anyone else's as a sign-in.
         var back = QueryString.Create("returnUrl", Local(context.Properties?.RedirectUri));
-        var again = http.Request.PathBase + (context.Properties?.Items.TryGetValue(GuestParameter, out var guest) == true
-            ? GuestPath + (guest == "resume" ? back.Add("resume", "1") : back)
-            : SignInPath + back);
+        var again = context.Properties?.Items.TryGetValue(StartedAt, out var started) == true && started is { } at && IsLocal(at)
+            ? at
+            : http.Request.PathBase + (context.Properties?.Items.TryGetValue(GuestParameter, out var guest) == true
+                ? GuestPath + (guest == "resume" ? back.Add("resume", "1") : back)
+                : SignInPath + back);
         // A refusal (the provider's answer, a state or correlation that didn't hold) is the callback's; anything else, the provider
         // failing, out of reach or answering what can't be read, is the provider's, which an operator watches 5xx for.
         http.Response.StatusCode = Refused(context.Failure) ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway;
@@ -496,6 +508,28 @@ public static partial class LeveeSignIn
 
     /// <summary>Whether this request's session ended as it was authenticated (its refresh refused, its lifetime over).</summary>
     internal static bool EndedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is false;
+
+    /// <summary>
+    /// The page an app's own challenge began on: the page itself where it was asked for, else the page of this web's whose
+    /// form posted it (its <c>Referer</c>, same scheme and host), since a post isn't replayed by a link. Null for Levee's own
+    /// starts, which the failure page makes again from their properties, and where it can't be told.
+    /// </summary>
+    private static string? Started(HttpRequest request)
+    {
+        if (request.Path.StartsWithSegments(SignInPath) || request.Path.StartsWithSegments(GuestPath))
+        {
+            return null;
+        }
+        var started = HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
+            ? Back(request)
+            : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer)
+                && string.Equals(referer.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(referer.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
+                ? referer.PathAndQuery
+                : null;
+        // Kept in the provider's state, which travels in the redirect's URL.
+        return started is { Length: <= 2048 } && IsLocal(started) ? started : null;
+    }
 
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString);
