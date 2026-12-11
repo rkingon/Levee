@@ -52,8 +52,9 @@ public sealed partial class SealedCredentialTests(PostgresFixture postgres) : IC
         }
         else
         {
-            var other = NpgsqlDataSource.Create(elsewhere);
-            builder.Services.AddDbContext<MeterConnectionsDb>((sp, o) => o.UseNpgsql(ConnectionRoute.Elsewhere ? other : sp.GetRequiredService<NpgsqlDataSource>()));
+            builder.Services.AddKeyedSingleton(nameof(elsewhere), (_, _) => NpgsqlDataSource.Create(elsewhere));
+            builder.Services.AddDbContext<MeterConnectionsDb>((sp, o) => o.UseNpgsql(ConnectionRoute.Elsewhere
+                ? sp.GetRequiredKeyedService<NpgsqlDataSource>(nameof(elsewhere)) : sp.GetRequiredService<NpgsqlDataSource>()));
         }
         builder.Services.AddScoped<IConnections, EfConnections>();
         builder.Services.AddLeveeOperations(builder.Configuration, levee);

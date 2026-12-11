@@ -146,7 +146,7 @@ public sealed partial class SealedCredentialTests
 
         Assert.Equal(LeveeErrors.Internal, refused.Error?.Code);
         Assert.Equal("repeatable read", PinnedFill.Isolation[point]);
-        Refused($"in a snapshot taken before anything held that table's policy: probe.meter_rate_shared, the read kept AcrossScopes it's sent under");
+        Refused("no read it was sent under held the table there since before then: probe.meter_rate_shared, the read kept AcrossScopes it's sent under");
         Assert.Empty(_wire.Sent);
         Assert.Equal(0, await BilledAsync(elsewhere));
     }

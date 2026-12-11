@@ -1870,7 +1870,7 @@ A billed send's record would be written somewhere else than the operation's own 
 ### Platforms unheld across scopes
 
 ```text wrap
-… … carries …'s credential, sealed on a table only the platform writes, but … read it held to a member or a parent, in a snapshot taken before anything held that table's policy: …, the read kept AcrossScopes it's sent under, holds the table only where it reads itself, and … read elsewhere (another database, or other connection settings), so the policy it proved may have changed since, and it's refused before anything is sent. Fix: read the credential through the same connection settings as …, or in … itself or a Platform = true read it sends, which hold the table as they prove it.
+… … carries …'s credential, from a table whose policy …'s snapshot showed only the platform writes, but … read it held to a member or a parent, in a snapshot taken before its own lock on that table, and no read it was sent under held the table there since before then: …, the read kept AcrossScopes it's sent under, holds it only through its own connection settings and database, and … read elsewhere, so the policy may have changed in between, and it's refused before anything is sent. Fix: read the credential through the same connection settings as …, or in … itself or a Platform = true read it sends, which hold the table as they prove it.
 ```
 
 ### Primary propagates

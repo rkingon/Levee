@@ -204,11 +204,11 @@ internal static class ProviderChecks
         + "or take AcrossScopes off {3}, so each scope's caller is answered its own.");
 
     public static readonly RunTimeCheck PlatformsUnheldAcrossScopes = new("Vendor calls",
-        "{0} {1} carries {2}'s credential, sealed on a table only the platform writes, but {3} read it held to a member or a parent, in a snapshot "
-        + "taken before anything held that table's policy: {4}, the read kept AcrossScopes it's sent under, holds the table only where it reads "
-        + "itself, and {3} read elsewhere (another database, or other connection settings), so the policy it proved may have changed since, and "
-        + "it's refused before anything is sent. Fix: read the credential through the same connection settings as {4}, or in {4} itself or a "
-        + "Platform = true read it sends, which hold the table as they prove it.");
+        "{0} {1} carries {2}'s credential, from a table whose policy {3}'s snapshot showed only the platform writes, but {3} read it held to a "
+        + "member or a parent, in a snapshot taken before its own lock on that table, and no read it was sent under held the table there since "
+        + "before then: {4}, the read kept AcrossScopes it's sent under, holds it only through its own connection settings and database, and {3} "
+        + "read elsewhere, so the policy may have changed in between, and it's refused before anything is sent. Fix: read the credential through "
+        + "the same connection settings as {4}, or in {4} itself or a Platform = true read it sends, which hold the table as they prove it.");
 
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "

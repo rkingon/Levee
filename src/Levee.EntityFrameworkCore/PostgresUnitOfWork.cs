@@ -83,8 +83,11 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     internal IsolationTarget Target => target;
 
-    /// <summary>The server process its transaction runs on, as it began: what a read sent under it finds the locks it holds by.</summary>
-    internal int Backend { get; init; }
+    /// <summary>
+    /// Under a fill kept across scopes: its transaction, as the server names it, and every relation it held as it finished beginning,
+    /// before its handler could send anything. A read it sends finds by these what it has held since before that read began.
+    /// </summary>
+    internal (string Transaction, long[] Relations)? HeldAtBegin { get; set; }
 
     public string? MemberRole { get; init; }
 
