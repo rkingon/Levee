@@ -72,7 +72,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
-    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null) : IUnitOfWorkFactory
+    IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null, CeilingChecked? ceilings = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
@@ -731,6 +731,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// </summary>
     internal async Task<IReadOnlyList<string>> ProblemsAtStartAsync(CancellationToken ct)
     {
+        // Its scope's own context may be given another data source than the one the ceiling's check held.
+        ceilings?.Verify(db);
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
@@ -936,6 +938,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         Verify();
         // A connection the Host's start didn't reach (one chosen per call) is held before it connects.
         tls.Verify(db);
+        ceilings?.Verify(db);
         if (db.Database.CurrentTransaction is not null)
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");

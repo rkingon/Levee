@@ -74,6 +74,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton(provider => new TlsChecked(provider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>(),
             provider.GetService<Microsoft.Extensions.Logging.ILoggerFactory>()));
         StartChecks.Add(services, new TlsAtStart());
+        services.TryAddSingleton<CeilingChecked>();
+        StartChecks.Add(services, new CeilingAtStart());
         StartChecks.Add(services, new IsolationAtStart<TContext>());
         StartChecks.Add(services, new SealedAtStart<TContext>());
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);

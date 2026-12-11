@@ -183,7 +183,22 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
             {
                 // The app's own context's connection, opened by hand: LISTEN runs no command through EF, so the guard isn't asked.
                 await using var scope = scopes.CreateAsyncScope();
-                var connection = (NpgsqlConnection)scope.ServiceProvider.GetRequiredService<TContext>().Database.GetDbConnection();
+                var db = scope.ServiceProvider.GetRequiredService<TContext>();
+                // Its own connection, held as long as it listens: counted against the login's ceiling as an operation's is. A
+                // refusal is the app's to fix, never a drop to retry, so every watch is answered it.
+                try
+                {
+                    scope.ServiceProvider.GetService<CeilingChecked>()?.Verify(DatabaseTls.Of(db).Source, $"{typeof(TContext).Name}'s, listening for signals");
+                }
+                catch (InvalidOperationException e)
+                {
+                    lock (_gate)
+                    {
+                        _ready!.TrySetException(e);
+                    }
+                    return;
+                }
+                var connection = (NpgsqlConnection)db.Database.GetDbConnection();
                 await connection.OpenAsync(ct).ConfigureAwait(false);
                 connection.Notification += (_, e) => Deliver(e.Payload);
                 await using (var listen = new NpgsqlCommand($"listen {PostgresSignals<TContext>.Channel}", connection))

@@ -759,6 +759,20 @@ Outside Development every connection to the database is verified TLS, and these 
 Each is refused before anything connects. Fix: build each with LeveeDataSource.Create(configuration, environment, "<YourLogin>"), whose SSL Mode is VerifyFull, and set Postgres:RootCertificate (Postgres__RootCertificate) to the CA's path where the server's certificate doesn't chain to the OS's trust store (RDS: the global bundle, global-bundle.pem). Where something else verifies the server (a proxy beside the process), the data source says so, with why: LeveeDataSource.Create(configuration, environment, "<YourLogin>", o => o.VerifiedElsewhere = "<YourReason>").
 ```
 
+## Postgres connections
+
+### Ceiling split
+
+```text wrap
+Postgres:Logins:…:MaxConnections holds the … login to … connections in this process, but … data sources of the login's are held here, each made by LeveeDataSource.Create with pools of its own (…), so together they'd open up to … each. Fix: make the login's data source once and hand that one to each: var <yourDataSource> = LeveeDataSource.Create(configuration, environment, "…"); then _ => <yourDataSource> wherever one is asked for (o.DataSource = _ => <yourDataSource> for each drain).
+```
+
+### Ceiling unheld
+
+```text wrap
+The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on and set Postgres:Host to one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
+```
+
 ## Product events
 
 ### Batch under one
