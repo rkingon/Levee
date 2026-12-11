@@ -80,6 +80,20 @@ public sealed partial class IdentityHostTests
         }
     }
 
+    /// <summary>Waits until <paramref name="waiting"/> sessions wait on an address's claim.</summary>
+    private static async Task ClaimWaitedOnAsync(Database db, int waiting = 1)
+    {
+        await using var watcher = new NpgsqlConnection(db.Owner);
+        await watcher.OpenAsync(Ct);
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        patience.CancelAfter(TimeSpan.FromSeconds(10));
+        await using var blocked = new NpgsqlCommand("select count(*) from pg_locks where locktype = 'advisory' and not granted", watcher);
+        while ((long)(await blocked.ExecuteScalarAsync(patience.Token))! < waiting)
+        {
+            await Task.Delay(25, patience.Token);
+        }
+    }
+
     /// <summary>The address's claim, held by the test on a connection of its own until it commits.</summary>
     private static async Task<(NpgsqlConnection Connection, NpgsqlTransaction Transaction)> ClaimAsync(Database db, CodeChannel channel, string key)
     {
@@ -215,7 +229,7 @@ public sealed partial class IdentityHostTests
             var deciding = DecideAsync(app, first, CodeChannel.Sms, phone);
             await BlockedOnAsync(db, row);
             var tool = PersonAsync(db, phone);
-            await Task.Delay(200, Ct);
+            await ClaimWaitedOnAsync(db);
             Assert.False(tool.IsCompleted, "The Tool didn't wait on the decision's claim.");
             await held.RollbackAsync(Ct);
             Assert.NotNull(await deciding);
@@ -258,23 +272,52 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_registration_whose_address_the_Tool_confirmed_meanwhile_signs_into_that_person_and_goes()
+    public async Task A_registration_whose_address_another_confirmed_while_its_code_waited_signs_into_that_person_and_goes()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Codes(m.Passwords()));
         var address = Address();
+        var other = await PersonAsync(db, Address());
         using var http = Client(app);
         using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", address), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
         var registering = (string)(await OwnerScalarAsync(db, "select subject from identity.levee_registrations order by started_at desc limit 1"))!;
 
-        var persona = await PersonAsync(db, address);
-        using var verified = await VerifyAsync(http, address);
+        // The code's page finds no holder, then waits on the claim while another account confirms the address.
+        var (connection, transaction) = await ClaimAsync(db, CodeChannel.Email, address.ToUpperInvariant());
+        HttpResponseMessage verified;
+        await using (connection)
+        {
+            var verifying = VerifyAsync(http, address);
+            await ClaimWaitedOnAsync(db);
+            await using (var confirm = new NpgsqlCommand($"""
+                update identity."AspNetUsers" set "Email" = '{address}', "NormalizedEmail" = upper('{address}'), "EmailConfirmed" = true where "Id" = '{other}'
+                """, connection, transaction))
+            {
+                await confirm.ExecuteNonQueryAsync(Ct);
+            }
+            await transaction.CommitAsync(Ct);
+            verified = await verifying;
+        }
         var authorization = Authorization.New();
         using var back = await http.GetAsync(authorization.Url, Ct);
         var signedIn = (await SendAsync(http, "identity.whoami", new { }, Access(await RedeemAsync(http, authorization, back)))).Body.GetProperty("subject").GetString();
 
         Assert.Equal("/", verified.Headers.Location?.ToString());
-        Assert.Equal(persona, signedIn);
+        Assert.Equal(other, signedIn);
         Assert.Null(await FindAsync(app, registering));
+        verified.Dispose();
+    }
+
+    [Fact]
+    public async Task A_persona_is_the_mailbox_written_never_another_spelling_an_account_holds()
+    {
+        var db = await DatabaseAsync();
+        var local = Guid.NewGuid().ToString("N")[..8];
+
+        var final = await PersonAsync(db, $"{local}ς@example.test");
+        var medial = await Assert.ThrowsAsync<InvalidOperationException>(() => PersonAsync(db, $"{local}σ@example.test"));
+
+        Assert.NotEmpty(final);
+        Assert.StartsWith("The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise", medial.Message, StringComparison.Ordinal);
     }
 }

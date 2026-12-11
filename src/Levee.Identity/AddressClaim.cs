@@ -42,6 +42,13 @@ internal sealed class AddressClaim
         return claim;
     }
 
+    /// <summary>
+    /// A save refused because another account holds the address confirmed: written by what takes no claim (a Host of an earlier
+    /// release), so read again, that account is its holder.
+    /// </summary>
+    public static bool Conflicted(Microsoft.EntityFrameworkCore.DbUpdateException e) =>
+        e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "levee_users_confirmed_email" or "levee_users_confirmed_phone" };
+
     /// <summary>The text the lock is taken on, its key as the holder's index compares it.</summary>
     internal static string Lock(CodeChannel channel, string key) => "levee_address:" + Accounts.Proof(channel, key);
 
@@ -58,11 +65,13 @@ internal sealed class AddressClaim
                     where {(Channel == CodeChannel.Email ? "\"EmailConfirmed\" and \"NormalizedEmail\"" : "\"PhoneNumberConfirmed\" and \"PhoneNumber\"")} = $1
                       and "Id" is distinct from $2 limit 1),
                    array(select proof from identity.levee_guests
-                         where proof like $3 and promoted_at is null and deleted_at is null and subject is distinct from $2)
+                         where {(Channel == CodeChannel.Email ? "proof like $3" : "proof = $3")} and promoted_at is null and deleted_at is null
+                           and subject is distinct from $2)
             """);
         command.Parameters.Add(new() { Value = Key });
         command.Parameters.Add(new() { Value = (object?)except ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-        command.Parameters.Add(new() { Value = prefix + "%" });
+        // A phone number's proof is its one form; an email's spellings Identity normalizes alike are compared below, as its index does.
+        command.Parameters.Add(new() { Value = Channel == CodeChannel.Email ? prefix + "%" : prefix + Key });
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
         var holder = reader.IsDBNull(0) ? null : reader.GetString(0);

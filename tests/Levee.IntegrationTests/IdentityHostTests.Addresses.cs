@@ -93,11 +93,36 @@ public sealed partial class IdentityHostTests
         var notAPerson = await RefusedAsync(logs, () => dispatcher.SendAsync(new MyAddresses(), new StaffMember(subject, "s"), Ct));
         var kept = await RefusedAsync(logs, () => dispatcher.SendAsync(new MyAddressesKept(), person, Ct));
         var sentFromKept = await RefusedAsync(logs, () => dispatcher.SendAsync(new MyAddressesShared(), person, Ct));
+        logs.Entries.Clear();
+        var streamed = await dispatcher.SendAsync(new StreamedShared(), person, Ct);
+        var streamedRefusal = logs.Entries.Select(e => e.Exception).OfType<InvalidOperationException>().First().Message;
 
         Assert.Equal([new HeldAddress(address, AddressKind.Email, AddressVerification.Confirmed)], mine.Value);
         Assert.StartsWith("addresses.mine asked ICallerAddresses for its caller's addresses as StaffMember, which isn't a person", notAPerson, StringComparison.Ordinal);
         Assert.StartsWith("addresses.mine_kept called ICallerAddresses.MineAsync in a [Cached] read (addresses.mine_kept)", kept, StringComparison.Ordinal);
         Assert.StartsWith("addresses.mine called ICallerAddresses.MineAsync in a [Cached] read (addresses.mine_shared)", sentFromKept, StringComparison.Ordinal);
+        // Sent from a stream the kept read reads: part of it all the same.
+        Assert.Equal(-1, streamed.Value);
+        Assert.StartsWith("addresses.mine called ICallerAddresses.MineAsync in a [Cached] read (addresses.streamed_shared)", streamedRefusal, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_that_replaces_Identitys_normalizer_doesnt_start()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, Codes,
+            services: s => s.Replace(ServiceDescriptor.Scoped<ILookupNormalizer, LowerNormalizer>())));
+
+        Assert.StartsWith("The Host replaces Identity's ILookupNormalizer with LowerNormalizer", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", refused.Message, StringComparison.Ordinal);
+    }
+
+    private sealed class LowerNormalizer : ILookupNormalizer
+    {
+        public string? NormalizeName(string? name) => name?.ToLowerInvariant();
+
+        public string? NormalizeEmail(string? email) => email?.ToLowerInvariant();
     }
 
     [Fact]

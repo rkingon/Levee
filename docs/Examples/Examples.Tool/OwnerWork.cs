@@ -29,11 +29,11 @@ public static class OwnerWork
         string[] args, CancellationToken ct)
     {
         // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
-        if (args is ["first-operator" or "first-member" or "backfill-claims" or "adopt-clients", ..]
-            and not (["first-operator", _] or ["first-member", _, _] or ["backfill-claims"] or ["adopt-clients", _]))
+        if (args is ["first-operator" or "first-member" or "persona" or "backfill-claims" or "adopt-clients", ..]
+            and not (["first-operator", _] or ["first-member", _, _] or ["persona", _, _] or ["backfill-claims"] or ["adopt-clients", _]))
         {
             throw new ArgumentException($"'{string.Join(' ', args)}' isn't a verb of the Tool's: first-operator <subject>, first-member <tenant> <subject>, "
-                + "backfill-claims, adopt-clients <file>.", nameof(args));
+                + "persona <address> <tenant>, backfill-claims, adopt-clients <file>.", nameof(args));
         }
         // The app's migrations first, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())

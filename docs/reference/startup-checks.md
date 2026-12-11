@@ -915,6 +915,12 @@ AddLeveeIdentity fetches third-party clients' metadata documents from this machi
 AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.
 ```
 
+### Normalizer replaced
+
+```text wrap
+The Host replaces Identity's ILookupNormalizer with …, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. Fix: take out the registration of …; Identity's UpperInvariantLookupNormalizer is the one sign-in compares by.
+```
+
 ### Operation misdeclared
 
 ```text wrap

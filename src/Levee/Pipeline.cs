@@ -139,6 +139,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal OperationContext? SentBy { get; init; }
 
     /// <summary>
+    /// The operation reading the subscription whose handler sent this one, as it pulled: what that reader is part of (a kept read),
+    /// this is too.
+    /// </summary>
+    internal OperationContext? ReadFrom { get; init; }
+
+    /// <summary>
     /// Whether its transaction took a parent's turn by naming the parent (<c>IMemberships.GrantAsync(parent, ...)</c> and its
     /// kin), held with the rows it changed until it commits: a write sent from inside it could wait on them forever.
     /// </summary>
@@ -261,6 +267,9 @@ public sealed class SubscriptionContext(Principal principal, OperationDescriptor
     public Principal Principal { get; } = principal;
     public OperationDescriptor Descriptor { get; } = descriptor;
     public WorkScope Scope { get; } = scope;
+
+    /// <summary>The operation whose handler is reading it, as of its latest pull; null when it's read from outside one.</summary>
+    internal OperationContext? Reader { get; set; }
 }
 
 /// <summary>

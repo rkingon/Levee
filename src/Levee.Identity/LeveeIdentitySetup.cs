@@ -191,6 +191,11 @@ public static class LeveeIdentitySetup
             var (holder, reserved) = await claim.StateAsync(except: null, ct);
             if (holder is not null)
             {
+                // A mail server may deliver two spellings Identity normalizes alike to two people: the persona is the one written.
+                if (channel == CodeChannel.Email && Levee.Addresses.Email((await users.FindByIdAsync(holder))?.Email) != held)
+                {
+                    throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
+                }
                 await transaction.CommitAsync(ct);
                 return holder;
             }
@@ -216,9 +221,8 @@ public static class LeveeIdentitySetup
                     throw new InvalidOperationException(string.Join(" ", made.Errors.Select(e => e.Description)));
                 }
             }
-            catch (DbUpdateException e) when (attempt == 0 && e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "levee_users_confirmed_email" or "levee_users_confirmed_phone" })
+            catch (DbUpdateException e) when (attempt == 0 && AddressClaim.Conflicted(e))
             {
-                // Confirmed by a writer that takes no claim (a Host of an earlier release): read again, and it's the holder.
                 continue;
             }
             await transaction.CommitAsync(ct);
@@ -319,6 +323,10 @@ internal static class IdentitySetupChecks
     public static readonly RunTimeCheck NoAddress = new("Security",
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address that's neither an email nor a phone number (+ and 8 to 15 digits), which no code signs anyone in by. "
         + "Fix: seed an address sign-in sends a code to, \"<your-persona>@example.test\" or \"+<YourNumber>\", the Host declaring that code method (o.SignIn.EmailCodes(...) or SmsCodes(...)).");
+
+    public static readonly RunTimeCheck AddressHeldAs = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. "
+        + "Fix: seed the persona as the address that account holds, or a mailbox of its own, \"<your-persona>@example.test\".");
 
     public static readonly RunTimeCheck AddressReserved = new("Security",
         "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming for itself just now, so that guest is about to be its person. "

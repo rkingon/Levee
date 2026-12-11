@@ -73,3 +73,35 @@ internal sealed class GrantingEverything : IAccessPolicy
 
     public ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
 }
+
+/// <summary>A stream whose handler sends the caller's own read for each item: -1 where it's refused.</summary>
+[Operation("addresses.stream", "signed-in", Unscoped = true)]
+public sealed record WatchAddresses : ISubscription<int>;
+
+internal sealed class WatchAddressesHandler(Dispatcher dispatcher) : ISubscriptionHandler<WatchAddresses, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(WatchAddresses subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var read = await dispatcher.SendAsync(new MyAddresses(), context.Principal, ct);
+        yield return read.IsSuccess ? read.Value.Count : -1;
+    }
+}
+
+/// <summary>A read kept for everyone that reads the stream above: what the stream sends is part of the kept read.</summary>
+[Operation("addresses.streamed_shared", "signed-in", Unscoped = true)]
+[Cached(Seconds = 60, Shared = true)]
+public sealed record StreamedShared : IOperation<int>;
+
+internal sealed class StreamedSharedHandler(Dispatcher dispatcher) : IOperationHandler<StreamedShared, int>
+{
+    public async Task<Result<int>> HandleAsync(StreamedShared operation, OperationContext context, CancellationToken ct)
+    {
+        var stream = await dispatcher.SubscribeAsync(new WatchAddresses(), context.Principal, ct);
+        await foreach (var count in stream.Value.WithCancellation(ct))
+        {
+            return count;
+        }
+        return 0;
+    }
+}

@@ -20,7 +20,10 @@ statement, and the change is committed before the lock goes. The two unique inde
 accounts, a pending promotion's on the guests) each settle one table; the claim settles the two together. So Tools racing
 make one person, a sign-in racing a Tool finds the other's account and signs into it (a registration that lost is
 removed), and an address a guest is confirming for itself is refused the Tool until the guest has it, when it answers the
-guest. Seed once every Host runs 0.13.0: an earlier Host decides a guest's promotion without the claim.
+guest. An email whose account holds it spelled otherwise (two spellings Identity normalizes alike, which a mail server may
+deliver to two people) is refused, never answered as that account. Every Host compares by Identity's own normalizer,
+refused at start where it's replaced, so the Tool and sign-in find one holder. Seed once every Host runs 0.13.0: an
+earlier Host decides a guest's promotion without the claim.
 
 The Tool holds a data source, not the Host's sign-in, so it's the Host that holds a persona to its methods: the address's
 form names a code method, and a Host that doesn't declare it sends no code by it, so that persona has no way in. A seed's

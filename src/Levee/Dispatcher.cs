@@ -104,10 +104,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         var sender = SenderOf(principal);
         var sentBy = AmbientOperation.Current as OperationContext;
+        var readFrom = (AmbientOperation.Current as SubscriptionContext)?.Reader;
         var caller = AmbientOperation.Caller;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
         observed.SentBy = sentBy;
+        observed.ReadFrom = readFrom;
         observed.Caller = caller;
         return observed;
     }
@@ -630,6 +632,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Role = unit.MemberRole ?? unit.MemberParentRole,
                 ParentRole = unit.MemberParentRole,
                 SentBy = sender,
+                ReadFrom = observed.ReadFrom,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),

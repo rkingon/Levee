@@ -167,6 +167,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// <summary>The handler that sent it, if one did: told when this reads beyond what that handler's kept result is under.</summary>
     public OperationContext? SentBy { get; set; }
 
+    /// <summary>The operation reading the subscription whose handler sent it, if one did.</summary>
+    public OperationContext? ReadFrom { get; set; }
+
     /// <summary>Whether a read kept across scopes is filling where it runs: it's one, or one sent it, however many sends up.</summary>
     public bool UnderSharedFill => Operation.Cached?.AcrossScopes == true || SentBy?.AcrossScopesFill is not null;
 

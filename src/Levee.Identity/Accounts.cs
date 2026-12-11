@@ -217,22 +217,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             user = new IdentityUser();
             user.UserName = user.Id;
-            Hold(user, channel, address);
-            try
-            {
-                if (!(await users.CreateAsync(user)).Succeeded)
-                {
-                    return new(ClaimOutcome.Refused);
-                }
-            }
-            catch (DbUpdateException)
+        }
+        Hold(user, channel, address);
+        try
+        {
+            if (!(registering is null ? await users.CreateAsync(user) : await users.UpdateAsync(user)).Succeeded)
             {
                 return new(ClaimOutcome.Refused);
             }
         }
-        else if (!await ConfirmAsync(user, channel, address))
+        catch (DbUpdateException e) when (AddressClaim.Conflicted(e))
         {
-            return new(ClaimOutcome.Refused);
+            await transaction.RollbackAsync(ct);
+            db.Entry(user).State = EntityState.Detached;
+            return await HolderAsync(channel, address, ct) is { } winner ? new(ClaimOutcome.Held, winner) : new(ClaimOutcome.Refused);
         }
         await transaction.CommitAsync(ct);
         return new(ClaimOutcome.Made, user);
