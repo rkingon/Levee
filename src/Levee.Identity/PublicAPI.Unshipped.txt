@@ -1,1 +1,2 @@
 #nullable enable
+static Levee.Identity.LeveeIdentitySetup.PersonAsync(Npgsql.NpgsqlDataSource! owner, string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!

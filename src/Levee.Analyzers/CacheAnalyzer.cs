@@ -8,13 +8,14 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE038: the core and its adapters keep no cache keyed by a string alone (HybridCache, IDistributedCache, IMemoryCache),
 /// which holds no scope and no write drops: a read is cached by the dispatcher, [Cached]. LEVEE041: the handler of a read
-/// cached for every caller in its scope reads nothing of who's asking.
+/// cached for every caller in its scope reads nothing of who's asking. LEVEE162: the handler of a cached read reads no verified
+/// address, which commits in no partition a kept answer is dropped by.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CacheAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.CacheByHand, Descriptors.SharedReadsCaller);
+        ImmutableArray.Create(Descriptors.CacheByHand, Descriptors.SharedReadsCaller, Descriptors.CachedReadsAddresses);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -31,6 +32,7 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnCaller(c)), OperationKind.PropertyReference, OperationKind.Invocation,
                     OperationKind.MethodReference);
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnAddresses(c)), OperationKind.Invocation, OperationKind.MethodReference);
             }
             // What runs as an operation's handler or under it: Infrastructure sees nothing of the application's, and what
             // composes registers the cache rather than reading it.
@@ -151,9 +153,50 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
             IMethodReferenceOperation { Method: { Name: "PrincipalAs" } referenced } => (ISymbol)referenced,
             _ => null,
         };
-        if (member?.ContainingType?.ToDisplayString() != "Levee.OperationContext" || context.ContainingSymbol.ContainingType is not { } handler)
+        if (member?.ContainingType?.ToDisplayString() != "Levee.OperationContext")
         {
             return;
+        }
+        if (Answered(context, shared: true) is var (handler, operation))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.SharedReadsCaller, context.Operation.Syntax.GetLocation(), handler.Name, operation.Name,
+                context.Operation.Syntax.ToString()));
+        }
+    }
+
+    /// <summary>
+    /// A verified address read (<c>ICallerAddresses.MineAsync</c>, <c>IAddressHolders.HolderAsync</c>) in the handler of a
+    /// [Cached] read, found as <see cref="OnCaller"/> finds it. What the handler hands it to, or sends, is held as it runs.
+    /// </summary>
+    private static void OnAddresses(OperationAnalysisContext context)
+    {
+        var method = context.Operation switch
+        {
+            IInvocationOperation invocation => invocation.TargetMethod,
+            IMethodReferenceOperation reference => reference.Method,
+            _ => null,
+        };
+        if ((method?.ContainingType?.ToDisplayString(), method?.Name) is not (("Levee.ICallerAddresses", "MineAsync") or ("Levee.IAddressHolders", "HolderAsync")))
+        {
+            return;
+        }
+        if (Answered(context, shared: false) is var (handler, operation))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedReadsAddresses, context.Operation.Syntax.GetLocation(), handler.Name, operation.Name,
+                $"{method!.ContainingType.Name}.{method.Name}"));
+        }
+    }
+
+    /// <summary>
+    /// The handler the operation is in and the cached read it answers (only a shared one where <paramref name="shared"/>): read in
+    /// the method that handles it, its lambdas and local functions included, or in a helper of a class that handles no other
+    /// operation. A class handling an uncached read beside it may read there.
+    /// </summary>
+    private static (INamedTypeSymbol Handler, ITypeSymbol Operation)? Answered(OperationAnalysisContext context, bool shared)
+    {
+        if (context.ContainingSymbol.ContainingType is not { } handler)
+        {
+            return null;
         }
         var handled = handler.AllInterfaces.Where(i => i is { Name: "IOperationHandler", TypeArguments.Length: 2 } && i.ContainingNamespace?.ToDisplayString() == "Levee")
             .Select(i => i.TypeArguments[0]).ToList();
@@ -166,13 +209,12 @@ public sealed class CacheAnalyzer : DiagnosticAnalyzer
         foreach (var operation in takes.Count > 0 ? takes : handled)
         {
             if (operation.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.CachedAttribute") is { } cached
-                && cached.NamedArguments.Any(a => a.Key == "Shared" && a.Value.Value is true)
+                && (!shared || cached.NamedArguments.Any(a => a.Key == "Shared" && a.Value.Value is true))
                 && (takes.Count > 0 || handled.Count == 1))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.SharedReadsCaller, context.Operation.Syntax.GetLocation(), handler.Name, operation.Name,
-                    context.Operation.Syntax.ToString()));
-                return;
+                return (handler, operation);
             }
         }
+        return null;
     }
 }

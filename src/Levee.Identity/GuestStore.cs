@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -21,7 +22,8 @@ internal sealed record GuestRow(string Subject, string? Member, string? Proof, D
 /// device, on every replica, and a promotion decided once, before the app's operation is sent, so a stop between the two
 /// resumes rather than loses what the guest made or grants it twice.
 /// </summary>
-internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time)
+internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time,
+    ILookupNormalizer normalizer)
 {
     private const string DevicePurpose = "guest_device";
 
@@ -173,16 +175,30 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     {
         try
         {
-            await using var command = identity.CreateCommand("""
-                update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
-                where subject = $1 and member is null and promoted_at is null and deleted_at is null
-                """);
-            command.Parameters.Add(new() { Value = subject });
-            command.Parameters.Add(new() { Value = member });
-            command.Parameters.Add(new() { Value = proof });
-            command.Parameters.Add(new() { Value = time.GetUtcNow() });
-            command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-            await command.ExecuteNonQueryAsync(ct);
+            await using var connection = await identity.OpenConnectionAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            // A guest becoming the account its address names claims the address first: decided only while no other account
+            // holds it confirmed, so nothing confirms it apart from this promotion until it's finished.
+            var claimed = true;
+            if (member == subject && Accounts.Address(proof) is var (channel, address))
+            {
+                var claim = await AddressClaim.TakeAsync(connection, transaction, normalizer, channel, address, ct);
+                claimed = await claim.StateAsync(subject, ct) is { Holder: null, Reserved: false };
+            }
+            if (claimed)
+            {
+                await using var command = new NpgsqlCommand("""
+                    update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
+                    where subject = $1 and member is null and promoted_at is null and deleted_at is null
+                    """, connection, transaction);
+                command.Parameters.Add(new() { Value = subject });
+                command.Parameters.Add(new() { Value = member });
+                command.Parameters.Add(new() { Value = proof });
+                command.Parameters.Add(new() { Value = time.GetUtcNow() });
+                command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+                await command.ExecuteNonQueryAsync(ct);
+            }
+            await transaction.CommitAsync(ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {

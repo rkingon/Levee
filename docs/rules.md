@@ -3587,3 +3587,47 @@ else
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE162: A cached read reads no verified address
+
+`[Cached]` keeps a read's result until a write in its partition commits. What verifies an address commits in no
+partition: a code redeemed on the sign-in page, a provider's latest word on a login, the Tool's persona, an account's
+address confirmed elsewhere. A kept answer built from `ICallerAddresses.MineAsync` would go on saying a phone number the
+person has changed, and a shared one (`Shared = true`) would say the first caller's to every caller; one built from
+`IAddressHolders.HolderAsync` would name who held an address when it was filled. So the build refuses either read in the
+method that handles a `[Cached]` read, its lambdas and local functions included, or in a helper of a class that handles
+nothing else; a class that also handles an uncached read may read addresses in that read's method. What the handler hands
+its services to, or sends, is out of the build's sight, and refused as it runs: an address read in a `[Cached]` read or
+one sent from inside one throws, naming the kept read.
+
+Fix it by taking `[Cached]` off the read, or by reading the address in an operation of its own that isn't kept, beside the
+cached one.
+
+Wrong: a tenant's summary, kept for every caller, that reads the caller's addresses.
+
+<!-- snippet: levee162-wrong -->
+```csharp
+internal sealed class NoteSummaryHandler(ICallerAddresses addresses) : IOperationHandler<NoteSummary, NoteSummaryView>
+{
+    public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
+        new NoteSummaryView((await addresses.MineAsync(ct)).Count);
+}
+```
+<!-- end-snippet -->
+
+Right: the caller's own addresses in a read of its own, never kept.
+
+<!-- snippet: caller-addresses-handler -->
+```csharp
+internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOperationHandler<ProfileContact, ProfileContactView>
+{
+    public async Task<Result<ProfileContactView>> HandleAsync(ProfileContact operation, OperationContext context, CancellationToken ct)
+    {
+        var mine = await addresses.MineAsync(ct);
+        var email = mine.FirstOrDefault(a => a.Kind == AddressKind.Email);
+        return new ProfileContactView(mine.FirstOrDefault(a => a.Kind == AddressKind.Phone)?.Address, email?.Address,
+            email?.Verification == AddressVerification.Confirmed);
+    }
+}
+```
+<!-- end-snippet -->

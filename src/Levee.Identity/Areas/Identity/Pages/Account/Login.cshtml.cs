@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 
 namespace Levee.Identity.Pages.Account;
@@ -21,6 +22,15 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     public string? Linking { get; private set; }
 
     public string? Error { get; private set; }
+
+    /// <summary>
+    /// The address the client that sent the person here hinted (<c>login_hint</c>), for the code field of its kind alone: only
+    /// ever a prefill, sending nothing and saying nothing of whether it has an account.
+    /// </summary>
+    public string? EmailHint { get; private set; }
+
+    /// <inheritdoc cref="EmailHint"/>
+    public string? PhoneHint { get; private set; }
 
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
@@ -127,10 +137,29 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
     }
 
+    // The authorization request the person is on their way back to, as the provider's challenge carried it here, and one hint
+    // in it: an address of neither form, a second hint or another return is no hint at all.
+    private (CodeChannel, string)? Hinted(string returnUrl)
+    {
+        var query = returnUrl.IndexOf('?', StringComparison.Ordinal);
+        if (query < 0 || returnUrl[..query] != $"{Request.PathBase}/{IdentityEndpoints.Authorize}")
+        {
+            return null;
+        }
+        return QueryHelpers.ParseQuery(returnUrl[query..]).TryGetValue(OpenIddict.Abstractions.OpenIddictConstants.Parameters.LoginHint, out var hints)
+            && hints.Count == 1 ? Addresses.Classify(hints[0]) : null;
+    }
+
     private async Task ShowAsync(string? error)
     {
         Error = error;
         ReturnUrl = Addresses.Local(ReturnUrl);
+        (EmailHint, PhoneHint) = Hinted(ReturnUrl) switch
+        {
+            (CodeChannel.Email, var email) when methods.Email is not null => (email, null),
+            (CodeChannel.Sms, var phone) when methods.Sms is not null => ((string?)null, phone),
+            _ => (null, null),
+        };
         Guest = await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is not null;
         Linking = PendingLogin.Read(HttpContext) is { Subject: null } pending ? pending.Display : null;
         External = methods.ExternalDeclared ? [.. await signIn.GetExternalAuthenticationSchemesAsync()] : [];

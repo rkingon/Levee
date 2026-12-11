@@ -103,6 +103,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<Accounts>();
         services.AddScoped<LoginEvidence>();
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
+        services.AddScoped<IAddressHolders, IdentityAddressHolders>();
         services.AddHostedService<IdentitySweep>();
         services.AddHostedService<SignInMethodsAtStart>();
         services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>

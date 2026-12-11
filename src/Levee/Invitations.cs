@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using System.Net.Mail;
 
 namespace Levee;
 
@@ -117,14 +116,14 @@ public static class InvitationSender
 }
 
 /// <summary>
-/// The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed,
-/// or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by
-/// <c>AddLeveeIdentity</c>; an app on another provider reads them from its caller (<c>AddLeveeVerifiedAddresses</c>). Levee
-/// alone asks, for the calling person.
+/// The verified addresses (an email, a phone number) of a person: what an invitation is matched against and
+/// <see cref="ICallerAddresses"/> answers, only ever those confirmed on their account, or vouched for by a provider the app
+/// trusts to, never one given and not proved. Levee.Identity's, registered by <c>AddLeveeIdentity</c>; an app on another
+/// provider reads them from its caller (<c>AddLeveeVerifiedAddresses</c>), each vouched. Levee alone asks, for the calling person.
 /// </summary>
 public interface IVerifiedAddresses
 {
-    Task<IReadOnlyList<string>> OfAsync(VerifiedAddressRequest request, CancellationToken ct);
+    Task<IReadOnlyList<VerifiedAddress>> OfAsync(VerifiedAddressRequest request, CancellationToken ct);
 }
 
 /// <summary>Whose verified addresses Levee asks for: the calling person's, made by Levee alone.</summary>
@@ -150,9 +149,10 @@ public sealed class VerifiedAddressRequest
 public static class VerifiedAddressesServiceCollectionExtensions
 {
     /// <summary>
-    /// The verified addresses an invitation is matched against, read from the caller as the Host made it: for an app whose
-    /// people sign in with another provider, whose delegate puts on <typeparamref name="TPrincipal"/> only the addresses the
-    /// provider verified (its <c>email</c> where <c>email_verified</c> is true). A caller of any other record has none. Read
+    /// The verified addresses an invitation is matched against and <see cref="ICallerAddresses"/> answers, read from the caller
+    /// as the Host made it: for an app whose people sign in with another provider, whose delegate puts on
+    /// <typeparamref name="TPrincipal"/> only the addresses the provider verified (its <c>email</c> where <c>email_verified</c> is
+    /// true), each the provider's word (<see cref="AddressVerification.Vouched"/>). A caller of any other record has none. Read
     /// from the caller, not the request, so a send through the dispatcher (a test's, a job's) is matched as a request is.
     /// </summary>
     public static IServiceCollection AddLeveeVerifiedAddresses<TPrincipal>(this IServiceCollection services, Func<TPrincipal, IEnumerable<string?>> addresses)
@@ -168,37 +168,12 @@ public static class VerifiedAddressesServiceCollectionExtensions
 internal sealed class CallerVerifiedAddresses<TPrincipal>(Func<TPrincipal, IEnumerable<string?>> addresses) : IVerifiedAddresses
     where TPrincipal : Principal
 {
-    public Task<IReadOnlyList<string>> OfAsync(VerifiedAddressRequest request, CancellationToken ct)
+    public Task<IReadOnlyList<VerifiedAddress>> OfAsync(VerifiedAddressRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return Task.FromResult<IReadOnlyList<string>>(request.Principal is TPrincipal caller
-            ? [.. addresses(caller).OfType<string>().Where(a => !string.IsNullOrWhiteSpace(a))]
+        return Task.FromResult<IReadOnlyList<VerifiedAddress>>(request.Principal is TPrincipal caller
+            ? [.. addresses(caller).OfType<string>().Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => new VerifiedAddress(a, AddressVerification.Vouched))]
             : []);
-    }
-}
-
-/// <summary>
-/// An address as an invitation and a verified address are compared: an email trimmed and upper-cased (Identity's own
-/// normalization), a phone number its leading <c>+</c> and digits. Null for neither.
-/// </summary>
-internal static class Addresses
-{
-    public static string? Canonical(string? address)
-    {
-        var trimmed = address?.Trim();
-        if (string.IsNullOrEmpty(trimmed))
-        {
-            return null;
-        }
-        if (trimmed.Contains('@', StringComparison.Ordinal))
-        {
-            return trimmed.Length <= 254 && MailAddress.TryCreate(trimmed, out var mail) && mail.Address == trimmed
-                && mail.Host.Length > 0 && !trimmed.Any(char.IsWhiteSpace)
-                ? trimmed.ToUpperInvariant()
-                : null;
-        }
-        var phone = string.Concat(trimmed.Where(c => c is not (' ' or '-' or '.' or '(' or ')')));
-        return phone is ['+', .. var digits] && digits.Length is >= 8 and <= 15 && digits.All(char.IsAsciiDigit) ? phone : null;
     }
 }
 
@@ -210,7 +185,7 @@ internal static class VerifiedAddresses
         var provider = services.GetService<IVerifiedAddresses>()
             ?? throw new InvalidOperationException(InvitationChecks.NoVerifiedAddresses.Format(operation));
         var addresses = await provider.OfAsync(new VerifiedAddressRequest(person), ct);
-        return [.. addresses.Select(Addresses.Canonical).OfType<string>().Distinct(StringComparer.Ordinal)];
+        return [.. addresses.Select(a => Addresses.Canonical(a?.Address)).OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 }
 

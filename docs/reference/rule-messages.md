@@ -964,3 +964,9 @@ The access word '…' is described in …, and no operation of … declares it: 
 ```text wrap
 … is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries, [Parameter] public string? … { get; set; } (or a number, a Guid, a date, a value object that's IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one); what isn't the form's (child content, a setting of the page) goes on the component that renders the form
 ```
+
+## LEVEE162: A cached read reads no verified address
+
+```text wrap
+… answers …, which is [Cached], but it reads …, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. Fix: take [Cached] off …; or read the address in an operation of its own that isn't [Cached]
+```
