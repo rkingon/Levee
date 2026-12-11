@@ -603,6 +603,37 @@ public sealed class LiveTests
         Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
     }
 
+    /// <summary>Stale as the browser comes due to be asked who it is, the push isn't rendered again for whoever it was.</summary>
+    [Fact]
+    public async Task A_push_stale_as_a_recheck_comes_due_isnt_rendered_again_and_the_browser_opens_the_stream_again()
+    {
+        var loads = 0;
+        FakeTimeProvider? clock = null;
+        var (streaming, body, ended, held, time) = await Held(Member("ada"), "event: notes", load: () =>
+        {
+            if (Interlocked.Increment(ref loads) == 1)
+            {
+                clock!.Advance(Recheck);
+            }
+            return FakePlatform.Refused(Error.Conflict(LeveeErrors.Stale, "Changed under the read."));
+        });
+        clock = time;
+        using var _ = ended;
+
+        for (var waited = 0; !streaming.IsCompleted; waited += 20)
+        {
+            Assert.True(waited < 5_000, "It didn't end.");
+            time.Advance(TimeSpan.FromMilliseconds(50));
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        await streaming;
+        await held.Writer.CompleteAsync();
+
+        Assert.Equal(1, loads);
+        Assert.DoesNotContain("event: notes", Said(body), StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+    }
+
     /// <summary>Only a push's render is rendered again: a subscription that fails stale ends as any refusal does.</summary>
     [Fact]
     public async Task A_subscription_failing_stale_closes_the_stream_for_good_and_renders_nothing_again()

@@ -21,11 +21,13 @@ bump: major
 ## Levee.EntityFrameworkCore
 - **`db.Notes.NowAsync(ct)`:** the feed's cursor after exactly what's committed in the reader's snapshot, so a reader
   that wants only what comes next starts there without paging every row before it, and a transaction running then is
-  still handed once it commits ([its decision](docs/decisions/a-feed-read-from-now.md)).
+  still handed once it commits ([its decision](docs/decisions/a-feed-read-from-now.md)); refused on a standby, whose
+  snapshot names nothing running.
 - **A page's `Pending` is read in its own statement:** of one snapshot and one horizon with its rows, an empty page
   included; a write's own inserts aren't counted.
-- **Every read-only operation runs at repeatable read:** its statements read one snapshot, whoever the caller, so a
-  root and its rows read in two statements agree and `InputsOfAsync` is no longer refused `store.stale` by a write that
+- **Every read-only operation runs at repeatable read** (a fill kept across scopes aside, which proves a sealed table's
+  policy after locking it): its statements read one snapshot, whoever the caller, so a root and its rows read in two
+  statements agree and `InputsOfAsync` is no longer refused `store.stale` by a write that
   committed between them ([its decision](docs/decisions/a-read-on-one-snapshot.md)).
 
 ## Levee.Web

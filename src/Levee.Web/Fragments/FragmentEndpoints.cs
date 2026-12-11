@@ -206,7 +206,8 @@ internal static class FragmentEndpoints
     /// <summary>A parameter's type as its refusal names it, in C#'s own words (<c>int?</c>, <c>RenderFragment</c>, <c>IReadOnlyDictionary&lt;string, object&gt;</c>).</summary>
     private static string Display(Type type) => Nullable.GetUnderlyingType(type) is { } underlying ? $"{Display(underlying)}?"
         : type.IsArray ? $"{Display(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]"
-        : type.IsGenericType ? $"{type.Name[..type.Name.IndexOf('`', StringComparison.Ordinal)]}<{string.Join(", ", type.GetGenericArguments().Select(Display))}>"
+        : type.IsGenericType && type.Name.IndexOf('`', StringComparison.Ordinal) is > 0 and var tick
+            ? $"{type.Name[..tick]}<{string.Join(", ", type.GetGenericArguments().Select(Display))}>"
         : type.Name;
 
     /// <summary>How text becomes a parameter's type: as itself, or by the type's own parse (<see cref="IParsable{TSelf}"/>), invariant.</summary>

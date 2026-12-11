@@ -886,8 +886,9 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 
 1. `begin`; for an operation that declares only reads, at repeatable read and `set transaction read only`, so every
    statement it makes reads the one snapshot its first took: a root and its rows read in two statements agree, whatever
-   commits between ([its decision](decisions/a-read-on-one-snapshot.md)). Read only, it takes no lock, so it's never refused
-   as a serialization failure. A write runs at read committed, holding what it checked until it commits.
+   commits between ([its decision](decisions/a-read-on-one-snapshot.md)). Read only, it takes no row lock, so it's never
+   refused as a serialization failure. A write runs at read committed, holding what it checked until it commits, and so
+   does a read filling a cache kept across scopes, which proves a sealed table's policy after locking the table.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
    `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held

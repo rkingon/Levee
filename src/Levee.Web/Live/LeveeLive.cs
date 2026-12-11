@@ -370,7 +370,7 @@ public static class LeveeLive
                         }
                         ending = true;
                     }
-                    var (sent, failure, reopen) = await SendAsync(batch, http, time, due, asked?.Answered, ct);
+                    var (sent, failure, reopen) = await SendAsync(batch, http, time, due, recheckAt, asked?.Answered, ct);
                     batch.Clear();
                     foreach (var (item, push) in sent)
                     {
@@ -438,10 +438,12 @@ public static class LeveeLive
         /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: nothing of the
         /// burst is sent, whatever the render answered, and the stream ends there to be opened again, which brings the page up
         /// to date, rather than closed for good. A push whose render is stale every time ends it the same way, after what
-        /// rendered before it. Nothing more is rendered once <paramref name="rechecked"/> says the browser's caller changed.
+        /// rendered before it, and so does one stale once the browser is due to be asked who it is (<paramref name="recheckAt"/>),
+        /// which the stream asks only between bursts. Nothing more is rendered once <paramref name="rechecked"/> says the
+        /// browser's caller changed.
         /// </summary>
         private static async Task<(IReadOnlyList<(SseItem<string> Item, bool Push)> Sent, Error? Failure, bool Reopen)> SendAsync(IReadOnlyList<Pending> batch,
-            HttpContext http, TimeProvider time, DateTimeOffset due, Task<Error?>? rechecked, CancellationToken ct)
+            HttpContext http, TimeProvider time, DateTimeOffset due, DateTimeOffset recheckAt, Task<Error?>? rechecked, CancellationToken ct)
         {
             var once = new List<Pending>();
             var at = new Dictionary<(LiveEventKind, string, string?), int>();
@@ -508,7 +510,7 @@ public static class LeveeLive
                         // again, which LiveRetry paces.
                         if (failed.Error.Code == LeveeErrors.Stale)
                         {
-                            if (renders < StaleRenders)
+                            if (renders < StaleRenders && time.GetUtcNow() < recheckAt)
                             {
                                 continue;
                             }

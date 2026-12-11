@@ -91,11 +91,15 @@ internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, T
 
     public static void Exchange() => Interlocked.Increment(ref _exchanged);
 
+    /// <summary>The isolation the last fill read at.</summary>
+    public static string? Isolation { get; private set; }
+
     public async Task<Result<decimal>> HandleAsync(ReadSharedRate operation, OperationContext context, CancellationToken ct)
     {
         switch (operation.Via)
         {
             case SharedRateVia.Platform:
+                Isolation = await db.IsolationAsync(ct);
                 var key = (await db.PlatformMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key;
                 return (await meter.ReadAsync(operation.Point, MeteredCredential.Of(key), ct)).Map(r => r.Value);
             case SharedRateVia.Exchanged:

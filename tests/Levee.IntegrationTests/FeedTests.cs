@@ -457,6 +457,12 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
             var db = scope.ServiceProvider.GetRequiredService<DispatchesDb>();
             db.AddRange(mine.Select(id => new Dispatch { Id = id, Tenant = tenant, Body = "mine", Ready = true }));
             await scope.ServiceProvider.GetRequiredService<IFlush>().FlushAsync(Ct);
+            // A later transaction committed first, so the writer's own is below the snapshot's end and named in the cursor.
+            await using (var later = await AsAppAsync(tenant))
+            {
+                await InsertAsync(later, tenant, Guid.NewGuid(), "committed before now");
+                await RunAsync(later, "commit");
+            }
             now = Wire(await db.Set<Dispatch>().NowAsync(Ct));
             await unit.CommitAsync(Ct);
         }
@@ -470,6 +476,16 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
 
         Assert.Equal(mine, read);
         await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public void A_cursor_at_now_is_refused_on_a_standby_whose_snapshot_names_nothing_running()
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => Feeds.Now("true/740:742:/"));
+        var primary = Feeds.Now("false/740:744:740,742/743");
+
+        Assert.StartsWith("A feed's cursor at now was asked of a standby", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(new FeedCursor(740, null, 744, [740, 742, 743]), primary);
     }
 
     [Fact]

@@ -12,7 +12,7 @@ after, a transaction running then included however long it runs, and none commit
 cursor carries the snapshot's end and the transactions running below it, the reader's own uncommitted one among them,
 until a page passes the last of them; past that it's an ordinary cursor. A cursor's "every row of this transaction" is
 said in the cursor's text, never by a smallest key, which no key type shares. Cursors handed out before keep their
-meaning.
+meaning. It's refused on a standby, whose snapshot doesn't name what's running.
 
 **Why:** `FeedCursor.Start` is before every row, and the only way to the end was to read to it; a live view opening on a
 long feed paid for its whole history.

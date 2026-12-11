@@ -925,6 +925,12 @@ Work in … runs as …, a member (IMemberPrincipal), and …'s Levee schema can
 "…" isn't a Postgres identifier Levee writes unquoted, as the …. Fix: name it in lowercase letters, digits and underscores, starting with a letter or an underscore, at most 63 characters (app_role, billing).
 ```
 
+### Now on standby
+
+```text wrap
+A feed's cursor at now was asked of a standby, whose snapshot doesn't say which transactions are still running, so one open as it was made could be passed for good. Fix: ask <yourSet>.NowAsync(ct) on a connection to the primary, as the operation's own unit of work has.
+```
+
 ### Outside an operation
 
 ```text wrap

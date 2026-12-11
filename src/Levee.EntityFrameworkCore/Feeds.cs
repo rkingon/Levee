@@ -228,12 +228,19 @@ internal static class Feeds
     /// The cursor at the reader's snapshot: its end, and what was running below it, the reader's own transaction among them,
     /// which Postgres leaves out of a snapshot's running ones, though its rows aren't committed.
     /// </summary>
-    public static async Task<FeedCursor> NowAsync(DbContext db, CancellationToken ct)
+    public static async Task<FeedCursor> NowAsync(DbContext db, CancellationToken ct) => Now((await db.Database.SqlQueryRaw<string>(
+        "select pg_is_in_recovery()::text || '/' || pg_current_snapshot()::text || '/' || coalesce(pg_current_xact_id_if_assigned()::text, '') as \"Value\"")
+        .ToListAsync(ct)).Single());
+
+    /// <summary>The cursor <paramref name="now"/> says: whether the server is a standby, its snapshot (xmin:xmax:running,...), then the reader's own transaction, empty until it writes.</summary>
+    internal static FeedCursor Now(string now)
     {
-        // xmin:xmax:running,... then the reader's own, empty until it writes.
-        var now = (await db.Database.SqlQueryRaw<string>(
-            "select pg_current_snapshot()::text || '/' || coalesce(pg_current_xact_id_if_assigned()::text, '') as \"Value\"").ToListAsync(ct)).Single();
-        var (snapshot, own) = (now.Split('/')[0].Split(':'), now.Split('/')[1]);
+        var (recovering, snapshot, own) = (now.Split('/')[0], now.Split('/')[1].Split(':'), now.Split('/')[2]);
+        // A standby's snapshot names none of what's running, so a transaction open there would be passed for good.
+        if (recovering == "true")
+        {
+            throw new InvalidOperationException(FeedChecks.NowOnStandby.Format());
+        }
         var until = ulong.Parse(snapshot[1], CultureInfo.InvariantCulture);
         var running = snapshot[2].Split(',', StringSplitOptions.RemoveEmptyEntries).Append(own).Where(r => r.Length > 0)
             .Select(r => ulong.Parse(r, CultureInfo.InvariantCulture)).Where(r => r < until).Order().ToArray();
@@ -284,6 +291,11 @@ internal static class FeedChecks
         "A page of {0}'s feed was asked of a query with {1} on it: only the set's own rows, filtered, are read once each in the feed's order "
         + "(a join or SelectMany can repeat a row, a projection or GroupBy loses its key, an order or a Take is the feed's). "
         + "Fix: <yourContext>.Set<{0}>().Where(x => <yourCondition>).AfterAsync(<yourCursor>, <yourTake>, ct), and map or join what it answers after.");
+
+    public static readonly RunTimeCheck NowOnStandby = new(Area,
+        "A feed's cursor at now was asked of a standby, whose snapshot doesn't say which transactions are still running, so one "
+        + "open as it was made could be passed for good. Fix: ask <yourSet>.NowAsync(ct) on a connection to the primary, as the "
+        + "operation's own unit of work has.");
 
     public static readonly RunTimeCheck CursorOfAnotherFeed = new(Area,
         "The cursor isn't one of {0}'s pages: its key isn't a {1}. Fix: hand AfterAsync the Next of {0}'s last page, or FeedCursor.Start.");

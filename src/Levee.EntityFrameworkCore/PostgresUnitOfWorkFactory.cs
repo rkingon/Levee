@@ -945,9 +945,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             throw new InvalidOperationException($"{typeof(TContext).Name} already has a transaction: an operation's unit of work opens its own.");
         }
         // A read sees the one snapshot its first statement took, before any hold or pin: a root and its rows read in two statements
-        // agree, and a move or a revoke committed since is none of what it sees. Read only, it takes no lock, so it's never refused
-        // as a serialization failure. A write holds what it checked until it commits instead.
-        var tx = await db.Database.BeginTransactionAsync(scope.ReadOnly ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
+        // agree, and a move or a revoke committed since is none of what it sees. Read only, it takes no row lock, so it's never
+        // refused as a serialization failure. A write holds what it checked until it commits instead. A fill kept across scopes
+        // proves a sealed table's policy after locking it, which only a statement's own snapshot sees as it is once the lock is
+        // held, so it reads committed, as it did before, unless it's held to a parent or a membership.
+        var pinned = scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal or IMemberPrincipal);
+        var snapshot = scope.ReadOnly && (pinned || witness is not Observation { UnderSharedFill: true });
+        var tx = await db.Database.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
         witness.TransactionOpened();
         LeveeTransactions.Add(tx.GetDbTransaction());
         try
