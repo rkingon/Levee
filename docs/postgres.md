@@ -1110,3 +1110,4 @@ right shape.
   held; the table's writes are a platform operation's ([its answers](#read-by-a-partition-written-by-the-platform)).
 - [Quieting EF Core's error for a refusal Levee declares](decisions/ef-cores-command-error-on-a-declared-refusal.md): held;
   the app's logging settings, which quiet every failed command.
+- [A role for a build-time tool](decisions/a-role-for-a-build-time-tool.md): the Tool, or no role.

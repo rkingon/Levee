@@ -1515,3 +1515,10 @@ first token, as any client is, and read only by this release's Hosts.
   held; the device grant, as any command line signs a person in.
 - [`AddLeveeDevelopment()` forwarding other bearers to Levee.Identity](decisions/development-authentication-beside-levee-identity.md):
   held; the provider's tokens alone, a command line's person by the device grant.
+- [A known sign-in code outside production](decisions/a-known-sign-in-code-outside-production.md): the app's own delivery
+  adapter, chosen in that environment, keeps its test addresses' codes.
+- [Which addresses a code is sent to](decisions/an-address-admitted-before-its-code.md): the app's code delivery, and its
+  sign-in decision.
+- [Sign-in's pages replaced by the app's own](decisions/sign-in-pages-replaced-by-the-app.md): a page or the
+  layout restyled at its path, posting to Levee's handlers.
+- [The client on a signed-in record](decisions/the-client-on-a-signed-in-record.md): asked of the app's sign-in decision.

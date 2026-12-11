@@ -450,3 +450,5 @@ take (`JobOptions.Timeout`), and the queues' workers and rate (`QueueOptions.Max
   so the Host refuses it at start, its fix the typed id.
 - [A second version on the root](decisions/a-write-held-to-a-root-it-only-reads.md): the root keeps one; what a value reads
   is named in the model and fingerprinted ([its decision](decisions/a-recompute-held-to-the-inputs-it-read.md)).
+- [A complex type's columns among a root's inputs](decisions/a-complex-types-columns-among-a-roots-inputs.md): until
+  a second app needs it.

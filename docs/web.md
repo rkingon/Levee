@@ -1508,3 +1508,8 @@ export default class XEditor extends LeveeElement {
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
 - [A new fragment routed without a restart](decisions/a-new-fragment-routed-without-a-restart.md): restart the web
   after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).
+- [A region's own content on a failed fetch](decisions/a-regions-own-failure.md): the layout's `<levee-failure>`, or the
+  fragment's own content.
+- [Shadows' dark values and spacing by width](decisions/theme-shadows-and-spacing-in-dark-mode-and-by-width.md): the
+  web's `main.css`.
+- [Font preloads written by `<ViteAssets>`](decisions/font-preloads-in-vite-assets.md): the layout's own, from `public/`.

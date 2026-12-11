@@ -1068,3 +1068,5 @@ whether a job's operation declares a discard and what it writes, and whether job
   register every worker in every process; choose queues per process.
 - [A rule refusing a job's id taken from the caller](decisions/a-job-id-taken-from-the-caller.md): keep the id the
   enqueue answered on what the write changes, and cancel from there; the write's scope bounds the rest.
+- [A running job cancelled at once while it holds a write](decisions/a-running-jobs-open-write-cancelled-at-once.md):
+  a long step, cancelled at once.

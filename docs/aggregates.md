@@ -712,3 +712,4 @@ message, generated from the code that refuses; `ChildRowShapeTests` and `ChildRo
   the root.
 - [A child's changes read back](decisions/child-changes-read-back.md): `IAggregateHistory` for who and when; what
   changed on each child in `levee_audit_part`, read in SQL.
+- [Child rows of an append-only root](decisions/child-rows-of-an-append-only-root.md): a table of their own, append-only.
