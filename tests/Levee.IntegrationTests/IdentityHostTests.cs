@@ -41,11 +41,32 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
 
     private sealed record Database(string Name, string Owner);
 
-    private async Task<Database> DatabaseAsync()
+    /// <param name="upgradedFrom">A release whose installation (Upgrades/&lt;release&gt;) the owner upgrades and grants again first.</param>
+    private async Task<Database> DatabaseAsync(string? upgradedFrom = null)
     {
         var name = $"identity_{Guid.CreateVersion7():N}";
-        await postgres.DatabaseAsync(name);
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        if (upgradedFrom is null)
+        {
+            await postgres.DatabaseAsync(name);
+        }
+        else
+        {
+            var installed = Path.Combine(AppContext.BaseDirectory, "Upgrades", upgradedFrom);
+            await postgres.ExecuteAsync($"create database {name}");
+            foreach (var sql in new[]
+            {
+                "do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;",
+                await File.ReadAllTextAsync(Path.Combine(installed, "schema.sql"), Ct),
+                Sample.Adapters.SampleDbContext.Sql + PostgresFixture.SampleHeld,
+                await File.ReadAllTextAsync(Path.Combine(installed, "grants.sql"), Ct),
+                LeveeSchema.Upgrade(),
+                PostgresFixture.Grants,
+            })
+            {
+                await PostgresFixture.ExecuteOnAsync(owner, sql);
+            }
+        }
         await postgres.ExecuteAsync("""
             do $$ begin
               if not exists (select from pg_roles where rolname = 'identity') then
@@ -84,7 +105,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
         string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
-        Action<LeveeOptions>? levee = null)
+        Action<LeveeOptions>? levee = null, string? pathBase = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -136,6 +157,12 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         }).AddLeveeApiKeys();
         services?.Invoke(builder.Services);
         var app = builder.Build();
+        if (pathBase is not null)
+        {
+            // Routed after the base is taken off, as a Host mounted under one routes.
+            app.UsePathBase(pathBase);
+            app.UseRouting();
+        }
         // The test server's requests come from nowhere; a browser's come from an address, which sign-in's quotas count.
         app.Use((http, next) =>
         {

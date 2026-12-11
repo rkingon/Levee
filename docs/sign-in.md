@@ -558,9 +558,14 @@ An app on [an external provider](#an-external-provider) reads them from its own 
 
 The sign-in pages are Levee's own Razor Pages under `/Identity/Account`, each routed only where a declared method needs
 it: Login (the declared methods, a passkey first), Code, Register, Passkeys, Password, ExternalLogin, Logins, Guest and
-GuestReturn (a guest's link, its script `GuestReturn.js` a file of its own), GuestHandoff (a native app's guest, by the same script), Logout, Lockout and AccessDenied. Each form carries its antiforgery token, each field its label. They share one layout,
+GuestReturn (a guest's link, its script `GuestReturn.js` a file of its own), GuestHandoff (a native app's guest, by the same script), Logout, Lockout and AccessDenied, and SignedOut, where a sign-out lands that named nowhere to return ([Signing out](#signing-out)). Each form carries its antiforgery token, each field its label. They share one layout,
 `Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml`, which renders `ViewData["Title"]` as the page's heading and an optional
-`Head` section; a page of the provider's own (a device's verification, a consent) takes it too.
+`Head` section; a page of the provider's own (a device's verification, a consent) takes it too, and so does
+`ProviderError`, the view a browser is shown for an error at `connect/authorize` or `connect/endsession` that can't go
+back to its client (an unknown client id, a redirect not registered): the error, its description and the request's trace
+id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it
+([the decision](decisions/a-provider-error-with-no-client-to-return-to.md)). A request that doesn't take `text/html`
+is answered OpenIddict's plain text, and an error that can go back to the client still does.
 
 An app restyles them by a layout of its own at the layout's path, which restyles every page at once. A page of its own at
 a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same
@@ -1147,7 +1152,10 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   its metadata (RFC 9728, `/.well-known/oauth-protected-resource/mcp`); every URL there and in discovery (RFC 8414 and
   OpenID's) is the issuer's, never the host a request names. A token is issued for one resource (RFC 8707's `resource`,
   its URL the issuer's origin and the endpoint's path) and taken there alone, in the `Authorization` header: on `/ops`, on
-  another resource, or in the address, it's 401. A refresh that names fewer words is issued only those.
+  another resource, or in the address or a form, it's 401. The Host reads no bearer token from a form or the address
+  anywhere, so a vendor's form-encoded callback keeps the bytes its signature is over
+  ([the decision](decisions/a-bearer-token-read-from-its-header-alone.md)). A refresh that names fewer words is issued
+  only those, and one naming none of them is refused.
   Levee's own tokens are taken on a marked endpoint as everywhere.
 - **The client:** a client id that's an `https` URL is its metadata document, fetched as [a tenant's
   endpoint](connections.md#a-tenants-endpoint) is sent to (no private address, judged as it connects; no redirect; 5 KB at
@@ -1158,7 +1166,9 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   then make a client named anything. New clients are a few an hour (`MetadataClientsPerHour`,
   `RegistrationsPerAddressPerHour`), and one unused for `UnusedClientLifetime` goes with its consents.
 - **The consent:** the member signs in as the app signs people in, and Levee's consent page (on `_LeveeIdentityLayout`)
-  names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none),
+  names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
+  `openid`, `profile` and `offline_access` are never words, so a connector asking only those is asked for the resource's
+  own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
   each as its operations' summaries say, and the member's partitions to choose from, each by the name
   `t.PartitionNames(...)` gives it, asked only of partitions the member belongs to as the page shows them, its key where
   the app names none. It grants only words the member's role there grants (`access.beyond_issuer` otherwise, as
@@ -1166,7 +1176,9 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
 - **The token:** the app's `[SignedIn(Caller.Delegate)]` record, `(string Subject, string ScopeKey, string Client,
   IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal`: the member, in the one partition they chose,
   held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
-  and still to their membership. Its scope key is the partition's own, compared exactly: a delegate consented in `acme`
+  and still to their membership. With `openid` granted, the client is given an ID token too, naming the member by `sub`
+  alone, with `auth_time` and the consent as its `sid` (so, as a sign-out's hint, it signs no browser out unasked);
+  `profile` adds nothing. Its scope key is the partition's own, compared exactly: a delegate consented in `acme`
   reaches none of its sub-scopes (`acme:live`), whatever the member does there
   ([held](decisions/a-delegate-in-a-sub-scope.md)). The audit names the member and, in `client`, the client. An MCP tool it
   wasn't consented to is 403 `insufficient_scope`, naming the word.
@@ -1226,7 +1238,9 @@ used (below):
 
 A provider sign-in (`sid`) ends for every client it reached: when a web revokes its refresh token, as `LeveeSignIn` does
 as it signs out, and when its person signs out at `connect/endsession` (at once for the web whose ID token names this
-browser's sign-in, or on the provider's sign-out page they confirm). From then, every token carrying it is refused as
+browser's sign-in, or on the provider's sign-out page they confirm, landing back at the client's registered
+`post_logout_redirect_uri` or, where it names none, the provider's signed-out page,
+[the decision](decisions/signing-out-with-nowhere-to-return.md)). From then, every token carrying it is refused as
 it's used, as a registered client's is: an access token at the Host's next request and at introspection, a stream at
 its next recheck, a refresh token or a code at the token endpoint; and the browser's cookie signs no one in, so it
 approves no device and signs into no web until its person signs in again. Another sign-in of the same person (another

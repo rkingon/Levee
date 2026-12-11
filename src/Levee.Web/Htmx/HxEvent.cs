@@ -52,6 +52,12 @@ public static class LeveeEvents
 
     /// <summary>A live page's stream ended for good: the browser closes it rather than open it again.</summary>
     internal const string Closed = "levee:closed";
+
+    /// <summary>
+    /// A live page's stream whose subscription is done: the browser closes it, saying nothing. Outside what an
+    /// <see cref="SseEvent"/> can be named, so no app's own event closes a stream.
+    /// </summary>
+    internal const string Completed = "levee/completed";
 }
 
 /// <summary>What a toast says: its <paramref name="Message"/>, and its <paramref name="Kind"/> as the toast's <c>data-kind</c> (info, success, error).</summary>

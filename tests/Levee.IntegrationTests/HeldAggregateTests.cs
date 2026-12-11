@@ -95,7 +95,7 @@ public sealed class HeldAggregateTests(PostgresFixture postgres) : IClassFixture
     [InlineData("of name")]
     public async Task A_roots_trigger_narrowed_by_a_condition_or_its_columns_is_held_as_missing(string narrowed)
     {
-        if (await postgres.CountAsync("select count(*) from pg_class where relname = 'quiet_roots'") == 0)
+        if (await postgres.CountAsync("select count(*) from pg_class where oid = to_regclass('public.quiet_roots')") == 0)
         {
             await postgres.ExecuteAsync($"""
                 create table quiet_roots (id uuid primary key, tenant text not null, name text not null);

@@ -28,14 +28,14 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     /// An authorization request of a third-party client, from a member signed in here (<paramref name="user"/>, by
     /// <paramref name="proof"/>'s sign-in): asks their consent, or, answering it, grants it.
     /// </summary>
-    public async Task<IResult> AuthorizeAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user, Proof proof)
+    public async Task<IResult> AuthorizeAsync(HttpContext http, OpenIddictRequest request, object application, IdentityUser user, Proof proof, DateTimeOffset? authenticated)
     {
         var ct = http.RequestAborted;
         if (request.GetResources() is not [var named] || resources.Find(named) is not { } resource)
         {
             return IdentityEndpoints.Refused(Errors.InvalidTarget, "Name the one resource the token is for (resource), as its metadata gives it.");
         }
-        var asked = request.GetScopes().Remove(Scopes.OfflineAccess);
+        var asked = Words(request.GetScopes());
         var words = asked.IsEmpty ? [.. resource.Mark.Access] : asked;
         if (words.FirstOrDefault(w => !resource.Mark.Access.Contains(w, StringComparer.Ordinal)) is { } unknown)
         {
@@ -46,7 +46,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         var original = Original(http);
         if (http.Request.HasFormContentType && http.Request.Form.TryGetValue(ThirdParty.ConsentField, out var answered))
         {
-            return await AnswerAsync(http, application, subject, clientId, resource, original, answered.ToString(), proof, ct);
+            return await AnswerAsync(http, request, application, subject, clientId, resource, original, answered.ToString(), proof, authenticated, ct);
         }
         original[ThirdParty.WordsField] = string.Join(' ', words);
         IReadOnlyList<Membership> partitions;
@@ -66,8 +66,8 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         return Results.Redirect(http.Request.PathBase + ThirdParty.ConsentPage + QueryString.Create("id", id.ToString()));
     }
 
-    private async Task<IResult> AnswerAsync(HttpContext http, object application, string subject, string clientId, Resource resource,
-        IReadOnlyDictionary<string, string> original, string answered, Proof proof, CancellationToken ct)
+    private async Task<IResult> AnswerAsync(HttpContext http, OpenIddictRequest request, object application, string subject, string clientId, Resource resource,
+        IReadOnlyDictionary<string, string> original, string answered, Proof proof, DateTimeOffset? authenticated, CancellationToken ct)
     {
         if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
             || await store.AnswerAsync(id, subject, ct) is not { } consent
@@ -110,7 +110,8 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         }
         var authorization = await GrantAsync(application, subject, clientId, partition, resource, words, ct);
         await store.UsedAsync(clientId, ct);
-        return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, authorization, proof),
+        // The request is the one the consent was asked for (Same, above), so the protocol scopes it names are those it asked with.
+        return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, Asked(request.GetScopes()), authorization, proof, authenticated),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
@@ -198,27 +199,32 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             return IdentityEndpoints.Refused(Errors.InvalidGrant, "The member who consented is no longer a member there.");
         }
         var words = issued.GetClaims(LeveeClaims.Access);
-        // A refresh that names its scope is issued only those words of it; naming none of them leaves nothing to issue.
+        var protocol = Asked(issued.GetScopes());
+        // A refresh that names its scope is issued only what it names, as OpenIddict narrows the access token's scope to it; naming
+        // none of the words leaves nothing to issue.
         if (request.IsRefreshTokenGrantType() && request.Scope is not null)
         {
             words = [.. words.Intersect(request.GetScopes(), StringComparer.Ordinal)];
+            protocol = [.. protocol.Intersect(request.GetScopes(), StringComparer.Ordinal)];
             if (words.IsEmpty)
             {
                 return IdentityEndpoints.Refused(Errors.InvalidScope, "Ask for at least one of the access words the consent granted.");
             }
         }
         await store.UsedAsync(clientId, ct);
-        return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, id, Proof.Of(issued, guest: false)),
+        var authenticated = long.TryParse(issued.GetClaim(Claims.AuthenticationTime), out var at) ? DateTimeOffset.FromUnixTimeSeconds(at) : (DateTimeOffset?)null;
+        return Results.SignIn(await PrincipalAsync(user.Id, partition, clientId, resource, words, protocol, id, Proof.Of(issued, guest: false), authenticated),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }
 
     /// <summary>
     /// A delegate's token's claims: the member, the partition, the client, the words; for the one resource. How the member's
-    /// sign-in was proved rides in the code and the refresh token, for the app's decision at every issuance; no session id, since
-    /// the consent, not the browser's sign-in, is what the delegate's session is.
+    /// sign-in was proved rides in the code and the refresh token, for the app's decision at every issuance. With <c>openid</c>
+    /// granted, an identity token too, naming the member by <c>sub</c> alone, when they signed in, and as its session the
+    /// consent, never the browser's sign-in, which is what the delegate's session is; <c>profile</c> adds nothing.
     /// </summary>
     private async Task<ClaimsPrincipal> PrincipalAsync(string subject, string partition, string clientId,
-        string resource, IEnumerable<string> words, string authorization, Proof proof)
+        string resource, IEnumerable<string> words, ImmutableArray<string> protocol, string authorization, Proof proof, DateTimeOffset? authenticated)
     {
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
             .SetClaim(Claims.Subject, subject)
@@ -230,6 +236,12 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             claims.SetClaim(SignInEvidence.Login, login);
         }
+        // A sid that's no browser sign-in's, so its identity token, as a sign-out's hint, matches none on any provider's version.
+        claims.SetClaim(LeveeClaims.SessionId, authorization);
+        if (authenticated is { } at)
+        {
+            claims.SetClaim(Claims.AuthenticationTime, at.ToUnixTimeSeconds());
+        }
         var granted = words.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         foreach (var word in granted)
         {
@@ -240,9 +252,13 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
             claims.SetClaim(identity.Value.ClaimsIdentity.SecurityStampClaimType, await users.GetSecurityStampAsync(user));
         }
         // Kept going by refresh tokens whether or not the client asked for offline_access: a connector reconnects for weeks.
-        claims.SetScopes([.. granted, Scopes.OfflineAccess]).SetResources(resource).SetAuthorizationId(authorization);
-        claims.SetDestinations(c => c.Type is Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Client or LeveeClaims.Access
-            ? [Destinations.AccessToken] : []);
+        claims.SetScopes([.. granted, .. protocol, Scopes.OfflineAccess]).SetResources(resource).SetAuthorizationId(authorization);
+        claims.SetDestinations(c => c.Type switch
+        {
+            Claims.Subject or LeveeClaims.Caller or LeveeClaims.Scope or LeveeClaims.Client or LeveeClaims.Access => [Destinations.AccessToken],
+            LeveeClaims.SessionId or Claims.AuthenticationTime => [Destinations.IdentityToken],
+            _ => [],
+        });
         return new ClaimsPrincipal(claims);
     }
 
@@ -251,6 +267,12 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         (http.Request.HasFormContentType ? http.Request.Form.AsEnumerable() : http.Request.Query.AsEnumerable())
             .Where(p => !Answer.Contains(p.Key, StringComparer.Ordinal) && p.Key != Parameters.Prompt)
             .ToDictionary(p => p.Key, p => p.Value.ToString(), StringComparer.Ordinal);
+
+    // The access words a request names, the protocol's scopes beside them taken out.
+    private static ImmutableArray<string> Words(ImmutableArray<string> scopes) => [.. scopes.Where(s => !ThirdParty.Protocol.Contains(s, StringComparer.Ordinal))];
+
+    // The OpenID Connect scopes a request names, which the client is granted as it asked; offline_access is every delegate's.
+    private static ImmutableArray<string> Asked(ImmutableArray<string> scopes) => [.. scopes.Where(s => s is Scopes.OpenId or Scopes.Profile).Distinct(StringComparer.Ordinal)];
 
     private static bool Same(IReadOnlyDictionary<string, string> kept, IReadOnlyDictionary<string, string> posted) =>
         kept.Count == posted.Count && kept.All(p => posted.TryGetValue(p.Key, out var value) && value == p.Value);

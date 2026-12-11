@@ -33,6 +33,25 @@ public static partial class LeveeSchema
             create or replace function {{schema}}.levee_platform() returns boolean language sql stable
               as $$ select coalesce(current_setting('levee.platform', true), '') = 'on'
                 and coalesce(current_setting('levee.membered', true), '') <> 'on' $$;
+            do $levee$ begin
+            {{ScopeFunctionsClosed(schema)}}
+            end $levee$;
+            """;
+
+    /// <summary>
+    /// The scope functions kept from PUBLIC, as plpgsql statements, and refused where PUBLIC can still run either. Every policy
+    /// reads the scope through them, from settings any session may set: a login granted a table and not them (a reporting
+    /// reader) is refused an isolated row, never handed every scope's. Another grantor's grant to PUBLIC only it can take back;
+    /// run by a role that isn't their owner, the revoke takes nothing back from Postgres's default.
+    /// </summary>
+    private static string ScopeFunctionsClosed(string schema) => $"""
+              execute 'revoke all on function {schema}.levee_scope(), {schema}.levee_platform() from public';
+              if exists (select 1 from pg_proc p cross join lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) x
+                         where p.oid in ('{schema}.levee_scope()'::regprocedure, '{schema}.levee_platform()'::regprocedure)
+                           and x.grantee = 0 and x.privilege_type = 'EXECUTE') then
+                raise exception 'PUBLIC may still run {schema}.levee_scope() or {schema}.levee_platform(), which every policy reads the scope through, so a login granted a table could read every scope''s rows'
+                  using hint = 'Fix: as the role that granted it, revoke execute on function {schema}.levee_scope(), {schema}.levee_platform() from public; as their owner, run this again.';
+              end if;
             """;
 
     /// <summary>

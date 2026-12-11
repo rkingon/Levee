@@ -213,6 +213,21 @@ describe('what an element owns', () => {
     assert.equal(chart.getAttribute('data-client-owned'), 'children');
     assert.deepEqual(said, []);
   });
+
+  // happy-dom has no :modal, so a modal dialog kept open is held by the browser tests.
+  it('brings a nonmodal dialog open or closed as the server rendered it, and morphs the rest of it', async () => {
+    render('<div hx-ext="morph" id="region"><dialog id="opens" class="a"><p>Before</p></dialog><dialog id="shuts" open></dialog><dialog id="mine" data-client-owned="open"></dialog></div>');
+    document.getElementById('mine').show();
+    await tick();
+
+    const said = await warnings(() => morph(document.getElementById('region'), '<dialog id="opens" class="b" open><p>After</p></dialog><dialog id="shuts"></dialog><dialog id="mine" data-client-owned="open"></dialog>'));
+
+    const [opens, shuts, mine] = ['opens', 'shuts', 'mine'].map((id) => document.getElementById(id));
+    assert.deepEqual([opens.open, shuts.open, mine.open], [true, false, true]);
+    assert.equal(opens.getAttribute('class'), 'b');
+    assert.equal(opens.textContent, 'After');
+    assert.deepEqual(said, []);
+  });
 });
 
 describe('a morph over the focused element', () => {
@@ -451,6 +466,31 @@ describe("a live page's stream", () => {
       assert.deepEqual([[...new Set(failed)], reloaded > 0, source.closed], [['access.denied'], true, true]);
     } finally {
       globalThis.fetch = fetch;
+      location.reload = reload;
+      document.removeEventListener('levee:failed', heard);
+    }
+  });
+
+  it('closes a stream whose subscription is done, showing nothing and loading nothing, and follows an event of the app named like it', () => {
+    configureHtmx();
+    render('<div id="live"></div>');
+    const live = document.getElementById('live');
+    const source = new EventTarget();
+    source.close = () => { source.closed = true; };
+    live.dispatchEvent(new CustomEvent('htmx:sseOpen', { bubbles: true, detail: { source } }));
+    const reload = location.reload;
+    let reloaded = 0;
+    location.reload = () => { reloaded++; };
+    const failed = [];
+    const heard = (event) => failed.push(event.detail);
+    document.addEventListener('levee:failed', heard);
+    try {
+      source.dispatchEvent(new MessageEvent('levee:completed', { data: 'completed' }));
+      assert.equal(source.closed, undefined);
+
+      source.dispatchEvent(new MessageEvent('levee/completed', { data: 'completed' }));
+      assert.deepEqual([source.closed, reloaded, failed], [true, 0, []]);
+    } finally {
       location.reload = reload;
       document.removeEventListener('levee:failed', heard);
     }

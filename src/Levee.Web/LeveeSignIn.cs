@@ -153,6 +153,7 @@ public static partial class LeveeSignIn
                 Begin(context.Properties!, Now(context.HttpContext), options);
                 return Task.CompletedTask;
             };
+            o.Events.OnRemoteFailure = SignInFailedAsync;
         });
         // dev serves the Host over http; anywhere else the provider's metadata is https or the web doesn't start.
         authentication.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
@@ -444,6 +445,46 @@ public static partial class LeveeSignIn
     /// <summary>How near its expiry a token is refreshed: the last quarter of its lifetime, at most its last minute.</summary>
     internal static TimeSpan NearExpiry(TimeSpan lifetime) =>
         lifetime <= TimeSpan.Zero ? TimeSpan.FromMinutes(1) : TimeSpan.FromTicks(Math.Min(TimeSpan.FromMinutes(1).Ticks, lifetime.Ticks / 4));
+
+    // The callback signed no one in (the provider refused or failed, or the browser came back without the state it left
+    // with): a page of the web's to start again from, the trace id tying it to the log, never an unhandled exception's 500.
+    private static async Task SignInFailedAsync(RemoteFailureContext context)
+    {
+        var http = context.HttpContext;
+        var trace = System.Diagnostics.Activity.Current?.Id ?? http.TraceIdentifier;
+        LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)), context.Failure, trace);
+        context.HandleResponse();
+        // Started again as it was: a guest's start or its way back as a guest's, anyone else's as a sign-in.
+        var back = QueryString.Create("returnUrl", Local(context.Properties?.RedirectUri));
+        var again = http.Request.PathBase + (context.Properties?.Items.TryGetValue(GuestParameter, out var guest) == true
+            ? GuestPath + (guest == "resume" ? back.Add("resume", "1") : back)
+            : SignInPath + back);
+        // A refusal (the provider's answer, a state or correlation that didn't hold) is the callback's; anything else, the provider
+        // failing, out of reach or answering what can't be read, is the provider's, which an operator watches 5xx for.
+        http.Response.StatusCode = Refused(context.Failure) ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway;
+        http.Response.ContentType = "text/html; charset=utf-8";
+        http.Response.Headers.CacheControl = "no-store";
+        await http.Response.WriteAsync($$"""
+            <!DOCTYPE html>
+            <html lang="en">
+            <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" /><link rel="icon" href="data:," /><title>Sign-in didn't finish</title></head>
+            <body style="font-family: system-ui, sans-serif; max-width: 28rem; margin: 3rem auto; padding: 0 1rem">
+            <h1>Sign-in didn't finish</h1>
+            <p>The sign-in was refused or interrupted before it came back here.</p>
+            <p><a href="{{WebUtility.HtmlEncode(again)}}">Try again</a></p>
+            <p><small>Trace id: <code>{{WebUtility.HtmlEncode(trace)}}</code></small></p>
+            </body>
+            </html>
+            """, http.RequestAborted);
+    }
+
+    // OpenID Connect's handler fails a state or correlation that doesn't hold with an AuthenticationFailureException, and keeps
+    // the provider's own error in the exception's Data.
+    private static bool Refused(Exception? failure) =>
+        failure is AuthenticationFailureException || failure?.Data["error"] is string error && error is not ("server_error" or "temporarily_unavailable");
+
+    [LoggerMessage(LogLevel.Warning, "A sign-in at the identity provider didn't finish ({TraceId}).")]
+    private static partial void LogSignInFailed(ILogger logger, Exception? exception, string traceId);
 
     // SessionGuard clears the cookie as it answers the request.
     private static Task EndAsync(CookieValidatePrincipalContext context)

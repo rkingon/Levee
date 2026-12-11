@@ -181,7 +181,7 @@ public static class IdentityEndpoints
             var proof = Proof.Of(cookie, guest: false);
             var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
             return Refusal(decided with { Kind = decided.Kind == Caller.Person ? Caller.Person : null })
-                ?? await delegates.AuthorizeAsync(http, request, application, user, proof);
+                ?? await delegates.AuthorizeAsync(http, request, application, user, proof, proved?.At);
         }
         if (!methods.Any)
         {
@@ -588,7 +588,7 @@ public static class IdentityEndpoints
                 }
                 var back = http.Request.PathBase + http.Request.Path + (http.Request.HasFormContentType
                     ? QueryString.Create(http.Request.Form.AsEnumerable()) : http.Request.QueryString);
-                return Results.Redirect(SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
+                return Results.Redirect(http.Request.PathBase + SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
             }
             if (matched && session is { Length: > 0 })
             {
@@ -600,7 +600,8 @@ public static class IdentityEndpoints
                 PendingLogin.End(http);
             }
         }
-        return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+        // Used only when the client named no post_logout_redirect_uri: a Host has no page at its root.
+        return Results.SignOut(new() { RedirectUri = http.Request.PathBase + SignInPages.SignedOut }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
 
     internal static IResult Refused(string error, string description) =>

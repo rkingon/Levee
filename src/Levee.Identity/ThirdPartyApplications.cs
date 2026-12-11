@@ -3,18 +3,25 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using OpenIddict.Core;
+using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Levee.Identity;
 
 /// <summary>
-/// A third-party client's redirect on this device, held as RFC 8252 §7.3 has it: a local client (a CLI, a desktop app) listens
-/// on whatever port is free each run, so a loopback redirect matches whatever its port. Everything else is held exactly, and
-/// so is every redirect of the Tool's own clients.
+/// A third-party client as OpenIddict's own checks read it. Its redirect on this device is held as RFC 8252 §7.3 has it: a
+/// local client (a CLI, a desktop app) listens on whatever port is free each run, so a loopback redirect matches whatever its
+/// port; everything else is held exactly, and so is every redirect of the Tool's own clients. And it may ask OpenID Connect's
+/// <c>profile</c>, which a connector asks beside <c>openid</c> and which grants nothing: held here, not in its row, so a
+/// client kept before it was taken has it too.
 /// </summary>
-internal sealed class LoopbackRedirects<TApplication>(IOpenIddictApplicationCache<TApplication> cache,
+internal sealed class ThirdPartyApplications<TApplication>(IOpenIddictApplicationCache<TApplication> cache,
     ILogger<OpenIddictApplicationManager<TApplication>> logger, IOptionsMonitor<OpenIddictCoreOptions> options, IOpenIddictApplicationStore<TApplication> store)
     : OpenIddictApplicationManager<TApplication>(cache, logger, options, store) where TApplication : class
 {
+    public override async ValueTask<bool> HasPermissionAsync(TApplication application, string permission, CancellationToken cancellationToken = default) =>
+        await base.HasPermissionAsync(application, permission, cancellationToken)
+        || permission == Permissions.Prefixes.Scope + Scopes.Profile && ThirdParty.Kind(await GetPropertiesAsync(application, cancellationToken)) is not null;
+
     public override async ValueTask<bool> ValidateRedirectUriAsync(TApplication application, string uri, CancellationToken cancellationToken = default)
     {
         if (await base.ValidateRedirectUriAsync(application, uri, cancellationToken))

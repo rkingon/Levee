@@ -234,6 +234,9 @@ public sealed class AssetTests : IAsyncDisposable
             """);
         File.WriteAllText(Path.Combine(dist, "assets", "main-1.js"), "built");
         File.WriteAllText(Path.Combine(dist, "assets", "main-2.css"), "");
+        // The image a component of Levee.Web.Pictured shows, which this assembly, AssetsApp's, references.
+        File.WriteAllText(Path.Combine(dist, ".vite", "images.json"), """{ "Levee.Web.Pictured/Components/banner.svg": { "src": "assets/banner-3.svg", "type": "image/svg+xml" } }""");
+        File.WriteAllText(Path.Combine(dist, "assets", "banner-3.svg"), "");
         // What Vite copies from ui/public/ to the build's root.
         File.WriteAllText(Path.Combine(dist, "favicon.svg"), "icon");
         File.WriteAllText(Path.Combine(dist, "version"), "v1");

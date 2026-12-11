@@ -108,6 +108,25 @@ internal sealed class FirehoseHandler : ISubscriptionHandler<Firehose, Tick>
     }
 }
 
+/// <summary>Sends one tick, then ends on its own once its key is told to.</summary>
+[Operation("probe.until_told", "member", Platform = true)]
+public sealed record UntilTold(string Key) : ISubscription<Tick>;
+
+internal sealed class UntilToldHandler : ISubscriptionHandler<UntilTold, Tick>
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TaskCompletionSource> Told = new();
+
+    public static void Tell(string key) => Of(key).TrySetResult();
+
+    private static TaskCompletionSource Of(string key) => Told.GetOrAdd(key, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+    public async IAsyncEnumerable<Tick> SubscribeAsync(UntilTold subscription, SubscriptionContext context, [EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return new Tick(1);
+        await Of(subscription.Key).Task.WaitAsync(ct);
+    }
+}
+
 [Operation("probe.quiet", "member", Platform = true)]
 public sealed record Quiet : ISubscription<Tick>;
 

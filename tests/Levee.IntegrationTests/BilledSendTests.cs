@@ -521,6 +521,48 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(6, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and outcome = 'answered'", tenant));
     }
 
+    /// <summary>
+    /// The app login held to three connections, its data source registered for the provider to take (<c>UseNpgsql()</c>):
+    /// two for operations, so a third waits while both are held, and one kept beside them, which each send's record
+    /// takes while its operation holds the last of the two.
+    /// </summary>
+    [Fact]
+    public async Task A_billed_send_is_recorded_at_its_logins_ceiling_on_the_connection_kept_beside_it()
+    {
+        var application = $"c{Guid.CreateVersion7():N}";
+        var settings = LoginCeilingTests.Settings(postgres, ("Postgres:Logins:app:MaxConnections", "3"));
+        var production = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = Environments.Production };
+        using var host = Build(database: services =>
+        {
+            services.AddSingleton(_ => LeveeDataSource.Create(settings, production, "app",
+                o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = application));
+            services.AddDbContext<SampleDbContext>(o => o.UseNpgsql());
+        });
+        var source = host.Services.GetRequiredService<NpgsqlDataSource>();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        for (var i = 0; i < 6; i++)
+        {
+            _wire.Answers($"p-{i}", i);
+        }
+
+        await using (var held = await source.OpenConnectionAsync(Ct))
+        {
+            await using (var second = await source.OpenConnectionAsync(Ct))
+            {
+                using var waited = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+                waited.CancelAfter(TimeSpan.FromSeconds(1));
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => source.OpenConnectionAsync(waited.Token).AsTask());
+            }
+            var reads = await Task.WhenAll(Enumerable.Range(0, 6).Select(i => dispatcher.SendAsync(new ReadMeter(tenant, $"p-{i}"), ada, Ct)));
+
+            Assert.All(reads, r => Assert.True(r.IsSuccess, r.Error?.Message));
+            Assert.Equal(3, await LoginCeilingTests.SessionsAsync(postgres, application));
+        }
+        Assert.True(DatabaseTls.Made.TryGetValue(source, out var made) && made.Beside.IsValueCreated);
+        Assert.Equal(6, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1 and outcome = 'answered'", tenant));
+    }
+
     [Fact]
     public async Task A_tenants_range_of_billed_sends_is_served_by_its_scope_and_time_and_the_platforms_by_time()
     {
@@ -654,7 +696,9 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
             + "function public.levee_billed_send_end(uuid,text,integer,text,boolean,integer), "
             // What the writers count each send in: one owner's, as the writers are.
             + "table public.levee_read_generation, function public.levee_read_generation_count(text)";
-        await postgres.ExecuteAsync("create role billed_definer nosuperuser nobypassrls; grant usage on schema public to billed_definer;");
+        // With the scope functions production's owner owns beside its writers, which only their owner and those granted them may run.
+        await postgres.ExecuteAsync("create role billed_definer nosuperuser nobypassrls; grant usage on schema public to billed_definer; "
+            + "grant execute on function public.levee_scope(), public.levee_platform() to billed_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to billed_definer;")));
         try
         {
