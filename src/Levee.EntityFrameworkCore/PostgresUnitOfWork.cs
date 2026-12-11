@@ -81,6 +81,11 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public WorkScope Scope => scope;
 
+    internal IsolationTarget Target => target;
+
+    /// <summary>The server process its transaction runs on, as it began: what a read sent under it finds the locks it holds by.</summary>
+    internal int Backend { get; init; }
+
     public string? MemberRole { get; init; }
 
     public string? MemberParentRole { get; init; }

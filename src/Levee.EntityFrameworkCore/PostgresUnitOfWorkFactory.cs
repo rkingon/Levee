@@ -688,14 +688,33 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// commits before this transaction ends, and proven only where it's still the one its slots were sealed under: a table
     /// of the same name ahead on the search path since is read in its place, and nothing it holds is proven. Proven only
     /// where a read kept across scopes is filling, the one place the mark is read; elsewhere none is, which fails closed.
+    /// A <paramref name="pinned"/> read's snapshot was taken before its own lock, so the policy it reads is current only where
+    /// a unit it was sent under (the fill's, or one between) holds the same table on this same target since before it began;
+    /// elsewhere what it proves is withheld, so it's refused as a credential no platform table proves, saying why.
     /// </summary>
-    private async Task<IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>> PlatformAsync(
-        SealedTables tables, ITransactionWitness witness, CancellationToken ct)
+    private async Task<(IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)> Platform,
+        IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)> Withheld)> PlatformAsync(
+        SealedTables tables, ITransactionWitness witness, IsolationTarget target, bool pinned, CancellationToken ct)
     {
         var platform = new HashSet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>();
-        if (tables.Candidates.Count == 0 || witness is not Observation { UnderSharedFill: true })
+        var withheld = new HashSet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>();
+        if (tables.Candidates.Count == 0 || witness is not Observation { UnderSharedFill: true } observed)
         {
-            return platform;
+            return (platform, withheld);
+        }
+        // Each unit under the fill locked every candidate as it began, before its handler sent anything; one on another
+        // target locked another table, whatever its name.
+        var enclosing = new List<PostgresUnitOfWork>();
+        for (var sender = pinned ? observed.SentBy : null; sender is not null; sender = sender.SentBy)
+        {
+            if (sender.Unit is PostgresUnitOfWork unit && unit.Target == target)
+            {
+                enclosing.Add(unit);
+            }
+            if (sender.FillsAcrossScopes)
+            {
+                break;
+            }
         }
         foreach (var candidate in tables.Candidates)
         {
@@ -709,11 +728,27 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 && (await InboundRootIsolation.ProveAsync(db, $"{Identifiers.Quote(candidate.Schema)}.{Identifiers.Quote(candidate.Table)}", ct)).Isolation
                     is { Level: RootLevel.Platform })
             {
-                platform.UnionWith(candidate.Columns);
+                var held = !pinned;
+                foreach (var unit in enclosing)
+                {
+                    if (held || (held = await HeldByAsync(unit.Backend, candidate.Mapped, ct)))
+                    {
+                        break;
+                    }
+                }
+                (held ? platform : withheld).UnionWith(candidate.Columns);
             }
         }
-        return platform;
+        return (platform, withheld);
     }
+
+    /// <summary>Whether <paramref name="backend"/> holds the table <paramref name="relation"/> names here for share, as a unit's begin locked it.</summary>
+    private Task<bool> HeldByAsync(int backend, string relation, CancellationToken ct) => db.Database.SqlQuery<bool>($"""
+        select exists (select 1 from pg_catalog.pg_locks l
+          where l.locktype = 'relation' and l.pid = {backend} and l.mode = 'AccessShareLock' and l.granted
+            and l.database = (select d.oid from pg_catalog.pg_database d where d.datname = current_database())
+            and l.relation = pg_catalog.to_regclass({relation})) as "Value"
+        """).SingleAsync(ct);
 
     private async Task IsolatedAsync(IsolationTarget target, CancellationToken ct)
     {
@@ -948,7 +983,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         // agree, and a move or a revoke committed since is none of what it sees. Read only, it takes no row lock, so it's never
         // refused as a serialization failure. A write holds what it checked until it commits instead. A fill kept across scopes
         // proves a sealed table's policy after locking it, which only a statement's own snapshot sees as it is once the lock is
-        // held, so it reads committed, as it did before, unless it's held to a parent or a membership.
+        // held, so it reads committed, as it did before, unless it's held to a parent or a membership: that one keeps its snapshot,
+        // and its proof counts only under a lock taken before it began.
         var pinned = scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal or IMemberPrincipal);
         var snapshot = scope.ReadOnly && (pinned || witness is not Observation { UnderSharedFill: true });
         var tx = await db.Database.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
@@ -1004,11 +1040,17 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 await PinParentAsync(target, ct);
             }
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
-            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined };
+            var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs)
+            {
+                MemberRole = role, MemberParentRole = parentRole, Joined = joined,
+                Backend = db.Database.GetDbConnection() is NpgsqlConnection backend ? backend.ProcessID : 0,
+            };
             var tables = await SealedTablesAsync(target, ct);
-            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, await PlatformAsync(tables, witness, ct), work, target)
+            var (platform, withheld) = await PlatformAsync(tables, witness, target, snapshot && pinned, ct);
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, platform, work, target)
             {
                 GrantProviders = _grantProviders,
+                Withheld = withheld,
             });
             return work;
         }

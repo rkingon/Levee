@@ -43,7 +43,7 @@ public sealed class Sealed<TCredential> : ISealed
 {
     internal Sealed(byte[] pending) => Pending = pending;
 
-    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root, string? heldTo, bool platform)
+    private Sealed(byte[] ciphertext, SealedSlot? slot, object? loadedBy, Type? root, string? heldTo, bool platform, bool withheld)
     {
         Ciphertext = ciphertext;
         Slot = slot;
@@ -51,6 +51,7 @@ public sealed class Sealed<TCredential> : ISealed
         Root = root;
         HeldTo = heldTo;
         Platform = platform;
+        Withheld = withheld;
     }
 
     /// <summary>The payload not yet sealed: set by <see cref="Sealed.Of"/>, until the save that seals it.</summary>
@@ -68,6 +69,8 @@ public sealed class Sealed<TCredential> : ISealed
 
     private bool Platform { get; }
 
+    private bool Withheld { get; }
+
     Type ISealed.Credential => typeof(TCredential);
 
     byte[]? ISealed.Pending => Pending;
@@ -84,11 +87,13 @@ public sealed class Sealed<TCredential> : ISealed
 
     bool ISealed.Platform => Platform;
 
-    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
-    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null, null, platform: false);
+    bool ISealed.Withheld => Withheld;
 
-    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform) =>
-        new Sealed<TCredential>(ciphertext, slot, loadedBy, root, heldTo, platform);
+    /// <summary>As the store reads it: ciphertext from no row yet, until the entity it's on binds it.</summary>
+    internal static Sealed<TCredential> Read(byte[] ciphertext) => new(ciphertext, null, null, null, null, platform: false, withheld: false);
+
+    ISealed ISealed.Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform, bool withheld) =>
+        new Sealed<TCredential>(ciphertext, slot, loadedBy, root, heldTo, platform, withheld);
 
     public override string ToString() => $"[sealed {typeof(TCredential).Name}]";
 }
@@ -120,10 +125,16 @@ internal interface ISealed
     /// </summary>
     bool Platform { get; }
 
+    /// <summary>
+    /// Whether its row's table was proven <c>ShareAcrossScopes</c> only in a snapshot taken before anything held that table's
+    /// policy (a read held to a member or a parent, under a fill holding no lock on the table where it read): not the platform's.
+    /// </summary>
+    bool Withheld { get; }
+
     /// <summary>What opens it: its slot's purposes, and the origin it's held to.</summary>
     string[] Purposes => Slot!.PurposesHeldTo(HeldTo);
 
-    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform);
+    ISealed Bind(byte[] ciphertext, SealedSlot slot, object? loadedBy, Type root, string? heldTo, bool platform, bool withheld);
 }
 
 /// <summary>

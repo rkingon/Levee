@@ -203,6 +203,13 @@ internal static class ProviderChecks
         + "authenticates it, or with one sealed on a connection the platform holds, its table migrationBuilder.ShareAcrossScopes(\"<your_table>\"); "
         + "or take AcrossScopes off {3}, so each scope's caller is answered its own.");
 
+    public static readonly RunTimeCheck PlatformsUnheldAcrossScopes = new("Vendor calls",
+        "{0} {1} carries {2}'s credential, sealed on a table only the platform writes, but {3} read it held to a member or a parent, in a snapshot "
+        + "taken before anything held that table's policy: {4}, the read kept AcrossScopes it's sent under, holds the table only where it reads "
+        + "itself, and {3} read elsewhere (another database, or other connection settings), so the policy it proved may have changed since, and "
+        + "it's refused before anything is sent. Fix: read the credential through the same connection settings as {4}, or in {4} itself or a "
+        + "Platform = true read it sends, which hold the table as they prove it.");
+
     public static readonly RunTimeCheck SentFromDiscard = new("Vendor calls",
         "{0} {1} {2}, and is sent from a job's discard ({3}): a discard records what became of its job, and what it does is its own unit's, "
         + "so its record covers all of it. Fix: send nothing to a vendor from a discard; what the vendor must be told is a job of its own the "

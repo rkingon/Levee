@@ -33,6 +33,12 @@ internal sealed record SealedUnit(IDataProtectionProvider? Protection, string Da
 {
     /// <summary>The providers whose sends carry a connection's grant: each one's a grant replaced or removed is disconnected for.</summary>
     public IReadOnlyList<string> GrantProviders { get; init; } = [];
+
+    /// <summary>
+    /// The sealed columns whose table was proven the platform's in a snapshot nothing held the table's policy to (a read held
+    /// to a member or a parent, under a fill whose units hold no lock on that table there): not the platform's, and said so.
+    /// </summary>
+    public IReadOnlySet<(IEntityType Type, IProperty Column)> Withheld { get; init; } = new HashSet<(IEntityType, IProperty)>();
 }
 
 /// <summary>
@@ -171,7 +177,7 @@ internal static class SealedColumns
                 {
                     var protection = sealing.Protection ?? throw new RepeatedBugException(SealedChecks.SealedWithNoKeyRing.Format(entry.Metadata.ClrType.Name, column.Name));
                     property.CurrentValue = value.Bind(protection.CreateProtector(slot.PurposesHeldTo(origin)).Protect(pending), slot, sealing.Work, entry.Metadata.ClrType,
-                        origin, platform: false);
+                        origin, platform: false, withheld: false);
                     SealedHere.Remember(sealing.Work, slot);
                 }
                 else if (value.Slot is not { } from)
@@ -288,7 +294,7 @@ internal static class SealedColumns
             if (data.GetPropertyValue(column) is ISealed { Ciphertext: { } ciphertext } sealedOne)
             {
                 Set(column, entity, sealedOne.Bind(ciphertext, SlotOf(type, column, key, sealing), sealing.Work, type.ClrType, origin,
-                    sealing.Platform.Contains((type, column))));
+                    sealing.Platform.Contains((type, column)), sealing.Withheld.Contains((type, column))));
             }
         }
     }

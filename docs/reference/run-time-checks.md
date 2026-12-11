@@ -1867,6 +1867,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … reached …'s OAuth grant for a connection, but it's a platform operation, whose scope is every tenant's, and a grant is kept in one scope. Fix: send it from an operation in the connection's own scope (an IScopedOperation whose ScopeKey is the connection's tenant), or Unscoped = true for a connection no tenant owns.
 ```
 
+### Platforms unheld across scopes
+
+```text wrap
+… … carries …'s credential, sealed on a table only the platform writes, but … read it held to a member or a parent, in a snapshot taken before anything held that table's policy: …, the read kept AcrossScopes it's sent under, holds the table only where it reads itself, and … read elsewhere (another database, or other connection settings), so the policy it proved may have changed since, and it's refused before anything is sent. Fix: read the credential through the same connection settings as …, or in … itself or a Platform = true read it sends, which hold the table as they prove it.
+```
+
 ### Primary propagates
 
 ```text wrap

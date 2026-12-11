@@ -1027,9 +1027,11 @@ public sealed class ProviderClient<TClient>
             : request.Credential is { Platform: false } credential ? $"{credential.Connection}'s credential, not all of it sealed on a table only the platform writes"
             : request.Authenticating is { } byHand ? $"{byHand} set by WithHeader"
             : null;
-        if (tenants is not null && (AmbientOperation.Current as OperationContext)?.AcrossScopesFill is { } fill)
+        if (tenants is not null && AmbientOperation.Current as OperationContext is { AcrossScopesFill: { } fill } reading)
         {
-            throw new InvalidOperationException(ProviderChecks.TenantsSentAcrossScopes.Format(_provider.Name, action.Name, tenants, fill.Descriptor.Name));
+            throw new InvalidOperationException(request.Credential is { Withheld: true } unheld && request.Endpoint is null && request.Exchange is null
+                ? ProviderChecks.PlatformsUnheldAcrossScopes.Format(_provider.Name, action.Name, unheld.Connection, reading.Descriptor.Name, fill.Descriptor.Name)
+                : ProviderChecks.TenantsSentAcrossScopes.Format(_provider.Name, action.Name, tenants, fill.Descriptor.Name));
         }
     }
 
