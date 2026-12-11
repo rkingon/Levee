@@ -346,6 +346,38 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
     }
 
     /// <summary>
+    /// A dialog open in a row a push reorders: a move by insertBefore (where a browser has no moveBefore) would take it out of
+    /// the top layer, and then its open would be the server's, but a morph moves the rows around the focused one, which a
+    /// modal dialog holds.
+    /// </summary>
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_dialog_open_in_a_row_a_push_reorders_stays_open_and_modal(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        await page.AddInitScriptAsync("delete Element.prototype.moveBefore;");
+        var first = sample.Platform.First;
+        var moved = Guid.NewGuid();
+        await sample.Platform.ChangeElsewhereAsync(notes => notes.Insert(0, notes[0] with { Id = moved, Text = "Above" }));
+        await page.GotoAsync("/");
+        var details = page.Locator($"#note-{moved}-details");
+        await Expect(page.Locator("#notes li")).ToHaveCountAsync(2);
+        await sample.Platform.Opened;
+
+        await page.Locator($"#note-{moved}-show").ClickAsync();
+        await Expect(details).ToBeVisibleAsync();
+        await sample.Platform.ChangeElsewhereAsync(notes => notes.Reverse());
+
+        await Expect(page.Locator("#notes li").First).ToHaveIdAsync($"note-{first}");
+        await Expect(details).ToBeVisibleAsync();
+        Assert.True(await details.EvaluateAsync<bool>("dialog => dialog.open && dialog.matches(':modal')"));
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(details).ToBeHiddenAsync();
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    /// <summary>
     /// A nonmodal dialog's open is the server's, and so is a modal one's once the reader closed it: a push opens it and closes it
     /// as it renders it, morphing the same element each time.
     /// </summary>
