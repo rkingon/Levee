@@ -1231,8 +1231,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
   `returnUrl` it posted (a path of the web's own). A sign-in that doesn't finish at `/signin-oidc` (the provider refused it,
   or the browser came back without the state it left with) is a plain page of the web's that links to start again from
-  where it began: an app's own start from its page (the page that asked, or the page of the web's whose form posted it),
-  so the person passes through what the app asks there again; Levee's sign-in as one, a guest's as a guest's. It has the
+  where it began: an app's own start from its page (the page a GET asked from, else the page of the web's whose form
+  sent it), so the person passes through what the app asks there again; Levee's sign-in, and one a session's end
+  started, as a sign-in; a guest's as a guest's. It has the
   request's trace id, logged at Warning: 400 for a refusal, 502 where
   the provider was out of reach, failed or answered what can't be read
   ([the decision](decisions/a-provider-error-at-a-webs-callback.md), and

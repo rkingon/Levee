@@ -80,6 +80,9 @@ public static partial class LeveeSignIn
     /// <summary>Where an app's own sign-in began, kept in the challenge's state for its failure page.</summary>
     private const string StartedAt = "levee.started_at";
 
+    /// <summary>Marks the sign-in a session's end starts, which the failure page starts again as Levee's own.</summary>
+    internal const string SignInAfterSessionEnded = "levee.session_ended";
+
     /// <summary>The scheme that answers a request whose session ended as it was authenticated, before anything else runs.</summary>
     private const string SessionScheme = "Levee.Session";
 
@@ -149,7 +152,7 @@ public static partial class LeveeSignIn
                 {
                     context.ProtocolMessage.SetParameter(GuestParameter, guest);
                 }
-                if (Started(context.Request) is { } started)
+                if (Started(context.Request, context.Properties) is { } started)
                 {
                     context.Properties.Items[StartedAt] = started;
                 }
@@ -510,21 +513,21 @@ public static partial class LeveeSignIn
     internal static bool EndedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is false;
 
     /// <summary>
-    /// The page an app's own challenge began on: the page itself where it was asked for, else the page of this web's whose
-    /// form posted it (its <c>Referer</c>, same scheme and host), since a post isn't replayed by a link. Null for Levee's own
-    /// starts, which the failure page makes again from their properties, and where it can't be told.
+    /// The page an app's own challenge began on: the page itself where a GET asked for it, else the page of this web's whose
+    /// form sent it (its <c>Referer</c>, same scheme, host and port), since only a GET is what a link makes again. Null for
+    /// Levee's own starts (its sign-in, a guest's, a session's end, which would come back to its page signed out), which the
+    /// failure page makes again from their properties, and where it can't be told.
     /// </summary>
-    private static string? Started(HttpRequest request)
+    private static string? Started(HttpRequest request, AuthenticationProperties properties)
     {
-        if (request.Path.StartsWithSegments(SignInPath) || request.Path.StartsWithSegments(GuestPath))
+        if (request.Path.StartsWithSegments(SignInPath) || request.Path.StartsWithSegments(GuestPath)
+            || properties.Items.ContainsKey(GuestParameter) || properties.Items.ContainsKey(SignInAfterSessionEnded))
         {
             return null;
         }
-        var started = HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
+        var started = HttpMethods.IsGet(request.Method)
             ? Back(request)
-            : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer)
-                && string.Equals(referer.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(referer.Authority, request.Host.Value, StringComparison.OrdinalIgnoreCase)
+            : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request)
                 ? referer.PathAndQuery
                 : null;
         // Kept in the provider's state, which travels in the redirect's URL.
@@ -532,6 +535,11 @@ public static partial class LeveeSignIn
     }
 
     /// <summary>Where a request whose session ended goes back to once it's signed in again: itself, when that's a path of this web's.</summary>
+    private static bool SameOrigin(Uri page, HttpRequest request) =>
+        string.Equals(page.Scheme, request.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(page.IdnHost, new Uri($"{request.Scheme}://{request.Host.Value}").IdnHost, StringComparison.OrdinalIgnoreCase)
+        && page.Port == (request.Host.Port ?? (request.IsHttps ? 443 : 80));
+
     internal static string Back(HttpRequest request) => Local(request.PathBase + request.Path + request.QueryString);
 
     private static DateTimeOffset Now(HttpContext http) => http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow();
@@ -607,7 +615,11 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         }
         if (HttpMethods.IsGet(request.Method))
         {
-            await _http.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = LeveeSignIn.Back(request) });
+            await _http.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties
+            {
+                RedirectUri = LeveeSignIn.Back(request),
+                Items = { [LeveeSignIn.SignInAfterSessionEnded] = "1" },
+            });
             return true;
         }
         await LeveeResults.Failure(LeveeSignIn.SessionEnded).ExecuteAsync(_http);
