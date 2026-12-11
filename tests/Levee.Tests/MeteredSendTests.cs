@@ -416,7 +416,7 @@ public sealed class MeteredSendTests : IDisposable
         var filling = new OperationContext(Ada, LeveeComposition.Catalog.Find("probe.rate")!, new WorkScope(null, ReadOnly: true) { Unscoped = true },
             DateTimeOffset.UnixEpoch) { FillsAcrossScopes = true };
         var platform = (Sealed<PrintedKey>)((ISealed)Sealed<PrintedKey>.Read([1])).Bind([1], new SealedSlot("app", "public", "keys", "key", Guid.CreateVersion7()),
-            filling.Unit, typeof(object), null, platform: true);
+            filling.Unit, typeof(object), null, platform: true, withheld: false);
 
         InvalidOperationException thrown;
         using (AmbientOperation.Enter(filling))

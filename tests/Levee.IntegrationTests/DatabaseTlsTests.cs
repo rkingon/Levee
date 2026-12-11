@@ -349,26 +349,96 @@ public sealed class DatabaseTlsTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.Contains("SampleDbContext, the app's role: SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>The owner's is the most privileged connection there is: one no LeveeDataSource made is held to verified TLS here.</summary>
-    [Fact]
-    public async Task The_owners_transaction_across_scopes_is_refused_unverified_unless_LeveeDataSource_made_it()
+    /// <summary>The owner's login, in the settings LeveeDataSource.Create reads.</summary>
+    private IConfiguration OwnerSettings(params (string Key, string? Value)[] more)
     {
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner);
-        await using (var unverified = new NpgsqlConnection(With(postgres.Owner, SslMode.Prefer)))
+        return Settings([("Postgres:Logins:owner:Username", owner.Username), ("Postgres:Logins:owner:Password", owner.Password), .. more]);
+    }
+
+    private static async Task<InvalidOperationException?> AcrossScopesAsync(System.Data.Common.DbConnection connection)
+    {
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        try
         {
-            await unverified.OpenAsync(Ct);
-            await using var tx = await unverified.BeginTransactionAsync(Ct);
-
-            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => LeveeOwner.AcrossScopesAsync(tx, Ct));
-
-            Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
+            await LeveeOwner.AcrossScopesAsync(tx, Ct);
+            return null;
         }
-        // Development's, which the Tool's host judged as it made it: held to who owns the schema, as before.
-        await using var made = LeveeDataSource.Create(Settings(("Postgres:Logins:owner:Username", owner.Username), ("Postgres:Logins:owner:Password", owner.Password)),
-            Environment(Environments.Development), "owner");
-        await using var connection = await made.OpenConnectionAsync(Ct);
-        await using var seed = await connection.BeginTransactionAsync(Ct);
-        await LeveeOwner.AcrossScopesAsync(seed, Ct);
+        catch (InvalidOperationException refused)
+        {
+            return refused;
+        }
+    }
+
+    /// <summary>
+    /// The owner's is the most privileged connection there is, and a Tool has no start: it's judged by the data source that
+    /// made it, as that source was judged as it was made, never by its settings.
+    /// </summary>
+    [Fact]
+    public async Task The_owners_transaction_across_scopes_is_exempt_where_its_maker_was_let_connect_unverified()
+    {
+        await using var development = LeveeDataSource.Create(OwnerSettings(), Environment(Environments.Development), "owner");
+        await using var elsewhere = LeveeDataSource.Create(OwnerSettings(("Postgres:SslMode", "Prefer")), Environment(Environments.Production), "owner",
+            o => o.VerifiedElsewhere = "a proxy beside the process");
+
+        await using var fromDevelopment = development.CreateConnection();
+        await using var fromElsewhere = elsewhere.CreateConnection();
+
+        Assert.Equal(SslMode.Prefer, new NpgsqlConnectionStringBuilder(development.ConnectionString).SslMode);
+        Assert.Null(await AcrossScopesAsync(fromDevelopment));
+        Assert.Null(await AcrossScopesAsync(fromElsewhere));
+    }
+
+    /// <summary>
+    /// A connection opened by hand with the very settings of a source made in Development, after that source: no data source of
+    /// Levee's made it, so it's held to its own settings.
+    /// </summary>
+    [Fact]
+    public async Task The_owners_transaction_across_scopes_opened_by_hand_is_refused_unverified_whatever_source_shares_its_settings()
+    {
+        await using var development = LeveeDataSource.Create(OwnerSettings(), Environment(Environments.Development), "owner");
+        var same = new NpgsqlConnectionStringBuilder(development.ConnectionString) { Password = new NpgsqlConnectionStringBuilder(postgres.Owner).Password };
+        await using var byHand = new NpgsqlConnection(same.ConnectionString);
+
+        var refused = await AcrossScopesAsync(byHand);
+
+        Assert.NotNull(refused);
+        Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("and no data source LeveeDataSource.Create made opened it", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: open the owner's connection from LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\").",
+            refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A source made unverified outside Development, saying nothing of what verifies it: a Host's start would refuse it, and a
+    /// Tool's Create does; reached from anywhere else, the owner's transaction across scopes refuses it.
+    /// </summary>
+    [Fact]
+    public async Task The_owners_transaction_across_scopes_is_refused_from_a_production_source_made_unverified_with_no_reason()
+    {
+        await using var weak = LeveeDataSource.Create(OwnerSettings(("Postgres:SslMode", "Prefer")), Environment(Environments.Production), "owner");
+        await using var connection = weak.CreateConnection();
+
+        var refused = await AcrossScopesAsync(connection);
+
+        Assert.NotNull(refused);
+        Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("the owner login's data source that opened it was made outside Development and isn't VerifiedElsewhere", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: outside Development, leave Postgres:SslMode unset (or VerifyFull), with Postgres:RootCertificate where the server's certificate "
+            + "doesn't chain to the OS's trust store; where a proxy beside the process verifies the server, say so on the owner's data source, "
+            + "o.VerifiedElsewhere = \"<YourReason>\".", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>Verified, the owner's transaction is held only to who owns the schema, whoever made its connection.</summary>
+    [Fact]
+    public async Task The_owners_transaction_across_scopes_on_verified_TLS_needs_no_maker()
+    {
+        await using var verified = LeveeDataSource.Create(OwnerSettings(), Environment(Environments.Production), "owner");
+        await using var byHand = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(verified.ConnectionString)
+            { Password = new NpgsqlConnectionStringBuilder(postgres.Owner).Password }.ConnectionString);
+
+        Assert.Null(await AcrossScopesAsync(byHand));
     }
 
     /// <summary>

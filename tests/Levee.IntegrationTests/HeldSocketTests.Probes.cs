@@ -38,6 +38,18 @@ public sealed class SocketVendor
     /// <summary>Whether the adapter goes on to the next envelope when one it frames is refused, as one catching its own framing error would.</summary>
     public bool GoesOn { get; set; }
 
+    /// <summary>
+    /// Where the adapter makes a billed read of its own before its handover: held there until the test lets it go on, then the
+    /// read made and the hold ended.
+    /// </summary>
+    public TaskCompletionSource? BillGate { get; init; }
+
+    /// <summary>Told as an adapter reaches its billed read's gate.</summary>
+    public TaskCompletionSource AtBill { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>What the billed read answered, or what it threw: told once it's made.</summary>
+    public TaskCompletionSource<(decimal? Value, Exception? Thrown)> Billed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>Times the adapter was handed the credential.</summary>
     public int Uses => _uses;
 
@@ -53,8 +65,8 @@ public sealed class SocketVendor
 
     public static SocketVendor For(Guid line, Uri url, Func<Uri, SocketVendor>? make = null) => Lines[line] = make?.Invoke(url) ?? new SocketVendor(url);
 
-    public static SocketVendor With(Uri url, TaskCompletionSource? gate = null, Guid? opensInstead = null) =>
-        new(url) { Gate = gate, OpensInstead = opensInstead };
+    public static SocketVendor With(Uri url, TaskCompletionSource? gate = null, Guid? opensInstead = null, TaskCompletionSource? billGate = null) =>
+        new(url) { Gate = gate, OpensInstead = opensInstead, BillGate = billGate };
 
     public static SocketVendor Of(Guid line) => Lines[line];
 
@@ -72,12 +84,28 @@ public sealed class SocketVendor
 /// with it, each frame's envelope accepted before it's acknowledged, and a socket the vendor ends connected again.
 /// </summary>
 [Adapter(TakesCredentials = true)]
-internal sealed class ProjectSocket(ICredentialHandover handover, SocketNode node) : IProjectSocket
+internal sealed class ProjectSocket(ICredentialHandover handover, SocketNode node, MeterApi meter) : IProjectSocket
 {
     public async Task<Result<Unit>> HoldAsync(InboundSocket socket, CancellationToken ct)
     {
         var vendor = SocketVendor.Of(socket.Connection);
         vendor.Holding(node.Name);
+        if (vendor.BillGate is { } billing)
+        {
+            vendor.AtBill.TrySetResult();
+            await billing.Task.WaitAsync(ct);
+            try
+            {
+                var read = await meter.ReadAsync($"socket-{socket.Connection:N}", ct);
+                vendor.Billed.TrySetResult((read.IsSuccess ? read.Value.Value : null, null));
+            }
+            catch (Exception e)
+            {
+                vendor.Billed.TrySetResult((null, e));
+                throw;
+            }
+            return Unit.Value;
+        }
         if (vendor.Gate is { } gate)
         {
             vendor.AtGate.TrySetResult();

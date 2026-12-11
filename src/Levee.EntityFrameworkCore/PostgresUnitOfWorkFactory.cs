@@ -688,14 +688,29 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// commits before this transaction ends, and proven only where it's still the one its slots were sealed under: a table
     /// of the same name ahead on the search path since is read in its place, and nothing it holds is proven. Proven only
     /// where a read kept across scopes is filling, the one place the mark is read; elsewhere none is, which fails closed.
+    /// A <paramref name="pinned"/> read's snapshot was taken before its own lock, so the policy it reads is current only where
+    /// a unit it was sent under (the fill's, or one between) on this same target held the same table as it finished beginning
+    /// and holds it still, in the same transaction; elsewhere what it proves is withheld, so it's refused, saying why.
     /// </summary>
-    private async Task<IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>> PlatformAsync(
-        SealedTables tables, ITransactionWitness witness, CancellationToken ct)
+    private async Task<(IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)> Platform,
+        IReadOnlySet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)> Withheld)> PlatformAsync(
+        PostgresUnitOfWork work, SealedTables tables, ITransactionWitness witness, IsolationTarget target, bool pinned, CancellationToken ct)
     {
         var platform = new HashSet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>();
-        if (tables.Candidates.Count == 0 || witness is not Observation { UnderSharedFill: true })
+        var withheld = new HashSet<(Microsoft.EntityFrameworkCore.Metadata.IEntityType, Microsoft.EntityFrameworkCore.Metadata.IProperty)>();
+        if (tables.Candidates.Count == 0 || witness is not Observation { UnderSharedFill: true } observed)
         {
-            return platform;
+            return (platform, withheld);
+        }
+        // What a unit it was sent under held as it began was held before this one began; one on another target held another
+        // table, whatever its name.
+        var enclosing = new List<(string Transaction, long[] Relations)>();
+        for (var sender = pinned ? observed.SentBy : null; sender is not null; sender = sender.SentBy)
+        {
+            if (sender.Unit is PostgresUnitOfWork { HeldAtBegin: { } held } unit && unit.Target == target)
+            {
+                enclosing.Add(held);
+            }
         }
         foreach (var candidate in tables.Candidates)
         {
@@ -709,10 +724,40 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 && (await InboundRootIsolation.ProveAsync(db, $"{Identifiers.Quote(candidate.Schema)}.{Identifiers.Quote(candidate.Table)}", ct)).Isolation
                     is { Level: RootLevel.Platform })
             {
-                platform.UnionWith(candidate.Columns);
+                (!pinned || await HeldByAnyAsync(enclosing, candidate.Mapped, ct) ? platform : withheld).UnionWith(candidate.Columns);
             }
         }
-        return platform;
+        // By the server's own names: a pooler's process id isn't the server's, and a process outlives its transactions.
+        var begun = await db.Database.SqlQueryRaw<HeldRelations>("""
+            select l.virtualtransaction as "Transaction", array_agg(l.relation::int8) as "Relations" from pg_catalog.pg_locks l
+            where l.pid = pg_catalog.pg_backend_pid() and l.locktype = 'relation' and l.granted
+              and l.database = (select d.oid from pg_catalog.pg_database d where d.datname = current_database())
+            group by l.virtualtransaction
+            """).SingleAsync(ct);
+        work.HeldAtBegin = (begun.Transaction, begun.Relations);
+        return (platform, withheld);
+    }
+
+    private sealed record HeldRelations(string Transaction, long[] Relations);
+
+    /// <summary>
+    /// Whether one of <paramref name="units"/> held the table <paramref name="relation"/> names here as it finished beginning and
+    /// holds it still, in that same transaction: then held throughout, since a transaction lets a lock go only as it ends.
+    /// </summary>
+    private async Task<bool> HeldByAnyAsync(IReadOnlyList<(string Transaction, long[] Relations)> units, string relation, CancellationToken ct)
+    {
+        foreach (var (transaction, relations) in units)
+        {
+            if (await db.Database.SqlQuery<bool>($"""
+                    select exists (select 1 from pg_catalog.pg_locks l
+                      where l.virtualtransaction = {transaction} and l.locktype = 'relation' and l.granted
+                        and l.relation = pg_catalog.to_regclass({relation}) and l.relation::int8 = any({relations})) as "Value"
+                    """).SingleAsync(ct))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private async Task IsolatedAsync(IsolationTarget target, CancellationToken ct)
@@ -948,7 +993,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         // agree, and a move or a revoke committed since is none of what it sees. Read only, it takes no row lock, so it's never
         // refused as a serialization failure. A write holds what it checked until it commits instead. A fill kept across scopes
         // proves a sealed table's policy after locking it, which only a statement's own snapshot sees as it is once the lock is
-        // held, so it reads committed, as it did before, unless it's held to a parent or a membership.
+        // held, so it reads committed, as it did before, unless it's held to a parent or a membership: that one keeps its snapshot,
+        // and its proof counts only under a lock taken before it began.
         var pinned = scope.Parent is not null || (scope.Key is not null && principal is IParentScopedPrincipal or IMemberPrincipal);
         var snapshot = scope.ReadOnly && (pinned || witness is not Observation { UnderSharedFill: true });
         var tx = await db.Database.BeginTransactionAsync(snapshot ? IsolationLevel.RepeatableRead : IsolationLevel.ReadCommitted, ct);
@@ -1006,9 +1052,11 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             ambient.Current = (db.Database.GetDbConnection(), tx.GetDbTransaction());
             var work = new PostgresUnitOfWork(db, tx, scope, ambient, witness, target, logs) { MemberRole = role, MemberParentRole = parentRole, Joined = joined };
             var tables = await SealedTablesAsync(target, ct);
-            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, await PlatformAsync(tables, witness, ct), work, target)
+            var (platform, withheld) = await PlatformAsync(work, tables, witness, target, snapshot && pinned, ct);
+            Aggregates.Begin(db, new SealedUnit(protection, target.Database, tables.Schemas, platform, work, target)
             {
                 GrantProviders = _grantProviders,
+                Withheld = withheld,
             });
             return work;
         }

@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
+using Levee.Http;
 using Levee.Oxbow;
 using Levee.Testing;
 using Microsoft.AspNetCore.DataProtection;
@@ -24,6 +25,8 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture<OwnPostgresFixture>, IDisposable
 {
+    private readonly MeterWire _wire = new();
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static readonly SystemPrincipal Setup = new("setup");
@@ -32,7 +35,11 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
 
     private readonly LogsHeard _logs = new();
 
-    public void Dispose() => _keys.Delete(recursive: true);
+    public void Dispose()
+    {
+        _wire.Dispose();
+        _keys.Delete(recursive: true);
+    }
 
     private sealed record Database(string Owner, string App, string Jobs);
 
@@ -112,6 +119,8 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         builder.Services.AddScoped<IHookLines, EfHookLines>();
         builder.Services.AddSingleton(new SocketNode(name));
         builder.Services.AddSingleton<ILoggerProvider>(_logs);
+        builder.Services.AddLeveeProvider<MeterApi>(http => http.BaseAddress = new Uri("https://meter.test/"), o => o.RetryDelay = TimeSpan.Zero)
+            .ConfigurePrimaryHttpMessageHandler(() => _wire);
         builder.Services.AddLeveeInbound<SocketHooks, HookBody>("sockets", o =>
         {
             o.HoldFrom<ProjectLine>(where: l => l.Enabled);
@@ -365,6 +374,66 @@ public sealed class HeldSocketTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(HoldEnd.Superseded, await held.WaitAsync(TimeSpan.FromSeconds(30), Ct));
         Assert.Equal(0, SocketVendor.Of(line).Uses);
         Assert.Equal(over!.Claim, await ClaimAsync(db, line));
+    }
+
+    /// <summary>How a held socket's claim stands as its adapter's billed read goes out.</summary>
+    public enum ClaimAtBill
+    {
+        Live,
+        Lapsed,
+        Replaced,
+    }
+
+    /// <summary>
+    /// A held socket's billed send is fenced by its claim in the send's own record transaction (held for share, its token and
+    /// its expiry checked), so a holder whose claim lapsed with no successor yet, or was taken over, records and sends nothing:
+    /// no fence on its job's attempt is needed beside it.
+    /// </summary>
+    [Theory]
+    [InlineData(ClaimAtBill.Live)]
+    [InlineData(ClaimAtBill.Lapsed)]
+    [InlineData(ClaimAtBill.Replaced)]
+    public async Task A_held_sockets_billed_send_is_recorded_and_sent_only_under_its_live_claim(ClaimAtBill claim)
+    {
+        var db = await DatabaseAsync();
+        await using var vendor = await VendorSocket.StartAsync(Ct);
+        // A lease long past the test, so no renewal runs between the take and the send: only the send's own fence judges it.
+        await using var a = await StartAsync(db, "a", lease: TimeSpan.FromMinutes(30));
+        var (line, _) = await LineAsync(a);
+        var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        SocketVendor.For(line, vendor.Url, url => SocketVendor.With(url, billGate: go));
+        _wire.Answers($"socket-{line:N}", 4m);
+        var held = a.HoldAsync(line, over: null, Ct);
+        await SocketVendor.Of(line).AtBill.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var taken = await ClaimAsync(db, line);
+        Assert.NotNull(taken);
+
+        if (claim == ClaimAtBill.Lapsed)
+        {
+            await OwnerAsync(db.Owner, $"update levee_inbound_socket set claimed_until = clock_timestamp() - interval '1 second' where source = 'sockets' and connection = '{line:D}'");
+        }
+        else if (claim == ClaimAtBill.Replaced)
+        {
+            Assert.NotNull(await a.Holder.TakeAsync(a.Source, line, taken, TimeSpan.FromMinutes(30), TimeSpan.FromHours(1), Ct));
+        }
+        go.SetResult();
+        var (value, thrown) = await SocketVendor.Of(line).Billed.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var end = await held.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        var records = (string)(await OwnerAsync(db.Owner, "select coalesce(string_agg(id::text || '|' || provider || '|' || action, ','), '') from levee_billed_send"))!;
+        if (claim == ClaimAtBill.Live)
+        {
+            Assert.Equal((4m, null), (value, thrown));
+            Assert.Equal(HoldEnd.Ended, end);
+            Assert.Equal($"{Assert.Single(_wire.Sent).SendId}|meter|reading", records);
+        }
+        else
+        {
+            Assert.IsType<AttemptSuperseded>(thrown);
+            Assert.Equal(HoldEnd.Superseded, end);
+            Assert.Empty(_wire.Sent);
+            Assert.Equal("", records);
+        }
     }
 
     [Fact]

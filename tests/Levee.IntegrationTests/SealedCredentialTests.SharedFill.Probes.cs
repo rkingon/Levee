@@ -73,15 +73,31 @@ public enum SharedRateVia
 
     /// <summary>The platform's own OAuth client, loaded and sent by a platform read the fill sends.</summary>
     NestedPlatformClient,
+
+    /// <summary>The platform's, loaded and sent by a member's read of their partition the fill sends, on the fill's database.</summary>
+    NestedMember,
+
+    /// <summary>The platform's, loaded and sent by a read held to the partition's parent the fill sends, on the fill's database.</summary>
+    NestedHeld,
+
+    /// <summary>As <see cref="NestedMember"/>, its read on another database than the fill's.</summary>
+    NestedMemberElsewhere,
+
+    /// <summary>As <see cref="NestedHeld"/>, its read on another database than the fill's.</summary>
+    NestedHeldElsewhere,
+
+    /// <summary>As <see cref="NestedHeldElsewhere"/>, sent by a platform read the fill sends on that other database.</summary>
+    NestedHeldThroughPlatformElsewhere,
 }
 
 /// <summary>A meter rate every tenant asks alike, kept for all of them: what's sent for it is every tenant's answer.</summary>
 [Operation("probe.meter_rate_shared", "system", Unscoped = true)]
 [Cached(Seconds = 60, Shared = true, AcrossScopes = true)]
-public sealed record ReadSharedRate(string Point, Guid Connection, SharedRateVia Via) : IOperation<decimal>;
+/// <param name="Tenant">The partition a member's or a held read is of, where the fill sends one; its parent is <see cref="PinnedFill.Organization"/>.</param>
+public sealed record ReadSharedRate(string Point, Guid Connection, SharedRateVia Via, string? Tenant = null) : IOperation<decimal>;
 
 [Operation("probe.meter_read_as_platform", "system", Platform = true)]
-public sealed record ReadMeterAsPlatform(string Point, Guid Connection, SharedRateVia Via) : IOperation<decimal>;
+public sealed record ReadMeterAsPlatform(string Point, Guid Connection, SharedRateVia Via, string? Tenant = null) : IOperation<decimal>;
 
 internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, TenantLedgerApi ledger, Dispatcher dispatcher) : IOperationHandler<ReadSharedRate, decimal>
 {
@@ -113,16 +129,30 @@ internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, T
             case SharedRateVia.PlatformClient:
                 var client = (await db.PlatformLedgers.SingleAsync(c => c.Id == operation.Connection, ct)).Client;
                 return (await ledger.StatementAsync(ProviderCredential.ClientCredentials(client), ct)).Map(b => b.Balance);
+            case SharedRateVia.NestedMember or SharedRateVia.NestedHeld or SharedRateVia.NestedMemberElsewhere or SharedRateVia.NestedHeldElsewhere:
+                using (ConnectionRoute.To(operation.Via is SharedRateVia.NestedMemberElsewhere or SharedRateVia.NestedHeldElsewhere))
+                {
+                    return await PinnedFill.SendAsync(dispatcher, operation.Point, operation.Connection, operation.Via, operation.Tenant!, ct);
+                }
+            case SharedRateVia.NestedHeldThroughPlatformElsewhere:
+                using (ConnectionRoute.To(elsewhere: true))
+                {
+                    return await dispatcher.SendAsync(new ReadMeterAsPlatform(operation.Point, operation.Connection, operation.Via, operation.Tenant), context.Principal, ct);
+                }
             default:
                 return await dispatcher.SendAsync(new ReadMeterAsPlatform(operation.Point, operation.Connection, operation.Via), context.Principal, ct);
         }
     }
 }
 
-internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi meter, TenantLedgerApi ledger) : IOperationHandler<ReadMeterAsPlatform, decimal>
+internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi meter, TenantLedgerApi ledger, Dispatcher dispatcher) : IOperationHandler<ReadMeterAsPlatform, decimal>
 {
     public async Task<Result<decimal>> HandleAsync(ReadMeterAsPlatform operation, OperationContext context, CancellationToken ct)
     {
+        if (operation.Via == SharedRateVia.NestedHeldThroughPlatformElsewhere)
+        {
+            return await PinnedFill.SendAsync(dispatcher, operation.Point, operation.Connection, operation.Via, operation.Tenant!, ct);
+        }
         if (operation.Via == SharedRateVia.NestedExchangedTenant)
         {
             var tenants = (await db.Meters.SingleAsync(c => c.Id == operation.Connection, ct)).Key;
@@ -148,4 +178,91 @@ internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi met
         };
         return (await meter.ReadAsync(operation.Point, MeteredCredential.Of(key), ct)).Map(r => r.Value);
     }
+}
+
+/// <summary>
+/// Where the meter's context connects, chosen per call: its configured database, or the other one a test gives, for what's sent
+/// while it's set, however many sends down.
+/// </summary>
+internal static class ConnectionRoute
+{
+    private static readonly AsyncLocal<bool> Routed = new();
+
+    public static bool Elsewhere => Routed.Value;
+
+    public static IDisposable To(bool elsewhere)
+    {
+        var was = Routed.Value;
+        Routed.Value = elsewhere;
+        return new Restore(was);
+    }
+
+    private sealed class Restore(bool was) : IDisposable
+    {
+        public void Dispose() => Routed.Value = was;
+    }
+}
+
+/// <summary>A read of one partition held to its caller (a member, or a caller held to the partition's parent), sent under a fill.</summary>
+internal static class PinnedFill
+{
+    public const string Organization = "org-fill";
+
+    public const string Subject = "ada";
+
+    /// <summary>Each read's hold after its unit began and before it loads, where a test holds one; and that it got there.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource Reached, TaskCompletionSource Go)> Held = new();
+
+    /// <summary>The isolation each read ran at, by its point.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Isolation = new();
+
+    public static Task<Result<decimal>> SendAsync(Dispatcher dispatcher, string point, Guid connection, SharedRateVia via, string tenant, CancellationToken ct) =>
+        via is SharedRateVia.NestedMember or SharedRateVia.NestedMemberElsewhere
+            ? dispatcher.SendAsync(new ReadMeterAsMember(tenant, point, connection), new Person(Subject), ct)
+            : dispatcher.SendAsync(new ReadMeterAsHeld(tenant, point, connection), new Connection(Subject, Organization), ct);
+
+    public static async Task<Result<decimal>> ReadAsync(IConnections db, MeteredApi meter, string point, Guid connection, CancellationToken ct)
+    {
+        Isolation[point] = await db.IsolationAsync(ct);
+        if (Held.TryGetValue(point, out var held))
+        {
+            held.Reached.TrySetResult();
+            await held.Go.Task.WaitAsync(ct);
+        }
+        var key = (await db.PlatformMeters.SingleAsync(c => c.Id == connection, ct)).Key;
+        return (await meter.ReadAsync(point, MeteredCredential.Of(key), ct)).Map(r => r.Value);
+    }
+}
+
+[Operation("probe.meter_read_as_member", "member")]
+public sealed record ReadMeterAsMember(string Tenant, string Point, Guid Connection) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadMeterAsMemberHandler(IConnections db, MeteredApi meter) : IOperationHandler<ReadMeterAsMember, decimal>
+{
+    public Task<Result<decimal>> HandleAsync(ReadMeterAsMember operation, OperationContext context, CancellationToken ct) =>
+        PinnedFill.ReadAsync(db, meter, operation.Point, operation.Connection, ct);
+}
+
+[Operation("probe.meter_read_as_held", "member")]
+public sealed record ReadMeterAsHeld(string Tenant, string Point, Guid Connection) : IOperation<decimal>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ReadMeterAsHeldHandler(IConnections db, MeteredApi meter) : IOperationHandler<ReadMeterAsHeld, decimal>
+{
+    public Task<Result<decimal>> HandleAsync(ReadMeterAsHeld operation, OperationContext context, CancellationToken ct) =>
+        PinnedFill.ReadAsync(db, meter, operation.Point, operation.Connection, ct);
+}
+
+/// <summary>The platform, members by the role their membership holds, a caller held to a parent; anyone else as a tenant's.</summary>
+internal sealed class PinnedFillAccess : IAccessPolicy
+{
+    private static readonly TenantAccess Tenants = new();
+
+    public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+        request.Principal is Person or Connection ? ValueTask.FromResult<Error?>(null) : Tenants.AuthorizeAsync(request, ct);
 }

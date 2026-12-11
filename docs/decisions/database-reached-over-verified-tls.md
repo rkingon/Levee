@@ -1,6 +1,6 @@
 ---
 status: built
-release: 0.0.1-alpha.6.1
+release: next
 from: a trial
 ---
 
@@ -14,8 +14,9 @@ A Host's start, outside Development, holds every data source Levee is handed (th
 Oxbow's, a drain's) to `VerifyFull` with a root certificate that can be read, and refuses with one message naming each
 that isn't, before any of its checks connects; a connection the start didn't reach is held before its first operation. A server certificate the root doesn't sign is refused by the start's
 first connection, saying what it was checked against. A Tool, which has no start, is refused as its data source is made,
-and `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified and that `LeveeDataSource` didn't
-make. LEVEE040 refuses a data source or connection made from a connection string by hand where the app composes or
+and `LeveeOwner.AcrossScopesAsync` refuses an owner's transaction that isn't verified unless the data source that opened
+it is one `LeveeDataSource` made and let connect unverified as it made it (in Development, or verified elsewhere): judged
+by that source, never by its settings, so a connection opened by hand with the same settings is held to its own. LEVEE040 refuses a data source or connection made from a connection string by hand where the app composes or
 connects. A Unix socket passes; a data source verified some other way says so, `o.VerifiedElsewhere = "<why>"`, and the
 Host's start says it again, with the reason, every time. `dotnet levee dev`, `Levee.Testing` and the scaffold give and
 read these settings; `LeveePostgres` serves verified TLS, so a test's Host connects as production's does.

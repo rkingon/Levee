@@ -81,6 +81,14 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
 
     public WorkScope Scope => scope;
 
+    internal IsolationTarget Target => target;
+
+    /// <summary>
+    /// Under a fill kept across scopes: its transaction, as the server names it, and every relation it held as it finished beginning,
+    /// before its handler could send anything. A read it sends finds by these what it has held since before that read began.
+    /// </summary>
+    internal (string Transaction, long[] Relations)? HeldAtBegin { get; set; }
+
     public string? MemberRole { get; init; }
 
     public string? MemberParentRole { get; init; }

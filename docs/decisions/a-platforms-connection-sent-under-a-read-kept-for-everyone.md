@@ -1,6 +1,6 @@
 ---
 status: built
-release: 0.10.0
+release: next
 from: a consumer
 ---
 
@@ -14,7 +14,10 @@ from such a column the platform's; the send still opens it only in the operation
 many sends down, every other credential is refused before it opens, has a token or is sent, as before: a tenant's
 connection's (one a platform operation loaded included), its own OAuth client's, a signed send's rotation with any key
 not the platform's, one made from text, an exchange's whatever it would hand back, a header that authenticates set by
-hand, a tenant's endpoint.
+hand, a tenant's endpoint. A read held to a member or a parent that the fill sends reads in one snapshot taken before it
+locks the table, so its proof counts only where a unit it was sent under (the fill's, or a read between) holds the same
+table on the same database and connection settings since before that snapshot began; anywhere else (a connection chosen
+per call to another database) the credential is refused, saying why, before it opens.
 
 **Why:** a lookup billed per send and answered alike to every tenant was paid once per tenant, or kept by hand outside
 Levee, because the only credential a fill took was the provider's own setting, and the platform's account was a

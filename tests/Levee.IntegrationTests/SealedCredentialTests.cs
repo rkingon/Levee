@@ -37,16 +37,27 @@ public sealed partial class SealedCredentialTests(PostgresFixture postgres) : IC
         _ring.Delete(recursive: true);
     }
 
+    /// <param name="app">The database the app's context connects to; the fixture's unset.</param>
+    /// <param name="elsewhere">Where its context connects instead, chosen per call, while <see cref="ConnectionRoute.Elsewhere"/> is set.</param>
     private IHost Build(bool keyRing = true, string application = "levee-sealed-tests", string tokenUrl = "https://auth.ledger.test/oauth2/token",
-        string? meterMovedTo = null, Action<IServiceCollection>? more = null)
+        string? meterMovedTo = null, Action<IServiceCollection>? more = null, string? app = null, string? elsewhere = null, Action<LeveeOptions>? levee = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.AddProvider(_logs);
         builder.Configuration["Sample:BannedWords"] = "none";
-        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
-        builder.Services.AddDbContext<MeterConnectionsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app ?? postgres.App));
+        if (elsewhere is null)
+        {
+            builder.Services.AddDbContext<MeterConnectionsDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        }
+        else
+        {
+            builder.Services.AddKeyedSingleton(nameof(elsewhere), (_, _) => NpgsqlDataSource.Create(elsewhere));
+            builder.Services.AddDbContext<MeterConnectionsDb>((sp, o) => o.UseNpgsql(ConnectionRoute.Elsewhere
+                ? sp.GetRequiredKeyedService<NpgsqlDataSource>(nameof(elsewhere)) : sp.GetRequiredService<NpgsqlDataSource>()));
+        }
         builder.Services.AddScoped<IConnections, EfConnections>();
-        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveeOperations(builder.Configuration, levee);
         builder.Services.AddLeveePostgres<MeterConnectionsDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
