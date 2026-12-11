@@ -1087,7 +1087,10 @@ migrationBuilder.EnableFeed("notes", "Id"); // each insert's transaction its own
 ```
 <!-- end-snippet -->
 
-The rows already there get the migration's transaction. `EnableFeed` adds two triggers: each insert's `levee_txid` is set to
+Where `notes` is an aggregate's table, the migration that adds it ends as any such migration does, with
+`migrationBuilder.HoldAggregates<AppDbContext>()` (after `UpgradeLeveeSchema()` on an installation from an earlier
+release): a Host refuses to start while an aggregate's tables aren't held. The rows already there get the migration's
+transaction. `EnableFeed` adds two triggers: each insert's `levee_txid` is set to
 its own transaction, whatever the insert says, and an update of `levee_txid` or the key is refused, so no row is ever
 placed behind a cursor already handed out. The key is one column of a uuid, an integer or text, or a typed id converted
 to one.
