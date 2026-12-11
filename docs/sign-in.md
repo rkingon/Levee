@@ -1446,22 +1446,37 @@ internal sealed class OutboxMailer(OutboxSettings settings, TimeProvider time) :
     public async Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct)
     {
         Directory.CreateDirectory(settings.Directory);
-        // Named by the key, as the vendor holds it: a repeat keeps the message first written. Hashed, so no address is in a
-        // file's name and no key is too long for one.
+        // Named by the key, as the vendor holds it: hashed, so no address is in a file's name and no key is too long for one.
         var sent = Path.Combine(settings.Directory, $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))}.eml");
-        if (File.Exists(sent))
+        // Made only if it isn't there, so of two sends with one key the first is kept; a code is a credential, so the file is
+        // its owner's alone.
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
         {
-            return Unit.Value;
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
-        var writing = Path.Combine(settings.Directory, $"{Guid.NewGuid():N}.tmp");
-        await File.WriteAllTextAsync(writing, $"Date: {time.GetUtcNow():R}\nTo: {mail.To ?? mail.Tenant}\nSubject: {mail.Subject}\n\n{mail.Body}\n", ct);
+        FileStream file;
         try
         {
-            File.Move(writing, sent, overwrite: false);
+            file = new FileStream(sent, options);
         }
         catch (IOException) when (File.Exists(sent))
         {
-            File.Delete(writing);
+            return Unit.Value;
+        }
+        try
+        {
+            await using (file)
+            {
+                await file.WriteAsync(Encoding.UTF8.GetBytes(
+                    $"Date: {time.GetUtcNow():R}\nTo: {mail.To ?? mail.Tenant}\nSubject: {mail.Subject}\n\n{mail.Body}\n"), ct);
+            }
+        }
+        catch
+        {
+            // Unwritten, it's no send: the next with its key writes it whole.
+            File.Delete(sent);
+            throw;
         }
         return Unit.Value;
     }
@@ -1490,17 +1505,19 @@ steps, in this order, each building and its tests passing:
 2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)); the scaffold's `Member` is
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).
-3. **What sign-in sends, with its tests:** the operations the Host's methods will name (a code's delivery, a guest's work
-   kept) and their handlers ([You write](#you-write)); the mail port a code goes out through, bound to the vendor's
-   adapter in production (`dotnet levee generate adapter`, [Providers](providers.md#you-write)) and to one of the app's
-   own in development ([In development](#in-development)); and the policy's grants: sign-in's access to the system that
-   sends it (`SystemPrincipal { Subject: "levee.identity" }`, [Security](security.md#you-write)) and the records the app
-   adds, beside the scaffold's grants to `Member`. Their tests come with them: each operation sent through the dispatcher
-   as `new SystemPrincipal("levee.identity")`, since an operation no test sends doesn't build
-   ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and the policy's own, what it grants and what
-   it refuses, a member sending sign-in's among them, refused with the code the app's policy gives
-   ([Testing](testing.md#the-access-policys-own-tests)). The Host is still on the stand-in, so they run on the scaffold's
-   fixture as it is. `dotnet levee catalog --write` records the new operations.
+3. **What sign-in sends, with its tests:** the operations the Host's methods will name (a code's delivery, a guest's
+   work kept) and their handlers ([You write](#you-write)); the mail port a code goes out through, bound to one of the
+   app's own in development ([In development](#in-development)) and to its vendor's in production
+   (`dotnet levee generate adapter <Vendor> --port IMailer --transport http --acts bykey --write`, its request mapped
+   from the `Mail` and its generated test finished, the vendor's settings set where it's chosen,
+   [Scaffolding an adapter](providers.md#scaffolding-an-adapter)); and the policy's grants: sign-in's access to the
+   system that sends it (`SystemPrincipal { Subject: "levee.identity" }`, [Security](security.md#you-write)) and the
+   records the app adds, beside the scaffold's grants to `Member`. Their tests come with them: each operation sent
+   through the dispatcher as `new SystemPrincipal("levee.identity")`, since an operation no test sends doesn't build
+   ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and the policy's own, what it grants and
+   what it refuses, a member sending sign-in's among them, refused with the code the app's policy gives
+   ([Testing](testing.md#the-access-policys-own-tests)). The Host is still on the stand-in, so they run on the
+   scaffold's fixture as it is. `dotnet levee catalog --write` records the new operations.
 4. **The tests' store:** the fixture makes the identity role, migrates sign-in's store and grants it, as the Tool will,
    and gives the Host the role's login (`Postgres:Logins:identity:Username` and `Password`)
    ([Testing](testing.md#you-write)). Nothing reads them yet; the next step's Host does, from its first test.

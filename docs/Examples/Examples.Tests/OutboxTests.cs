@@ -38,6 +38,39 @@ public sealed class OutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task Two_sends_at_once_with_one_key_write_one_message_its_owners_alone()
+    {
+        await using var services = Services(("Providers:Mail", "outbox"), ("Outbox:Directory", _outbox.FullName));
+        var mailer = services.GetRequiredService<IMailer>();
+
+        var sends = await Task.WhenAll(Enumerable.Range(0, 8).Select(i =>
+            Task.Run(() => mailer.SendAsync(new Mail("acme", "Your code", $"code {i}", To: "ada@example.com"), "sign-in:ada", Ct), Ct)));
+
+        Assert.All(sends, sent => Assert.True(sent.IsSuccess));
+        var file = Assert.Single(_outbox.GetFiles());
+        Assert.Matches(@"\n\ncode \d\n$", await File.ReadAllTextAsync(file.FullName, Ct));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(file.FullName));
+        }
+    }
+
+    [Fact]
+    public async Task A_send_cancelled_as_it_writes_leaves_nothing_for_its_key()
+    {
+        await using var services = Services(("Providers:Mail", "outbox"), ("Outbox:Directory", _outbox.FullName));
+        var mailer = services.GetRequiredService<IMailer>();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => mailer.SendAsync(new Mail("acme", "Your code", "123456"), "sign-in:ada", cancelled.Token));
+        var again = await mailer.SendAsync(new Mail("acme", "Your code", "123456"), "sign-in:ada", Ct);
+
+        Assert.True(again.IsSuccess);
+        Assert.EndsWith("\n\n123456\n", await File.ReadAllTextAsync(Assert.Single(_outbox.GetFiles()).FullName, Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_outbox_chosen_without_its_directory_is_refused_naming_it()
     {
         using var services = Services(("Providers:Mail", "outbox"));

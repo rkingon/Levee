@@ -702,14 +702,16 @@ public sealed partial class IdentityHostTests
         using (var root = Traced.Root())
         {
             refused = sweeps.Begun(root.TraceId);
-            await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
+            var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
                 map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+            Assert.StartsWith("The resource Elsewhere offers 'signed-in'", refusal.Message, StringComparison.Ordinal);
         }
         using (var root = Traced.Root())
         {
             var swept = sweeps.Begun(root.TraceId);
             await using var started = await HostAsync(db);
             await swept.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await started.StopAsync(Ct);
         }
 
         // Begun before the refusal, a sweep would meet a container being disposed, logged beside it as a database's failure.
