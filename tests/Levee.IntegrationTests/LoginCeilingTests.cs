@@ -107,6 +107,8 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         var settings = Settings(postgres, ("Postgres:Logins:app:MaxConnections", "3"));
         var unpooled = Assert.Throws<InvalidOperationException>(() =>
             LeveeDataSource.Create(settings, Development, "app", o => o.Builder = b => b.ConnectionStringBuilder.Pooling = false));
+        var single = Assert.Throws<InvalidOperationException>(() =>
+            LeveeDataSource.Create(settings, Development, "app", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 1));
         var listed = Assert.Throws<InvalidOperationException>(() =>
             LeveeDataSource.Create(settings, Development, "app", o => o.Builder = b => b.ConnectionStringBuilder.Host += ",replica.test"));
         var built = 0;
@@ -116,8 +118,9 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
 
         Assert.Contains("The app login's data source can't be held to Postgres:Logins:app:MaxConnections (3): Pooling is off", unpooled.Message, StringComparison.Ordinal);
         Assert.Contains("its Host is a list", listed.Message, StringComparison.Ordinal);
+        Assert.Contains("its builder sets Maximum Pool Size 1", single.Message, StringComparison.Ordinal);
         Assert.Contains("The app login's data source, as built again beside an operation, can't be held", beside.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: where a login has a ceiling, leave Pooling on and set Postgres:Host to one host", unpooled.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: where a login has a ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host", unpooled.Message, StringComparison.Ordinal);
     }
 
     private IHost Drained(params (string Name, RecordingDrain Drain, Func<IServiceProvider, NpgsqlDataSource> Source)[] drains)
@@ -292,5 +295,85 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         var refused = Assert.IsType<InvalidOperationException>(failed.InnerException);
 
         Assert.Contains("SampleDbContext's, listening for signals, and the one held before it", refused.Message, StringComparison.Ordinal);
+    }
+
+    // A library's store, as sign-in's is: a context of its own whose connections open outside an operation.
+    [SeparateContext("Levee.IdentityStandIn")]
+    private sealed class StoreDb(DbContextOptions<StoreDb> options) : DbContext(options);
+
+    [Fact]
+    public async Task A_separate_contexts_data_source_chosen_per_call_is_refused_before_it_opens_where_another_of_its_login_is_held()
+    {
+        var settings = Settings(postgres, ("Postgres:Logins:app:MaxConnections", "3"));
+        await using var first = LeveeDataSource.Create(settings, Production, "app");
+        await using var second = LeveeDataSource.Create(settings, Production, "app");
+        var pick = first;
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "list";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(first));
+        builder.Services.AddLeveeSeparateContext<StoreDb>(o => o.UseNpgsql(pick));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        using var host = builder.Build();
+        async Task OpenAsync()
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<StoreDb>();
+            await store.Database.OpenConnectionAsync(Ct);
+            await store.Database.CloseConnectionAsync();
+        }
+        await OpenAsync();
+        pick = second;
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(OpenAsync);
+        pick = first;
+        await OpenAsync();
+
+        Assert.Contains("StoreDb's, chosen per call, and the one held before it", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A context's connection replaced by one its data source didn't make is no longer that source's: its TLS and its writes beside are the connection's own.</summary>
+    [Fact]
+    public async Task A_contexts_connection_replaced_is_never_taken_for_its_providers_data_source()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(_ => LeveeDataSource.Create(Settings(postgres), Production, "app"));
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql());
+        using var host = builder.Build();
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
+        Assert.Same(host.Services.GetRequiredService<NpgsqlDataSource>(), DatabaseTls.Of(db).Source);
+
+        await using var other = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.App) { ApplicationName = "elsewhere" }.ConnectionString);
+        db.Database.SetDbConnection(other);
+
+        Assert.Null(DatabaseTls.Of(db).Source);
+    }
+
+    /// <summary>A watch already reading when its listener drops, and reconnects given another data source of the login, is answered the refusal too.</summary>
+    [Fact]
+    public async Task A_watch_already_reading_is_answered_the_refusal_of_its_listener_reconnecting_to_another_data_source()
+    {
+        var settings = Settings(postgres, ("Postgres:Logins:app:MaxConnections", "3"));
+        var application = $"c{Guid.CreateVersion7():N}";
+        await using var first = LeveeDataSource.Create(settings, Production, "app", o => o.Builder = b => b.ConnectionStringBuilder.ApplicationName = application);
+        await using var second = LeveeDataSource.Create(settings, Production, "app");
+        var pick = first;
+        using var host = Chosen(() => pick);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var ada = new Member($"ada@{tenant}", tenant);
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        watching.CancelAfter(TimeSpan.FromSeconds(20));
+        var watch = (await dispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
+        Assert.True(await watch.MoveNextAsync());
+        pick = second;
+
+        await postgres.ExecuteAsync($"select pg_terminate_backend(pid) from pg_stat_activity where application_name = '{application}' and query like 'listen %'");
+        var refused = await Assert.ThrowsAnyAsync<Exception>(async () => await watch.MoveNextAsync());
+
+        Assert.Contains("listening for signals, and the one held before it", refused.ToString(), StringComparison.Ordinal);
     }
 }

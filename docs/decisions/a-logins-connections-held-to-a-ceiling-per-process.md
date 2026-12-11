@@ -11,8 +11,8 @@ the login's connections. Npgsql bounds a pool, not a login, so the login's two p
 for Levee's writes beside an operation (a billed send's record), which an operation holding its own still reaches, and
 the operations' pool has the rest. The least is 3, for work that holds one connection while it takes another (a Host's
 signal listener, a consent's turn). Across the Host's holders of the login (its contexts, sign-in's store, Oxbow's, each
-drain's, a data source chosen per call), the start refuses two data sources of one login, and an operation given a second
-is refused before it connects: the login's data source is made once and handed to each. Unpooled, or given a host list
+drain's, a data source chosen per call), the start refuses two data sources of one login, and an operation, a separate context or
+the signal listener given a second is refused before it connects: the login's data source is made once and handed to each. Unpooled, or given a host list
 (a pool per host), a data source with a ceiling is refused as it's made. Unset, nothing changes.
 [A login's connections](../postgres.md#a-logins-connections) has the shape.
 

@@ -133,12 +133,13 @@ public static class LeveeDataSource
         }
         // Npgsql bounds a pool, not a login: unpooled, every connection opened is a new one; given a host list, it keeps a
         // pool per host, each to its maximum.
-        string? Unheld(NpgsqlConnectionStringBuilder settings) => ceiling is null ? null
+        string? Unheld(NpgsqlConnectionStringBuilder settings, bool beside) => ceiling is null ? null
             : !settings.Pooling ? "Pooling is off, so every connection opened is a new one"
             : settings.Host?.Contains(',', StringComparison.Ordinal) == true ? $"its Host is a list ({settings.Host}), and each host gets a pool of its own"
+            : !beside && settings.MaxPoolSize < 2 ? $"its builder sets Maximum Pool Size {settings.MaxPoolSize}, and work that holds one connection while it takes another (a signal listener beside an operation, a consent's turn) needs two"
             : null;
         var source = Builder(beside: false).Build();
-        if (Unheld(new NpgsqlConnectionStringBuilder(source.ConnectionString)) is { } unheld)
+        if (Unheld(new NpgsqlConnectionStringBuilder(source.ConnectionString), beside: false) is { } unheld)
         {
             source.Dispose();
             throw new InvalidOperationException(DataSourceChecks.CeilingUnheld.Format(login, "", ceiling!.Value, unheld));
@@ -156,7 +157,7 @@ public static class LeveeDataSource
         DatabaseTls.Made.AddOrUpdate(source, new MadeDataSource(options.VerifiedElsewhere, login, ceiling, new Lazy<NpgsqlDataSource>(() =>
         {
             var beside = Builder(beside: true).Build();
-            if (Unheld(new NpgsqlConnectionStringBuilder(beside.ConnectionString)) is { } unheldBeside)
+            if (Unheld(new NpgsqlConnectionStringBuilder(beside.ConnectionString), beside: true) is { } unheldBeside)
             {
                 beside.Dispose();
                 throw new InvalidOperationException(DataSourceChecks.CeilingUnheld.Format(login, ", as built again beside an operation,", ceiling!.Value, unheldBeside));
@@ -228,13 +229,19 @@ internal static class DatabaseTls
 
     /// <summary>
     /// The data source a context's connections come from, as its provider chose it (given to <c>UseNpgsql</c>, configured, or
-    /// the app's registered one); null where it was given a connection string or a connection. With that connection string.
+    /// the app's registered one); null where it was given a connection string or a connection, or its connection was replaced
+    /// by one the source didn't make. With that connection string.
     /// </summary>
-    public static HeldDatabase Of(DbContext db) => new(
+    public static HeldDatabase Of(DbContext db)
+    {
 #pragma warning disable EF1001 // The data source a context's provider chose is read nowhere else.
-        Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Npgsql.EntityFrameworkCore.PostgreSQL.Storage.Internal.INpgsqlRelationalConnection>(db).DataSource,
+        var source = Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Npgsql.EntityFrameworkCore.PostgreSQL.Storage.Internal.INpgsqlRelationalConnection>(db).DataSource;
 #pragma warning restore EF1001
-        db.Database.GetDbConnection().ConnectionString);
+        var connection = db.Database.GetDbConnection().ConnectionString;
+        // The provider keeps naming its source after SetDbConnection replaced the connection, so only one with the source's
+        // own settings is the source's.
+        return new(source is not null && Key(source.ConnectionString) == Key(connection) ? source : null, connection);
+    }
 
     /// <summary>
     /// Why <paramref name="held"/> may not connect here, or null: verified TLS, a socket, or a data source Levee made that says
@@ -402,6 +409,39 @@ internal sealed class CeilingChecked
 }
 
 /// <summary>
+/// A separate context's connection, which opens outside an operation's unit of work, held as an operation's is before it
+/// opens: its data source chosen as each scope configures it.
+/// </summary>
+internal sealed class CeilingOpening : Microsoft.EntityFrameworkCore.Diagnostics.DbConnectionInterceptor
+{
+    public static CeilingOpening Instance { get; } = new();
+
+    public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult ConnectionOpening(System.Data.Common.DbConnection connection,
+        Microsoft.EntityFrameworkCore.Diagnostics.ConnectionEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult result)
+    {
+        Verify(eventData.Context);
+        return result;
+    }
+
+    public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult> ConnectionOpeningAsync(System.Data.Common.DbConnection connection,
+        Microsoft.EntityFrameworkCore.Diagnostics.ConnectionEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult result,
+        CancellationToken cancellationToken = default)
+    {
+        Verify(eventData.Context);
+        return ValueTask.FromResult(result);
+    }
+
+    private static void Verify(DbContext? db)
+    {
+        if (db is not null && Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptions>(db)
+            .FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>()?.ApplicationServiceProvider?.GetService<CeilingChecked>() is { } ceilings)
+        {
+            ceilings.Verify(DatabaseTls.Of(db).Source, $"{db.GetType().Name}'s, chosen per call");
+        }
+    }
+}
+
+/// <summary>
 /// Whether this process connects unverified (Development, or no host environment at all: fail closed), and each data source
 /// already judged, so one a later scope chooses (a connection chosen per call) is held before its first operation connects.
 /// </summary>
@@ -478,13 +518,13 @@ internal static class DataSourceChecks
 
     public static readonly StartupCheck CeilingSplit = new("Postgres connections",
         "Postgres:Logins:{0}:MaxConnections holds the {0} login to {1} connections in this process, but {3} data sources of the login's "
-        + "are held here, each made by LeveeDataSource.Create with pools of its own ({2}), so together they'd open up to {1} each. "
+        + "are held here, each made by LeveeDataSource.Create with pools of its own ({2}), and no pool holds another's to it. "
         + "Fix: make the login's data source once and hand that one to each: var <yourDataSource> = LeveeDataSource.Create(configuration, "
         + "environment, \"{0}\"); then _ => <yourDataSource> wherever one is asked for (o.DataSource = _ => <yourDataSource> for each drain).");
 
     public static readonly StartupCheck CeilingUnheld = new("Postgres connections",
         "The {0} login's data source{1} can't be held to Postgres:Logins:{0}:MaxConnections ({2}): {3}. Fix: where a login has a "
-        + "ceiling, leave Pooling on and set Postgres:Host to one host; to bound each pool of a host list instead, leave MaxConnections unset "
+        + "ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host; to bound each pool of a host list instead, leave MaxConnections unset "
         + "and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, \"{0}\", "
         + "o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).");
 

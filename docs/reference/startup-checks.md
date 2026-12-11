@@ -764,13 +764,13 @@ Each is refused before anything connects. Fix: build each with LeveeDataSource.C
 ### Ceiling split
 
 ```text wrap
-Postgres:Logins:…:MaxConnections holds the … login to … connections in this process, but … data sources of the login's are held here, each made by LeveeDataSource.Create with pools of its own (…), so together they'd open up to … each. Fix: make the login's data source once and hand that one to each: var <yourDataSource> = LeveeDataSource.Create(configuration, environment, "…"); then _ => <yourDataSource> wherever one is asked for (o.DataSource = _ => <yourDataSource> for each drain).
+Postgres:Logins:…:MaxConnections holds the … login to … connections in this process, but … data sources of the login's are held here, each made by LeveeDataSource.Create with pools of its own (…), and no pool holds another's to it. Fix: make the login's data source once and hand that one to each: var <yourDataSource> = LeveeDataSource.Create(configuration, environment, "…"); then _ => <yourDataSource> wherever one is asked for (o.DataSource = _ => <yourDataSource> for each drain).
 ```
 
 ### Ceiling unheld
 
 ```text wrap
-The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on and set Postgres:Host to one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
+The … login's data source… can't be held to Postgres:Logins:…:MaxConnections (…): …. Fix: where a login has a ceiling, leave Pooling on, the operations' pool at two or more, and Postgres:Host one host; to bound each pool of a host list instead, leave MaxConnections unset and set the pools' size in the data source's builder: LeveeDataSource.Create(configuration, environment, "…", o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = <YourPoolSize>).
 ```
 
 ## Product events

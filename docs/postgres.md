@@ -681,12 +681,12 @@ Postgres__Logins__identity__MaxConnections=4
   runs at once, plus one.
 - **Held in a Host's process, across what it holds of the login:** its contexts, a separate context (sign-in's store), Oxbow's,
   each drain's, its signal listener and a data source chosen per call. Two data sources of one login there would each be
-  held to the ceiling alone, so the Host's start refuses them, naming each, and an operation given a second one is
-  refused before it connects: make the login's data source once and hand that one to each (two drains on one login:
+  held to the ceiling alone, so the Host's start refuses them, naming each, and an operation, a separate context or
+  the listener given a second one is refused before it connects, every watch answered the refusal: make the login's data source once and hand that one to each (two drains on one login:
   `var drain = LeveeDataSource.Create(...)`, then `o.DataSource = _ => drain` for both). A login is its settings' key,
   whatever its case.
 - **Refused as it's made:** a value that isn't a whole number from 3; `Pooling=false`, since every connection opened is
-  then a new one; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
+  then a new one; an operations' pool the builder holds under two; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
   beside an operation is turned unpooled by the callback, it's refused as it's first built.
 - **Outside it:** a drain given `o.ConnectionString`, and a context given a connection string, whose connection beside
   an operation is a clone; a Tool's data sources, which no start holds, and a second Host built in the same process

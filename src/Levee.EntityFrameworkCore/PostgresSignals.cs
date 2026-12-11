@@ -196,6 +196,11 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
                     {
                         _ready!.TrySetException(e);
                     }
+                    // Those already watching, from before a drop, are answered it too, never left waiting on a listener that's gone.
+                    foreach (var watching in _watchers.Keys)
+                    {
+                        watching.Writer.TryComplete(e);
+                    }
                     return;
                 }
                 var connection = (NpgsqlConnection)db.Database.GetDbConnection();

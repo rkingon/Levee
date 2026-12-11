@@ -90,15 +90,18 @@ public sealed class ScopeFunctionTests(OwnPostgresFixture postgres) : IClassFixt
     {
         var tenant = $"t{Guid.CreateVersion7():N}";
         await SeedAsync(tenant);
+        var audited = Guid.CreateVersion7();
+        await postgres.ExecuteAsync($"insert into levee_audit (id, at, scope, subject, operation, input) values ('{audited}', now(), '{tenant}', 'ada', 'notes.create', '{{}}')");
+        var queued = await postgres.CountAsync("insert into oxbow_job (kind, args) values ('probe.seeded', '{}') returning id");
 
         Assert.Equal(1, await CountAsync(postgres.App, "select count(*) from notes", tenant, platform: false));
         Assert.Equal(1, await CountAsync(postgres.App, $"select (levee_billed_send_scope() = '{tenant}')::int", tenant, platform: false));
         Assert.Equal(0, await CountAsync(postgres.App, "select count(*) from levee_billed_send", tenant, platform: false));
         Assert.Equal(0, await CountAsync(postgres.App, "select count(*) from levee_once", tenant, platform: false));
-        Assert.Equal(0, await CountAsync(postgres.App, "select count(*) from levee_audit", tenant, platform: false));
-        Assert.True(await CountAsync(postgres.Drain, "select count(*) from levee_audit", "", platform: false) >= 0);
+        Assert.Equal(1, await CountAsync(postgres.App, "select count(*) from levee_audit", tenant, platform: false));
+        Assert.Equal(1, await CountAsync(postgres.Drain, $"select count(*) from levee_audit where id = '{audited}'", "", platform: false));
         Assert.True(await CountAsync(postgres.Drain, "select count(*) from levee_audit_aggregate", "", platform: false) >= 0);
-        Assert.True(await CountAsync(postgres.Jobs, "select count(*) from oxbow_job", "", platform: false) >= 0);
+        Assert.Equal(1, await CountAsync(postgres.Jobs, $"select count(*) from oxbow_job where id = {queued}", "", platform: false));
         Assert.Equal(2, await CountAsync(postgres.Owner, $"select count(*) from notes where tenant like '%{tenant}'", "", platform: true));
     }
 
