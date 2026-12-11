@@ -21,6 +21,7 @@ public sealed class AcmeRepliesTests : IAsyncDisposable
         {
             ["Providers:ShippingRates"] = "embedded",
             ["Providers:Payments"] = "acme",
+            ["Providers:Mail"] = "acme",
             ["AcmePay:Url"] = "https://pay.acme.test/",
             ["AcmePay:Key"] = "key-1",
         }).Build();

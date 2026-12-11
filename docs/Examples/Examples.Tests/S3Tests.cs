@@ -23,6 +23,7 @@ public sealed class S3Tests : IAsyncDisposable
         {
             ["Providers:ShippingRates"] = "embedded",
             ["Providers:Payments"] = "acme",
+            ["Providers:Mail"] = "acme",
             ["AwsS3:Url"] = "https://s3.acme.test/",
         }).Build();
         var services = new ServiceCollection().AddLogging().AddLeveeOperations(configuration);

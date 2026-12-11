@@ -82,6 +82,8 @@ public sealed class PipelineFixture : IAsyncLifetime
         Host = _app.WithWebHostBuilder(host =>
         {
             host.UseSetting("AcmeChat:Gateway", Chat.Url.ToString());
+            // The vendor's mail, whose wire the tests read, where Development's settings choose the outbox.
+            host.UseSetting("Providers:Mail", "acme");
             host.UseSetting("Postgres:Logins:identity:Username", "identity").UseSetting("Postgres:Logins:identity:Password", "identity");
             // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
             foreach (var (key, value) in _postgres.Settings)

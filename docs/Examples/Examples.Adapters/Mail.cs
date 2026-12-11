@@ -19,6 +19,7 @@ internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 
 internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
 
+[Adapter("acme")]
 internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
 {
     public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>

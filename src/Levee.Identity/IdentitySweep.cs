@@ -14,7 +14,7 @@ namespace Levee.Identity;
 /// lifetime, promotions decided and not finished, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
 /// </summary>
 internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
-    SignInMethods methods, TimeProvider time, ILogger<IdentitySweep> log) : BackgroundService
+    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, ILogger<IdentitySweep> log) : BackgroundService
 {
     public static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
 
@@ -22,6 +22,16 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Not before the Host has started: one refused by a check made as it listens is disposed without being stopped, and a
+        // sweep begun before then would fail on what's being disposed, logged beside the refusal as if the database had.
+        using (var started = CancellationTokenSource.CreateLinkedTokenSource(lifetime.ApplicationStarted, stoppingToken))
+        {
+            await Task.Delay(Timeout.Infinite, started.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        if (stoppingToken.IsCancellationRequested)
+        {
+            return;
+        }
         using var timer = new PeriodicTimer(Every, time);
         do
         {

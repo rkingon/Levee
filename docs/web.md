@@ -1394,10 +1394,12 @@ curl -X POST -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://loc
 
 ## Antiforgery
 
-Every request that isn't a GET carries the page's antiforgery token, whatever it binds: `<ViteAssets />` writes it into a
-meta tag, and the runtime sends it as a header on each request htmx makes. A plain form (no htmx) carries it as
-Blazor's `<AntiforgeryToken />`. Without it, or with one no longer valid, the request is refused 400,
-`antiforgery.invalid` ([error codes](reference/errors.md)), and nothing it would have sent reaches the platform.
+Every request that isn't a GET (or a HEAD, OPTIONS or TRACE) carries the page's antiforgery token, whatever it binds:
+`<ViteAssets />` writes it into a meta tag, and the runtime sends it as a header on each request htmx makes. A plain form
+(no htmx) carries it as Blazor's `<AntiforgeryToken />`. Without it, or with one no longer valid, the request is refused
+400, `antiforgery.invalid` ([error codes](reference/errors.md)), and nothing it would have sent reaches the platform. The
+refusal is answered as any failure is ([Failures and 422](#failures-and-422)): to htmx, the problem with its code; to a
+plain form's post, the status alone, its body the app's status page's.
 
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
   endpoint that signed in, so the next request isn't refused.

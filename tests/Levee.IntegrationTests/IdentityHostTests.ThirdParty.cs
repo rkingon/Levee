@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -688,6 +690,67 @@ public sealed partial class IdentityHostTests
             + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
         Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_refused_once_it_listens_never_sweeps_and_one_that_starts_does()
+    {
+        var db = await DatabaseAsync();
+        using var sweeps = new SweepsHeard();
+
+        Task refused;
+        using (var root = Traced.Root())
+        {
+            refused = sweeps.Begun(root.TraceId);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
+                map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+        }
+        using (var root = Traced.Root())
+        {
+            var swept = sweeps.Begun(root.TraceId);
+            await using var started = await HostAsync(db);
+            await swept.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        }
+
+        // Begun before the refusal, a sweep would meet a container being disposed, logged beside it as a database's failure.
+        Assert.False(refused.IsCompleted);
+    }
+
+    /// <summary>A sweep begun in a trace the test asked after: its advisory lock taken, as Npgsql traces the command.</summary>
+    private sealed class SweepsHeard : IDisposable
+    {
+        private readonly ActivityListener _listener;
+        private readonly ConcurrentQueue<(ActivityTraceId Trace, TaskCompletionSource Sweep)> _asked = new();
+
+        public SweepsHeard()
+        {
+            _listener = new()
+            {
+                ShouldListenTo = source => source.Name == "Npgsql",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = a =>
+                {
+                    foreach (var (trace, sweep) in _asked)
+                    {
+                        if (trace == a.TraceId && a.TagObjects.Any(t => $"{t.Value}".Contains("pg_try_advisory_lock", StringComparison.Ordinal)))
+                        {
+                            sweep.TrySetResult();
+                        }
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        /// <summary>Completed once a sweep begins in <paramref name="trace"/>, asked before anything in it runs.</summary>
+        public Task Begun(ActivityTraceId trace)
+        {
+            var sweep = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _asked.Enqueue((trace, sweep));
+            return sweep.Task;
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     [Fact]
