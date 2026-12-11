@@ -148,23 +148,6 @@ internal sealed class EndSessionHint : IOpenIddictServerHandler<OpenIddictServer
         return null;
     }
 
-    /// <summary>
-    /// Whether the hint is an ID token a third-party client was given: it names a member and none of their sign-ins, so it signs
-    /// no browser out unasked.
-    /// </summary>
-    public static async Task<bool> DelegatedAsync(HttpContext http, IOpenIddictApplicationManager applications)
-    {
-        foreach (var audience in Of(http)?.Audiences ?? [])
-        {
-            if (await applications.FindByClientIdAsync(audience, http.RequestAborted) is { } application
-                && ThirdParty.Kind(await applications.GetPropertiesAsync(application, http.RequestAborted)) is not null)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
     private sealed record Hint(string Subject, string? Session, IReadOnlyList<string> Audiences);
 }
 

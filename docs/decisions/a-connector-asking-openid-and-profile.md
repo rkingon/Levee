@@ -9,7 +9,9 @@ from: a consumer
 Built: a third-party client may ask OpenID Connect's `openid` and `profile` beside the words it wants, or instead of them.
 They're never access words: a request naming only those (and `offline_access`) asks for what one naming none does, the
 resource's every word, shown on the consent page as ever. `openid` granted issues an ID token naming the member by `sub`
-alone; `profile` adds nothing. A client already kept (a registration, a metadata document's cached row) asks for them as
+alone, with when they signed in (`auth_time`) and, as its `sid`, the consent, never the browser's sign-in, so as a
+sign-out's hint it signs no browser out unasked, a provider of 0.12.1 beside it during a deploy included; `profile` adds
+nothing. A client already kept (a registration, a metadata document's cached row) asks for them as
 it is, with no registering again. A refresh that names its scope is still issued the words it names, and refused when it
 names none of them ([Third-party clients](../sign-in.md#third-party-clients)).
 

@@ -181,7 +181,7 @@ public static class IdentityEndpoints
             var proof = Proof.Of(cookie, guest: false);
             var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
             return Refusal(decided with { Kind = decided.Kind == Caller.Person ? Caller.Person : null })
-                ?? await delegates.AuthorizeAsync(http, request, application, user, proof);
+                ?? await delegates.AuthorizeAsync(http, request, application, user, proof, proved?.At);
         }
         if (!methods.Any)
         {
@@ -579,8 +579,7 @@ public static class IdentityEndpoints
             // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
             var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
             // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
-            var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session)
-                && !await EndSessionHint.DelegatedAsync(http, applications);
+            var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session);
             if (!matched && cookie.Principal is not null)
             {
                 if (!methods.Any)

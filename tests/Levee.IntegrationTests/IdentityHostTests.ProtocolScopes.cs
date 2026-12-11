@@ -13,8 +13,9 @@ namespace Levee.IntegrationTests;
 /// </summary>
 public sealed partial class IdentityHostTests
 {
-    // What an ID token carries of OpenID Connect's and OpenIddict's own, beside the one claim about the member, sub.
-    private static readonly string[] Protocol = ["iss", "aud", "exp", "iat", "nbf", "azp", "at_hash", "c_hash", "jti", "oi_au_id", "oi_tkn_id", "nonce"];
+    // What an ID token carries of OpenID Connect's and OpenIddict's own (its session, when its member signed in), beside the one
+    // claim about the member, sub.
+    private static readonly string[] Protocol = ["iss", "aud", "exp", "iat", "nbf", "azp", "at_hash", "c_hash", "jti", "oi_au_id", "oi_tkn_id", "nonce", "sid", "auth_time"];
 
     private static JsonElement Payload(string jwt) =>
         JsonSerializer.Deserialize<JsonElement>(Convert.FromBase64String(Padded(jwt.Split('.')[1])));
@@ -45,13 +46,15 @@ public sealed partial class IdentityHostTests
         Assert.Equal(["integration", "keys", "offline_access", "openid", "profile"], Scopes(tokens));
         var id = Payload(tokens.GetProperty("id_token").GetString()!);
         Assert.Equal(ada, id.GetProperty("sub").GetString());
+        Assert.True(id.GetProperty("auth_time").GetInt64() > 0);
         Assert.DoesNotContain(id.EnumerateObject().Select(p => p.Name), n => n != "sub" && !Protocol.Contains(n));
         var called = await McpAsync(http, "tools/call", Call("identity_keys_list", new { scope = "acme" }), tokens.GetProperty("access_token").GetString());
         Assert.False(called.Body.GetProperty("result").TryGetProperty("isError", out var error) && error.GetBoolean(), called.Body.ToString());
 
         // Refreshed as it was granted; narrowed to what a refresh names, an ID token only where it names openid; naming no word, refused.
         var renewed = await RenewAsync(http, tokens);
-        Assert.Equal(ada, Payload(renewed.GetProperty("id_token").GetString()!).GetProperty("sub").GetString());
+        var renewedId = Payload(renewed.GetProperty("id_token").GetString()!);
+        Assert.Equal((ada, id.GetProperty("auth_time").GetInt64()), (renewedId.GetProperty("sub").GetString(), renewedId.GetProperty("auth_time").GetInt64()));
         var narrowed = await TokenAsync(http, ("grant_type", "refresh_token"), ("refresh_token", renewed.GetProperty("refresh_token").GetString()!),
             ("client_id", ClientId), ("resource", Mcp), ("scope", "openid integration"));
         Assert.Equal(["integration", "openid"], Scopes(narrowed, asked: "openid integration"));

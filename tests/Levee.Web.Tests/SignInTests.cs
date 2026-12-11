@@ -483,27 +483,40 @@ public sealed class SignInTests : IAsyncDisposable
         var refusedAt = await ChallengedAsync("/me?tab=2");
         var outageAt = await ChallengedAsync("/me");
         var failingAt = await ChallengedAsync("/me");
+        var proxiedAt = await ChallengedAsync("/me");
+        var guestAt = await ChallengedAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fdrafts");
+        var resumeAt = await ChallengedAsync(LeveeSignIn.GuestPath + "?returnUrl=%2Fdrafts&resume=1");
         _provider = form => form.Contains("code=down", StringComparison.Ordinal)
             ? throw new HttpRequestException("The provider can't be reached.")
-            : Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
-            {
-                Content = new StringContent("""{"error":"temporarily_unavailable"}""", Encoding.UTF8, "application/json"),
-            });
+            : Task.FromResult(form.Contains("code=proxied", StringComparison.Ordinal)
+                // A proxy's own page in front of the provider: nothing OAuth can read.
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("<html>Service Unavailable</html>", Encoding.UTF8, "text/html") }
+                : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("""{"error":"temporarily_unavailable"}""", Encoding.UTF8, "application/json"),
+                });
 
         using var refused = await CallbackAsync(refusedAt.Cookies, ("error", "access_denied"), ("state", refusedAt.State));
         using var stateless = await CallbackAsync(cookies: null, ("error", "access_denied"));
         using var unreachable = await CallbackAsync(outageAt.Cookies, ("code", "down"), ("state", outageAt.State));
         using var failing = await CallbackAsync(failingAt.Cookies, ("code", "fails"), ("state", failingAt.State));
+        using var proxied = await CallbackAsync(proxiedAt.Cookies, ("code", "proxied"), ("state", proxiedAt.State));
+        using var guest = await CallbackAsync(guestAt.Cookies, ("error", "access_denied"), ("state", guestAt.State));
+        using var resume = await CallbackAsync(resumeAt.Cookies, ("error", "access_denied"), ("state", resumeAt.State));
 
         // The provider's refusal, and a callback that brought no state back, are the callback's; the provider failing is the provider's.
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, stateless.StatusCode);
         Assert.Equal(HttpStatusCode.BadGateway, unreachable.StatusCode);
         Assert.Equal(HttpStatusCode.BadGateway, failing.StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, proxied.StatusCode);
         var page = await refused.Content.ReadAsStringAsync(Ct);
         Assert.Equal("text/html", refused.Content.Headers.ContentType!.MediaType);
         Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fme%3Ftab%3D2\"", page, StringComparison.Ordinal);
         Assert.Contains("Trace id: <code>", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2F\"", await stateless.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        // A guest's start, or its way back, is started again as one.
+        Assert.Contains("href=\"/_levee/guest?returnUrl=%2Fdrafts\"", await guest.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("href=\"/_levee/guest?returnUrl=%2Fdrafts&amp;resume=1\"", await resume.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 }

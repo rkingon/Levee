@@ -1177,7 +1177,8 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal`: the member, in the one partition they chose,
   held to the consented words as a key is (`access.not_granted`), never in no scope or joining one (`scope.violation`),
   and still to their membership. With `openid` granted, the client is given an ID token too, naming the member by `sub`
-  alone (which, as a sign-out's hint, signs no browser out unasked); `profile` adds nothing. Its scope key is the partition's own, compared exactly: a delegate consented in `acme`
+  alone, with `auth_time` and the consent as its `sid` (so, as a sign-out's hint, it signs no browser out unasked);
+  `profile` adds nothing. Its scope key is the partition's own, compared exactly: a delegate consented in `acme`
   reaches none of its sub-scopes (`acme:live`), whatever the member does there
   ([held](decisions/a-delegate-in-a-sub-scope.md)). The audit names the member and, in `client`, the client. An MCP tool it
   wasn't consented to is 403 `insufficient_scope`, naming the word.

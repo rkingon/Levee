@@ -454,9 +454,14 @@ public static partial class LeveeSignIn
         var trace = System.Diagnostics.Activity.Current?.Id ?? http.TraceIdentifier;
         LogSignInFailed(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)), context.Failure, trace);
         context.HandleResponse();
-        var again = http.Request.PathBase + SignInPath + QueryString.Create("returnUrl", Local(context.Properties?.RedirectUri));
-        // The provider failing is the provider's, which an operator watches 5xx for; anything else (a refusal, a lost state), the callback's.
-        http.Response.StatusCode = ProviderFailed(context.Failure) ? StatusCodes.Status502BadGateway : StatusCodes.Status400BadRequest;
+        // Started again as it was: a guest's start or its way back as a guest's, anyone else's as a sign-in.
+        var back = QueryString.Create("returnUrl", Local(context.Properties?.RedirectUri));
+        var again = http.Request.PathBase + (context.Properties?.Items.TryGetValue(GuestParameter, out var guest) == true
+            ? GuestPath + (guest == "resume" ? back.Add("resume", "1") : back)
+            : SignInPath + back);
+        // A refusal (the provider's answer, a state or correlation that didn't hold) is the callback's; anything else, the provider
+        // failing, out of reach or answering what can't be read, is the provider's, which an operator watches 5xx for.
+        http.Response.StatusCode = Refused(context.Failure) ? StatusCodes.Status400BadRequest : StatusCodes.Status502BadGateway;
         http.Response.ContentType = "text/html; charset=utf-8";
         http.Response.Headers.CacheControl = "no-store";
         await http.Response.WriteAsync($$"""
@@ -473,10 +478,10 @@ public static partial class LeveeSignIn
             """, http.RequestAborted);
     }
 
-    // Out of reach, or answering that it failed (OpenID Connect's handler keeps the provider's error in the exception's Data).
-    private static bool ProviderFailed(Exception? failure) =>
-        failure is not null && (failure is HttpRequestException or TimeoutException or TaskCanceledException
-            || failure.Data["error"] is "server_error" or "temporarily_unavailable" || ProviderFailed(failure.InnerException));
+    // OpenID Connect's handler fails a state or correlation that doesn't hold with an AuthenticationFailureException, and keeps
+    // the provider's own error in the exception's Data.
+    private static bool Refused(Exception? failure) =>
+        failure is AuthenticationFailureException || failure?.Data["error"] is string error && error is not ("server_error" or "temporarily_unavailable");
 
     [LoggerMessage(LogLevel.Warning, "A sign-in at the identity provider didn't finish ({TraceId}).")]
     private static partial void LogSignInFailed(ILogger logger, Exception? exception, string traceId);
