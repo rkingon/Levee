@@ -324,3 +324,7 @@ static Levee.Web.LeveeSignIn.LeveeCaller(this System.Security.Claims.ClaimsPrinc
 const Levee.Web.LeveeSignIn.GuestLinkPath = "/_levee/guest/link" -> string!
 const Levee.Web.LeveeSignIn.GuestPath = "/_levee/guest" -> string!
 const Levee.Web.LeveeSignIn.SignInPath = "/_levee/sign-in" -> string!
+Levee.Web.LeveeSignInOptions.SignInPath.get -> string!
+Levee.Web.LeveeSignInOptions.SignInPath.set -> void
+static Levee.Web.LeveeSignIn.SignOut(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!
+static Levee.Web.LeveeSignIn.SignInAsGuestAsync(this Microsoft.AspNetCore.Http.HttpContext! http, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Caller>>!

@@ -179,3 +179,4 @@ static Levee.Testing.LeveeEd25519Webhook.Delivery(string! path, byte[]! privateK
 static Levee.Testing.LeveeEd25519Webhook.PublicKey(byte[]! privateKey) -> byte[]!
 static Levee.Testing.SignInCallers.ParentClientAdmission(string! parent) -> Levee.ParentClientAdmitter!
 static Levee.Testing.VerifiedAddressBookServiceCollectionExtensions.AddLeveeVerifiedAddressBook(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Levee.Testing.VerifiedAddressBook!
+Levee.Testing.VerifiedAddressBook.Vouch(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!

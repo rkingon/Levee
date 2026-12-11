@@ -202,3 +202,5 @@ override Levee.Identity.ParentClientAttempt.GetHashCode() -> int
 override Levee.Identity.ParentClientAttempt.ToString() -> string!
 static Levee.Identity.ParentClientAttempt.operator !=(Levee.Identity.ParentClientAttempt? left, Levee.Identity.ParentClientAttempt? right) -> bool
 static Levee.Identity.ParentClientAttempt.operator ==(Levee.Identity.ParentClientAttempt? left, Levee.Identity.ParentClientAttempt? right) -> bool
+static Levee.Identity.LeveeIdentitySetup.PersonAsync(Npgsql.NpgsqlDataSource! owner, string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!
+static Levee.Identity.LeveeIdentitySetup.WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

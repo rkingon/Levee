@@ -1,2 +1,1 @@
 #nullable enable
-Levee.Testing.VerifiedAddressBook.Vouch(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!

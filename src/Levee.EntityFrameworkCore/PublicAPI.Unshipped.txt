@@ -1,2 +1,1 @@
 #nullable enable
-static Levee.EntityFrameworkCore.LeveeFeedExtensions.NowAsync<T>(this Microsoft.EntityFrameworkCore.DbSet<T!>! feed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedCursor>!

@@ -252,7 +252,9 @@
         "registered-clients": "decisions/#built",
         "inbound": "decisions/#built",
         "data": "decisions/#built",
-        "what-0110s-audit-left": "decisions/#built"
+        "what-0110s-audit-left": "decisions/#built",
+        "0130": "decisions/#built",
+        "if-theres-room": "decisions/#built"
       }
     },
     "sign-in": {
