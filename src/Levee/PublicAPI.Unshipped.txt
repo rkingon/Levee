@@ -5,3 +5,11 @@ Levee.FeedPage<T>.Deconstruct(out System.Collections.Generic.IReadOnlyList<T>! R
 Levee.FeedPage<T>.FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next, bool Pending) -> void
 Levee.FeedPage<T>.Pending.get -> bool
 Levee.FeedPage<T>.Pending.init -> void
+Levee.AccessWordAttribute
+Levee.AccessWordAttribute.AccessWordAttribute(string! word, string! description) -> void
+Levee.AccessWordAttribute.Description.get -> string!
+Levee.AccessWordAttribute.Word.get -> string!
+*REMOVED*Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null) -> void
+Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals) -> void
+Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>? words = null) -> void
+static Levee.LeveeServiceCollectionExtensions.AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>! words) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

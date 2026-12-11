@@ -546,6 +546,7 @@ public sealed class ApiTests : IAsyncDisposable
 
         Assert.Equal(("probe.count", "member", "write"), (counts["x-levee-operation"]!.GetValue<string>(), counts["x-levee-access"]!.GetValue<string>(),
             counts["x-levee-effects"]!.GetValue<string>()));
+        Assert.Equal("Act as a member of your tenant.", counts["x-levee-access-description"]!.GetValue<string>());
         var key = counts["parameters"]!.AsArray().Single(p => p!["name"]!.GetValue<string>() == "Idempotency-Key")!;
         Assert.Equal(("header", false), (key["in"]!.GetValue<string>(), key["required"]?.GetValue<bool>() ?? false));
         Assert.Contains(counts["parameters"]!.AsArray(), p => p!["name"]!.GetValue<string>() == "tenant" && p["in"]!.GetValue<string>() == "path");

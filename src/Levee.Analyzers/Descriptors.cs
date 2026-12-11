@@ -886,6 +886,21 @@ internal static class Descriptors
         "{0} {1} what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. "
         + "Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.");
 
+    public static readonly DiagnosticDescriptor AccessWordUnfit = Rule(
+        "LEVEE154", "An access word is described once, where it's declared",
+        "The access word '{0}' is described by a line that can't be shown to a person consenting: {1}. "
+        + "Fix: one line, written to them, saying what they let an app do: [assembly: AccessWord(\"{0}\", \"<YourLine>\")]");
+
+    public static readonly DiagnosticDescriptor AccessWordTwice = Rule(
+        "LEVEE154", "An access word is described once, where it's declared",
+        "The access word '{0}' is described {1}, and a person consenting reads one line for it. "
+        + "Fix: keep one [assembly: AccessWord(\"{0}\", \"<YourLine>\")], in one project whose own operations declare '{0}'");
+
+    public static readonly DiagnosticDescriptor AccessWordUndeclared = Rule(
+        "LEVEE154", "An access word is described once, where it's declared",
+        "The access word '{0}' is described in {1}, and no operation of {1} declares it: its line belongs beside the operations it describes. "
+        + "Fix: move [assembly: AccessWord(\"{0}\", \"<YourLine>\")] to the project whose own operations declare '{0}', or remove it if none does");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -901,6 +916,7 @@ internal static class Descriptors
         "LEVEE142", "LEVEE143", "LEVEE144",
         "LEVEE150", "LEVEE151",
         "LEVEE152", "LEVEE153",
+        "LEVEE154",
         "LEVEE158",
     ];
 }

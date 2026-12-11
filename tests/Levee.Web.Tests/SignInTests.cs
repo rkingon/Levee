@@ -107,6 +107,15 @@ public sealed class SignInTests : IAsyncDisposable
             Interlocked.Increment(ref _ran);
             return Results.Text("posted");
         });
+        // An app's own start: a form whose post carries what the person agreed to on the way, kept in the challenge's state.
+        web.MapGet("/log-in", () => Results.Text("the app's sign-in page"));
+        web.MapPost("/as-guest", () => LeveeSignIn.SignInAsGuest("/drafts"));
+        web.MapMethods("/log-in", [HttpMethods.Post, HttpMethods.Head], () =>
+        {
+            var properties = new AuthenticationProperties { RedirectUri = "/welcome" };
+            properties.Items["app.consents"] = "terms,privacy";
+            return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]);
+        });
         web.MapGet("/me", (HttpContext http) => Results.Text(http.User.FindFirstValue("sub") ?? "")).RequireAuthorization();
         web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "none"));
         // A block, so it's the Delegate overload: an expression body would bind RequestDelegate and drop its result.
@@ -453,9 +462,25 @@ public sealed class SignInTests : IAsyncDisposable
     }
 
     /// <summary>A sign-in started from <paramref name="path"/>: the provider's state, and the cookies the challenge set for its callback.</summary>
-    private async Task<(string State, string Cookies)> ChallengedAsync(string path)
+    private async Task<(string State, string Cookies)> ChallengedAsync(string path, string? referer = null, HttpMethod? method = null, string? cookie = null,
+        string? host = null)
     {
-        using var challenged = await SendAsync(path, cookie: null);
+        using var client = _web!.GetTestClient();
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, "https://web.test" + path);
+        if (host is not null)
+        {
+            // The browser's own Host, the default port named: TestServer would infer it without.
+            request.Headers.Host = host;
+        }
+        if (referer is not null)
+        {
+            request.Headers.Referrer = new Uri(referer);
+        }
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", cookie);
+        }
+        using var challenged = await client.SendAsync(request, Ct);
         Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
         var state = System.Web.HttpUtility.ParseQueryString(challenged.Headers.Location!.Query)["state"]!;
         var cookies = SetCookieHeaderValue.ParseList([.. challenged.Headers.GetValues("Set-Cookie")]).Select(c => $"{c.Name}={c.Value}");
@@ -512,11 +537,65 @@ public sealed class SignInTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.BadGateway, proxied.StatusCode);
         var page = await refused.Content.ReadAsStringAsync(Ct);
         Assert.Equal("text/html", refused.Content.Headers.ContentType!.MediaType);
-        Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fme%3Ftab%3D2\"", page, StringComparison.Ordinal);
+        // A page that asked for a sign-in is asked for again.
+        Assert.Contains("href=\"/me?tab=2\"", page, StringComparison.Ordinal);
         Assert.Contains("Trace id: <code>", page, StringComparison.Ordinal);
         Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2F\"", await stateless.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         // A guest's start, or its way back, is started again as one.
         Assert.Contains("href=\"/_levee/guest?returnUrl=%2Fdrafts\"", await guest.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Contains("href=\"/_levee/guest?returnUrl=%2Fdrafts&amp;resume=1\"", await resume.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_sign_in_that_doesnt_finish_is_started_again_from_the_page_its_form_was_on()
+    {
+        await WebAsync();
+        var form = "https://web.test/log-in?draft=7";
+        var formAt = await ChallengedAsync("/log-in", form, HttpMethod.Post);
+        var portAt = await ChallengedAsync("/log-in", form, HttpMethod.Post, host: "web.test:443");
+        var headAt = await ChallengedAsync("/log-in", form, HttpMethod.Head);
+        var otherPortAt = await ChallengedAsync("/log-in", "https://web.test:8443/log-in?draft=7", HttpMethod.Post);
+        var elsewhereAt = await ChallengedAsync("/log-in", "https://elsewhere.test/log-in?draft=7", HttpMethod.Post);
+        var unsaidAt = await ChallengedAsync("/log-in", method: HttpMethod.Post);
+        var headUnsaidAt = await ChallengedAsync("/log-in", method: HttpMethod.Head);
+        var ownAt = await ChallengedAsync(LeveeSignIn.SignInPath + "?returnUrl=%2Fdrafts");
+        var guestAt = await ChallengedAsync("/as-guest", form, HttpMethod.Post);
+
+        async Task<string> RefusedAsync((string State, string Cookies) at)
+        {
+            using var refused = await CallbackAsync(at.Cookies, ("error", "access_denied"), ("state", at.State));
+            return await refused.Content.ReadAsStringAsync(Ct);
+        }
+
+        // Back to the app's page, so the person passes through what it asks there (a consent, a draft) again: its form's page,
+        // the port the browser named or not, a HEAD's too, since only a GET is what a link makes again.
+        foreach (var at in new[] { formAt, portAt, headAt })
+        {
+            Assert.Contains("href=\"/log-in?draft=7\"", await RefusedAsync(at), StringComparison.Ordinal);
+        }
+        using var again = await SendAsync("/log-in?draft=7", cookie: null);
+        Assert.Equal("the app's sign-in page", await again.Content.ReadAsStringAsync(Ct));
+        // Another origin's page, or none said: a sign-in to where the app's start was going.
+        foreach (var at in new[] { otherPortAt, elsewhereAt, unsaidAt, headUnsaidAt })
+        {
+            Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fwelcome\"", await RefusedAsync(at), StringComparison.Ordinal);
+        }
+        // Levee's own start is made again as it was, and a guest's from an app's route as a guest's.
+        Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fdrafts\"", await RefusedAsync(ownAt), StringComparison.Ordinal);
+        Assert.Contains("href=\"/_levee/guest?returnUrl=%2Fdrafts\"", await RefusedAsync(guestAt), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_a_sessions_end_started_and_that_doesnt_finish_is_started_again_as_a_sign_in_not_its_page()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await WebAsync(recheck: TimeSpan.Zero);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        var endedAt = await WhileTimePassesAsync(ChallengedAsync("/anyone?tab=2", cookie: cookie));
+        using var refused = await CallbackAsync(endedAt.Cookies, ("error", "access_denied"), ("state", endedAt.State));
+
+        // Its page would answer the person as no one, the session's cookie already cleared.
+        Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fanyone%3Ftab%3D2\"", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 }

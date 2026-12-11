@@ -201,7 +201,8 @@ by XML comments; its failures as `application/problem+json`, the codes it's know
 (its declared codes, the access policy's and admissions' refusals and Levee's own, a translated one in place of what it
 translates), as a string a client branches on, since a code a handler fails with undeclared still reaches it; an optional
 `Idempotency-Key` on a write, saying whether a retry answers what was kept; and its operation, access and effects
-under `x-levee-operation`, `x-levee-access` and `x-levee-effects`. The access word is the app's vocabulary for its
+under `x-levee-operation`, `x-levee-access` and `x-levee-effects`, and the word's line, where one describes it
+([Sign-in](sign-in.md#an-access-words-line)), under `x-levee-access-description`. The access word is the app's vocabulary for its
 policy, not an OAuth scope: how a caller signs in is the app's, added in `AddLeveeOpenApi`'s `configure`. Which code
 answers which status isn't promised yet: a code's kind is chosen as it's returned.
 
@@ -392,7 +393,9 @@ idempotency, scope, summary, input and result, whether a write retried under its
 (`replayable`: not when its result may carry a `[Secret]`), the codes it declares, the refusals every operation may answer
 with, and every type they reach. Its product events are on the same file: an operation's event name on its entry where
 it isn't the operation's, and the events the app declares beside the operations, which makes the file an object rather
-than a list ([Product events](events.md#in-the-catalog) has both shapes). A Contracts project also carries the catalog
+than a list ([Product events](events.md#in-the-catalog) has both shapes). Each access word's line
+([Sign-in](sign-in.md#an-access-words-line)) is its `access`, by the word, read from the project that declares it beside
+its operations; it makes the file an object too, and a line changed is listed by `diff`, never as breaking. A Contracts project also carries the catalog
 itself for clients, `<AssemblyName>.LeveeCatalog.Catalog`, every operation but the internal ones, read offline by a
 client, a CLI or an MCP server.
 

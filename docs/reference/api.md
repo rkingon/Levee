@@ -17,6 +17,12 @@ there to write it with.
 - `Principal { get; init; } -> Levee.Principal!`
 - `Scope { get; init; } -> Levee.WorkScope!`
 
+**`Levee.AccessWordAttribute`**: What an access word lets a caller do, in the one line a person reads before letting an app act for them: the consent page shows it, and `catalog.json` and OpenAPI publish it. Declared once in the app (LEVEE154), in a project whose own operations declare the word (Contracts, or Application for an internal one); a word a third-party resource offers needs one, or the Host doesn't start.
+
+- `AccessWordAttribute(string! word, string! description) -> void`
+- `Description { get; } -> string!`
+- `Word { get; } -> string!`
+
 **`Levee.AdapterAttribute`**: Names an adapter of a port that is `PortAttribute.SelectedBy` a setting, or sets its lifetime. An unnamed, scoped adapter needs no attribute.
 
 - `AdapterAttribute(string? name = null) -> void`
@@ -959,6 +965,7 @@ there to write it with.
 
 - `static AddLevee(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<Levee.LeveeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: The pipeline over `catalog`. Called by the generated `AddLeveeOperations`, which also registers every handler; the app adds its `IAccessPolicy` and a unit of work (`AddLeveePostgres`).
 - `static AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: More operations in the catalog: a test's own, on top of the app's composition. The catalog is the sum of every part; a name in two parts fails when it's first resolved.
+- `static AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>! words) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: More operations in the catalog, and the access words' lines their project declares (`AccessWordAttribute`), judged with every other part's: a word described in two parts fails when the catalog is first resolved.
 
 **`Levee.LeveeSettingsAttribute`**: Generated: one per settings record in the assembly, with the keys of its secrets, which no committed file may set (LEVEE037).
 
@@ -1017,7 +1024,8 @@ there to write it with.
 - `All { get; } -> System.Collections.Generic.IReadOnlyList<Levee.OperationDescriptor!>!`
 - `Find(System.Type! inputType) -> Levee.OperationDescriptor?`
 - `Find(string! name) -> Levee.OperationDescriptor?`
-- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null) -> void`
+- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>? words = null) -> void`
+- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals) -> void`
 - `Refusals { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`: What any operation may be refused with before it runs: the access policy's and admissions' declared codes.
 
 **`Levee.OperationCatalogPart`**: Operations a composition contributes to the catalog: the app's, then a test's own on top.
