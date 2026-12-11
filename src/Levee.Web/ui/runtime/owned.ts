@@ -2,7 +2,7 @@
  * What the client owns, which a morph leaves as the browser has it: the attributes an element names in `data-client-owned`
  * (`hidden aria-expanded`), and its children when it names `children`. An element's class says the same with `static owns`,
  * which it writes into the attribute as it connects, so what a library builds in it is declared once, with its code. A
- * dialog's `open` is always the browser's.
+ * modal dialog's `open` is the browser's; a nonmodal one's is the server's, as any attribute.
  */
 export const OWNED = 'data-client-owned';
 
@@ -16,7 +16,7 @@ export function owned(element: Element): Set<string> {
   // The server doesn't render what the class declares, so a morph must keep the attribute that says it.
   if (declared(element).length > 0) mine.add(OWNED);
   // Set by showModal, close, Escape and a command; taken away by a morph, a modal dialog vanishes still modal, the page inert.
-  if (element.localName === 'dialog') mine.add('open');
+  if (element.localName === 'dialog' && element.matches(':modal')) mine.add('open');
   return mine;
 }
 

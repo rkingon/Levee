@@ -11,9 +11,10 @@ bump: patch
   that references two webs starts each ([the decision](docs/decisions/a-webs-start-held-to-its-own-images.md)).
 - **A live page whose subscription is done stops for good:** what changed before is sent, then `levee/completed`, which
   the runtime closes the stream on with nothing shown, rather than open it again after every retry
-  ([the decision](docs/decisions/a-live-page-whose-subscription-is-done.md)).
-- **An open `<dialog>` stays open across a morph:** `open` is the browser's, so a push into the region it's in no longer
-  hides it while it's still modal, leaving the page inert
+  ([the decision](docs/decisions/a-live-page-whose-subscription-is-done.md)). A browser that says it's someone else
+  as the last push renders is sent none of it, and its stream closes as any caller changed does.
+- **An open modal `<dialog>` stays open across a morph:** its `open` is the browser's, so a push into the region it's in
+  no longer hides it while it's still modal, leaving the page inert; a nonmodal dialog's `open` is still the server's
   ([the decision](docs/decisions/a-dialog-open-across-a-morph.md)).
 
 ## Levee.AspNetCore

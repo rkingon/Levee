@@ -786,7 +786,8 @@ A tooltip is a toggletip, a hint its button opens, so it works by touch and keyb
 - **A disclosure** (more of a card, a section's details) is `<details>` and `<summary>`; **a dialog** that takes the page
   is `<dialog closedby="any">`, which its button opens with `commandfor` and `command="show-modal"`, and Escape or a
   click outside it closes, with no script, in WebKit as elsewhere ([the decision](decisions/web-dialog-light-dismiss.md)).
-  Whether it's open is the browser's: a morph leaves it open or closed as the reader has it, its content the server's
+  Open as a modal, it's the browser's: a morph leaves it open as the reader has it, its content the server's. A nonmodal
+  dialog's `open` is the server's, which a morph opens and closes as it's rendered
   ([the decision](decisions/a-dialog-open-across-a-morph.md)).
 - **Each popover's id is the page's,** and so is its anchor's name: one per menu, written with the record it belongs to
   where a list repeats it (`--note-@note.Id`).
