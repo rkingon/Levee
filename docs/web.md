@@ -1217,7 +1217,11 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   a web run alone names it, at `localhost`, the host name the provider issues its tokens as, never `127.0.0.1`. `MapLeveeSignIn` maps
   `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (the session's every
   token with it), the cookie cleared, the provider's own session ended without asking again, and the browser back at the
-  `returnUrl` it posted (a path of the web's own).
+  `returnUrl` it posted (a path of the web's own). A sign-in that doesn't finish at `/signin-oidc` (the provider refused it,
+  or the browser came back without the state it left with) is a plain page of the web's that links to start again from
+  where it began, with the request's trace id, logged at Warning: 400, or 502 where the provider couldn't be reached or
+  answered that it failed ([the decision](decisions/a-provider-error-at-a-webs-callback.md)). An app's own replaces
+  `OnRemoteFailure` after `AddLeveeSignIn`.
 - **Refreshed as it goes on, once.** A request refreshes the session's access token past `Recheck` (five minutes) or near
   its expiry: the last quarter of its lifetime, at most its last minute (a fifteen-minute token in its last minute, a
   one-minute token in its last fifteen seconds), so a long session outlives its first token and ends within `Recheck` of

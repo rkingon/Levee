@@ -124,7 +124,7 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.UseEntityFrameworkCore().UseDbContext<LeveeIdentityServerDb>();
                 if (options.ThirdParty is not null)
                 {
-                    o.ReplaceApplicationManager(typeof(LoopbackRedirects<>));
+                    o.ReplaceApplicationManager(typeof(ThirdPartyApplications<>));
                 }
             })
             .AddServer(o =>
@@ -152,6 +152,8 @@ public static class LeveeIdentityServiceCollectionExtensions
                 o.AddEventHandler(HeldTokens.Introspected);
                 o.AddEventHandler(ClientScopesUnlisted.Descriptor);
                 o.AddEventHandler(LeveesOwnRefusal.Descriptor);
+                o.AddEventHandler(ProviderErrorPage<OpenIddict.Server.OpenIddictServerEvents.ApplyAuthorizationResponseContext>.Descriptor);
+                o.AddEventHandler(ProviderErrorPage<OpenIddict.Server.OpenIddictServerEvents.ApplyEndSessionResponseContext>.Descriptor);
                 composedServer = o;
                 o.RegisterScopes(Scopes.OpenId, Scopes.Profile, Scopes.OfflineAccess);
                 o.SetAccessTokenLifetime(options.AccessTokenLifetime).SetRefreshTokenLifetime(options.RefreshTokenLifetime)
@@ -184,7 +186,8 @@ public static class LeveeIdentityServiceCollectionExtensions
                 // A token is read against whatever it's held to (its guest, its registered client, its staff grant, its session) as
                 // it's used, so what's revoked stops at once.
                 o.AddEventHandler(HeldTokens.Validated);
-                o.UseAspNetCore();
+                // The Authorization header alone: reading a form body for one would consume a callback's bytes its signature is over.
+                o.UseAspNetCore().DisableAccessTokenExtractionFromBodyForm().DisableAccessTokenExtractionFromQueryString();
                 if (options.ThirdParty is not null)
                 {
                     ThirdPartyComposition.Add(services, options, composedServer!, o);

@@ -579,7 +579,8 @@ public static class IdentityEndpoints
             // A hint OpenIddict refused only for its entry (the web revoked the session first) still names its subject, held to its client.
             var named = hint?.GetClaim(Claims.Subject) is { } subject ? (subject, hint.GetClaim(LeveeClaims.SessionId)) : await EndSessionHint.BoundAsync(http, applications);
             // A hint naming another sign-in of the same account (an earlier one, ended) signs this one out only once asked.
-            var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session);
+            var matched = named is var (hinted, hintedSession) && hinted == who && (hintedSession is null || hintedSession == session)
+                && !await EndSessionHint.DelegatedAsync(http, applications);
             if (!matched && cookie.Principal is not null)
             {
                 if (!methods.Any)
@@ -588,7 +589,7 @@ public static class IdentityEndpoints
                 }
                 var back = http.Request.PathBase + http.Request.Path + (http.Request.HasFormContentType
                     ? QueryString.Create(http.Request.Form.AsEnumerable()) : http.Request.QueryString);
-                return Results.Redirect(SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
+                return Results.Redirect(http.Request.PathBase + SignInPages.Logout + QueryString.Create("returnUrl", back.ToString()));
             }
             if (matched && session is { Length: > 0 })
             {
@@ -600,7 +601,8 @@ public static class IdentityEndpoints
                 PendingLogin.End(http);
             }
         }
-        return Results.SignOut(new() { RedirectUri = "/" }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+        // Used only when the client named no post_logout_redirect_uri: a Host has no page at its root.
+        return Results.SignOut(new() { RedirectUri = http.Request.PathBase + SignInPages.SignedOut }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
 
     internal static IResult Refused(string error, string description) =>

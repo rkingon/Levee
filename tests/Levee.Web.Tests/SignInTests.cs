@@ -451,4 +451,59 @@ public sealed class SignInTests : IAsyncDisposable
         Assert.Empty(_asked);
         await Assert.ThrowsAsync<ArgumentException>(() => LeveeWebSession.CookieAsync(_web.Services, "t", ("levee_caller", "person")));
     }
+
+    /// <summary>A sign-in started from <paramref name="path"/>: the provider's state, and the cookies the challenge set for its callback.</summary>
+    private async Task<(string State, string Cookies)> ChallengedAsync(string path)
+    {
+        using var challenged = await SendAsync(path, cookie: null);
+        Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
+        var state = System.Web.HttpUtility.ParseQueryString(challenged.Headers.Location!.Query)["state"]!;
+        var cookies = SetCookieHeaderValue.ParseList([.. challenged.Headers.GetValues("Set-Cookie")]).Select(c => $"{c.Name}={c.Value}");
+        return (state, string.Join("; ", cookies));
+    }
+
+    private async Task<HttpResponseMessage> CallbackAsync(string? cookies, params (string Key, string Value)[] form)
+    {
+        using var client = _web!.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/signin-oidc")
+        {
+            Content = new FormUrlEncodedContent(form.Select(f => KeyValuePair.Create(f.Key, f.Value))),
+        };
+        if (cookies is not null)
+        {
+            request.Headers.Add("Cookie", cookies);
+        }
+        return await client.SendAsync(request, Ct);
+    }
+
+    [Fact]
+    public async Task A_sign_in_the_provider_refuses_or_cant_finish_is_a_page_to_start_again_from_not_a_500()
+    {
+        await WebAsync();
+        var refusedAt = await ChallengedAsync("/me?tab=2");
+        var outageAt = await ChallengedAsync("/me");
+        var failingAt = await ChallengedAsync("/me");
+        _provider = form => form.Contains("code=down", StringComparison.Ordinal)
+            ? throw new HttpRequestException("The provider can't be reached.")
+            : Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            {
+                Content = new StringContent("""{"error":"temporarily_unavailable"}""", Encoding.UTF8, "application/json"),
+            });
+
+        using var refused = await CallbackAsync(refusedAt.Cookies, ("error", "access_denied"), ("state", refusedAt.State));
+        using var stateless = await CallbackAsync(cookies: null, ("error", "access_denied"));
+        using var unreachable = await CallbackAsync(outageAt.Cookies, ("code", "down"), ("state", outageAt.State));
+        using var failing = await CallbackAsync(failingAt.Cookies, ("code", "fails"), ("state", failingAt.State));
+
+        // The provider's refusal, and a callback that brought no state back, are the callback's; the provider failing is the provider's.
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, stateless.StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, unreachable.StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, failing.StatusCode);
+        var page = await refused.Content.ReadAsStringAsync(Ct);
+        Assert.Equal("text/html", refused.Content.Headers.ContentType!.MediaType);
+        Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fme%3Ftab%3D2\"", page, StringComparison.Ordinal);
+        Assert.Contains("Trace id: <code>", page, StringComparison.Ordinal);
+        Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2F\"", await stateless.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
 }
