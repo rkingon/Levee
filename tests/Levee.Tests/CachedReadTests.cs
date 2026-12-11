@@ -305,9 +305,12 @@ internal sealed class KeptReads : IReadCache
 
     public int Hits;
 
+    /// <summary>Every lookup answered nothing, as the store's client answers one it couldn't reach; what's set is still kept.</summary>
+    public bool Unreachable { get; set; }
+
     public ValueTask<string?> GetAsync(string key, CancellationToken ct)
     {
-        if (_kept.TryGetValue(key, out var kept))
+        if (!Unreachable && _kept.TryGetValue(key, out var kept))
         {
             Interlocked.Increment(ref Hits);
             return ValueTask.FromResult<string?>(kept);
@@ -315,11 +318,17 @@ internal sealed class KeptReads : IReadCache
         return ValueTask.FromResult<string?>(null);
     }
 
-    public ValueTask SetAsync(string key, string result, TimeSpan expiry, bool local, CancellationToken ct)
+    /// <summary>Held before each value is kept, where a test holds it.</summary>
+    public TaskCompletionSource? Keeping { get; set; }
+
+    public async ValueTask SetAsync(string key, string result, TimeSpan expiry, bool local, CancellationToken ct)
     {
+        if (Keeping is { } keeping)
+        {
+            await keeping.Task;
+        }
         _kept[key] = result;
         Sets.Enqueue((key, expiry, local));
-        return ValueTask.CompletedTask;
     }
 }
 

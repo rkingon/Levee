@@ -209,9 +209,10 @@ internal static class ProviderChecks
         + "discard's handler enqueues.");
 
     public static readonly RunTimeCheck BilledOutsideOperation = new("Vendor calls",
-        "{0} {1} is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): "
-        + "there's no operation for its record to be held to, so it's refused before anything is sent. "
-        + "Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. "
+        "{0} {1} is billed, and is sent outside any operation's handler or long step (an access policy, an admission, a hosted loop, a Tool's own work, "
+        + "work a step left running or that ended with it): there's no operation or process for its record to be held to, so it's refused before anything is sent. "
+        + "Fix: send it from the handler of the operation that needs it, through its port, or from a process's long step's adapter "
+        + "(context.LongStepAsync) where the call runs for minutes; scheduled work is an operation a periodic job sends. "
         + "A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.");
 
     public static readonly RunTimeCheck BilledHandedTwice = new("Vendor calls",
@@ -244,7 +245,7 @@ internal static class ProviderChecks
         + "Fix: send each attempt once from the provider's handlers (base.SendAsync once); Levee's retries send it again only after an attempt that failed before the wire.");
 
     public static readonly RunTimeCheck BilledUnrecordable = new("Vendor calls",
-        "{0} {1} is billed, and was sent from {2}'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. "
+        "{0} {1} is billed, and was sent from {2} where nothing records it: Levee.EntityFrameworkCore isn't composed. "
         + "Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.");
 
     public static readonly RunTimeCheck CredentialTwice = new("Vendor calls",

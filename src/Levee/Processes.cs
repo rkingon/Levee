@@ -170,7 +170,7 @@ public sealed class ProcessContext
             {
                 await using var services = OwnedScope.Of(steps.Services.GetRequiredService<IServiceScopeFactory>(), steps.Log, name);
                 var adapter = services.ServiceProvider.GetRequiredService<TPort>();
-                var entered = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token) { Holds = steps.Holds });
+                var entered = LongStep.Enter(new LongStep(Principal, steps.Scope, typeof(TPort), adapter, name, processRun, token) { Holds = steps.Holds, Process = steps.Process });
                 step = entered;
                 try
                 {
@@ -334,8 +334,11 @@ public sealed class ProcessContext
     public void Snooze(TimeSpan delay) => throw new ProcessSnoozed(delay, Principal.Subject);
 }
 
-/// <summary>What a process's run hands its long steps: its services, where it's held, its token, and how often it tells the queue it's alive.</summary>
-internal sealed record LongSteps(IServiceProvider Services, WorkScope? Scope, TimeSpan HeartbeatEvery, ILogger Log, CancellationToken Ran)
+/// <summary>
+/// What a process's run hands its long steps: its name (its input's type, or a held socket's source: what a billed send from
+/// a step records and meters), its services, where it's held, its token, and how often it tells the queue it's alive.
+/// </summary>
+internal sealed record LongSteps(string Process, IServiceProvider Services, WorkScope? Scope, TimeSpan HeartbeatEvery, ILogger Log, CancellationToken Ran)
 {
     /// <summary>The one connection its steps' credentials are read from (a held socket's root and key); null where any may be.</summary>
     public (Type Root, Guid Key)? Holds { get; init; }
@@ -388,6 +391,12 @@ internal sealed class LongStep(Principal caller, WorkScope? scope, Type port, ob
 
     /// <summary>The step's name in its process.</summary>
     public string Step { get; } = step;
+
+    /// <summary>Its process's name, as a billed send from it is recorded and metered: its input's type, or a held socket's source.</summary>
+    public required string Process { get; init; }
+
+    /// <summary>Who a vendor's send from it is metered as: its process's caller, where it's held, entered as a process.</summary>
+    public ProviderCaller Metered => new(Caller, Scope ?? new WorkScope(null, ReadOnly: false), Process, Entry.Process, Dispatcher.CredentialOf(Caller));
 
     /// <summary>
     /// Its process's run, whose <see cref="ProcessRun.Enlist"/> holds a transaction to the attempt: run first in a short

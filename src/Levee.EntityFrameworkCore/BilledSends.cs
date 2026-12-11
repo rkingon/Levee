@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 
@@ -13,52 +14,35 @@ namespace Levee.EntityFrameworkCore;
 /// itself, never EF's interceptable commands, under the operation's scope, and acknowledged by the writer, so a send leaves
 /// only once its own record is there.
 /// </summary>
-internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IBilledSendLedger
+internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs, IServiceProvider services) : IBilledSendLedger
 {
     private readonly ILogger _log = logs.CreateLogger("Levee.Http");
 
     public bool RecordsOutsideOperations => false;
 
-    public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
+    public async Task<Error?> SendingAsync(BilledSendStart send, BilledFor? sentFor, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(sentFor);
         try
         {
-            var (beside, schema, target) = await BesideAsync(call, send, ct);
+            if (sentFor.Step is { } step)
+            {
+                return await StepSendingAsync(send, sentFor, step, ct);
+            }
+            var (beside, schema, target) = await BesideAsync(sentFor, send, ct);
             var connection = (NpgsqlConnection)beside;
             await using (connection)
             {
                 await connection.OpenAsync(ct);
                 await using var tx = await connection.BeginTransactionAsync(ct);
-                await ScopeAsync(connection, tx, call!.Scope, target, ct);
-                // The job named only from a job's run, whose end reads it.
-                var job = (call as OperationContext)?.Job;
-                await using var begin = new NpgsqlCommand(job is null
-                    ? $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9)"
-                    : $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::regclass, $11)", connection, tx)
-                {
-                    Parameters =
-                    {
-                        new() { Value = send.Id }, new() { Value = (object?)call.Scope.LedgerKey ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
-                        new() { Value = call.Principal.Subject }, new() { Value = call.Descriptor.Name }, new() { Value = send.Provider }, new() { Value = send.Action },
-                        new() { Value = (object?)send.Connection ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
-                        new() { Value = (object?)send.RetryOf ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
-                        new() { Value = (object?)send.Origin ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
-                    },
-                };
-                if (job is not null)
-                {
-                    begin.Parameters.Add(new() { Value = job.Table });
-                    begin.Parameters.Add(new() { Value = job.Id });
-                }
-                if (await begin.ExecuteScalarAsync(ct) is not Guid recorded || recorded != send.Id)
-                {
-                    throw new InvalidOperationException(BilledSendChecks.Unacknowledged.Format(send.Provider, send.Action, send.Id));
-                }
+                await ScopeAsync(connection, tx, sentFor.Scope, target, ct);
+                await BeginAsync(send, sentFor, schema, connection, tx, ct);
                 await tx.CommitAsync(ct);
                 return null;
             }
         }
-        catch (NpgsqlException e) when (!(ct.IsCancellationRequested) && (e.IsTransient || e is not PostgresException))
+        catch (Exception e) when (!ct.IsCancellationRequested && (e is NpgsqlException { IsTransient: true } or (NpgsqlException and not PostgresException)
+            or CommitUnconfirmedException))
         {
             // Unreached, or out of connections: nothing was sent, and trying again may help. One whose COMMIT went unanswered may
             // have committed, and then reads as unknown, never as sent.
@@ -66,18 +50,95 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
         }
     }
 
-    public async Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
+    /// <summary>
+    /// A long step's send's record, where no operation's unit is open to record beside: in a short unit of its own as the step's
+    /// process's caller, where it's held, which first holds itself to the step's run (its attempt's lock, a held socket's claim)
+    /// as every write of the run does, and writes the record in that same transaction, so a run a rescuer has taken records
+    /// nothing. The connection its outcome is closed through is reached first, so a send that couldn't be closed never leaves.
+    /// </summary>
+    private async Task<Error?> StepSendingAsync(BilledSendStart send, BilledFor sentFor, LongStep step, CancellationToken ct)
+    {
+        var what = $"{send.Provider} {send.Action}'s billed send";
+        var scope = Dispatcher.HandoverScope(what, step.Caller, step.Scope);
+        if (!scope.IsSuccess)
+        {
+            return scope.Error;
+        }
+        var recorded = await services.GetRequiredService<Dispatcher>().InUnitOrRefusedAsync(scope.Value, step.Caller, what, async (unit, unitServices, t) =>
+        {
+            await step.Run.Enlist(unitServices, t);
+            var beside = await unit.BesideAsync(t);
+            var closing = (NpgsqlConnection)beside.Connection;
+            try
+            {
+                await closing.OpenAsync(t);
+                await using (var check = await closing.BeginTransactionAsync(t))
+                {
+                    await ScopeAsync(closing, check, scope.Value, beside.Target, t);
+                }
+                await closing.CloseAsync();
+                var (connection, tx) = unitServices.GetRequiredService<IAmbientTransaction>().Current
+                    ?? throw new InvalidOperationException($"{what} has no transaction to be recorded in.");
+                await BeginAsync(send, sentFor, beside.Schema, (NpgsqlConnection)connection, (NpgsqlTransaction)tx, t);
+                // Recorded while the run's hold is: only a step still running is authorized to send.
+                t.ThrowIfCancellationRequested();
+                return beside;
+            }
+            catch
+            {
+                await closing.DisposeAsync();
+                throw;
+            }
+        }, ct);
+        if (!recorded.IsSuccess)
+        {
+            return recorded.Error;
+        }
+        sentFor.Held = recorded.Value;
+        return null;
+    }
+
+    /// <summary>The record, acknowledged by its writer: a job's run's names its job, which the job's end reads.</summary>
+    private static async Task BeginAsync(BilledSendStart send, BilledFor sentFor, string schema, NpgsqlConnection connection, NpgsqlTransaction tx, CancellationToken ct)
+    {
+        var job = sentFor.Job;
+        await using var begin = new NpgsqlCommand(job is null
+            ? $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+            : $"select {schema}.levee_billed_send_begin($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::regclass, $11)", connection, tx)
+        {
+            Parameters =
+            {
+                new() { Value = send.Id }, new() { Value = (object?)sentFor.Scope.LedgerKey ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+                new() { Value = sentFor.Principal.Subject }, new() { Value = sentFor.Operation }, new() { Value = send.Provider }, new() { Value = send.Action },
+                new() { Value = (object?)send.Connection ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+                new() { Value = (object?)send.RetryOf ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Uuid },
+                new() { Value = (object?)send.Origin ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text },
+            },
+        };
+        if (job is not null)
+        {
+            begin.Parameters.Add(new() { Value = job.Table });
+            begin.Parameters.Add(new() { Value = job.Id });
+        }
+        if (await begin.ExecuteScalarAsync(ct) is not Guid recorded || recorded != send.Id)
+        {
+            throw new InvalidOperationException(BilledSendChecks.Unacknowledged.Format(send.Provider, send.Action, send.Id));
+        }
+    }
+
+    public async Task SentAsync(Guid id, BilledSendEnd end, BilledFor? sentFor)
     {
         try
         {
-            var (beside, schema, target) = await BesideAsync(call, null, CancellationToken.None);
+            // A long step's is closed where its record was checked to be reachable, with no unit, so no caller's membership, of its own.
+            var (beside, schema, target) = sentFor?.Held ?? await BesideAsync(sentFor, null, CancellationToken.None);
             var connection = (NpgsqlConnection)beside;
             await using (connection)
             {
                 // The caller's cancellation doesn't reach it: a send cancelled mid-wire is the one whose outcome matters most.
                 await connection.OpenAsync(CancellationToken.None);
                 await using var tx = await connection.BeginTransactionAsync(CancellationToken.None);
-                await ScopeAsync(connection, tx, call!.Scope, target, CancellationToken.None);
+                await ScopeAsync(connection, tx, sentFor!.Scope, target, CancellationToken.None);
                 await using var close = new NpgsqlCommand($"select {schema}.levee_billed_send_end($1, $2, $3, $4, $5, $6)", connection, tx)
                 {
                     Parameters =
@@ -92,19 +153,19 @@ internal sealed partial class PostgresBilledSendLedger(ILoggerFactory logs) : IB
                 await tx.CommitAsync(CancellationToken.None);
                 if (!closed)
                 {
-                    Tell(() => LogNotClosed(_log, id, call.Descriptor.Name));
+                    Tell(() => LogNotClosed(_log, id, sentFor.Operation));
                 }
             }
         }
         catch (Exception e)
         {
-            Tell(() => LogOutcomeLost(_log, e, id, call?.Descriptor.Name ?? "(none)"));
+            Tell(() => LogOutcomeLost(_log, e, id, sentFor?.Operation ?? "(none)"));
         }
     }
 
-    private static Task<Beside> BesideAsync(ICallContext? call, BilledSendStart? send, CancellationToken ct) =>
-        (call as OperationContext)?.Unit?.BesideAsync(ct)
-            ?? throw new InvalidOperationException(BilledSendChecks.NoUnit.Format(send?.Provider ?? "A provider", send?.Action ?? "billed send", call?.Descriptor.Name ?? "(none)"));
+    private static Task<Beside> BesideAsync(BilledFor? sentFor, BilledSendStart? send, CancellationToken ct) =>
+        (sentFor?.Call as OperationContext)?.Unit?.BesideAsync(ct)
+            ?? throw new InvalidOperationException(BilledSendChecks.NoUnit.Format(send?.Provider ?? "A provider", send?.Action ?? "billed send", sentFor?.Operation ?? "(none)"));
 
     /// <summary>
     /// The send's scope for the transaction, once the connection is held to resolve where the operation's own does: the same
