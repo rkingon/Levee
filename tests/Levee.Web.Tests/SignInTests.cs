@@ -463,10 +463,15 @@ public sealed class SignInTests : IAsyncDisposable
 
     /// <summary>A sign-in started from <paramref name="path"/>: the provider's state, and the cookies the challenge set for its callback.</summary>
     private async Task<(string State, string Cookies)> ChallengedAsync(string path, string? referer = null, HttpMethod? method = null, string? cookie = null,
-        string origin = "https://web.test")
+        string? host = null)
     {
         using var client = _web!.GetTestClient();
-        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, origin + path);
+        using var request = new HttpRequestMessage(method ?? HttpMethod.Get, "https://web.test" + path);
+        if (host is not null)
+        {
+            // The browser's own Host, the default port named: TestServer would infer it without.
+            request.Headers.Host = host;
+        }
         if (referer is not null)
         {
             request.Headers.Referrer = new Uri(referer);
@@ -547,7 +552,7 @@ public sealed class SignInTests : IAsyncDisposable
         await WebAsync();
         var form = "https://web.test/log-in?draft=7";
         var formAt = await ChallengedAsync("/log-in", form, HttpMethod.Post);
-        var portAt = await ChallengedAsync("/log-in", form, HttpMethod.Post, origin: "https://web.test:443");
+        var portAt = await ChallengedAsync("/log-in", form, HttpMethod.Post, host: "web.test:443");
         var headAt = await ChallengedAsync("/log-in", form, HttpMethod.Head);
         var otherPortAt = await ChallengedAsync("/log-in", "https://web.test:8443/log-in?draft=7", HttpMethod.Post);
         var elsewhereAt = await ChallengedAsync("/log-in", "https://elsewhere.test/log-in?draft=7", HttpMethod.Post);
