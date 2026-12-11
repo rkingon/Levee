@@ -10,7 +10,10 @@ Built: `Postgres:Logins:<login>:MaxConnections`, read by `LeveeDataSource.Create
 the login's connections. Npgsql bounds a pool, not a login, so the login's two pools split it: one connection is kept
 for Levee's writes beside an operation (a billed send's record), which an operation holding its own still reaches, and
 the operations' pool has the rest. The least is 3, for work that holds one connection while it takes another (a Host's
-signal listener, a consent's turn). Across the Host's holders of the login (its contexts, sign-in's store, Oxbow's, each
+signal listener); the identity login's is 4 where third-party clients consent, since sign-in's sweep holds one for its run
+while it takes another, as a consent does for its turn, and a Host whose identity pool is under three beneath a ceiling
+is refused as it starts. A connection is counted, and judged for TLS, as the data source's that made it, never by its settings: two pools
+of identical settings are two. Across the Host's holders of the login (its contexts, sign-in's store, Oxbow's, each
 drain's, a data source chosen per call), the start refuses two data sources of one login, and an operation, a separate context or
 the signal listener given a second is refused before it connects: the login's data source is made once and handed to each. Unpooled, or given a host list
 (a pool per host), a data source with a ceiling is refused as it's made. Unset, nothing changes.

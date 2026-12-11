@@ -731,7 +731,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// </summary>
     internal async Task<IReadOnlyList<string>> ProblemsAtStartAsync(CancellationToken ct)
     {
-        // Its scope's own context may be given another data source than the one the ceiling's check held.
+        // Its scope's own context may be given another data source than the one the TLS and ceiling checks held.
+        tls.Verify(db);
         ceilings?.Verify(db);
         try
         {

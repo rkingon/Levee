@@ -669,22 +669,28 @@ more again. `Postgres:Logins:<login>:MaxConnections` holds the process to a numb
 
 ```sh
 Postgres__Logins__app__MaxConnections=12        # the app's operations 11, and one kept beside them
-Postgres__Logins__identity__MaxConnections=4
+Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the sweep's, a consent's two, one kept beside
 ```
 
 - **Split between the login's two pools:** one connection is kept for Levee's writes beside an operation (a billed
   send's record, a read's quota count, an OAuth grant's), which an operation holding its own still reaches; the operations' pool has the rest.
   Applied after `o.Builder`, so a pool size the app's callback sets is held to it too. Unset, nothing is changed.
 - **The least is 3:** one kept beside, and two for work that holds one connection while it takes another: a Host's
-  signal listener holds one for as long as it listens, beside the operations'; a consent holds one for its turn while
-  sign-in's store takes another. Each consent or operation running at once needs its own, so a ceiling is sized for what
-  runs at once, plus one.
+  signal listener holds one for as long as it listens, beside the operations'. Each operation running at once needs its
+  own, so a ceiling is sized for what runs at once, plus one.
+- **The identity login's least is 4 with third-party clients:** sign-in's sweep holds one for its whole run while each of
+  its steps takes another, and a consent holds one for its turn while sign-in's store takes another, so the two need one
+  each, one they take in turn, and the one kept beside: in a pool of two, each holds one and waits on the other until
+  Npgsql's timeout. A Host whose identity login has a ceiling and pools fewer than three for sign-in is refused as it starts; size it
+  at the consents that run at once, plus the sweep's, plus two. Without third-party clients the sweep is the only one that
+  holds, and 3 serves.
 - **Held in a Host's process, across what it holds of the login:** its contexts, a separate context (sign-in's store), Oxbow's,
   each drain's, its signal listener and a data source chosen per call. Two data sources of one login there would each be
   held to the ceiling alone, so the Host's start refuses them, naming each, and an operation, a separate context or
   the listener given a second one is refused before it connects, every watch answered the refusal: make the login's data source once and hand that one to each (two drains on one login:
   `var drain = LeveeDataSource.Create(...)`, then `o.DataSource = _ => drain` for both). A login is its settings' key,
-  whatever its case.
+  whatever its case. A connection is the data source's that made it, whatever its settings: one `SetDbConnection` puts in
+  a context's place is judged (its TLS, a `VerifiedElsewhere`) and held as its own source, never its provider's.
 - **Refused as it's made:** a value that isn't a whole number from 3; `Pooling=false`, since every connection opened is
   then a new one; an operations' pool the builder holds under two; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
   beside an operation is turned unpooled by the callback, it's refused as it's first built.
@@ -766,9 +772,8 @@ The grants are an allow-list:
   role it belongs to (a group, or a predefined one such as `pg_read_all_data`), `superuser`, `bypassrls`, `createrole`,
   `createdb` or `replication`, and what PUBLIC holds beyond the list (a table, sequence or large object, `create` in a
   schema or the database, a `security definer` function in a schema the role can use).
-- **`levee_scope()` and `levee_platform()`**, which the policies call, and which only the runtime role and their owner
-  may run: they're revoked from PUBLIC, and the schema and its upgrade, and the grants, refuse while PUBLIC can still run
-  either (another role's grant to it). A login of the database's other than Levee's, granted an isolated table (a
+- **`levee_scope()` and `levee_platform()`**, which the policies call: PUBLIC's default execute on them is revoked, and
+  the schema and its upgrade, and the grants, refuse while PUBLIC can still run either (another role's grant to it). A login of the database's other than Levee's, granted an isolated table (a
   reporting or CDC reader), is refused its rows, whatever scope it sets
   ([the decision](decisions/a-login-not-levees-reads-no-isolated-row.md)); a shared table's it reads. A role that owns a
   writer of Levee's apart from their owner is granted them too, before the upgrade or the grants run.

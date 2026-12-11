@@ -4,7 +4,7 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// Levee's scope functions are the runtime role's and their owner's alone: a login of the database's other than Levee's, granted
+/// Levee's scope functions lose PUBLIC's default execute: a login of the database's other than Levee's, granted
 /// SELECT on an isolated table (a reporting or CDC reader), reads none of its rows whatever scope settings it sets, since every
 /// policy reads the scope through them. Each of Levee's own roles reads what it did before, as itself. A fixture of its own:
 /// it makes roles, and one case gives PUBLIC a grant until it takes it back.

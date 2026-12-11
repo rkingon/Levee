@@ -55,6 +55,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         var (signing, encryption) = Certificates(configuration, environment);
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
+        StartChecks.Add(services, IdentityCeilingAtStart.Instance);
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
 
@@ -387,4 +388,12 @@ internal static class IdentityChecks
         + "Fix: a PKCS#12 file the Host can read, Identity:{0}:Path and Identity:{0}:Password among its settings, its password a secret of the deployment's "
         + "(several, Identity:{0}:0:Path and on, while one replaces another); "
         + "in Development, leave both certificates unset and a development pair is made and kept for the app.");
+
+    public static readonly StartupCheck CeilingUnderLeast = new("Postgres connections",
+        "The {0} login's data source pools {1} connections for sign-in, and with third-party clients it needs {3} at least: one its "
+        + "sweep holds for its whole run while it takes another, one a consent holds for its turn while it takes another, and one "
+        + "the two take in turn. Under that, a consent and the sweep each hold one and wait on the other until the pool's timeout. "
+        + "Fix: Postgres:Logins:{0}:MaxConnections={2} or more (Postgres__Logins__{0}__MaxConnections), one kept beside an "
+        + "operation's and {3} for sign-in, and one more for each consent that runs at once beyond the first; a data source "
+        + "registered in the default's place leaves its Maximum Pool Size at {3} or more.");
 }

@@ -184,10 +184,11 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
                 // The app's own context's connection, opened by hand: LISTEN runs no command through EF, so the guard isn't asked.
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<TContext>();
-                // Its own connection, held as long as it listens: counted against the login's ceiling as an operation's is. A
-                // refusal is the app's to fix, never a drop to retry, so every watch is answered it.
+                // Its own connection, held as long as it listens: judged and counted against the login's ceiling as an
+                // operation's is. A refusal is the app's to fix, never a drop to retry, so every watch is answered it.
                 try
                 {
+                    scope.ServiceProvider.GetService<TlsChecked>()?.Verify(db, $"{typeof(TContext).Name}, listening for signals");
                     scope.ServiceProvider.GetService<CeilingChecked>()?.Verify(DatabaseTls.Of(db).Source, $"{typeof(TContext).Name}'s, listening for signals");
                 }
                 catch (InvalidOperationException e)

@@ -41,11 +41,32 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
 
     private sealed record Database(string Name, string Owner);
 
-    private async Task<Database> DatabaseAsync()
+    /// <param name="upgradedFrom">A release whose installation (Upgrades/&lt;release&gt;) the owner upgrades and grants again first.</param>
+    private async Task<Database> DatabaseAsync(string? upgradedFrom = null)
     {
         var name = $"identity_{Guid.CreateVersion7():N}";
-        await postgres.DatabaseAsync(name);
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        if (upgradedFrom is null)
+        {
+            await postgres.DatabaseAsync(name);
+        }
+        else
+        {
+            var installed = Path.Combine(AppContext.BaseDirectory, "Upgrades", upgradedFrom);
+            await postgres.ExecuteAsync($"create database {name}");
+            foreach (var sql in new[]
+            {
+                "do $$ begin execute format('revoke temporary on database %I from public', current_database()); end $$;",
+                await File.ReadAllTextAsync(Path.Combine(installed, "schema.sql"), Ct),
+                Sample.Adapters.SampleDbContext.Sql + PostgresFixture.SampleHeld,
+                await File.ReadAllTextAsync(Path.Combine(installed, "grants.sql"), Ct),
+                LeveeSchema.Upgrade(),
+                PostgresFixture.Grants,
+            })
+            {
+                await PostgresFixture.ExecuteOnAsync(owner, sql);
+            }
+        }
         await postgres.ExecuteAsync("""
             do $$ begin
               if not exists (select from pg_roles where rolname = 'identity') then

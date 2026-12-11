@@ -334,22 +334,172 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         Assert.Contains("StoreDb's, chosen per call, and the one held before it", refused.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A context's connection replaced by one its data source didn't make is no longer that source's: its TLS and its writes beside are the connection's own.</summary>
-    [Fact]
-    public async Task A_contexts_connection_replaced_is_never_taken_for_its_providers_data_source()
+    /// <summary>
+    /// The app's login over an unverified mode, exempt by its reason; beside it, the same settings in a pool of Npgsql's own,
+    /// which no reason exempts.
+    /// </summary>
+    private (NpgsqlDataSource Exempt, NpgsqlDataSource Unexempt) Twins()
     {
+        var exempt = LeveeDataSource.Create(Settings(postgres, ("Postgres:SslMode", "Prefer")), Production, "app", o => o.VerifiedElsewhere = "a proxy beside the process");
+        return (exempt, NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(exempt.ConnectionString) { Password = "app" }.ConnectionString));
+    }
+
+    /// <summary>
+    /// A context's connection is the data source's that made it: one SetDbConnection puts in place, from a pool of identical
+    /// settings, is that pool's, never its provider's, and takes neither its exemption nor its place under the ceiling.
+    /// </summary>
+    [Fact]
+    public async Task A_contexts_connection_replaced_is_the_data_source_that_made_it_whatever_its_settings()
+    {
+        var (exempt, unexempt) = Twins();
+        await using var _ = exempt;
+        await using var __ = unexempt;
+        await using var second = LeveeDataSource.Create(Settings(postgres, ("Postgres:SslMode", "Prefer")), Production, "app", o => o.VerifiedElsewhere = "a proxy beside the process");
         var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(_ => LeveeDataSource.Create(Settings(postgres), Production, "app"));
+        builder.Services.AddSingleton(exempt);
         builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql());
+        builder.Services.AddLeveePostgres<SampleDbContext>();
         using var host = builder.Build();
         await using var scope = host.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
-        Assert.Same(host.Services.GetRequiredService<NpgsqlDataSource>(), DatabaseTls.Of(db).Source);
+        var tls = host.Services.GetRequiredService<TlsChecked>();
+        Assert.Same(exempt, DatabaseTls.Of(db).Source);
+        tls.Verify(db);
 
+        db.Database.SetDbConnection(unexempt.CreateConnection(), contextOwnsConnection: true);
+        Assert.Null(DatabaseTls.Of(db).Source);
+        var refused = Assert.Throws<InvalidOperationException>(() => tls.Verify(db));
+        Assert.Contains("SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
+
+        db.Database.SetDbConnection(second.CreateConnection(), contextOwnsConnection: true);
+        Assert.Same(second, DatabaseTls.Of(db).Source);
+        db.Database.SetDbConnection(exempt.CreateConnection(), contextOwnsConnection: true);
+        Assert.Same(exempt, DatabaseTls.Of(db).Source);
+        tls.Verify(db);
         await using var other = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(postgres.App) { ApplicationName = "elsewhere" }.ConnectionString);
         db.Database.SetDbConnection(other);
-
         Assert.Null(DatabaseTls.Of(db).Source);
+    }
+
+    /// <summary>A write beside an operation's is from the twin of the data source that made the context's connection, or a clone of a connection no source of Levee's made.</summary>
+    [Fact]
+    public async Task A_write_beside_a_replaced_connection_is_from_its_own_data_sources_twin()
+    {
+        await using var first = LeveeDataSource.Create(Settings(postgres), Production, "app");
+        await using var second = LeveeDataSource.Create(Settings(postgres), Production, "app");
+        await using var raw = NpgsqlDataSource.Create(postgres.App);
+        Assert.True(DatabaseTls.Made.TryGetValue(first, out var firsts));
+        Assert.True(DatabaseTls.Made.TryGetValue(second, out var seconds));
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(first));
+        using var host = builder.Build();
+        await using var scope = host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<SampleDbContext>();
+
+        db.Database.SetDbConnection(second.CreateConnection(), contextOwnsConnection: true);
+        await using (var beside = await PostgresUnitOfWork.BesideConnectionAsync(db, Ct))
+        {
+            Assert.Same(seconds.Beside.Value, DatabaseTls.MadeBy(beside));
+        }
+        db.Database.SetDbConnection(raw.CreateConnection(), contextOwnsConnection: true);
+        await using (var cloned = await PostgresUnitOfWork.BesideConnectionAsync(db, Ct))
+        {
+            Assert.NotSame(firsts.Beside.Value, DatabaseTls.MadeBy(cloned));
+            Assert.NotSame(seconds.Beside.Value, DatabaseTls.MadeBy(cloned));
+            Assert.EndsWith("levee:beside", new NpgsqlConnectionStringBuilder(cloned.ConnectionString).ApplicationName, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// A separate context's connection replaced, as it opens: from a second data source of a login held to a ceiling, refused
+    /// as that source; from a pool of the exempt source's settings that no reason exempts, refused as unverified.
+    /// </summary>
+    [Fact]
+    public async Task A_separate_contexts_connection_replaced_is_judged_and_held_as_the_data_source_that_made_it_before_it_opens()
+    {
+        var settings = Settings(postgres, ("Postgres:Logins:app:MaxConnections", "3"), ("Postgres:SslMode", "Prefer"));
+        await using var first = LeveeDataSource.Create(settings, Production, "app", o => o.VerifiedElsewhere = "a proxy beside the process");
+        await using var second = LeveeDataSource.Create(settings, Production, "app", o => o.VerifiedElsewhere = "a proxy beside the process");
+        await using var unexempt = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(first.ConnectionString) { Password = "app" }.ConnectionString);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "list";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(first));
+        builder.Services.AddLeveeSeparateContext<StoreDb>(o => o.UseNpgsql(first));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource).AddLeveeJobs();
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        using var host = builder.Build();
+        async Task OpenAsync(Func<NpgsqlConnection>? replaced)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<StoreDb>();
+            if (replaced is not null)
+            {
+                store.Database.SetDbConnection(replaced(), contextOwnsConnection: true);
+            }
+            await store.Database.OpenConnectionAsync(Ct);
+            await store.Database.CloseConnectionAsync();
+        }
+        await OpenAsync(null);
+
+        var held = await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(second.CreateConnection));
+        var unverified = await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(unexempt.CreateConnection));
+        await OpenAsync(first.CreateConnection);
+
+        Assert.Contains("StoreDb's, chosen per call, and the one held before it", held.Message, StringComparison.Ordinal);
+        Assert.Contains("StoreDb: SSL Mode=Prefer", unverified.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The signal listener's connection is judged as an operation's: a watch is answered the refusal of one no reason exempts, and runs on the exempt one.</summary>
+    [Fact]
+    public async Task A_watch_is_answered_the_refusal_of_a_listener_given_an_unverified_pool_of_the_exempt_sources_settings()
+    {
+        var (exempt, unexempt) = Twins();
+        await using var _ = exempt;
+        await using var __ = unexempt;
+        var pick = exempt;
+        using var host = Chosen(() => pick);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var tenant = $"t{Guid.CreateVersion7():N}";
+        var ada = new Member($"ada@{tenant}", tenant);
+        using var watching = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        watching.CancelAfter(TimeSpan.FromSeconds(10));
+        var watch = (await dispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
+        Assert.True(await watch.MoveNextAsync());
+        await watch.DisposeAsync();
+        using var refusedHost = Chosen(() => unexempt);
+        var refusedDispatcher = refusedHost.Services.GetRequiredService<Dispatcher>();
+
+        var failed = await Assert.ThrowsAsync<OperationFailedException>(async () =>
+        {
+            var refusedWatch = (await refusedDispatcher.SubscribeAsync(new WatchSignals(tenant), ada, watching.Token)).Value.GetAsyncEnumerator(watching.Token);
+            await refusedWatch.MoveNextAsync();
+        });
+
+        Assert.Contains("SampleDbContext, listening for signals: SSL Mode=Prefer", Assert.IsType<InvalidOperationException>(failed.InnerException).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The start's isolation check opens its context in a scope of its own: given a pool the TLS check, before it, didn't see,
+    /// it's judged before it opens; given the exempt source in every scope, the Host starts.
+    /// </summary>
+    [Fact]
+    public async Task A_hosts_isolation_check_given_an_unverified_pool_after_the_tls_check_passed_the_exempt_one_is_refused_before_it_opens()
+    {
+        var (exempt, unexempt) = Twins();
+        await using var _ = exempt;
+        await using var __ = unexempt;
+        // The exempt source until the TLS check has passed it, which it says once; then the unexempt pool.
+        var logs = new Logs();
+        using var swapped = Chosen(() => logs.Entries.Any(e => e.Message.Contains("verified elsewhere", StringComparison.Ordinal)) ? unexempt : exempt, logs);
+        using var held = Chosen(() => exempt);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => swapped.StartAsync(Ct));
+        await held.StartAsync(Ct);
+
+        Assert.Contains("SampleDbContext, the app's role: SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
+        await held.StopAsync(Ct);
     }
 
     /// <summary>A watch already reading when its listener drops, and reconnects given another data source of the login, is answered the refusal too.</summary>

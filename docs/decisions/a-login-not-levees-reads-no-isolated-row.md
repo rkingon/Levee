@@ -6,10 +6,10 @@ from: a consumer
 
 # A login of the database's own, granted SELECT on an isolated table, reads every tenant's rows by setting levee.platform
 
-Built: `levee_scope()` and `levee_platform()`, which every policy reads the scope through, are revoked from PUBLIC, so
-only the runtime role (granted them by `LeveeSchema.Grants`) and their owner may run them. A login granted an isolated
-table and not them (a reporting reader, a CDC connector) is refused its read, permission denied, whatever it sets
-`levee.scope` or `levee.platform` to. The schema, its upgrade and the grants each revoke them, so an installation is
+Built: `levee_scope()` and `levee_platform()`, which every policy reads the scope through, lose PUBLIC's default execute:
+a role runs them only where it's granted them (the runtime role, by `LeveeSchema.Grants`) or owns them. A login granted
+an isolated table and not them (a reporting reader, a CDC connector) is refused its read, permission denied, whatever it
+sets `levee.scope` or `levee.platform` to. The schema, its upgrade and the grants each revoke PUBLIC's, so an installation is
 closed by whichever of the owner's runs comes first, and each refuses while PUBLIC can still run either through a grant
 another role made, which only that role can take back. A shared table's rows it still reads: its read policy is
 `using (true)`, and shared data isn't partitioned. Levee's other roles read as they did, each by a policy of its own: the
