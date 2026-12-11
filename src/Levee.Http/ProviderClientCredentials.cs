@@ -113,7 +113,7 @@ internal sealed class ProviderClientCredentials
     {
         var ended = new TaskCompletionSource<Result<ClientCredentialsToken>>(TaskCreationOptions.RunContinuationsAsynchronously);
         // Metered as the send that started it, the one whose wait it began.
-        var caller = AmbientOperation.Metered;
+        var caller = AmbientOperation.Metered ?? LongStep.Current?.Metered;
         _ = AmbientOperation.Detached(async () =>
         {
             try

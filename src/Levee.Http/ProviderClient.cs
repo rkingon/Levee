@@ -256,6 +256,13 @@ public sealed class ProviderClient<TClient>
         {
             throw new InvalidOperationException(EffectChecks.WhileReconciling.Format($"{_provider.Name} {action.Name} (Acts.{action.Acts})"));
         }
+        // A long step's billed send ends with the step, whatever token its adapter passed: its wait for a credential, its record,
+        // and an answer read after it returns (a stream). Never disposed, since that answer outlives this call: the step's end
+        // cancels it, which lets it go.
+        if (action.Billed && AmbientOperation.Current is null && LongStep.Current is { } step)
+        {
+            ct = CancellationTokenSource.CreateLinkedTokenSource(ct, step.Live).Token;
+        }
         if (request.OnceRun is not { } once)
         {
             return await RoutedAsync(request, action, read, ct);
@@ -621,9 +628,13 @@ public sealed class ProviderClient<TClient>
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
         HoldToOperation(action, operation);
-        if (action.Billed && running?.Scope.Parent is not null)
+        // A long step's adapter, where no operation runs: its billed send is recorded for the step's process.
+        var step = running is null && action.Billed ? LongStep.Current : null;
+        var billedFor = !action.Billed ? null : running is not null ? BilledFor.Of(running) : step is not null ? BilledFor.Of(step) : null;
+        if (billedFor is { Scope.Parent: not null })
         {
-            throw new InvalidOperationException(ProviderChecks.BilledAtParentLevel.Format(_provider.Name, action.Name, operation!.Name));
+            throw new InvalidOperationException(ProviderChecks.BilledAtParentLevel.Format(_provider.Name, action.Name,
+                billedFor.Step is null ? billedFor.Operation : billedFor));
         }
         var context = running as OperationContext;
         if (context is { Discarding: true } && (action.Billed || action.Acts != Acts.Reads))
@@ -658,7 +669,7 @@ public sealed class ProviderClient<TClient>
         {
             return new(answered, false, "", null);
         }
-        var recorded = Recorded(action, running, sendId, snapshot.Connection, retryOf?.SendId, snapshot.Endpoint?.Origin);
+        var recorded = Recorded(action, billedFor, sendId, snapshot.Connection, retryOf?.SendId, snapshot.Endpoint?.Origin);
         var before = Activity.Current;
         // Started and stopped as the dispatcher's spans are, so a listener that throws is logged and never the vendor's answer.
         var activity = Telemetry.Start($"{_provider.Name} {action.Name}", links: null, before, _log, ActivityKind.Client);
@@ -672,7 +683,7 @@ public sealed class ProviderClient<TClient>
                 Deadline = deadline,
                 Sending = ct,
                 Events = _events,
-                Caller = _caller ?? AmbientOperation.Metered,
+                Caller = _caller ?? AmbientOperation.Metered ?? LongStep.Current?.Metered,
                 Once = once,
                 Held = request.Held,
                 Send = retryOf?.Send ?? new(),
@@ -685,7 +696,7 @@ public sealed class ProviderClient<TClient>
             {
                 call.RetryOf(refusedSend.Call);
             }
-            if (recorded is { } send && await _ledger!.SendingAsync(send, running, ct) is { } unrecorded)
+            if (recorded is { } send && await _ledger!.SendingAsync(send, billedFor, ct) is { } unrecorded)
             {
                 // Nothing left: a send is made only once its record has committed.
                 call.Ended(Result<TResponse>.Failure(unrecorded));
@@ -747,7 +758,7 @@ public sealed class ProviderClient<TClient>
                 request.Seen?.Saw(call);
                 if (recorded is { } sent)
                 {
-                    await _ledger!.SentAsync(sent.Id, ended!, running);
+                    await _ledger!.SentAsync(sent.Id, ended!, billedFor);
                 }
             }
         }
@@ -863,21 +874,22 @@ public sealed class ProviderClient<TClient>
     }
 
     /// <summary>
-    /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it. Outside any
-    /// handler there's no operation or scope to hold it to, so it's refused, unless what records it is a test's.
+    /// A billed send's record, to commit before anything leaves, under the operation whose handler sends it or the long step
+    /// whose adapter does. Outside both there's no operation, process or scope to hold it to, so it's refused, unless what
+    /// records it is a test's.
     /// </summary>
-    private BilledSendStart? Recorded(ProviderAction action, ICallContext? running, Guid? sendId, string? connection, Guid? retryOf, string? origin)
+    private BilledSendStart? Recorded(ProviderAction action, BilledFor? billedFor, Guid? sendId, string? connection, Guid? retryOf, string? origin)
     {
         if (!action.Billed)
         {
             return null;
         }
-        if (running is null && _ledger?.RecordsOutsideOperations != true)
+        if (billedFor is null && _ledger?.RecordsOutsideOperations != true)
         {
             throw new InvalidOperationException(ProviderChecks.BilledOutsideOperation.Format(_provider.Name, action.Name));
         }
         return _ledger is null
-            ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, running!.Descriptor.Name))
+            ? throw new InvalidOperationException(ProviderChecks.BilledUnrecordable.Format(_provider.Name, action.Name, billedFor))
             : new BilledSendStart(sendId!.Value, _provider.Name, action.Name, connection, retryOf, origin);
     }
 

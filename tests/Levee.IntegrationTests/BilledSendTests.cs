@@ -220,6 +220,35 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
         Assert.Equal(0L, await postgres.CountAsync($"select coalesce(sum(writes), 0)::bigint from {LeveeSchema.ReadGenerationTable} where partition = $1", tenant));
     }
 
+    /// <summary>
+    /// A burst of one caller's misses of a kept billed read, before any is kept, pays for one send: the rest wait on it holding
+    /// no connection, and are answered what it kept.
+    /// </summary>
+    [Fact]
+    public async Task Concurrent_misses_of_a_kept_billed_read_pay_for_one_send_and_wait_holding_no_connection()
+    {
+        var name = $"fill_{Guid.CreateVersion7():N}";
+        using var host = Build(app: new NpgsqlConnectionStringBuilder(postgres.App) { ApplicationName = name }.ConnectionString);
+        var (tenant, ada) = NewTenant();
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _wire.Then(async ct =>
+        {
+            await answer.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"point":"p-1","value":2.5}""", System.Text.Encoding.UTF8, "application/json") };
+        });
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+
+        var reads = Enumerable.Range(0, 4).Select(_ => dispatcher.SendAsync(new ReadMeterCached(tenant, "p-1"), ada, Ct)).ToArray();
+        await StepHosts.EventuallyAsync(() => Task.FromResult(_wire.Sent.Count == 1 && dispatcher.Waiting == 3));
+        var holding = await postgres.CountAsync("select count(*) from pg_stat_activity where application_name = $1 and state <> 'idle'", name);
+        answer.SetResult();
+
+        Assert.All(await Task.WhenAll(reads), r => Assert.Equal(2.5m, r.Value));
+        Assert.Equal(1, holding);
+        Assert.Single(_wire.Sent);
+        Assert.Equal(1, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant));
+    }
+
     [Fact]
     public async Task A_kept_read_of_the_billed_sends_is_answered_and_never_kept()
     {

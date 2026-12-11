@@ -415,18 +415,22 @@ internal sealed class Ledger(Transport transport, bool outside = true) : IBilled
 
     public ConcurrentQueue<(Guid Id, BilledSendEnd End)> Ended { get; } = new();
 
+    /// <summary>Whom each record was for, as the ledger was handed it.</summary>
+    public ConcurrentQueue<BilledFor?> For { get; } = new();
+
     public Error? Refusal { get; set; }
 
-    public Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
+    public Task<Error?> SendingAsync(BilledSendStart send, BilledFor? call, CancellationToken ct)
     {
         if (Refusal is null)
         {
-            Started.Enqueue((send, call?.Descriptor.Name, call?.Scope.Key, transport.Sent.Count));
+            Started.Enqueue((send, call?.Operation, call?.Scope.Key, transport.Sent.Count));
+            For.Enqueue(call);
         }
         return Task.FromResult(Refusal);
     }
 
-    public Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
+    public Task SentAsync(Guid id, BilledSendEnd end, BilledFor? call)
     {
         Ended.Enqueue((id, end));
         return Task.CompletedTask;

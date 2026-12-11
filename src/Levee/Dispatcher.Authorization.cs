@@ -204,9 +204,13 @@ public sealed partial class Dispatcher
         return refused;
     }
 
+    // The call an admission is admitting, for what it sends: no authority of the call's, only what that call's kept result depends on.
+    private static readonly AsyncLocal<OperationContext?> Admitting = new();
+
     /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
     private static async Task<Error?> AdmitOneAsync(IAdmission admission, IOperation operation, OperationContext context, CancellationToken ct)
     {
+        Admitting.Value = context;
         using (AmbientOperation.Check())
         {
             return await admission.AdmitAsync(operation, context, ct);

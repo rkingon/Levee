@@ -14,6 +14,14 @@ public sealed record Key(string Subject, string Tenant) : Principal(Subject), IS
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 
+/// <summary>A caller whose own scope can change while a call of theirs runs, granted wherever it is.</summary>
+public sealed record Moving(string Subject) : Principal(Subject), IScopedPrincipal
+{
+    public string Tenant { get; set; } = "acme:live";
+
+    string IScopedPrincipal.ScopeKey => Tenant;
+}
+
 /// <summary>Platform operations need an admin; a member acts only in their own tenant.</summary>
 [Refuses("access.platform", "access.tenant", "access.unknown")]
 internal sealed class TestAccess : IAccessPolicy
@@ -25,6 +33,7 @@ internal sealed class TestAccess : IAccessPolicy
         Member m when request.Scope.Key is { } key && key != m.Tenant => Error.Forbidden("access.tenant", "Not your tenant."),
         Member => null,
         Key k when request.Scope.Key == k.Tenant => null,
+        Moving => null,
         _ => Error.Forbidden("access.unknown", "Who?"),
     });
 }
@@ -44,6 +53,21 @@ internal sealed class Store
     public int Commits { get; set; }
     public int Disposed { get; set; }
 
+    /// <summary>Units begun and not yet disposed: what a call holds of the store right now.</summary>
+    public int Open
+    {
+        get
+        {
+            lock (this)
+            {
+                return Begun.Count - Disposed;
+            }
+        }
+    }
+
+    /// <summary>Every quota count taken.</summary>
+    public int Counted;
+
     /// <summary>Every COMMIT sent and its answer lost, as a connection broken mid-COMMIT loses it.</summary>
     public bool LoseCommits { get; set; }
 
@@ -52,6 +76,9 @@ internal sealed class Store
 
     /// <summary>Where every transaction reads: another target is another database.</summary>
     public string Target { get; set; } = "fake";
+
+    /// <summary>No transaction reads generations, as a role not granted their reader doesn't.</summary>
+    public bool Generationless { get; set; }
 }
 
 internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
@@ -65,7 +92,10 @@ internal sealed class FakeUnitOfWorkFactory(Store store) : IUnitOfWorkFactory
 
     public Task<IUnitOfWork> BeginAsync(WorkScope scope, Principal principal, ITransactionWitness witness, CancellationToken ct, JoinRequest? join = null)
     {
-        store.Begun.Add(scope);
+        lock (store)
+        {
+            store.Begun.Add(scope);
+        }
         witness.TransactionOpened();
         return Task.FromResult<IUnitOfWork>(new FakeUnitOfWork(store, scope, witness));
     }
@@ -125,7 +155,7 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public void Audit(AuditEntry entry) => _pending.Add(entry);
 
-    public Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct) => Task.FromResult(scope.Platform ? null
+    public Task<ReadGeneration?> ReadGenerationAsync(CancellationToken ct) => Task.FromResult(scope.Platform || store.Generationless ? null
         : new ReadGeneration(store.Target, $"{store.Generations.GetValueOrDefault(scope.Partition ?? "")}:{store.Generations.GetValueOrDefault("")}"));
 
     public Task CommitAsync(CancellationToken ct)
@@ -150,9 +180,18 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
         return Task.CompletedTask;
     }
 
+    public Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
+    {
+        Interlocked.Increment(ref store.Counted);
+        return Task.FromResult<TimeSpan?>(null);
+    }
+
     public ValueTask DisposeAsync()
     {
-        store.Disposed++;
+        lock (store)
+        {
+            store.Disposed++;
+        }
         return ValueTask.CompletedTask;
     }
 }

@@ -79,19 +79,62 @@ public enum BilledOutcome
 internal interface IBilledSendLedger
 {
     /// <summary>
-    /// Whether it records a send made outside any operation's handler (a test's, of an adapter alone). The database's
-    /// doesn't: such a send has no operation or scope to be held to, so it's refused.
+    /// Whether it records a send made outside any operation's handler or long step (a test's, of an adapter alone). The
+    /// database's doesn't: such a send has no operation, process or scope to be held to, so it's refused.
     /// </summary>
     bool RecordsOutsideOperations { get; }
 
     /// <summary>
     /// The send's record, committed; or why it couldn't be (the store's failure, classified), in which case nothing is sent.
-    /// The call is the operation whose handler sends it, null only where <see cref="RecordsOutsideOperations"/>.
+    /// Null for whom only where <see cref="RecordsOutsideOperations"/>.
     /// </summary>
-    Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct);
+    Task<Error?> SendingAsync(BilledSendStart send, BilledFor? sentFor, CancellationToken ct);
 
     /// <summary>The send's outcome, after it ended. Never throws: an outcome lost leaves the send <see cref="BilledOutcome.Unknown"/>, which is logged.</summary>
-    Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call);
+    Task SentAsync(Guid id, BilledSendEnd end, BilledFor? sentFor);
+}
+
+/// <summary>
+/// Whom one billed send is recorded for, from its record to its outcome: the operation whose handler sends it, or the long
+/// step whose adapter does (<see cref="LongStep"/>), held to its process's caller, scope and run.
+/// </summary>
+internal sealed class BilledFor
+{
+    private BilledFor(Principal principal, WorkScope scope, string operation, JobLink? job)
+    {
+        Principal = principal;
+        Scope = scope;
+        Operation = operation;
+        Job = job;
+    }
+
+    public static BilledFor Of(ICallContext call) =>
+        new(call.Principal, call.Scope, call.Descriptor.Name, (call as OperationContext)?.Job) { Call = call };
+
+    public static BilledFor Of(LongStep step) =>
+        new(step.Caller, step.Scope ?? new WorkScope(null, ReadOnly: false), step.Process, step.Run.Link) { Step = step };
+
+    public Principal Principal { get; }
+
+    public WorkScope Scope { get; }
+
+    /// <summary>What its record names as sending it: the operation, or the long step's process.</summary>
+    public string Operation { get; }
+
+    /// <summary>The job its record names, which the job's end reads: a job's run's, or a process's whose end is recorded.</summary>
+    public JobLink? Job { get; }
+
+    /// <summary>The operation whose handler sends it; null for a long step's.</summary>
+    public ICallContext? Call { get; private init; }
+
+    /// <summary>The long step whose adapter sends it; null for an operation's.</summary>
+    public LongStep? Step { get; private init; }
+
+    /// <summary>What the ledger holds from the record to the outcome where no unit of work does between them (a long step's): its own.</summary>
+    public Beside? Held { get; set; }
+
+    /// <summary>What sends it, as a refusal names it.</summary>
+    public override string ToString() => Step is { } step ? $"{step.Process}'s long step {step.Step}" : $"{Operation}'s handler";
 }
 
 /// <summary>
