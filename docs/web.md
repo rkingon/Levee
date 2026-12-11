@@ -740,8 +740,8 @@ with `Priority` (a hero). `Alt` says what it shows; `Alt=""` is an image that on
   `dist`.
 - **At start**, outside Development, a web starts only with every image its components show built, and each of its files
   deployed ([startup checks](reference/startup-checks.md#webs)): its own project's, its root component's, and those of
-  the Web projects they reference, never another web's in the same process
-  ([the decision](decisions/a-webs-start-held-to-its-own-images.md)).
+  the Web projects they reference, not another web's in the same process (an application named for no assembly is held
+  to the process it runs as) ([the decision](decisions/a-webs-start-held-to-its-own-images.md)).
 
 ## Menus, tooltips and disclosures
 

@@ -202,7 +202,7 @@ internal static class FragmentEndpoints
         return (Nullable.GetUnderlyingType(each) ?? each).Name;
     }
 
-    /// <summary>A route parameter's type as C# writes it: <c>Int32?</c>, not <c>Nullable`1</c>.</summary>
+    /// <summary>A route parameter's type as its refusal names it: a nullable value type is the one a route most often can't carry.</summary>
     private static string Display(Type type) => Nullable.GetUnderlyingType(type) is { } underlying ? $"{underlying.Name}?" : type.Name;
 
     /// <summary>How text becomes a parameter's type: as itself, or by the type's own parse (<see cref="IParsable{TSelf}"/>), invariant.</summary>

@@ -7,8 +7,8 @@ bump: patch
   not sent, the parameter is left as it was. A repeated field's empty values are null in place, and fields a base
   component declares bind too ([the decision](docs/decisions/a-post-fragments-nullable-field.md)).
 - **A web's start is held to its own images:** its project's, its root component's and those of the Web projects they
-  reference, never the process's entry assembly, so a test project that references two webs starts each
-  ([the decision](docs/decisions/a-webs-start-held-to-its-own-images.md)).
+  reference, not the process's entry assembly's (unless its application is named for no assembly), so a test project
+  that references two webs starts each ([the decision](docs/decisions/a-webs-start-held-to-its-own-images.md)).
 - **A live page whose subscription is done stops for good:** what changed before is sent, then `levee/completed`, which
   the runtime closes the stream on with nothing shown, rather than open it again after every retry
   ([the decision](docs/decisions/a-live-page-whose-subscription-is-done.md)).
