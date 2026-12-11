@@ -138,7 +138,10 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
-    /// <summary>The call whose admission sent this one, which holds no authority of it: what that call's kept result depends on.</summary>
+    /// <summary>
+    /// The call whose admission sent this one, or, a stream's admission, what opened the stream: what that call's kept result
+    /// depends on, holding no authority of it.
+    /// </summary>
     internal OperationContext? AdmittedFor { get; init; }
 
     /// <summary>
@@ -146,6 +149,13 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// this is too.
     /// </summary>
     internal OperationContext? ReadFrom { get; init; }
+
+    /// <summary>
+    /// The call its result is part of: the handler that sent it, the reader of the stream whose handler did, or the call whose
+    /// admission did. One link is all of them: a send comes from a handler or a stream's, never both, and an admission's call
+    /// flows down all it sends, so it's reached through the first link too.
+    /// </summary>
+    internal OperationContext? PartOf => SentBy ?? ReadFrom ?? AdmittedFor;
 
     /// <summary>
     /// Whether its transaction took a parent's turn by naming the parent (<c>IMemberships.GrantAsync(parent, ...)</c> and its
@@ -158,11 +168,11 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
 
     /// <summary>
     /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
-    /// however many sends up, keeps its result.
+    /// however many sends, admissions or streams up, keeps its result.
     /// </summary>
     internal void ReadsBeyondEveryPartition()
     {
-        for (var context = this; context is not null; context = context.SentBy)
+        for (var context = this; context is not null; context = context.PartOf)
         {
             context.ReadsBeyondItsPartition = true;
         }

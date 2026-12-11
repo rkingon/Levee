@@ -1,4 +1,5 @@
 using Levee.EntityFrameworkCore;
+using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -149,7 +150,8 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
     private static Task<object?> InsertAsync(NpgsqlConnection connection, string tenant, Guid id, string body, bool ready = true) =>
         RunAsync(connection, "insert into dispatches (\"Id\", \"Tenant\", \"Body\", \"Ready\") values ($1, $2, $3, $4)", id, tenant, body, ready);
 
-    private IHost Host(Action<DbContextOptionsBuilder>? options = null, Action<Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure.NpgsqlDbContextOptionsBuilder>? npgsql = null)
+    private IHost Host(Action<DbContextOptionsBuilder>? options = null, Action<Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure.NpgsqlDbContextOptionsBuilder>? npgsql = null,
+        bool operations = false)
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
         builder.Services.AddDbContext<DispatchesDb>(o =>
@@ -157,6 +159,13 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
             o.UseNpgsql(postgres.App, n => npgsql?.Invoke(n));
             options?.Invoke(o);
         });
+        if (operations)
+        {
+            builder.Configuration["Sample:BannedWords"] = "list";
+            builder.Services.AddLeveeOperations(builder.Configuration);
+            builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+            builder.Services.AddScoped<IAdmission, PagesDispatchesAsItAdmits>();
+        }
         builder.Services.AddLeveePostgres<DispatchesDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         return builder.Build();
@@ -322,6 +331,77 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
         Assert.Equal((2, 1), (first.Rows.Count, second.Rows.Count));
         Assert.Empty((await PageAsync(Wire(second.Next))).Rows);
         await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// A page that says rows are held back is kept by no [Cached] read: the transaction holding them back rolls back, which moves
+    /// no generation, and asking again reads them.
+    /// </summary>
+    [Fact]
+    public async Task A_kept_read_whose_page_says_rows_are_held_back_keeps_nothing_and_reads_them_once_the_holder_rolls_back()
+    {
+        await TablesAsync();
+        // Not started: the start holds the test assembly's whole catalog to a model of dispatches alone.
+        using var host = Host(operations: true);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, other) = (NewTenant(), NewTenant());
+        var (member, elsewhere) = (new Member("ada", tenant), new Member("ada", other));
+        var (held, committed) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using var holder = await AsAppAsync(tenant);
+        await InsertAsync(holder, tenant, held, "held");
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, committed, "committed");
+            await RunAsync(writer, "commit");
+        }
+        await using (var writer = await AsAppAsync(other))
+        {
+            await InsertAsync(writer, other, Guid.CreateVersion7(), "other");
+            await RunAsync(writer, "commit");
+        }
+
+        var pending = await dispatcher.SendAsync(new KeptDispatches(tenant), member, Ct);
+        await RunAsync(holder, "rollback");
+        var after = await dispatcher.SendAsync(new KeptDispatches(tenant), member, Ct);
+        var ready = await dispatcher.SendAsync(new KeptDispatches(other), elsewhere, Ct);
+        var kept = await dispatcher.SendAsync(new KeptDispatches(other), elsewhere, Ct);
+
+        Assert.Equal((0, true, 1), (pending.Value.Rows.Count, pending.Value.Pending, pending.Value.Run));
+        Assert.Equal([committed], after.Value.Rows);
+        Assert.Equal((false, 2), (after.Value.Pending, after.Value.Run));
+        Assert.Equal((false, 1, 1), (ready.Value.Pending, ready.Value.Run, kept.Value.Run));
+    }
+
+    /// <summary>An admission's page is the call's too: one that says rows are held back answers nothing kept, and keeps nothing.</summary>
+    [Fact]
+    public async Task A_kept_read_whose_admission_sees_rows_held_back_isnt_answered_from_what_was_kept_nor_keeps()
+    {
+        await TablesAsync();
+        // Not started, as above.
+        using var host = Host(operations: true);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var tenant = NewTenant();
+        var member = new Member("ada", tenant);
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, Guid.CreateVersion7(), "first");
+            await RunAsync(writer, "commit");
+        }
+
+        var warmed = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
+        var kept = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
+        await using var holder = await AsAppAsync(tenant);
+        await InsertAsync(holder, tenant, Guid.CreateVersion7(), "held");
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, Guid.CreateVersion7(), "committed");
+            await RunAsync(writer, "commit");
+        }
+        var held = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
+        var again = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
+        await RunAsync(holder, "rollback");
+
+        Assert.Equal((1, 1, 2, 3), (warmed.Value, kept.Value, held.Value, again.Value));
     }
 
     /// <summary>A page as its rows' bodies, and whether it says rows are waiting.</summary>

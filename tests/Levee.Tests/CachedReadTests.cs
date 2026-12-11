@@ -198,6 +198,87 @@ public sealed class CachedReadTests
     }
 
     [Fact]
+    public async Task A_read_whose_stream_sends_one_beyond_its_partition_isnt_kept()
+    {
+        var dispatcher = Build();
+        var root = new Member("root", null, Admin: true);
+        var (tag, near) = (Tag(), Tag());
+
+        await dispatcher.SendAsync(new KeptStreamedOverview(tag, "acme", "globex"), root, CancellationToken.None);
+        var beyond = await dispatcher.SendAsync(new KeptStreamedOverview(tag, "acme", "globex"), root, CancellationToken.None);
+        await dispatcher.SendAsync(new KeptStreamedOverview(near, "acme", "acme:test"), root, CancellationToken.None);
+        var within = await dispatcher.SendAsync(new KeptStreamedOverview(near, "acme", "acme:test"), root, CancellationToken.None);
+
+        Assert.Equal((2, 1), (beyond.Value, within.Value));
+    }
+
+    [Fact]
+    public async Task A_read_whose_stream_reads_a_stream_that_sends_one_beyond_its_partition_isnt_kept()
+    {
+        var dispatcher = Build();
+        var root = new Member("root", null, Admin: true);
+        var (tag, near) = (Tag(), Tag());
+
+        await dispatcher.SendAsync(new KeptStreamedOverview(tag, "acme", "globex", Nested: true), root, CancellationToken.None);
+        var beyond = await dispatcher.SendAsync(new KeptStreamedOverview(tag, "acme", "globex", Nested: true), root, CancellationToken.None);
+        await dispatcher.SendAsync(new KeptStreamedOverview(near, "acme", "acme:test", Nested: true), root, CancellationToken.None);
+        var within = await dispatcher.SendAsync(new KeptStreamedOverview(near, "acme", "acme:test", Nested: true), root, CancellationToken.None);
+
+        Assert.Equal((2, 1), (beyond.Value, within.Value));
+    }
+
+    [Fact]
+    public async Task A_read_that_opens_a_stream_beyond_its_partition_isnt_kept_though_it_reads_none_of_it()
+    {
+        var dispatcher = Build();
+        var root = new Member("root", null, Admin: true);
+        var (tag, near) = (Tag(), Tag());
+
+        await dispatcher.SendAsync(new KeptOpenedOverview(tag, "acme", "globex"), root, CancellationToken.None);
+        var beyond = await dispatcher.SendAsync(new KeptOpenedOverview(tag, "acme", "globex"), root, CancellationToken.None);
+        await dispatcher.SendAsync(new KeptOpenedOverview(near, "acme", "acme:test"), root, CancellationToken.None);
+        var within = await dispatcher.SendAsync(new KeptOpenedOverview(near, "acme", "acme:test"), root, CancellationToken.None);
+
+        Assert.Equal((2, 1), (beyond.Value, within.Value));
+    }
+
+    [Fact]
+    public async Task A_read_that_reads_a_stream_opened_beyond_its_partition_isnt_kept()
+    {
+        var dispatcher = Build();
+        var root = new Member("root", null, Admin: true);
+        var (tag, near) = (Tag(), Tag());
+        Opened.Streams[tag] = (await dispatcher.SubscribeAsync(new Constant("globex"), root, CancellationToken.None)).Value;
+        Opened.Streams[near] = (await dispatcher.SubscribeAsync(new Constant("acme:test"), root, CancellationToken.None)).Value;
+
+        await dispatcher.SendAsync(new KeptPulledOverview(tag, "acme"), root, CancellationToken.None);
+        var beyond = await dispatcher.SendAsync(new KeptPulledOverview(tag, "acme"), root, CancellationToken.None);
+        await dispatcher.SendAsync(new KeptPulledOverview(near, "acme"), root, CancellationToken.None);
+        var within = await dispatcher.SendAsync(new KeptPulledOverview(near, "acme"), root, CancellationToken.None);
+
+        Assert.Equal((2, 1), (beyond.Value, within.Value));
+    }
+
+    [Fact]
+    public async Task Each_read_of_one_opened_stream_is_part_of_its_own_readers_call()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var opened = (await dispatcher.SubscribeAsync(new Constant("acme", tag), new Member("root", null, Admin: true), CancellationToken.None)).Value;
+
+        await foreach (var _ in opened)
+        {
+            break;
+        }
+        await foreach (var _ in opened)
+        {
+            break;
+        }
+
+        Assert.Equal(2, ConstantHandler.Read[tag].Distinct().Count());
+    }
+
+    [Fact]
     public async Task Two_callers_of_one_subject_are_answered_their_own()
     {
         var dispatcher = Build();
@@ -417,5 +498,130 @@ internal sealed class KeptOverviewHandler(Dispatcher dispatcher) : IOperationHan
     {
         await dispatcher.SendAsync(new KeptTally(operation.Tag, operation.Other), context.Principal, ct);
         return Runs.Next($"overview:{operation.Tag}");
+    }
+}
+
+[Operation("probe.kept_streamed_overview", "member")]
+[Cached(Seconds = 60)]
+public sealed record KeptStreamedOverview(string Tag, string Tenant, string Other, bool Nested = false) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("probe.kept_opened_overview", "member")]
+[Cached(Seconds = 60)]
+public sealed record KeptOpenedOverview(string Tag, string Tenant, string Streamed) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>A stream in its tenant that reads <see cref="OtherTallies"/>.</summary>
+[Operation("probe.tallies_read", "member")]
+public sealed record TalliesRead(string Tag, string Tenant, string Other) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class TalliesReadHandler(Dispatcher dispatcher) : ISubscriptionHandler<TalliesRead, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(TalliesRead subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        var tallies = await dispatcher.SubscribeAsync(new OtherTallies(subscription.Tag, subscription.Tenant, subscription.Other), context.Principal, ct);
+        await foreach (var tally in tallies.Value.WithCancellation(ct))
+        {
+            yield return tally;
+        }
+    }
+}
+
+internal sealed class KeptOpenedOverviewHandler(Dispatcher dispatcher) : IOperationHandler<KeptOpenedOverview, int>
+{
+    public async Task<Result<int>> HandleAsync(KeptOpenedOverview operation, OperationContext context, CancellationToken ct)
+    {
+        _ = await dispatcher.SubscribeAsync(new OtherTallies(operation.Tag, operation.Streamed, operation.Streamed), context.Principal, ct);
+        return Runs.Next($"opened:{operation.Tag}");
+    }
+}
+
+/// <summary>A stream in its tenant whose handler sends a tally of <see cref="Other"/>'s.</summary>
+[Operation("probe.other_tallies", "member")]
+public sealed record OtherTallies(string Tag, string Tenant, string Other) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class OtherTalliesHandler(Dispatcher dispatcher) : ISubscriptionHandler<OtherTallies, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(OtherTallies subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        yield return (await dispatcher.SendAsync(new KeptTally(subscription.Tag, subscription.Other), context.Principal, ct)).Value;
+    }
+}
+
+internal sealed class KeptStreamedOverviewHandler(Dispatcher dispatcher) : IOperationHandler<KeptStreamedOverview, int>
+{
+    public async Task<Result<int>> HandleAsync(KeptStreamedOverview operation, OperationContext context, CancellationToken ct)
+    {
+        var tallies = operation.Nested
+            ? await dispatcher.SubscribeAsync(new TalliesRead(operation.Tag, operation.Tenant, operation.Other), context.Principal, ct)
+            : await dispatcher.SubscribeAsync(new OtherTallies(operation.Tag, operation.Tenant, operation.Other), context.Principal, ct);
+        await foreach (var _ in tallies.Value.WithCancellation(ct))
+        {
+            break;
+        }
+        return Runs.Next($"streamed:{operation.Tag}");
+    }
+}
+
+/// <summary>A stream of one item in its tenant, which sends nothing.</summary>
+[Operation("probe.constant", "member")]
+public sealed record Constant(string Tenant, string? Tag = null) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class ConstantHandler : ISubscriptionHandler<Constant, int>
+{
+    /// <summary>The context each enumeration of a tagged stream was handed.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentBag<SubscriptionContext>> Read { get; } =
+        new(StringComparer.Ordinal);
+
+    public async IAsyncEnumerable<int> SubscribeAsync(Constant subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        if (subscription.Tag is { } tag)
+        {
+            Read.GetOrAdd(tag, _ => []).Add(context);
+        }
+        await Task.Yield();
+        yield return 1;
+    }
+}
+
+/// <summary>Streams a test opened, by tag, for a handler to read.</summary>
+internal static class Opened
+{
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, IAsyncEnumerable<int>> Streams { get; } = new(StringComparer.Ordinal);
+}
+
+/// <summary>Reads the stream a test opened under its tag, wherever that is.</summary>
+[Operation("probe.kept_pulled_overview", "member")]
+[Cached(Seconds = 60)]
+public sealed record KeptPulledOverview(string Tag, string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class KeptPulledOverviewHandler : IOperationHandler<KeptPulledOverview, int>
+{
+    public async Task<Result<int>> HandleAsync(KeptPulledOverview operation, OperationContext context, CancellationToken ct)
+    {
+        await foreach (var _ in Opened.Streams[operation.Tag].WithCancellation(ct))
+        {
+            break;
+        }
+        return Runs.Next($"pulled:{operation.Tag}");
     }
 }

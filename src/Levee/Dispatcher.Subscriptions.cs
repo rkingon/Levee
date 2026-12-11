@@ -248,6 +248,8 @@ public sealed partial class Dispatcher
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
+            // What it watches and admits is of its scope, whether or not it's ever read.
+            ReadsIn(observed.PartOf, scoped.Value);
         }
         Error? denied;
         try
@@ -313,9 +315,11 @@ public sealed partial class Dispatcher
         }
     }
 
-    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext context, StreamFacts facts,
+    private async IAsyncEnumerable<object?> Stream(OperationDescriptor descriptor, IOperation subscription, SubscriptionContext authorized, StreamFacts facts,
         StreamEnd end, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
     {
+        // Each enumeration's own: whose read it's part of is its reader's alone, however many read one opened stream.
+        var context = new SubscriptionContext(authorized.Principal, authorized.Descriptor, authorized.Scope);
         var opened = time.GetTimestamp();
         await using var closed = new Closing(() => Close(context, facts, opened, end.Error));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
@@ -337,9 +341,11 @@ public sealed partial class Dispatcher
                 bool more;
                 try
                 {
-                    // Its reader's, before the stream's own is entered: one opened elsewhere and read inside a fill is refused too.
-                    var reader = AmbientOperation.Current as OperationContext;
-                    HoldFromSharedFill(descriptor, reader, "read");
+                    // Its reader's, before the stream's own is entered: one opened elsewhere and read inside a fill is refused too. Read
+                    // by another stream, or by an admission, it's part of what that one is part of.
+                    HoldFromSharedFill(descriptor, AmbientOperation.Current as OperationContext, "read");
+                    var reader = Running;
+                    ReadsIn(reader, context.Scope);
                     context.Reader = reader;
                     using (AmbientOperation.Enter(context, caller))
                     {

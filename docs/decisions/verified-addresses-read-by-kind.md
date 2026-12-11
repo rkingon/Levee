@@ -25,7 +25,8 @@ The lookup checks its own caller, whatever the access policy grants, since `Plat
 `SystemPrincipal`, or a system job of no scope), staff (`[SignedIn(Caller.Staff)]`) or the platform's client
 (`[SignedIn(Caller.Platform)]`), never by a record that only says it's an operator. Neither read is kept: what verifies an
 address (a code, a provider's word) commits in no partition a kept answer is dropped by, so each is refused in a `[Cached]`
-read or anything it sends, or sends from a subscription it reads, at build where the handler is the cached read's
+read or anything its handler or admissions send, a subscription's admissions send as it opens one, or a subscription's
+handler sends as it reads one, at build where the handler is the cached read's
 ([LEVEE162](../rules.md#levee162-a-cached-read-reads-no-verified-address)) and as it runs.
 
 An app that implements `IVerifiedAddresses` itself answers `VerifiedAddress`es (`new VerifiedAddress(email,

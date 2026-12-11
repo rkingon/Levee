@@ -3597,8 +3597,9 @@ person has changed, and a shared one (`Shared = true`) would say the first calle
 `IAddressHolders.HolderAsync` would name who held an address when it was filled. So the build refuses either read in the
 method that handles a `[Cached]` read, its lambdas and local functions included, or in a helper of a class that handles
 nothing else; a class that also handles an uncached read may read addresses in that read's method. What the handler hands
-its services to, or sends, is out of the build's sight, and refused as it runs: an address read in a `[Cached]` read or
-one sent from inside one throws, naming the kept read.
+its services to, or sends, is out of the build's sight, and refused as it runs: an address read in a `[Cached]` read, or
+in one its handler or admissions send, a stream's admissions send as it opens it, or a stream's handler sends as it reads
+it, throws, naming the kept read.
 
 Fix it by taking `[Cached]` off the read, or by reading the address in an operation of its own that isn't kept, beside the
 cached one.

@@ -17,7 +17,9 @@ bump: major
 - **`ICallerAddresses.MineAsync`:** the verified addresses of the person sending the operation, each a `VerifiedAddress`
   in the form sign-in keeps it, its `Kind` (`Email`, `Phone`) and how it's held (`Confirmed` on the account, or `Vouched`
   by a provider the app trusts), the same on Levee.Identity, another provider and in tests; refused to a caller that isn't a
-  person and in a `[Cached]` read ([Security](docs/security.md#a-callers-own-addresses)).
+  person, and in a `[Cached]` read or anything its handler or admissions send, a stream's admissions send as it opens
+  one, or a stream's handler sends as it reads one
+  ([Security](docs/security.md#a-callers-own-addresses)).
 - **`IAddressHolders.HolderAsync`:** the subject holding an address confirmed, for the platform's own caller (the system,
   staff, the platform's client) from an internal platform operation, checked by the lookup whatever the access policy
   grants; never by an address only vouched for ([Security](docs/security.md#who-holds-an-address)).

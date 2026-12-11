@@ -75,8 +75,11 @@ row; every sixteenth transaction folds the rows no other holds into one, so a re
 
 A billed send's record and its outcome count in no generation: they commit apart from any write, so a kept read that
 bills a vendor isn't dropped by its own send, nor drops another. A read of them (`IBilledSends`) keeps nothing, nor does
-any read it's part of, however many sends up. A read that sends another read beyond its own partition (another tenant's,
-every scope's) keeps nothing, since its key holds no generation of what that one read.
+any read it's part of, however many sends, admissions or streams up. A read beyond a partition (another tenant's, every
+scope's), sent from a handler, an admission or a stream's handler, or a stream there opened or read, keeps nothing of each
+read above it whose key holds no generation of that partition. A feed's page that says rows are held back
+([`Pending`](postgres.md#a-feed)) keeps nothing of any read it's part of: they show once the older transaction ends, and one
+that rolls back moves no generation.
 
 A write of no tenant's (a platform operation's, an unscoped one's) and the owner's work across scopes
 (`LeveeOwner.AcrossScopesAsync`) move the generation every scope shares, which every kept result holds too. A result is

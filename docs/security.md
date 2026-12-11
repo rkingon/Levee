@@ -877,7 +877,8 @@ internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOpera
 its `+` and digits), its `Kind` an email where it has an `@`, and `Confirmed` over `Vouched` where it's both. It's a
 person's (`IMemberPrincipal`) to send, and read in its handler. It's never kept: what verifies an address commits in no
 partition, so a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)),
-and so is one sent from inside a cached read, as it runs.
+and so, as it runs, is one sent from inside a cached read: by its handler or admissions, by the admissions of a stream it
+opens, or by the handler of a stream it reads.
 
 ### Who holds an address
 

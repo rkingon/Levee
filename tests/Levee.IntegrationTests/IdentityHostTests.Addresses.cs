@@ -107,6 +107,37 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task What_a_kept_reads_admissions_send_reads_no_address_its_streams_included()
+    {
+        var db = await DatabaseAsync();
+        var logs = new Logs();
+        var admission = new ReadsMineAsItAdmits();
+        await using var app = await HostAsync(db, Codes, services: s => s.AddSingleton<ILoggerProvider>(logs).AddScoped<IAdmission>(sp =>
+        {
+            admission.Dispatcher = sp.GetRequiredService<Dispatcher>();
+            return admission;
+        }));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        using var http = Client(app);
+        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await CodeSignInAsync(http, Address())))).Body.GetProperty("subject").GetString()!;
+        var person = new Person(subject);
+
+        await dispatcher.SendAsync(new AdmittedRead(), person, Ct);
+        logs.Entries.Clear();
+        await dispatcher.SendAsync(new AdmittedKeptRead(), person, Ct);
+        var refusal = logs.Entries.Select(e => e.Exception).OfType<InvalidOperationException>().First().Message;
+        await dispatcher.SendAsync(new OpensAdmitted(), person, Ct);
+        logs.Entries.Clear();
+        await dispatcher.SendAsync(new OpensAdmittedKept(), person, Ct);
+        var opened = logs.Entries.Select(e => e.Exception).OfType<InvalidOperationException>().First().Message;
+
+        Assert.Equal([1, -1, 1, -1], admission.Read);
+        Assert.StartsWith("addresses.mine called ICallerAddresses.MineAsync in a [Cached] read (addresses.admitted_kept)", refusal, StringComparison.Ordinal);
+        // A stream's admission, the stream opened by a kept read: part of it all the same.
+        Assert.StartsWith("addresses.mine called ICallerAddresses.MineAsync in a [Cached] read (addresses.opens_admitted_kept)", opened, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_Host_that_replaces_Identitys_normalizer_doesnt_start()
     {
         var db = await DatabaseAsync();
