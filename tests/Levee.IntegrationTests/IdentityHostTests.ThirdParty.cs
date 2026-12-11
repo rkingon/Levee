@@ -81,7 +81,7 @@ public sealed partial class IdentityHostTests
     /// <summary>A Host that takes third-party clients, its MCP server a resource marked for the tenant's reads and its keys.</summary>
     private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null,
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
-        IReadOnlyDictionary<string, string?>? settings = null) =>
+        IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -103,6 +103,7 @@ public sealed partial class IdentityHostTests
                 s.AddSingleton(p => new ClientMetadataWire(() => new Documents(p.GetRequiredService<EndpointGuard>(), Clients, localhost)));
                 s.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
                     .WithLeveeOperations(o => o.Principal = request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
+                services?.Invoke(s);
             },
             map: app =>
             {
@@ -337,8 +338,8 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// The identity and app logins at the least ceiling Levee takes: a consent holds its turn on one of the identity login's
-    /// connections while its store reads and writes on another, and the Host listens for signals on one of the app's while an
-    /// operation takes another.
+    /// connections while its store reads and writes on another, beside the one the sweep holds, and the Host listens for
+    /// signals on one of the app's while an operation takes another.
     /// </summary>
     [Fact]
     public async Task A_member_consents_and_the_client_connects_with_each_login_at_its_least_ceiling()
@@ -346,7 +347,7 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         await using var app = await ThirdPartyHostAsync(db, settings: new Dictionary<string, string?>
         {
-            ["Postgres:Logins:identity:MaxConnections"] = "3",
+            ["Postgres:Logins:identity:MaxConnections"] = "4",
             ["Postgres:Logins:app:MaxConnections"] = "3",
         });
         using var http = Connector(app);

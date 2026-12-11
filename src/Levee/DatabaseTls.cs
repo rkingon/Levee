@@ -22,7 +22,7 @@ internal sealed record HeldConnection(object Identity, string Name, Func<IServic
     }
 }
 
-/// <param name="Source">Null for a context given a connection string rather than a data source.</param>
+/// <param name="Source">The data source its connections come from; for a context, only one Levee made, null otherwise.</param>
 /// <param name="ConnectionString">What it connects with, without its password.</param>
 internal sealed record HeldDatabase(System.Data.Common.DbDataSource? Source, string ConnectionString);
 
