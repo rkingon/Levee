@@ -16,6 +16,8 @@ and what a member reads before they consent, each shaped for every app rather th
   ([its decision](decisions/a-person-made-by-the-tool.md)).
 - **An access word described once:** one line where it's declared, read by consent, MCP and the docs; the consent page
   saying how the client became known, and that it's unverified ([its decision](decisions/an-access-word-described-once.md)).
+- **A post parameter a fragment can't bind, refused as the web starts,** where it's skipped unset today
+  ([its decision](decisions/an-unbindable-post-parameter-refused-at-start.md)).
 - **A sign-in hinted by its client:** `login_hint` prefills the page, never more
   ([its decision](decisions/a-sign-in-hinted-by-its-client.md)).
 
