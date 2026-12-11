@@ -129,9 +129,12 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
         }
-        if (services.GetService<ILookupNormalizer>() is { } normalizer && normalizer.GetType() != typeof(UpperInvariantLookupNormalizer))
+        using (var scope = services.CreateScope())
         {
-            throw new InvalidOperationException(SignInChecks.NormalizerReplaced.Format(normalizer.GetType().Name));
+            if (scope.ServiceProvider.GetService<ILookupNormalizer>() is { } normalizer && normalizer.GetType() != typeof(UpperInvariantLookupNormalizer))
+            {
+                throw new InvalidOperationException(SignInChecks.NormalizerReplaced.Format(normalizer.GetType().Name));
+            }
         }
         foreach (var scheme in methods.Vouches.Keys)
         {
