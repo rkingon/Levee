@@ -45,6 +45,27 @@ public sealed partial class IdentityHostTests
         await using var app = await ThirdPartyHostAsync(db, services: PoolOfTwo);
     }
 
+    /// <summary>The refusal names the login the data source was made for, whatever key registers it.</summary>
+    [Fact]
+    public async Task An_identity_data_source_made_for_another_login_is_refused_naming_that_logins_ceiling_and_starts_once_it_is_raised()
+    {
+        var db = await DatabaseAsync();
+        Dictionary<string, string?> Auth(int most) => new()
+        {
+            ["Postgres:Logins:auth:Username"] = "identity",
+            ["Postgres:Logins:auth:Password"] = "identity",
+            ["Postgres:Logins:auth:MaxConnections"] = $"{most}",
+        };
+        static void AuthLogin(IServiceCollection services) =>
+            services.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<IHostEnvironment>(), "auth"));
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, settings: Auth(3), services: AuthLogin));
+        await using var app = await ThirdPartyHostAsync(db, settings: Auth(4), services: AuthLogin);
+
+        Assert.Contains("The auth login's data source pools 2 connections for sign-in", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: Postgres:Logins:auth:MaxConnections=4 or more", refused.Message, StringComparison.Ordinal);
+    }
+
     private static void PoolOfTwo(IServiceCollection services) =>
         services.AddKeyedSingleton(IdentitySchema.Login, (sp, _) => LeveeDataSource.Create(sp.GetRequiredService<IConfiguration>(),
             sp.GetRequiredService<IHostEnvironment>(), IdentitySchema.Login, o => o.Builder = b => b.ConnectionStringBuilder.MaxPoolSize = 2));

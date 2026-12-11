@@ -690,7 +690,9 @@ Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the 
   the listener given a second one is refused before it connects, every watch answered the refusal: make the login's data source once and hand that one to each (two drains on one login:
   `var drain = LeveeDataSource.Create(...)`, then `o.DataSource = _ => drain` for both). A login is its settings' key,
   whatever its case. A connection is the data source's that made it, whatever its settings: one `SetDbConnection` puts in
-  a context's place is judged (its TLS, a `VerifiedElsewhere`) and held as its own source, never its provider's.
+  a context's place is judged (its TLS, a `VerifiedElsewhere`) as its own source, never its provider's, and held to the
+  ceiling where `LeveeDataSource.Create` made that source; one from a connection string or a pool of the app's own is
+  judged by its settings alone, outside the ceiling.
 - **Refused as it's made:** a value that isn't a whole number from 3; `Pooling=false`, since every connection opened is
   then a new one; an operations' pool the builder holds under two; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
   beside an operation is turned unpooled by the callback, it's refused as it's first built.

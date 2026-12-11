@@ -446,9 +446,14 @@ public sealed class LoginCeilingTests(OwnPostgresFixture postgres) : IClassFixtu
         var held = await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(second.CreateConnection));
         var unverified = await Assert.ThrowsAsync<InvalidOperationException>(() => OpenAsync(unexempt.CreateConnection));
         await OpenAsync(first.CreateConnection);
+        // EF's database creator opens an admin clone beside the context's own connection: that clone is the one judged.
+        await using var scope = host.Services.CreateAsyncScope();
+        var creator = Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Microsoft.EntityFrameworkCore.Storage.IRelationalDatabaseCreator>(scope.ServiceProvider.GetRequiredService<StoreDb>());
+        var admin = Assert.Throws<InvalidOperationException>(() => creator.Create());
+        var adminAsync = await Assert.ThrowsAsync<InvalidOperationException>(() => creator.CreateAsync(Ct));
 
         Assert.Contains("StoreDb's, chosen per call, and the one held before it", held.Message, StringComparison.Ordinal);
-        Assert.Contains("StoreDb: SSL Mode=Prefer", unverified.Message, StringComparison.Ordinal);
+        Assert.All(new[] { unverified, admin, adminAsync }, e => Assert.Contains("StoreDb: SSL Mode=Prefer", e.Message, StringComparison.Ordinal));
     }
 
     /// <summary>The signal listener's connection is judged as an operation's: a watch is answered the refusal of one no reason exempts, and runs on the exempt one.</summary>

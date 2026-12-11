@@ -35,7 +35,7 @@ internal sealed class IdentityCeilingAtStart : IStartCheck
         // source registered in the default's place. Unset, nothing changes.
         var pool = new NpgsqlConnectionStringBuilder(identity.ConnectionString).MaxPoolSize;
         return Task.FromResult<IReadOnlyList<string>>(DatabaseTls.Made.TryGetValue(identity, out var made) && made.Ceiling is not null && pool < Least - 1
-            ? [IdentityChecks.CeilingUnderLeast.Format(IdentitySchema.Login, pool, Least, Least - 1)]
+            ? [IdentityChecks.CeilingUnderLeast.Format(made.Login, pool, Least, Least - 1)]
             : []);
     }
 }

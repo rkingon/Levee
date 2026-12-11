@@ -231,17 +231,20 @@ internal static class DatabaseTls
     /// The data source <see cref="LeveeDataSource.Create"/> made that made the context's connection, as it is now (its
     /// provider's, or one <c>SetDbConnection</c> put in its place); null where none did. With that connection string.
     /// </summary>
-    public static HeldDatabase Of(DbContext db)
-    {
-        var connection = db.Database.GetDbConnection();
+    public static HeldDatabase Of(DbContext db) => Of(db.Database.GetDbConnection());
+
+    /// <summary>The data source <see cref="LeveeDataSource.Create"/> made that made <paramref name="connection"/>; null where none did.</summary>
+    public static HeldDatabase Of(System.Data.Common.DbConnection connection) =>
         // By the instance that made it: two data sources of identical settings are two pools, each its own TLS judgment and ceiling.
-        return new(connection is NpgsqlConnection npgsql && MadeBy(npgsql) is { } source && Made.TryGetValue(source, out _) ? source : null,
+        new(connection is NpgsqlConnection npgsql && MadeBy(npgsql) is { } source && Made.TryGetValue(source, out _) ? source : null,
             connection.ConnectionString);
-    }
+
+    /// <summary>The data source that made <paramref name="connection"/>: one of Npgsql's own where it was made from a connection string.</summary>
+    public static NpgsqlDataSource? MadeBy(NpgsqlConnection connection) => DataSource(connection);
 
     // Npgsql keeps the data source a connection came from, set as it's made, and says so nowhere public.
     [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.Field, Name = "_dataSource")]
-    internal static extern ref NpgsqlDataSource? MadeBy(NpgsqlConnection connection);
+    private static extern ref NpgsqlDataSource? DataSource(NpgsqlConnection connection);
 
     /// <summary>
     /// Why <paramref name="held"/> may not connect here, or null: verified TLS, a socket, or a data source Levee made that says
@@ -419,7 +422,7 @@ internal sealed class CeilingOpening : Microsoft.EntityFrameworkCore.Diagnostics
     public override Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult ConnectionOpening(System.Data.Common.DbConnection connection,
         Microsoft.EntityFrameworkCore.Diagnostics.ConnectionEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult result)
     {
-        Verify(eventData.Context);
+        Verify(eventData.Context, connection);
         return result;
     }
 
@@ -427,17 +430,19 @@ internal sealed class CeilingOpening : Microsoft.EntityFrameworkCore.Diagnostics
         Microsoft.EntityFrameworkCore.Diagnostics.ConnectionEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult result,
         CancellationToken cancellationToken = default)
     {
-        Verify(eventData.Context);
+        Verify(eventData.Context, connection);
         return ValueTask.FromResult(result);
     }
 
-    private static void Verify(DbContext? db)
+    // The connection opening, which needn't be the context's own: EF's database creator opens an admin clone beside it.
+    private static void Verify(DbContext? db, System.Data.Common.DbConnection connection)
     {
         if (db is not null && Microsoft.EntityFrameworkCore.Infrastructure.AccessorExtensions.GetService<Microsoft.EntityFrameworkCore.Infrastructure.IDbContextOptions>(db)
             .FindExtension<Microsoft.EntityFrameworkCore.Infrastructure.CoreOptionsExtension>()?.ApplicationServiceProvider is { } services)
         {
-            services.GetService<TlsChecked>()?.Verify(db, db.GetType().Name);
-            services.GetService<CeilingChecked>()?.Verify(DatabaseTls.Of(db).Source, $"{db.GetType().Name}'s, chosen per call");
+            var opening = DatabaseTls.Of(connection);
+            services.GetService<TlsChecked>()?.Verify(opening, db.GetType().Name);
+            services.GetService<CeilingChecked>()?.Verify(opening.Source, $"{db.GetType().Name}'s, chosen per call");
         }
     }
 }
@@ -485,9 +490,11 @@ internal sealed class TlsChecked(IHostEnvironment? environment, ILoggerFactory? 
     /// <summary>Refuses a context whose connection isn't verified TLS, before it connects.</summary>
     public void Verify(DbContext db) => Verify(db, $"{db.GetType().Name}, the app's role");
 
-    public void Verify(DbContext db, string name)
+    public void Verify(DbContext db, string name) => Verify(DatabaseTls.Of(db), name);
+
+    public void Verify(HeldDatabase database, string name)
     {
-        if (!Relaxed && Problem(name, DatabaseTls.Of(db)) is { } weak)
+        if (!Relaxed && Problem(name, database) is { } weak)
         {
             throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  {name}: {weak}"));
         }
