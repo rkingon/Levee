@@ -54,13 +54,12 @@ public static partial class LeveeSignIn
             + "Fix: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration), its client registered with guests: true.");
         var log = Log(http);
         var oidc = http.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
-        var development = http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment();
         List<(string, string)> fields = [("grant_type", GuestGrant), ("scope", "openid offline_access")];
         if (Canonical(http.Connection.RemoteIpAddress) is { } visitor)
         {
             fields.Add(("levee_address", visitor.ToString()));
         }
-        var asked = await Provider(http).AskAsync(c => c.TokenEndpoint, development, ct, [.. fields]);
+        var asked = await Provider(http).AskAsync(c => c.TokenEndpoint, ct, [.. fields]);
         if (asked.Status == StatusCodes.Status429TooManyRequests)
         {
             return Error.Unavailable(LeveeErrors.GuestsTooMany, "Too many guests started from this address just now: try again later.",
@@ -154,12 +153,15 @@ public static partial class LeveeSignIn
         {
             return null;
         }
-        var configuration = await oidc.ConfigurationManager!.GetConfigurationAsync(ct);
-        var parameters = oidc.TokenValidationParameters.Clone();
-        parameters.ValidIssuers = [.. parameters.ValidIssuers ?? [], configuration.Issuer];
-        parameters.IssuerSigningKeys = [.. parameters.IssuerSigningKeys ?? [], .. configuration.SigningKeys];
-        var validated = await oidc.TokenHandler.ValidateTokenAsync(id, parameters);
+        var validated = await ValidateAsync(oidc, id, ct);
+        if (validated.Exception is SecurityTokenSignatureKeyNotFoundException)
+        {
+            // Its keys rolled since the web last read them: read again, once, as the sign-in's handler does.
+            oidc.ConfigurationManager!.RequestRefresh();
+            validated = await ValidateAsync(oidc, id, ct);
+        }
         if (!validated.IsValid || validated.ClaimsIdentity is not { } identity || validated.SecurityToken is not JsonWebToken token
+            || identity.FindFirst(LeveeClaims.WebGuest)?.Value != oidc.ClientId
             || identity.FindFirst(LeveeClaims.Subject)?.Value is not { Length: > 0 }
             || identity.FindFirst(LeveeClaims.SessionId)?.Value is not { Length: > 0 }
             || LeveeClaims.Parse(identity.FindFirst(LeveeClaims.Caller)?.Value) != Caller.Guest
@@ -176,7 +178,7 @@ public static partial class LeveeSignIn
             new() { Name = "id_token", Value = id },
             new() { Name = "token_type", Value = Text("token_type") ?? "Bearer" },
         ];
-        if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.TryGetInt32(out var seconds))
+        if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.ValueKind == JsonValueKind.Number && lifetime.TryGetInt32(out var seconds))
         {
             tokens.Add(new() { Name = "expires_at", Value = now.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture) });
         }
@@ -184,6 +186,15 @@ public static partial class LeveeSignIn
         Begin(properties, now, options);
         properties.Items[GuestMerge.MadeHere] = "1";
         return (new ClaimsPrincipal(identity), properties);
+    }
+
+    private static async Task<TokenValidationResult> ValidateAsync(OpenIdConnectOptions oidc, string id, CancellationToken ct)
+    {
+        var configuration = await oidc.ConfigurationManager!.GetConfigurationAsync(ct);
+        var parameters = oidc.TokenValidationParameters.Clone();
+        parameters.ValidIssuers = [.. parameters.ValidIssuers ?? [], configuration.Issuer];
+        parameters.IssuerSigningKeys = [.. parameters.IssuerSigningKeys ?? [], .. configuration.SigningKeys];
+        return await oidc.TokenHandler.ValidateTokenAsync(id, parameters);
     }
 
     /// <summary>An access token's hash as an identity token carries it (<c>at_hash</c>): the left half of its digest under the token's own algorithm.</summary>
@@ -238,7 +249,8 @@ internal static partial class GuestMerge
     /// <summary>How long a sign-in carrying the guest is kept to try again: as long as the provider keeps a finished merge's record.</summary>
     private static readonly TimeSpan Kept = TimeSpan.FromHours(1);
 
-    private sealed record Reference(string Guest, string Session, string Transfer);
+    /// <summary>A sign-in carrying a guest, answered by <see cref="Until"/> at the latest, however often it's tried again.</summary>
+    private sealed record Reference(string Guest, string Session, string Transfer, DateTimeOffset Until);
 
     public static bool MadeByTheWeb(AuthenticationProperties? session) => session?.Items.ContainsKey(MadeHere) == true;
 
@@ -259,7 +271,9 @@ internal static partial class GuestMerge
             {
                 return;
             }
-            reference = kept is { } same && same.Guest == guest && same.Session == sid ? same : new(guest, sid, Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16)));
+            reference = kept is { } same && same.Guest == guest && same.Session == sid
+                ? same
+                : new(guest, sid, Base64UrlEncoder.Encode(RandomNumberGenerator.GetBytes(16)), http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() + Kept);
         }
         else
         {
@@ -315,16 +329,16 @@ internal static partial class GuestMerge
             LogChanged(log, guest);
             return await RefuseAsync(context, refused: true);
         }
-        var development = http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment();
         List<(string, string)> fields = [("person_token", properties.GetTokenValue("access_token") ?? ""), ("guest", guest), ("transfer", transfer), ("since", since)];
         if (same && session.Properties!.GetTokenValue("access_token") is { } guestToken)
         {
             fields.Add(("guest_token", guestToken));
         }
-        var answer = await LeveeSignIn.Provider(http).AskAsync(MergeEndpoint, development, http.RequestAborted, [.. fields]);
+        var answer = await LeveeSignIn.Provider(http).AskAsync(MergeEndpoint, http.RequestAborted, [.. fields]);
         switch (answer)
         {
-            case { Status: StatusCodes.Status200OK, Body: { } merged } when merged.TryGetProperty("merged", out var done) && done.ValueKind == JsonValueKind.True:
+            case { Status: StatusCodes.Status200OK, Body: { ValueKind: JsonValueKind.Object } merged }
+                when merged.TryGetProperty("merged", out var done) && done.ValueKind == JsonValueKind.True:
                 Forget(http);
                 return true;
             case { Status: StatusCodes.Status409Conflict, Error: "guest_gone" or "guest_stranded" }:
@@ -368,9 +382,11 @@ internal static partial class GuestMerge
 
     private static void Keep(HttpContext http, Reference reference)
     {
-        var until = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow() + Kept;
-        var sealedReference = Protector(http).Protect(JsonSerializer.Serialize(new[] { reference.Guest, reference.Session, reference.Transfer, until.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) }));
-        http.Response.Cookies.Append(Name(http), sealedReference, Options(http, until));
+        var sealedReference = Protector(http).Protect(JsonSerializer.Serialize(new[]
+        {
+            reference.Guest, reference.Session, reference.Transfer, reference.Until.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
+        }));
+        http.Response.Cookies.Append(Name(http), sealedReference, Options(http, reference.Until));
     }
 
     private static Reference? Read(HttpContext http)
@@ -383,8 +399,8 @@ internal static partial class GuestMerge
         {
             return JsonSerializer.Deserialize<string[]>(Protector(http).Unprotect(sealedReference)) is [var guest, var session, var transfer, var until]
                 && long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
-                && DateTimeOffset.FromUnixTimeSeconds(seconds) > http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow()
-                    ? new(guest, session, transfer)
+                && DateTimeOffset.FromUnixTimeSeconds(seconds) is var deadline && deadline > http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow()
+                    ? new(guest, session, transfer, deadline)
                     : null;
         }
         catch (Exception e) when (e is CryptographicException or JsonException)
@@ -460,18 +476,13 @@ internal sealed partial class Provider
             : null;
     }
 
-    /// <summary>
-    /// A post to the endpoint the discovery document names, with the web's client; outside Development an endpoint that isn't
-    /// https is never sent the credentials (status 0).
-    /// </summary>
-    public async Task<Asked> AskAsync(Func<OpenIdConnectConfiguration, string?> endpoint, bool development, CancellationToken ct, params (string Key, string Value)[] fields)
+    /// <summary>A post to the endpoint the discovery document names, with the web's client (status 0 when it couldn't be asked).</summary>
+    public async Task<Asked> AskAsync(Func<OpenIdConnectConfiguration, string?> endpoint, CancellationToken ct, params (string Key, string Value)[] fields)
     {
         try
         {
-            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct);
-            if (endpoint(configuration) is not { } at || !Uri.TryCreate(at, UriKind.Absolute, out var uri) || !development && uri.Scheme != Uri.UriSchemeHttps)
+            if (Endpoint(await options.ConfigurationManager!.GetConfigurationAsync(ct), endpoint) is not { } uri)
             {
-                LogInsecure(log);
                 return new(0, null, null);
             }
             using var response = await options.Backchannel.PostAsync(uri, Form(fields), ct);
@@ -494,6 +505,21 @@ internal sealed partial class Provider
         }
     }
 
-    [LoggerMessage(LogLevel.Error, "The identity provider names no such endpoint, or one that isn't https, so the web's credentials aren't sent to it.")]
-    private static partial void LogInsecure(ILogger logger);
+    /// <summary>The endpoint the discovery document names, null when it names none, or one the web's credentials may not go to.</summary>
+    private Uri? Endpoint(OpenIdConnectConfiguration configuration, Func<OpenIdConnectConfiguration, string?> named)
+    {
+        if (!Uri.TryCreate(named(configuration), UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+        if (!development && uri.Scheme != Uri.UriSchemeHttps)
+        {
+            LogInsecure(log, uri.GetLeftPart(UriPartial.Path));
+            return null;
+        }
+        return uri;
+    }
+
+    [LoggerMessage(LogLevel.Error, "The identity provider's endpoint {Endpoint} isn't https, so the web's credentials aren't sent to it.")]
+    private static partial void LogInsecure(ILogger logger, string endpoint);
 }

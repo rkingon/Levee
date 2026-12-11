@@ -29,8 +29,13 @@ internal static class FunnelEndpoints
         // begin-snippet: web-sign-out-landing
         // Where the sign-in lands: the app's own rule, checked once the person signed in, never in the sign-in decision. Someone in
         // no tenant isn't signed in here: signed out, the provider's session with the web's, and sent on.
-        app.MapGet("/welcome", async (LeveeClient platform, CancellationToken ct) =>
-            await platform.SendAsync(new MyTenants(), ct) is { IsSuccess: true, Value.Count: > 0 } ? Results.Redirect("/notes") : LeveeSignIn.SignOut("/no-tenant"));
+        app.MapGet("/welcome", async (LeveeClient platform, CancellationToken ct) => await platform.SendAsync(new MyTenants(), ct) switch
+        {
+            // The platform not answering is no answer about the person: the page says so, and nobody is signed out.
+            { IsSuccess: false } failed => LeveeResults.Failure(failed.Error!),
+            { Value.Count: > 0 } => Results.Redirect("/notes"),
+            _ => LeveeSignIn.SignOut("/no-tenant"),
+        });
         // end-snippet
 
         return app;

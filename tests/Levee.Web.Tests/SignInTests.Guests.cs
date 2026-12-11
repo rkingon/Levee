@@ -28,9 +28,13 @@ public sealed partial class SignInTests
 
     /// <summary>The provider's answer to the guest grant: an identity token naming a guest, signed, its <c>at_hash</c> the access token's.</summary>
     private static HttpResponseMessage GuestAnswer(string access = "guest-access", string? refresh = "guest-refresh", string caller = "guest",
-        string audience = "web", string? atHashOf = null, bool sid = true)
+        string audience = "web", string? atHashOf = null, bool sid = true, string? web = "web", object? expiresIn = null)
     {
         var claims = new Dictionary<string, object> { ["sub"] = "g1", ["levee_caller"] = caller, ["at_hash"] = AtHash(atHashOf ?? access) };
+        if (web is not null)
+        {
+            claims["levee_web_guest"] = web;
+        }
         if (sid)
         {
             claims["sid"] = "s1";
@@ -43,7 +47,7 @@ public sealed partial class SignInTests
             Expires = DateTime.UtcNow.AddMinutes(10),
             SigningCredentials = new SigningCredentials(Signing, SecurityAlgorithms.RsaSha256),
         });
-        var body = new Dictionary<string, object> { ["access_token"] = access, ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = 900 };
+        var body = new Dictionary<string, object> { ["access_token"] = access, ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = expiresIn ?? 900 };
         if (refresh is not null)
         {
             body["refresh_token"] = refresh;
@@ -92,7 +96,7 @@ public sealed partial class SignInTests
         Assert.Equal("Guest", await caller.Content.ReadAsStringAsync(Ct));
     }
 
-    public static TheoryData<string> Unheld { get; } = new("partial", "person", "audience", "mixed", "sessionless");
+    public static TheoryData<string> Unheld { get; } = new("partial", "person", "audience", "mixed", "sessionless", "unmarked", "another-webs");
 
     [Theory]
     [MemberData(nameof(Unheld))]
@@ -105,6 +109,9 @@ public sealed partial class SignInTests
             "audience" => GuestAnswer(audience: "another-web"),
             // Another guest's access token beside this one's identity token.
             "mixed" => GuestAnswer(atHashOf: "another-guests-access"),
+            // A provider of a release before, which made the guest without marking it this web's: no merge could take it.
+            "unmarked" => GuestAnswer(web: null),
+            "another-webs" => GuestAnswer(web: "another-web"),
             _ => GuestAnswer(sid: false),
         });
         await WebAsync();
@@ -113,6 +120,17 @@ public sealed partial class SignInTests
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, started.StatusCode);
         Assert.Null(SessionCookie(started));
+    }
+
+    [Fact]
+    public async Task A_guest_answer_whose_lifetime_isnt_a_number_is_kept_without_one_and_refreshed_as_it_goes()
+    {
+        _provider = _ => Task.FromResult(GuestAnswer(expiresIn: "soon"));
+        await WebAsync();
+
+        using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+
+        Assert.Equal("Guest:guest-access", await started.Content.ReadAsStringAsync(Ct));
     }
 
     [Fact]

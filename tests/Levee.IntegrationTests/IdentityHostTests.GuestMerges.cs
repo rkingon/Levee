@@ -84,6 +84,7 @@ public sealed partial class IdentityHostTests
         var browserSubject = (await SendAsync(api, "identity.whoami", new { }, browserGuest)).Body.GetProperty("subject").GetString()!;
 
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since, secret: "guess"));
+        Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since, secret: ""));
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, elsewhere, browserGuest, browserSubject, NewTransfer(), since, client: "web"));
         // The person's sign-in is another client's: the sign-in stops.
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, elsewhere, guestToken, guest, NewTransfer(), since));
@@ -165,11 +166,32 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, Access(ended), guestToken, guest, NewTransfer(), since));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, revoked, guestToken, guest, NewTransfer(), since));
+        // A sign-in ended (signed out elsewhere) whose authorization still stands.
+        var signedOut = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
+        var signedOutSubject = (await SendAsync(api, "identity.whoami", new { }, signedOut)).Body.GetProperty("subject").GetString()!;
+        using (var scope = host.Services.CreateScope())
+        {
+            var token = await scope.ServiceProvider.GetRequiredService<OpenIddict.Validation.OpenIddictValidationService>().ValidateAccessTokenAsync(signedOut, Ct);
+            await scope.ServiceProvider.GetRequiredService<SessionEnds>().EndAsync(signedOutSubject, token.FindFirst("sid")!.Value, Ct);
+        }
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{signedOutSubject}' and \"Status\" = 'valid'"));
+        Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, signedOut, guestToken, guest, NewTransfer(), since));
+        // The web no longer registered for guests by the time it asks.
+        await using (var source = Npgsql.NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.WebClientAsync(source, "funnel", "funnel-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), Ct);
+        }
+        var person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
+        Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since));
+        await using (var source = Npgsql.NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.WebClientAsync(source, "funnel", "funnel-secret", new Uri(Web), new Uri("https://web.test/signout-callback-oidc"), guests: true, Ct);
+        }
         // A guest token under no authorization (asked without offline_access) is no credential to merge by.
         var (status, unrefreshable) = await WebGuestAsync(api, scope: "openid");
         Assert.Equal(HttpStatusCode.OK, status);
         var unrefreshableSubject = (await SendAsync(api, "identity.whoami", new { }, Access(unrefreshable))).Body.GetProperty("subject").GetString()!;
-        var person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
+        person = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
         Assert.Equal((HttpStatusCode.Conflict, "guest_unproved"), await MergeAsync(api, person, Access(unrefreshable), unrefreshableSubject, NewTransfer(), since));
     }
 

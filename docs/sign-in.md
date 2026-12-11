@@ -361,7 +361,9 @@ guest's work moves to it by that operation, as it moves into an account that was
 A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one
 decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
 sent twice. The challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from
-any replica carries it, for an hour. A guest gone or merged by another sign-in lets the person sign in without it, logged;
+any replica carries it, for an hour from the first try. A guest gone or merged by another sign-in lets the person sign in
+without it, logged; so does one whose merge was decided longer ago than the dispatcher keeps its answer, which is logged at
+Error and left for an operator to finish;
 a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
 
 **What it takes.** The web admits a person who signs in for the first time: the provider asks the app's sign-in decision

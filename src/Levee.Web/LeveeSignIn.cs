@@ -633,7 +633,8 @@ public static partial class LeveeSignIn
 
     internal static Provider Provider(HttpContext http) => new(
         http.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme),
-        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)));
+        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(LeveeSignIn)),
+        http.RequestServices.GetRequiredService<IHostEnvironment>().IsDevelopment());
 
     /// <summary>A path of this web's: root-relative, never <c>//</c> or <c>/\\</c> (another host), no control character.</summary>
     internal static bool IsLocal(string url) =>
@@ -859,15 +860,19 @@ internal sealed class SessionRefreshes(TimeProvider time, LeveeSignInOptions opt
 }
 
 /// <summary>The provider's token and revocation endpoints, as its discovery document names them, reached with the web's client.</summary>
-internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log)
+/// <remarks>Outside <paramref name="development"/> the web's credentials go to an https endpoint alone, whatever the discovery document names.</remarks>
+internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log, bool development)
 {
     /// <summary>The provider's answer to a refresh (an error included), or null when it couldn't be asked.</summary>
     public async Task<JsonElement?> RefreshAsync(string refresh, CancellationToken ct)
     {
         try
         {
-            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct);
-            using var response = await options.Backchannel.PostAsync(configuration.TokenEndpoint, Form(("grant_type", "refresh_token"), ("refresh_token", refresh)), ct);
+            if (Endpoint(await options.ConfigurationManager!.GetConfigurationAsync(ct), c => c.TokenEndpoint) is not { } token)
+            {
+                return null;
+            }
+            using var response = await options.Backchannel.PostAsync(token, Form(("grant_type", "refresh_token"), ("refresh_token", refresh)), ct);
             if ((int)response.StatusCode >= 500)
             {
                 LogUnavailable(log, (int)response.StatusCode);
@@ -895,9 +900,7 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
     {
         try
         {
-            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct);
-            var endpoint = configuration.RevocationEndpoint;
-            if (string.IsNullOrEmpty(endpoint))
+            if (Endpoint(await options.ConfigurationManager!.GetConfigurationAsync(ct), c => c.RevocationEndpoint) is not { } endpoint)
             {
                 return;
             }

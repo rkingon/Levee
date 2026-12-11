@@ -214,7 +214,7 @@ public static class IdentityEndpoints
         {
             return refused;
         }
-        if (!await guests.StartAsync(user.Id, http.Connection.RemoteIpAddress?.ToString(), methods.GuestsPerAddressPerHour, ct))
+        if (!await guests.StartAsync(user.Id, Canonical(http.Connection.RemoteIpAddress)?.ToString(), methods.GuestsPerAddressPerHour, ct))
         {
             return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address; try again later.");
         }
@@ -397,7 +397,8 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.ServerError, "The guest couldn't be started.");
         }
-        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes());
+        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes(),
+            web: web ? request.ClientId : null);
     }
 
     /// <summary>
@@ -446,8 +447,8 @@ public static class IdentityEndpoints
     }
 
     private static async Task<IResult> CallerAsync(UserManager<IdentityUser> users, IdentityOptions identity, LeveeIdentityOptions options, IdentityUser user,
-        Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null) =>
-        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff),
+        Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null, string? web = null) =>
+        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff, web),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 
     /// <summary>
@@ -456,7 +457,7 @@ public static class IdentityEndpoints
     /// partition, its subject.
     /// </summary>
     internal static async Task<ClaimsPrincipal> PrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
-        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime, Guid? staff = null)
+        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime, Guid? staff = null, string? web = null)
     {
         var subject = await users.GetUserIdAsync(user);
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
@@ -476,6 +477,10 @@ public static class IdentityEndpoints
         {
             claims.SetClaim(StaffUnit.Claim, grant.ToString());
         }
+        if (web is not null)
+        {
+            claims.SetClaim(LeveeClaims.WebGuest, web);
+        }
         if (guestLifetime is { } lifetime)
         {
             // Its own partition, its subject: the generated mapping honors no other.
@@ -493,6 +498,8 @@ public static class IdentityEndpoints
             // Which kind of caller, which sign-in and when, in the identity token too, so a web tells them apart from its own cookie
             // and a guest's merge knows the person's sign-in is the one just asked for.
             Claims.Subject or LeveeClaims.Caller or LeveeClaims.SessionId or Claims.AuthenticationTime => [Destinations.AccessToken, Destinations.IdentityToken],
+            // The web reads it as it keeps its guest, and nothing else does.
+            LeveeClaims.WebGuest => [Destinations.IdentityToken],
             // Read by the Host as each staff token is used; never told at introspection.
             LeveeClaims.Scope or StaffUnit.Claim => [Destinations.AccessToken],
             // How the sign-in was proved stays in the code and the refresh token, for the app's decision at every issuance.

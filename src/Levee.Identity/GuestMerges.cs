@@ -47,19 +47,20 @@ internal static partial class GuestMerges
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The merge is a form post.");
         }
         var form = await http.Request.ReadFormAsync(ct);
-        var client = form[Parameters.ClientId].ToString();
-        if (client.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application
+        var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
+        if (client.Length == 0 || secret.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application
             || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, ct)
-            || !await applications.ValidateClientSecretAsync(application, form[Parameters.ClientSecret].ToString(), ct)
+            || !await applications.ValidateClientSecretAsync(application, secret, ct)
             || !await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant, ct))
         {
             return Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests, or its secret is wrong.");
         }
         if (form["transfer"].ToString() is not { Length: >= 16 and <= 64 } transfer || !transfer.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
         {
-            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The merge names its transfer.");
+            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The merge names its transfer: 16 to 64 characters of base64url, the challenge's own.");
         }
-        var issuer = options.Issuer?.AbsoluteUri ?? $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
+        // As OpenIddict makes it from the request: its host's case and default port normalized.
+        var issuer = (options.Issuer ?? new Uri($"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/", UriKind.Absolute)).AbsoluteUri;
         var validation = http.RequestServices.GetRequiredService<OpenIddictValidationService>();
         var authorizations = http.RequestServices.GetRequiredService<IOpenIddictAuthorizationManager>();
         var now = time.GetUtcNow();
