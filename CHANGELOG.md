@@ -1,5 +1,162 @@
 # Changelog
 
+## 0.13.0 (2026-12-11)
+
+What a person signs in as, beyond the code, and what a consumer's stage found its reads and its funnel missing, each shaped for every app. An operation reads its caller's verified addresses by kind, each confirmed or vouched for, and the platform finds who holds one; a Tool seeds a person by an address in the form sign-in compares, so a seed signs in by a code as anyone does; a client's `login_hint` prefills the sign-in page. An access word is described once, and the consent page reads that line and says how the client became known and that no one verified it. A web makes its guest on its own server the moment a visitor first needs one, with no redirect and no page, merges it into the person who signs in, and every sign-in hop is a redirect; the app names its sign-in path, an endpoint signs someone out, and a sign-in that didn't finish is tried again from where the app began it. A feed's page says rows are still to come, and a cursor starts at now; a read sees one snapshot, and a live page outlasts a read that raced a write; concurrent misses of a kept read in a process share one fill, and a long step's adapter makes a billed send. A post fragment's parameter the form can't bind is refused in the build.
+
+**Upgrading:**
+
+- **A guest grant whose sign-in decision couldn't be answered is 400 `temporarily_unavailable`, where it was 429:** 429
+  (with `Retry-After`) now means the address's or device's hour of guests is spent, and nothing else. A native app retries
+  both: after `Retry-After` on 429, and soon, with backoff, on a 400 whose `error` is `temporarily_unavailable`; any other
+  error is no guest ([Sign-in](docs/sign-in.md#a-native-app)).
+- **A Host whose third-party resource offers an access word no line describes doesn't start:** describe each word a
+  `.LeveeResource(...)` offers, once, in the Contracts project whose operations declare it,
+  `[assembly: AccessWord("<your.access>", "<YourLine>")]` ([Sign-in](docs/sign-in.md#an-access-words-line)).
+- **A `catalog.json` that describes its access words is read only by this release's CLI and later:** move the tool with
+  the packages, as the scaffold pins them.
+- **`FeedPage<T>` takes `Pending`:** a page mapped to another, `new FeedPage<TOut>(rows, page.Next)`, passes
+  `page.Pending` too, and a contract's page carries it to its client
+  ([A feed](docs/postgres.md#a-feed)).
+- **A post fragment's `[Parameter]` no form field binds fails the build (LEVEE158) and the web's start:** declare it as
+  a type a field carries (text, a type that parses, a `Nullable<T>` of one, or a `T[]`, `IReadOnlyList<T>`,
+  `IReadOnlyCollection<T>` or `IEnumerable<T>` of one), or move what isn't the form's (child content, a setting of the
+  page) to the component that renders the form.
+- **An operation that declares only reads sees one snapshot throughout:** a read that waited within itself for another
+  transaction's commit (a poll inside a read handler) never sees it; make that wait a job, or a write.
+- **`IVerifiedAddresses.OfAsync` answers `VerifiedAddress`es, each saying how it's held:** an app that implements it
+  itself answers `new VerifiedAddress(address, AddressVerification.Vouched)` for another provider's word, `Confirmed` for
+  an address its own account confirmed. `AddLeveeVerifiedAddresses` and the test book change nothing for their callers
+  ([Security](docs/security.md#verified-addresses)).
+- **A Host that replaces Identity's `ILookupNormalizer` doesn't start:** take its registration out. Sign-in, the Tool and
+  the confirmed-address index compare an email by Identity's own normalized form, and a Host normalizing otherwise would
+  find, claim and hold an address apart from the Tool ([Sign-in](docs/sign-in.md#a-persona-the-tool-makes)).
+- **Seed with `LeveeIdentitySetup.PersonAsync` once every Host runs this release:** an earlier Host decides a guest's
+  promotion without the address's claim the Tool's call waits on ([Sign-in](docs/sign-in.md#a-persona-the-tool-makes)).
+
+### Levee
+- **`LeveeErrors.GuestsTooMany`, `GuestRefused`, `GuestUnavailable`:** a web's answers to a guest it couldn't make.
+- **`[assembly: AccessWord(word, description)]`:** an access word's one line, read by the consent page, `catalog.json`
+  and OpenAPI, carried by every generated catalog and judged again as a catalog is made from its parts
+  ([Sign-in](docs/sign-in.md#an-access-words-line)).
+- **`FeedPage<T>.Pending`:** rows the query keeps are committed past the page but held back behind an older transaction
+  still running, so a reader at the end asks again soon
+  ([its decision](docs/decisions/a-feeds-page-says-rows-are-still-to-come.md)).
+- **`ICallerAddresses.MineAsync`:** the verified addresses of the person sending the operation, each a `VerifiedAddress`
+  in the form sign-in keeps it, its `Kind` (`Email`, `Phone`) and how it's held (`Confirmed` on the account, or `Vouched`
+  by a provider the app trusts), the same on Levee.Identity, another provider and in tests; refused to a caller that isn't a
+  person and in a `[Cached]` read ([Security](docs/security.md#a-callers-own-addresses)).
+- **`IAddressHolders.HolderAsync`:** the subject holding an address confirmed, for the platform's own caller (the system,
+  staff, the platform's client) from an internal platform operation, checked by the lookup whatever the access policy
+  grants; never by an address only vouched for ([Security](docs/security.md#who-holds-an-address)).
+- **One fill per kept read:** concurrent misses of a `[Cached]` read under one key wait on one run of its handler in a
+  process, holding no transaction or connection while they wait, and are answered what it kept as a hit is, each told
+  the billed sends it saved; a fill that keeps nothing leaves each to run the read itself, checked again and counted once.
+  Across replicas each process may still fill once ([guide](docs/caching.md#when-many-ask-at-once),
+  [held](docs/decisions/one-fill-across-replicas.md)).
+- **A kept read is kept by nothing it depends on beyond its partition:** a read sent two sends below it, or by its
+  admission, that reads another partition keeps nothing above it, as one sent by its handler already didn't.
+
+### Levee.EntityFrameworkCore
+- **`db.Notes.NowAsync(ct)`:** the feed's cursor after exactly what's committed in the reader's snapshot, so a reader
+  that wants only what comes next starts there without paging every row before it, and a transaction running then is
+  still handed once it commits ([its decision](docs/decisions/a-feed-read-from-now.md)); refused on a standby, whose
+  snapshot names nothing running.
+- **A page's `Pending` is read in its own statement:** of one snapshot and one horizon with its rows, an empty page
+  included; a write's own inserts aren't counted.
+- **Every read-only operation runs at repeatable read** (a fill kept across scopes aside, which proves a sealed table's
+  policy after locking it): its statements read one snapshot, whoever the caller, so a root and its rows read in two
+  statements agree and `InputsOfAsync` is no longer refused `store.stale` by a write that
+  committed between them ([its decision](docs/decisions/a-read-on-one-snapshot.md)).
+
+### Levee.AspNetCore
+- **`x-levee-access-description`:** an operation's access word's line, beside `x-levee-access` in OpenAPI.
+
+### Levee.Identity
+- **`LeveeIdentitySetup.WebClientAsync(..., guests: true, ct)`:** a web whose server starts its visitors' guests, counted by
+  the visitor's address it names (`levee_address`, one IP however written), and merges one into the person who signs in on
+  its session (`connect/guest/merge`), the person signed in for that sign-in (`auth_time`, now in a person's tokens) and
+  still able to; a merge decided and not finished is finished by its retry or the sweep, and reported done once it is.
+  `identity.levee_guests` gains `web_client` (a migration of the Tool's).
+- **A guest grant past its count alone is 429:** an unanswered sign-in decision is `temporarily_unavailable` at 400, as
+  OAuth says, so a client tells the visitor's rate from an outage (see Upgrading).
+- **A merged guest's account a stop left behind is removed by the sweep**, its row kept until it is.
+- **The consent page shows each word by its line**, in place of its operations' summaries, and says how the client became
+  known (its metadata document at its host, or registering itself) and that who runs it hasn't been verified; a request
+  whose words its resource no longer offers or describes is asked again from the app.
+- **`LeveeIdentitySetup.PersonAsync(owner, address, ct)`:** the Tool's persona, the subject holding the address confirmed,
+  made where no one does: one person however the address is written, however many Tools run, beside live sign-in, and
+  never an address a guest's sign-in is confirming for itself, nor a mailbox another account holds spelled otherwise
+  ([Sign-in](docs/sign-in.md#a-persona-the-tool-makes)).
+- **Whatever confirms an address takes one claim on it:** a code's new account, a registration's confirmation and a guest
+  becoming the account its address names lock the address as its holder is compared, and read its holder and a pending
+  promotion together, so a guest's promotion and a new account never both take one address; a registration whose address
+  another account confirmed meanwhile signs into that account, and the registration goes; so does a new account whose
+  address a Host of an earlier release confirmed first.
+- **`login_hint` prefills the sign-in page:** an email or a phone number a client's authorization hints fills the code
+  field of its kind, for a method the Host declares; it sends no code and says nothing of an account
+  ([Sign-in](docs/sign-in.md#the-pages)).
+- **`IAddressHolders` is registered by `AddLeveeIdentity`.**
+
+### Levee.Web
+- **`await HttpContext.SignInAsGuestAsync(ct)`:** a visitor made a guest on the web's own server the first time it needs a
+  caller, no redirect and no page, signed in with the web's cookie, and this same request's platform calls carrying its
+  token; someone signed in stays who they are, and too many from the visitor's address (`guest.too_many`, 429), a refusal
+  (`guest.refused`) or an outage (`guest.unavailable`) is an answer the app shows. Signing in carries its work to the
+  person, merged server-to-server before their cookie is written; it has no link back, and its sign-out ends nothing at the
+  provider ([the decision](docs/decisions/a-webs-guest-made-server-to-server.md)).
+- **`LeveeSignIn.SignOut(returnUrl)`:** an endpoint's result that signs its caller out as `POST /_levee/sign-out` does, the
+  provider's session ended too, and sends them on; htmx is answered `HX-Redirect`, and the endpoint is the app's to protect
+  ([the decision](docs/decisions/a-web-endpoint-signs-someone-out.md)).
+- **`LeveeSignInOptions.SignInPath`:** where Levee sends a browser to sign in (a session's end, a live page's, the failure
+  page's fallback), `/_levee/sign-in` unless the app names its own, which `MapLeveeSignIn` maps; a guest's session there
+  signs in, carrying what it made ([the decision](docs/decisions/the-apps-sign-in-path.md)).
+- **Every hop of a sign-in is a redirect:** the provider answers with the code in the address, never its page that posts
+  itself; in Development the correlation and nonce cookies are `SameSite=Lax`, which a browser keeps from `http://localhost`
+  ([the decision](docs/decisions/every-sign-in-hop-a-redirect.md)).
+- **A live push whose render is refused `store.stale` is rendered again:** up to three renders while the push is in
+  hand (an item's push has no catch-up); stale every time, the stream ends for the browser to open again rather than
+  with `levee:closed` ([Live pages](docs/web.md#live-pages)).
+- **A post fragment's unbindable parameter refuses the web's start,** naming the fragment, the parameter, its type and
+  the shapes a field carries ([its decision](docs/decisions/an-unbindable-post-parameter-refused-at-start.md)).
+- **A sign-in that didn't finish is tried again from the page the app began it on**, the page that asked or the page whose
+  form posted it, so a person passes through what the app asks there (a consent, a draft) again, where the page's link
+  started a bare sign-in ([the decision](docs/decisions/a-sign-in-tried-again-from-where-the-app-began-it.md)).
+
+### Levee.Http
+- **A billed send from a long step:** a process's long step's adapter sends a billed action, recorded under the process
+  and its caller in the scope its run is held to, in a transaction that first takes the run's hold, and metered as the
+  process; it ends with the step. A billed send outside both an operation's handler and a long step is still refused
+  ([guide](docs/jobs.md#a-billed-send-from-a-long-step)).
+
+### Levee.Cli
+- **`catalog.json` publishes each served word's line as `access`:** `diff` and `check` list a line changed, never as
+  breaking; `catalog merge` merges the lines word by word.
+
+### Levee.Testing
+- **`VerifiedAddressBook.Vouch(subject, addresses)`:** an address a trusted provider vouches for, beside `Verify`'s
+  confirmed ones ([Testing](docs/testing.md#through-the-dispatcher-as-a-principal)).
+- **`BilledSendRecorder`** records a long step's send under its process and caller.
+
+### Levee.Analyzers
+- **LEVEE154, an access word is described once, where it's declared:** beside an operation of its word, once, in one line
+  ([LEVEE154](docs/rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
+- **LEVEE158, a post fragment's `[Parameter]`s are its form's fields:** a parameter its route doesn't bind and no field
+  can, its own or a base's, fails the build
+  ([LEVEE158](docs/rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)).
+- **LEVEE162:** a `[Cached]` read's handler reads no verified address (`ICallerAddresses`, `IAddressHolders`)
+  ([rule](docs/rules.md#levee162-a-cached-read-reads-no-verified-address)).
+
+### Docs
+- **[Guests](docs/sign-in.md#guests) and [Signing in](docs/web.md#signing-in):** the guest made on the web's server is the
+  conventional shape, the link the other way; an app's rule about who is signed in sits where the sign-in lands.
+- **[An access word described once](docs/decisions/an-access-word-described-once.md):** built.
+- **[A feed](docs/postgres.md#a-feed)** shows `Pending` and a read from now; **[Per operation](docs/postgres.md#per-operation)**
+  says a read runs on one snapshot; the API reference leaves out what `PublicAPI.Unshipped.txt` marks removed.
+- **What 0.13.0's trial found unsaid:** how a sign-in code is seen in development (the app's own adapter; Levee sends no
+  mail), `guests: true` among the scaffold's steps to Levee.Identity, the https a Host taking third-party clients serves,
+  and a feed's migration ending with `HoldAggregates` where its table is an aggregate's.
+
 ## 0.12.2 (2026-12-10)
 
 What a consumer's stage and connectors found wrong in 0.12, fixed. Levee's scope functions are no longer anyone's to run but the roles Levee grants them to, so a login an app grants `SELECT` on its tables (a reporting or CDC reader) can't read across partitions by setting Levee's settings; and `Postgres:Logins:<login>:MaxConnections` holds a login's connections within a Host to one ceiling, across the pools Levee makes for it. A connector asking `openid`/`profile` is taken as OpenID Connect defines them, a bearer token is read from the header alone so a signed form callback keeps its bytes, and the provider answers an error it can't send back, a sign-out with nowhere to return and a web's failed callback with pages of its own. A post fragment's nullable field binds, a web's start checks its own images, a live page whose subscription is done stops reopening it, and an open dialog survives a morph. 0.13.0's roadmap, from the same consumer's list, is on the roadmap.
@@ -93,119 +250,3 @@ What a consumer's stage and connectors found wrong in 0.12, fixed. Levee's scope
 ### Repository
 - **The development-CA stand-in example's test holds its certificate within its authority's validity,** so it no longer
   fails when the clock crosses a second between the two.
-
-## 0.12.1 (2026-12-10)
-
-What 0.12.0's published trial found, answered. The brief's index names each shape 0.12.0 added, a seeded tenant's first member and a vendor's stand-in among them, and no page sends a reader to Levee's source: `dotnet levee docs` opens the decisions a page links and what has moved, and reads the changelog at the release's own tag. An upgrade is the steps every app runs, in order, on Deploying; from 0.12.0 there's no migration, since 0.12.1 changes no SQL, and a 0.12.0 Host runs beside a 0.12.1 one. A child its converter can't read no longer holds back its siblings' poll, a child's `where` may read its version, and a refused poll's back-off is answered as an accept's. Levee's own refusals at the token endpoint carry no OpenIddict page, the start's refusal of an aggregate's unheld tables gives one fix in the schema Levee is in, and the pages say what a read-only partition's writes are answered, how a webhook's record takes a member the vendor may leave out, how a provider's stand-in is trusted in development, and how the docs' Tool seeds a tenant's first member.
-
-**Upgrading:**
-
-- **An upgrade's steps, in order, are on [Deploying](docs/deploying.md#upgrading):** the tool and the packages to one
-  version (`dotnet nuget locals http-cache --clear` where a restore answers `NU1102`), what the release's notes ask of
-  the app, the release's migration, the Tool as the owner before any Host rolls, then the Hosts. From 0.11.0, one
-  migration upgrades Levee's schema then holds the aggregates again; from 0.12.0, there's none.
-
-### Levee
-- **A refused poll whose back-off can't be written is answered as an accept is:** `Failed`, its claim given up for the next
-  tick, rather than an exception out of the poll; and one whose child changed while it read is `Lost`, with nothing backed off.
-- **A webhook's payload that doesn't read names both fixes:** a default on a member the vendor may leave out
-  (`string? Phone = null`), or the vendor's naming.
-- **Revoking or demoting a partition's last top-role holder says what it would leave:** no one holding the top role, which
-  `scope.last_owner`'s reference says too, its last member's revoke included.
-
-### Levee.EntityFrameworkCore
-- **A child's `where` may read its version:** a root polled per child whose child's `where` reads the aggregate's `Version`
-  (`xmin`) lists and polls it, where it failed the whole fan-out.
-- **The start's refusal of an aggregate's unheld tables names the schema Levee is in:** `UpgradeLeveeSchema("<schema>")`,
-  `HoldAggregates<T>("<schema>")` and `dotnet levee db grants <app-role> --schema <schema>`, where an installation isn't in
-  `public`.
-- **The brief's index names a seeded tenant's first member** (`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's).
-- **A child its converter can't read no longer holds back its siblings' poll:** a root polled per child reads a row through
-  the model's mapping only once its query (query filters and `where`) takes it and its owner fits, so a retired row holding a
-  value its converter refuses stops no other child ([decision](docs/decisions/a-child-a-converter-cant-read-holds-back-its-siblings.md)).
-- **The start's refusal of an aggregate's unheld tables gives one fix for any installation:**
-  `migrationBuilder.UpgradeLeveeSchema()` then `migrationBuilder.HoldAggregates<YourDbContext>()` in the owner's migration,
-  then the runtime role's grants. It named the upgrade for an installation from before 0.9.0 alone, which a 0.11.0 one
-  keeping OAuth grants needs too ([why](docs/decisions/the-trigger-checks-fix-for-an-earlier-installation.md)).
-
-### Levee.AspNetCore
-- **`AddLeveeDevelopment()`'s reference says what it does with another request:** no result and no forwarding, so as the
-  default scheme it's the only one read; a Host on Levee.Identity takes the provider's tokens alone, a command line's
-  person signing in as a device does ([why](docs/decisions/development-authentication-beside-levee-identity.md)).
-- **The brief's development sign-in says it's never beside Levee.Identity,** where a command line signs a person in as a
-  device does (`LeveeDeviceSignIn`).
-
-### Levee.Identity
-- **Levee's own refusals at `connect/token` and `connect/authorize` carry no `error_uri`:** a client asking for an access
-  word it wasn't registered for, a refresh after its sign-in ended and an account the sign-in decision refuses keep their
-  `error` and `error_description`, and no longer point at OpenIddict's generic ID2024 or ID2015 page. OpenIddict's own
-  refusals keep theirs ([why](docs/decisions/levees-own-token-refusals-carry-no-openiddict-page.md)).
-
-### Levee.Http
-- **`ProviderRequest.Get`, `Delete` and `Post` of a path say so** in the API reference, which read them as a tenant's
-  endpoint's.
-- **A send whose token couldn't be had names which:** its client-credentials token, or its OAuth grant's.
-- **A sealed credential that doesn't open names a restored or renamed database** among its causes.
-- **The brief's index names a provider's stand-in on a developer's machine:** https under a development CA its handler trusts.
-
-### Levee.Cli
-- **The brief's index names each shape 0.12.0 added:** a cursor per child, a status polled by its age, one source over
-  several roots, a sign-in ended for every client, `scope=`, an organization's own server, the platform administering an
-  organization and its first owner, a partition's read-only rows, and `QuotaBy.Parent`.
-- **`dotnet levee docs` opens a decision** as a page links it (`decisions/a-read-only-partition.md`) or as the site
-  serves it (`decisions/#<its title's anchor>`), and `dotnet levee docs decisions` lists them.
-- **The brief and a new app's `AGENTS.md` no longer send an agent to Levee's repository** for a shape a page shows too
-  little of: it reads the section whole and what it links, then names what's missing as Levee's gap.
-- **The brief's `[SignedIn]` records give a credential's kinds their access words** (`IReadOnlySet<string> Access`,
-  `IAccessLimitedPrincipal`), as LEVEE044 takes them: a platform's, a client's and an organization's client's.
-- **`dotnet levee docs` opens a link to what has since moved** where the site sends it (a decision a release listed under
-  Why not, a page renamed), keeping the fragment of a page moved whole, and a status's heading on the decisions page lists its
-  decisions.
-- **A page's link to the changelog names the release's tag** in the tool, as on the site, so an upgrade reads the notes of
-  the version it's moving to rather than `main`'s.
-- **`dotnet levee --version`** prints the tool's version, as `dotnet levee version` does.
-
-### Docs
-- **The pages no longer point at Levee's source:** the docs' Tool's files (broken links on the site), the Postgres
-  fixture, the sample app's adapter and its test, LEVEE023's shared source.
-- **Postgres & RLS: what a partition's write to a read-only partition table is answered:** an insert `scope.violation`,
-  a tracked update or delete `store.stale`, a set-based one no row.
-- **Postgres & RLS shows the docs' Tool's `first-member` verb,** compiled: a seeded tenant's first member,
-  `LeveeOwner.GrantMembershipAsync` in the owner's own transaction, run with `dotnet levee dev tool -- first-member
-  <tenant> <subject>`.
-- **The docs' Tool's `first-member` seeds only a tenant with no member and no parent whose members it inherits,** and a verb
-  short of an argument is refused before any deploy step runs.
-- **Inbound:** a source over several roots polls each whole unless `PolledPer` names it, read by `InboundPoll.Root`; which rows
-  are a root's children is its query's answer against the key as stored, a name's converter writes back the value it read,
-  and a query filter reading another table isn't held until the page commits; a member whose absence rejects a payload is
-  a constructor parameter without a default, or a `required` property.
-- **Deploying:** Hosts on Levee.Identity share one public origin (or name one issuer, `o.Issuer`), or each refuses the
-  other's tokens.
-- **Sign-in, from the scaffold:** a production Tool references `Levee.Oxbow` for the queue's schema and grants.
-- **Connections:** each consent in a test takes a code of its own; Providers links a vendor's stand-in.
-- **Aggregates:** an aggregate's version is Postgres's `xmin`, which a query compares by `==` and `!=` alone.
-- **Two decisions of one title are each linked at their own anchor** on the site (the held one at `-1`, as the tool opens
-  it): a link to the earlier, and the later's "supersedes", no longer land on the later.
-- **A member a webhook's payload may leave out has a default** (`string? Phone = null`); without one the delivery is
-  rejected `inbound.unreadable` though answered 2xx, so a test asserts how it ended
-  ([decision](docs/decisions/a-member-a-webhooks-payload-may-leave-out.md)).
-- **The inbound page's `Oxbow.DataProtection` XML pastes as it stands:** no `--` in its comment, its version 1.0.0
-  ([decision](docs/decisions/the-inbound-pages-package-xml-pasted-as-it-stands.md)).
-- **A provider's stand-in in Development** is https under a development CA its `SocketsHttpHandler` trusts, named in
-  `appsettings.Development.json` alone ([decision](docs/decisions/a-providers-stand-in-in-development.md)).
-- **[Sign-in, from the scaffold](docs/sign-in.md#from-the-scaffold), step 5:** a production deploy's Tool also makes the
-  roles, the queue's tables and the runtime roles' grants, which the scaffold's leaves to `dotnet levee dev`
-  ([why](docs/decisions/the-scaffolds-tool-on-levee-identity-in-production.md)).
-- **[Testing](docs/testing.md#you-write) shows a test's own operation,** declared in the Test project and added in the
-  fixture's `ConfigureTestServices` with `services.AddLeveeTestOperations()`, compiled
-  ([why](docs/decisions/a-tests-own-operations-in-its-fixture.md)).
-- **[Testing](docs/testing.md#through-the-dispatcher-as-a-principal): the verified-address book replaces the provider's
-  addresses for sign-in too,** staff grants and invitations alike, so a fixture whose tests sign in through Levee.Identity
-  leaves it out ([why](docs/decisions/the-verified-address-book-beside-a-sign-in-through-the-provider.md)).
-
-### Repository
-- **An installation of 0.12.0 is upgraded in the tests:** its `db schema --jobs`, `db grants` and `db drain` as the 0.12.0 CLI
-  prints them, upgraded twice and granted, are what 0.12.1 installs. 0.12.1 changes no SQL.
-- **A partition's EF writes to a table it only reads are tested as they're answered:** `ExecuteUpdate` and `ExecuteDelete`
-  change no row, and a tracked update or delete fails its save with EF's concurrency exception, answered `store.stale`
-  ([why](docs/decisions/a-read-only-partitions-write-answered-as-it-is.md)).
