@@ -16,7 +16,7 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
 
     private readonly Lazy<IReadOnlyDictionary<string, Built>> _built = new(() => Read(Path(environment)) ?? new Dictionary<string, Built>());
 
-    /// <summary>The root component's assembly, set by MapLeveeWeb: with the host's own, where the images its pages may show are found.</summary>
+    /// <summary>The root component's assembly, set by MapLeveeWeb: with the web's own, where the images its pages may show are found.</summary>
     public Assembly? App { get; set; }
 
     public Built Of(ComponentImage image) =>
@@ -26,9 +26,30 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
 
     public static string Path(IWebHostEnvironment environment) => System.IO.Path.Combine(ViteLayout.BuildDirectory(environment), ".vite", "images.json");
 
-    /// <summary>What's wrong with the images a production web starts with: one its assemblies show that the build lacks, or a file missing.</summary>
+    /// <summary>
+    /// What's wrong with the images a production web starts with: one its assemblies show that the build lacks, or a file
+    /// missing. Its assemblies are its own (the application's) and its root component's, never the process's entry assembly,
+    /// which in a test process referencing several webs is none of them.
+    /// </summary>
     public static IReadOnlyList<string> Problems(IWebHostEnvironment environment, Assembly? app) =>
-        Problems(environment, new[] { app, Assembly.GetEntryAssembly() }.OfType<Assembly>().Distinct());
+        Problems(environment, new[] { app, Own(environment) }.OfType<Assembly>().Distinct());
+
+    private static Assembly? Own(IWebHostEnvironment environment)
+    {
+        if (string.IsNullOrEmpty(environment.ApplicationName))
+        {
+            return null;
+        }
+        try
+        {
+            return Assembly.Load(new AssemblyName(environment.ApplicationName));
+        }
+        // Named for an assembly the process doesn't have (a test's own name for its web): the root component's alone.
+        catch (Exception e) when (e is FileNotFoundException or FileLoadException or BadImageFormatException)
+        {
+            return null;
+        }
+    }
 
     internal static IReadOnlyList<string> Problems(IWebHostEnvironment environment, IEnumerable<Assembly> roots)
     {

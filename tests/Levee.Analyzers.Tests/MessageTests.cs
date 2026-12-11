@@ -405,6 +405,26 @@ public sealed class MessageTests
         Assert.Contains("move the heavy element to a page of its own, or use a lighter library", Fix("LEVEE034"), StringComparison.Ordinal);
     }
 
+    /// <summary>A refusal at a web's start, raised by Levee.Web as it maps the fragment (no rule's), held to a rule's message shape.</summary>
+    [Fact]
+    public void A_post_fragments_parameter_no_field_carries_is_told_the_types_a_field_does_and_to_load_the_rest()
+    {
+        var check = typeof(global::Levee.Web.LeveeResults).Assembly.GetType("Levee.Web.WebChecks")!
+            .GetField("FragmentFieldUnbound", BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
+        var message = (string)check.GetType().GetMethod("Format")!.Invoke(check, [new object?[] { "Desk.Web.CloseTicket", "/{team}/close", "Reason", "CloseReason?" }])!;
+        var fix = message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
+
+        Assert.StartsWith("Desk.Web.CloseTicket is a post fragment ([Fragment(\"/{team}/close\", Method = FragmentMethod.Post)]) whose [Parameter] Reason is a CloseReason?, "
+            + "which no form field carries", message, StringComparison.Ordinal);
+        Assert.Contains("any of them nullable", fix, StringComparison.Ordinal);
+        Assert.Empty(RefusedIn(fix));
+        Assert.DoesNotContain("...", fix, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"<[Yy]our", fix);
+        Assert.DoesNotContain(ExampleNames.Value, n => Regex.IsMatch(fix, $@"(?<![\w.-]){Regex.Escape(n)}(?![\w-])"));
+        var code = Pasted(fix, @"(?<code>\[Parameter\] public string\? Reason \{ get; set; \})");
+        Assert.Equal("[Parameter] public string? Reason { get; set; }", code);
+    }
+
     [Fact]
     public void A_component_that_awaits_before_it_renders_is_told_to_load_first()
     {

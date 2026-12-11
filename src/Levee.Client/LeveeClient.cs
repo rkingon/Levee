@@ -336,6 +336,12 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
     /// </summary>
     internal Task Followed => _following.Task;
 
+    /// <summary>
+    /// Whether the platform said the subscription ended on its own (its handler's stream done), read as its last event: what
+    /// tells it from a stream that just stopped, which a reader that follows on (a live page) opens again.
+    /// </summary>
+    internal bool Completed { get; private set; }
+
     public ValueTask DisposeAsync()
     {
         _response.Dispose();
@@ -370,6 +376,11 @@ public sealed class LeveeSubscription<TItem> : IAsyncEnumerable<TItem>, IAsyncDi
                 {
                     _following.TrySetResult();
                     continue;
+                }
+                if (items.Current.EventType == SubscriptionCompleted.Event)
+                {
+                    Completed = true;
+                    yield break;
                 }
                 // An item is a message, the stream's end an error; any other event (a keepalive) carries neither.
                 if (items.Current.EventType is SseParser.EventTypeDefault or "error")

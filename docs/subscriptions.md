@@ -133,7 +133,7 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
 `GET /ops/{name}/events?input={json}` streams server-sent events: each item a `message` event holding its JSON, a
 `keepalive` event as it opens (so the status goes out at once) and every `LeveeOptions.SubscriptionKeepAlive` (15
 seconds) while idle, one `following` event where the handler has sent what is and follows what changes, and one last
-`error` event when it fails.
+event: `error` when it fails, `completed` when the handler ended its stream on its own.
 
 ```text
 event: keepalive
@@ -157,6 +157,11 @@ Every subscription's items are `message` events, one wire for all of them. `Leve
 item before it is its opening read, and every item after it came from a change. A handler that watches no signals is
 following from its first item. A reader that already shows what is (a web's page, rendered by the server) skips up to
 it ([Live pages](web.md#live-pages)); a reader that doesn't know it skips it, as it does a keepalive.
+
+`completed` tells a subscription that's done from a connection that closed, which ends the same way otherwise: it's sent
+after the handler's last item, never for a failure, nor while the host stops, whose watches end as it disposes them.
+`LeveeClient` ends the enumeration there; a live page's stream closes for good on it rather than open again
+([Live pages](web.md#live-pages)).
 
 ## Failures mid-stream
 

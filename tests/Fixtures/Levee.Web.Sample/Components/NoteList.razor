@@ -17,7 +17,7 @@
             {
                 <HxButton Post="@Pin.For(note.Id)" id="@($"note-{note.Id}-pin")" class="text-sm text-muted-foreground">Pin</HxButton>
             }
-            <HxButton Post="@Archive.For(note.Id)" id="@($"note-{note.Id}-archive")" Confirm="Archive this note?" class="text-sm text-muted-foreground">Archive</HxButton>
+            <HxButton Post="@Archive.For(note.Id)" id="@($"note-{note.Id}-archive")" Confirm="Archive this note?" class="text-sm text-muted-foreground">Archive</HxButton><button type="button" id="@($"note-{note.Id}-show")" commandfor="@($"note-{note.Id}-details")" command="show-modal" class="text-sm text-muted-foreground">Details</button><dialog id="@($"note-{note.Id}-details")" closedby="any" class="m-auto rounded-card bg-card p-4 text-card-foreground shadow-card"><p>@note.Text</p></dialog>
         </li>
     }
 </ul>

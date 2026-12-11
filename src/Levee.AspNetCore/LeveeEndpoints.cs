@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 namespace Levee.AspNetCore;
@@ -212,7 +213,8 @@ public static class LeveeEndpointRouteBuilderExtensions
     /// Each item as a message, and once, a <c>following</c> event where the handler has sent what is and follows what changes.
     /// Between items, a <c>keepalive</c> event every <see cref="LeveeOptions.SubscriptionKeepAlive"/>, and
     /// every <see cref="LeveeOptions.SubscriptionRecheck"/> the caller checked again. A failure, the handler's or a caller no
-    /// longer allowed, is one last <c>error</c> event holding its problem, since the status is long sent.
+    /// longer allowed, is one last <c>error</c> event holding its problem, since the status is long sent; a handler whose
+    /// stream ended on its own, one last <c>completed</c> event.
     /// </summary>
     private static async IAsyncEnumerable<SseItem<string>> Events(IAsyncEnumerable<JsonElement> items, HttpContext http, LeveeOptions options,
         Func<CancellationToken, Task<Error?>> stillAllowed, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
@@ -220,6 +222,7 @@ public static class LeveeEndpointRouteBuilderExtensions
         // The pump stops with the stream, however it ends (a failed recheck, a client gone), and is awaited, so the handler's
         // own finally runs and its scope is released.
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var stopping = http.RequestServices.GetService<IHostApplicationLifetime>()?.ApplicationStopping ?? CancellationToken.None;
         var channel = System.Threading.Channels.Channel.CreateBounded<SseItem<string>>(16);
         var pump = Task.Run(async () =>
         {
@@ -230,6 +233,11 @@ public static class LeveeEndpointRouteBuilderExtensions
                     await channel.Writer.WriteAsync(OpenedSubscription.IsFollowing(item)
                         ? new SseItem<string>("", SubscriptionFollowing.Event)
                         : new SseItem<string>(item.GetRawText()), stop.Token);
+                }
+                // A stopping host ends its watches as it disposes them, which a handler reads as its stream ending: not done.
+                if (!stop.IsCancellationRequested && !stopping.IsCancellationRequested)
+                {
+                    await channel.Writer.WriteAsync(new SseItem<string>("", SubscriptionCompleted.Event), stop.Token);
                 }
             }
             catch (OperationFailedException f)
@@ -280,7 +288,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                 while (DateTimeOffset.UtcNow < recheckAt && channel.Reader.TryRead(out var next))
                 {
                     yield return next;
-                    if (next.EventType == "error")
+                    if (next.EventType is "error" or SubscriptionCompleted.Event)
                     {
                         yield break;
                     }

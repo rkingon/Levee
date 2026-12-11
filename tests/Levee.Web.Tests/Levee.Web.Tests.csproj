@@ -5,6 +5,8 @@
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- The web the end-to-end tests build with Vite and serve through WebApplicationFactory. -->
     <ProjectReference Include="../Fixtures/Levee.Web.Sample/Levee.Web.Sample.csproj" />
+    <!-- A second web, whose component shows an image: each web in this process starts held to its own images. -->
+    <ProjectReference Include="../Fixtures/Levee.Web.Pictured/Levee.Web.Pictured.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
     <PackageReference Include="Microsoft.Playwright" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />

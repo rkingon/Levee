@@ -75,8 +75,9 @@ function signInAgain(source: EventSource, path: string): void {
  * cookies, at the URL the server sent. Ended for good (`levee:closed`), it's closed rather than opened again: the browser's
  * caller changed since the page opened (signed out, or someone else), and the page loads again as whoever it is; or the
  * caller lost access, and the failure is shown by the layout's `<levee-failure>`. Its session ended (`levee:sign-in`, or a
- * recheck answered so), the browser signs in again and comes back to the page, as the page's own request would. Ended
- * otherwise, the browser opens it again and the page reads it whole.
+ * recheck answered so), the browser signs in again and comes back to the page, as the page's own request would. Its
+ * subscription done (`levee/completed`), it's closed with nothing to say. Ended otherwise, the browser opens it again and
+ * the page reads it whole.
  */
 function followLive(): void {
   (htmx as unknown as { createEventSource: (url: string) => EventSource }).createEventSource = reopenedStreams();
@@ -97,6 +98,7 @@ function followLive(): void {
         .catch(() => undefined);
     });
     source.addEventListener('levee:sign-in', (message) => signInAgain(source, (message as MessageEvent<string>).data));
+    source.addEventListener('levee/completed', () => source.close());
     source.addEventListener('levee:closed', (message) => {
       source.close();
       let problem: unknown = null;

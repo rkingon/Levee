@@ -173,8 +173,11 @@ the web and in the shared Web projects it references, and renders it alone, whol
 `LeveeResults.Fragment<T>()` does. Its route's values bind to the `[Parameter]`s of the same names, read back as their
 types (text, a number, a `Guid`, a date, a value object that parses: `IParsable<T>`); a value that doesn't read is a 404.
 A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s to its form's fields by name, a repeated field to
-a `T[]` or an `IReadOnlyList<T>`. The build writes the URL of each as a static `For` on the component, its arguments
-the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
+a `T[]` or an `IReadOnlyList<T>`. A nullable value type's field (`int?`, `DateOnly?`) sent empty is null, and a field not
+sent leaves its parameter as it was. A parameter no field can carry (an enum, a record, a `RenderFragment`) is refused as
+the web starts: what the form doesn't send, the fragment loads
+([the decision](decisions/a-post-fragments-nullable-field.md)). The build writes the URL of each as a static `For` on
+the component, its arguments the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
 
 A fragment loads what it shows before it renders: it derives `Fragment<TData>` (`@inherits
 Fragment<IReadOnlyList<NoteView>>`), whose `LoadAsync` sends through the `LeveeClient` as the page's caller, its route's
@@ -326,7 +329,9 @@ Postgres: levee-acme-billing-dev-3f9c2a71b0d4 on 127.0.0.1:5433, database acme_b
 a script or a stylesheet through Vite. Vite's output is the host's log, and it stops with the host. `dotnet levee dev`
 runs every Host and web of the app, installing first, once at the root, what any web is missing, so no two hosts
 install the workspace together, and starting each watch once the one before it has built, so no two start by building the
-projects they share together ([the CLI](reference/cli.md)).
+projects they share together ([the CLI](reference/cli.md)). On macOS, a `dotnet watch` that can't start a file watcher
+(many worktrees' `dev` at once, or watches left running) warns without end and never builds:
+`DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([the decision](decisions/dev-with-many-worktrees-on-macos.md)).
 
 A web maps its fragments' routes once, as it starts. `dotnet watch` applies a new `[Fragment]` component, or a changed
 route, to the running web without restarting it, so its route isn't mapped until the web starts again:
@@ -736,7 +741,9 @@ with `Priority` (a hero). `Alt` says what it shows; `Alt=""` is an image that on
   beside it, and each web that references it, directly or through another Web project, builds them into its own
   `dist`.
 - **At start**, outside Development, a web starts only with every image its components show built, and each of its files
-  deployed ([startup checks](reference/startup-checks.md#webs)).
+  deployed ([startup checks](reference/startup-checks.md#webs)): its own project's, its root component's, and those of
+  the Web projects they reference, never another web's in the same process
+  ([the decision](decisions/a-webs-start-held-to-its-own-images.md)).
 
 ## Menus, tooltips and disclosures
 
@@ -781,6 +788,8 @@ A tooltip is a toggletip, a hint its button opens, so it works by touch and keyb
 - **A disclosure** (more of a card, a section's details) is `<details>` and `<summary>`; **a dialog** that takes the page
   is `<dialog closedby="any">`, which its button opens with `commandfor` and `command="show-modal"`, and Escape or a
   click outside it closes, with no script, in WebKit as elsewhere ([the decision](decisions/web-dialog-light-dismiss.md)).
+  Whether it's open is the browser's: a morph leaves it open or closed as the reader has it, its content the server's
+  ([the decision](decisions/a-dialog-open-across-a-morph.md)).
 - **Each popover's id is the page's,** and so is its anchor's name: one per menu, written with the record it belongs to
   where a list repeats it (`--note-@note.Id`).
 - **A morph keeps it open:** whether a popover is open isn't an attribute, so a morph that keeps its node leaves it as
@@ -940,6 +949,10 @@ is the first paint, and the stream pushes the list again when notes change.
   problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
   refused ends it the same way. The platform rechecks an open stream as it does any other
   ([Subscriptions](subscriptions.md#opening-and-rechecking)).
+- **Done** (the subscription's handler ended its stream): what changed before is sent, then `levee/completed`, and the
+  browser closes the stream with nothing shown, rather than open it again. A recheck the browser hasn't answered yet
+  outranks it: the stream ends to be opened again, and checked as it opens
+  ([the decision](decisions/a-live-page-whose-subscription-is-done.md)).
 - **Held to the browser's caller, not only its credential.** The stream keeps the credential it opened with, which the
   platform rechecks; the browser's sign-in can change under it (signed out, or another member signed in in another tab),
   which only the browser's next request carries. So `<HxLive>` says on the stream's URL whom the page was rendered for
@@ -1508,3 +1521,5 @@ export default class XEditor extends LeveeElement {
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
 - [A new fragment routed without a restart](decisions/a-new-fragment-routed-without-a-restart.md): restart the web
   after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).
+- [`dotnet levee dev` failing with many worktrees on macOS](decisions/dev-with-many-worktrees-on-macos.md): the SDK's
+  watcher; `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([The dev loop](#the-dev-loop)).

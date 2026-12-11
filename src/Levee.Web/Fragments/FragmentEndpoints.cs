@@ -18,27 +18,42 @@ internal static class FragmentEndpoints
 {
     private const BindingFlags Declared = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
-    public static void Map(IEndpointRouteBuilder app, Assembly web)
+    public static void Map(IEndpointRouteBuilder app, Assembly web) => Map(app, Fragments(web));
+
+    internal static void Map(IEndpointRouteBuilder app, IEnumerable<Type> fragments)
     {
-        foreach (var type in Fragments(web))
+        foreach (var type in fragments)
         {
             var fragment = type.GetCustomAttribute<FragmentAttribute>()!;
             var parameters = type.GetProperties(Declared).Where(p => p.IsDefined(typeof(ParameterAttribute)) && p.CanWrite).ToList();
             var route = FragmentRoute.Parameters(fragment.Route).Select(name =>
                 parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is { } parameter
                     ? new Bound(name, parameter, Binder(parameter.PropertyType)
-                        ?? throw new InvalidOperationException(WebChecks.FragmentUnbound.Format(type.FullName, fragment.Route, name, $"is a {parameter.PropertyType.Name}, which a route can't carry")))
+                        ?? throw new InvalidOperationException(WebChecks.FragmentUnbound.Format(type.FullName, fragment.Route, name, $"is a {Display(parameter.PropertyType)}, which a route can't carry")))
                     : throw new InvalidOperationException(WebChecks.FragmentUnbound.Format(type.FullName, fragment.Route, name, "has no [Parameter] of that name"))).ToList();
             var post = fragment.Method == FragmentMethod.Post;
             var fields = post
-                ? parameters.Where(p => route.All(r => r.Parameter != p)).Select(p => Fields(p.PropertyType) is { } bind ? new Field(p.Name, p, bind) : null)
-                    .OfType<Field>().ToList()
+                ? Inherited(type).Where(p => route.All(r => r.Parameter.Name != p.Name)).Select(p => new Field(p.Name, p, Fields(p.PropertyType)
+                    ?? throw new InvalidOperationException(WebChecks.FragmentFieldUnbound.Format(type.FullName, fragment.Route, p.Name, Display(p.PropertyType))))).ToList()
                 : [];
             var endpoint = app.MapMethods(fragment.Route, [post ? HttpMethods.Post : HttpMethods.Get], (HttpContext http) => RenderAsync(http, type, route, fields));
             // A page answers a post to its own route too (Blazor's form handling), which a fragment's post means instead.
             if (post)
             {
                 endpoint.Add(b => ((RouteEndpointBuilder)b).Order = -1);
+            }
+        }
+    }
+
+    /// <summary>The [Parameter]s a component and its bases declare, each name once, as the most derived declares it.</summary>
+    private static IEnumerable<PropertyInfo> Inherited(Type type)
+    {
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        for (var at = type; at is not null; at = at.BaseType)
+        {
+            foreach (var property in at.GetProperties(Declared).Where(p => p.IsDefined(typeof(ParameterAttribute)) && p.CanWrite && named.Add(p.Name)))
+            {
+                yield return property;
             }
         }
     }
@@ -69,8 +84,9 @@ internal static class FragmentEndpoints
                 }
                 if (!bound.Bind(form[field], out var value))
                 {
-                    await LeveeResults.Failure(Error.Validation(LeveeErrors.InvalidInput, $"The form's {field} isn't a {bound.Parameter.PropertyType.Name}.",
-                        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { [field] = [$"Not a {bound.Parameter.PropertyType.Name}."] })).ExecuteAsync(http);
+                    var expected = Named(bound.Parameter.PropertyType);
+                    await LeveeResults.Failure(Error.Validation(LeveeErrors.InvalidInput, $"The form's {field} isn't a {expected}.",
+                        new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal) { [field] = [$"Not a {expected}."] })).ExecuteAsync(http);
                     return;
                 }
                 values[bound.Parameter.Name] = value;
@@ -114,17 +130,18 @@ internal static class FragmentEndpoints
 
     private sealed record Field(string Name, PropertyInfo Parameter, BindValues Bind);
 
-    /// <summary>How a form's field becomes a parameter: one value as a route's would, or each of a repeated field's (T[], IReadOnlyList&lt;T&gt;) in order.</summary>
+    /// <summary>
+    /// How a form's field becomes a parameter: one value as a route's would, or each of a repeated field's (T[], IReadOnlyList&lt;T&gt;) in order;
+    /// a nullable value type's empty value is null.
+    /// </summary>
     private static BindValues? Fields(Type type)
     {
-        if (Binder(type) is { } one)
+        if (FieldBinder(type) is { } one)
         {
             return (StringValues values, out object? value) => one(values.ToString(), out value);
         }
-        Type[] lists = [typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>), typeof(IEnumerable<>)];
-        var element = type.IsArray ? type.GetElementType()
-            : type.IsGenericType && lists.Contains(type.GetGenericTypeDefinition()) ? type.GetGenericArguments()[0] : null;
-        if (element is null || Binder(element) is not { } each)
+        var element = Repeated(type);
+        if (element is null || FieldBinder(element) is not { } each)
         {
             return null;
         }
@@ -144,6 +161,54 @@ internal static class FragmentEndpoints
             return true;
         };
     }
+
+    /// <summary>
+    /// As <see cref="Binder"/>, and a nullable value type as its own: a form sends an empty field for no value, which a route
+    /// never carries.
+    /// </summary>
+    private static BindText? FieldBinder(Type type)
+    {
+        if (Nullable.GetUnderlyingType(type) is not { } underlying)
+        {
+            return Binder(type);
+        }
+        if (Binder(underlying) is not { } bind)
+        {
+            return null;
+        }
+        return (string text, out object? value) =>
+        {
+            if (text.Length == 0)
+            {
+                value = null;
+                return true;
+            }
+            return bind(text, out value);
+        };
+    }
+
+    /// <summary>What a repeated field's parameter (T[], IReadOnlyList&lt;T&gt;) holds each of; null for one that isn't.</summary>
+    private static Type? Repeated(Type type)
+    {
+        Type[] lists = [typeof(IReadOnlyList<>), typeof(IReadOnlyCollection<>), typeof(IEnumerable<>)];
+        return type.IsSZArray ? type.GetElementType()
+            : type.IsGenericType && lists.Contains(type.GetGenericTypeDefinition()) ? type.GetGenericArguments()[0] : null;
+    }
+
+    /// <summary>What a field's value is read as, as a refusal names it: a repeated field's each, a nullable value type's underlying type.</summary>
+    private static string Named(Type type)
+    {
+        var each = Repeated(type) ?? type;
+        return (Nullable.GetUnderlyingType(each) ?? each).Name;
+    }
+
+    /// <summary>A type as C# writes it: <c>Status?</c>, <c>IReadOnlyList&lt;Tag&gt;</c>, <c>RenderFragment</c>.</summary>
+    private static string Display(Type type) =>
+        Nullable.GetUnderlyingType(type) is { } underlying ? $"{Display(underlying)}?"
+        : type.IsArray ? $"{Display(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]"
+        // A type nested in a generic one is generic too, its own name with no arity (List<int>.Enumerator is Enumerator).
+        : type.IsGenericType ? $"{type.Name.Split('`')[0]}<{string.Join(", ", type.GetGenericArguments().Select(Display))}>"
+        : type.Name;
 
     /// <summary>How text becomes a parameter's type: as itself, or by the type's own parse (<see cref="IParsable{TSelf}"/>), invariant.</summary>
     private static BindText? Binder(Type type)

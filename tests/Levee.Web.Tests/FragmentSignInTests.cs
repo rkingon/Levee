@@ -476,6 +476,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
         Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
         Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(LeveeEvents.Completed, body, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -769,6 +770,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Contains("event: notes", body, StringComparison.Ordinal);
         Assert.DoesNotContain("event: slow", body, StringComparison.Ordinal);
         Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+        Assert.DoesNotContain(LeveeEvents.Completed, body, StringComparison.Ordinal);
     }
 
     /// <summary>A response that holds the first write saying <paramref name="awaited"/> until it's released, as a browser slow to read does.</summary>
