@@ -136,6 +136,13 @@ starts on 0.12.
 0.12.1 changes no table: no migration of its own. Move the tool and the packages, run the Tool as every deploy does,
 then roll the Hosts; a 0.12.0 Host runs beside them.
 
+### From 0.12.1 to 0.12.2
+
+No migration of its own: the Tool's grants, run as every deploy does, keep Levee's scope functions from PUBLIC, and so
+does `UpgradeLeveeSchema()` wherever a migration runs it. The runtime role holds its own grant of them, so a 0.12.1
+Host runs beside the new ones. A login of the database's own that read an isolated table is refused once the grants run
+([why](decisions/a-login-not-levees-reads-no-isolated-row.md)).
+
 ## Every replica
 
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data

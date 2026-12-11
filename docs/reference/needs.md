@@ -441,7 +441,7 @@ what's still missing as Levee's gap.
 
 ### The app's database logins (the app, the jobs, a Tool's owner), over verified TLS
 
-- `LeveeDataSource`: LeveeDataSource.Create(configuration, environment, "app") where the app composes, one per login ("jobs" for AddLeveeOxbow, "owner" in a Tool), from Postgres:Host, Database, RootCertificate and Logins:&lt;login>:Username/Password. Never NpgsqlDataSource.Create from a connection string. ([Postgres & RLS: TLS to Postgres](../postgres.md#tls-to-postgres))
+- `LeveeDataSource`: LeveeDataSource.Create(configuration, environment, "app") where the app composes, one per login ("jobs" for AddLeveeOxbow, "owner" in a Tool), from Postgres:Host, Database, RootCertificate and Logins:&lt;login>:Username/Password (and :MaxConnections, the process's ceiling for the login, made once and handed to each holder). Never NpgsqlDataSource.Create from a connection string. ([Postgres & RLS: TLS to Postgres](../postgres.md#tls-to-postgres))
 
 ### The app's own facts about an operation (which agent may call it, its feature)
 

@@ -522,7 +522,9 @@ public sealed class AggregateHistoryTests(OwnPostgresFixture postgres) : IClassF
     {
         const string objects = "table public.levee_audit, table public.levee_audit_aggregate, table public.levee_audit_part, function public.levee_audit_write(uuid,text,text,text,jsonb), "
             + "function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb), function public.levee_audit_write(uuid,text,text,text,jsonb,jsonb,jsonb)";
-        await postgres.ExecuteAsync("create role audit_definer nosuperuser nobypassrls; grant usage on schema public to audit_definer;");
+        // With the scope functions production's owner owns beside its writers, which only their owner and those granted them may run.
+        await postgres.ExecuteAsync("create role audit_definer nosuperuser nobypassrls; grant usage on schema public to audit_definer; "
+            + "grant execute on function public.levee_scope(), public.levee_platform() to audit_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to audit_definer;")));
         try
         {

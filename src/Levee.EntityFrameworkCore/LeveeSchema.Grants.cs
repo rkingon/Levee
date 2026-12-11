@@ -52,6 +52,8 @@ public static partial class LeveeSchema
             begin
             {Reset(role, "the runtime role holds Levee's grants", "Levee's grants")}
               execute 'grant usage on schema {schema} to {role}';
+              -- Here too, for an installation whose schema an app's migration made once and never upgrades.
+            {ScopeFunctionsClosed(schema)}
               execute 'grant execute on function {schema}.levee_scope(), {schema}.levee_platform() to {role}';
               execute 'grant execute on function {schema}.levee_audit_write(uuid, text, text, text, jsonb) to {role}';
               -- An installation from before alpha.5 audits no aggregates until the owner upgrades it (LeveeSchema.Upgrade).

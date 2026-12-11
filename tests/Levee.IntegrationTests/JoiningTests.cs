@@ -273,6 +273,7 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
             end $$;
             grant usage on schema public to probe_definer;
             grant select on all tables in schema public to probe_definer;
+            grant execute on function levee_scope(), levee_platform() to probe_definer;
             alter function levee_partition_written(text) owner to probe_definer;
             select set_config('levee.platform', 'on', false);
             insert into member_notes values (gen_random_uuid(), 'seen-as-platform', 'seeded');

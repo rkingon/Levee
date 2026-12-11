@@ -30,7 +30,11 @@ public static class LeveeSeparateContextServiceCollectionExtensions
         {
             throw new InvalidOperationException($"{typeof(TContext).Name} isn't marked [SeparateContext(library)]: only a separate bounded context's store is registered this way.");
         }
-        services.AddDbContext<TContext>(configure);
+        services.AddDbContext<TContext>((provider, options) =>
+        {
+            configure(provider, options);
+            options.AddInterceptors(CeilingOpening.Instance);
+        });
         services.AddSingleton(new SeparateContextRegistration(typeof(TContext)));
         HeldConnection.Add(services, new HeldConnection(typeof(TContext), typeof(TContext).Name, LeveePostgresServiceCollectionExtensions.Held<TContext>));
         return services;

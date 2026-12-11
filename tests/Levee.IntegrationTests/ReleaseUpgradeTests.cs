@@ -24,6 +24,7 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
     [InlineData("0.10.0")]
     [InlineData("0.11.0")]
     [InlineData("0.12.0")]
+    [InlineData("0.12.1")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants);
@@ -40,6 +41,63 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
 
         Assert.Equal("", string.Join("\n", made.Except(brought)));
         Assert.Equal("", string.Join("\n", brought.Except(made)));
+    }
+
+    /// <summary>
+    /// 0.12.2 keeps Levee's scope functions from PUBLIC, where a login granted an isolated table and not them could set the
+    /// scope to every tenant's: an installation of 0.12.1 is closed by the owner's upgrade alone, and by the grants alone (an
+    /// app's migration made its schema once, and never upgrades it), and its app reads its own scope's rows as before.
+    /// </summary>
+    [Theory]
+    [InlineData("upgrade")]
+    [InlineData("grants")]
+    public async Task A_0_12_1_installation_refuses_a_login_not_levees_its_isolated_rows_once_upgraded_or_granted_again(string by)
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.12.1");
+        var owner = await InstalledAsync("reader",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        var reader = $"reader_{Guid.CreateVersion7():N}"[..30];
+        await OwnerAsync(owner, $"""
+            begin;
+            select set_config('levee.platform', 'on', true);
+            insert into notes values (gen_random_uuid(), 'acme', 'kept', now()), (gen_random_uuid(), 'globex', 'kept', now());
+            commit;
+            create role {reader} login password 'reader' nosuperuser nobypassrls nocreaterole nocreatedb;
+            grant usage on schema public to {reader};
+            grant select on notes to {reader};
+            """);
+        var login = new NpgsqlConnectionStringBuilder(owner) { Username = reader, Password = "reader" }.ConnectionString;
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+
+        Assert.Equal(2, await NotesAsync(login, "on"));
+
+        await OwnerAsync(owner, by == "upgrade" ? LeveeSchema.Upgrade() : PostgresFixture.Grants);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => NotesAsync(login, "on"));
+        Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, refused.SqlState);
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var privileges = new NpgsqlCommand($"""
+                select has_function_privilege('{reader}', 'public.levee_scope()', 'execute') or has_function_privilege('{reader}', 'public.levee_platform()', 'execute')
+                """, connection);
+            Assert.Equal(false, await privileges.ExecuteScalarAsync(Ct));
+        }
+        Assert.Equal(1, await NotesAsync(app, "off"));
+    }
+
+    private static async Task<long> NotesAsync(string login, string platform)
+    {
+        await using var connection = new NpgsqlConnection(login);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using var read = new NpgsqlCommand(
+            $"select set_config('levee.scope', 'acme', true), set_config('levee.platform', '{platform}', true); select count(*) from notes;", connection, tx);
+        await using var reader = await read.ExecuteReaderAsync(Ct);
+        await reader.NextResultAsync(Ct);
+        await reader.ReadAsync(Ct);
+        return reader.GetInt64(0);
     }
 
     /// <summary>
