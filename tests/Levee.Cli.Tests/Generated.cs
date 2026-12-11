@@ -54,6 +54,16 @@ internal sealed class Generated : IDisposable
         return path;
     }
 
+    /// <summary>A project the generator refuses, emitted anyway: an assembly an earlier Levee, or none, built.</summary>
+    public string CompileRefused(string role, string assembly, IEnumerable<MetadataReference> references, params string[] sources)
+    {
+        var (generated, failures) = Drive(role, assembly, references, sources);
+        var path = Path.Combine(Directory, assembly + ".dll");
+        Assert.NotEmpty(failures);
+        Assert.True(generated.Emit(path).Success);
+        return path;
+    }
+
     private static (Compilation Generated, System.Collections.Immutable.ImmutableArray<Diagnostic> Failures) Drive(string role, string assembly,
         IEnumerable<MetadataReference> references, string[] sources)
     {

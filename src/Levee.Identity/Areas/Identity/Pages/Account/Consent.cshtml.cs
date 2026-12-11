@@ -9,13 +9,15 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>
 /// Where a member answers a third-party client's request: the client by the name it gave and the host it's known by, where it
-/// returns to, what it would be allowed (each access word, as the operations that declare it say), and the partition it would
-/// act in. The answer goes back to the authorization endpoint with the request it was asked for, answered once.
+/// returns to, how it became known (neither way verifies who runs it), what it would be allowed (each access word, by its
+/// line) and the partition it would act in. The answer goes back to the authorization endpoint with the request it was asked for, answered once.
 /// </summary>
 [Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
     IOpenIddictApplicationManager applications, PartitionNames names) : PageModel
 {
+    private const string Unanswerable = "That request isn't one waiting for your answer. Start again from the app.";
+
     public Guid Id { get; private set; }
 
     public string? Refused { get; private set; }
@@ -28,11 +30,14 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
 
     public bool Loopback { get; private set; }
 
+    /// <summary>It registered itself here (dynamic registration), rather than being known by its metadata document.</summary>
+    public bool Registered { get; private set; }
+
     public string ResourceName { get; private set; } = "";
 
     public IReadOnlyDictionary<string, string> Asked { get; private set; } = new Dictionary<string, string>();
 
-    public IReadOnlyList<(string Word, IReadOnlyList<string> Does)> Words { get; private set; } = [];
+    public IReadOnlyList<(string Word, string Line)> Words { get; private set; } = [];
 
     public IReadOnlyList<string> Partitions { get; private set; } = [];
 
@@ -53,7 +58,15 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
             || !asked.Request.TryGetValue(Parameters.RedirectUri, out var redirect) || !Uri.TryCreate(redirect, UriKind.Absolute, out var back)
             || !asked.Request.TryGetValue(Parameters.Resource, out var named) || resources.Find(named) is not { } resource)
         {
-            Refused = "That request isn't one waiting for your answer. Start again from the app.";
+            Refused = Unanswerable;
+            return Page();
+        }
+        // The words as they were resolved when the consent was asked: exactly what the answer grants, so each must still be offered and described.
+        var words = asked.Request.GetValueOrDefault(ThirdParty.WordsField)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
+        var lines = words.Select(w => (Word: w, Line: resource.Mark.Access.Contains(w, StringComparer.Ordinal) ? dispatcher.Line(w) : null)).ToList();
+        if (lines.Count == 0 || lines.Any(l => l.Line is null))
+        {
+            Refused = Unanswerable;
             return Page();
         }
         var kind = ThirdParty.Kind(await applications.GetPropertiesAsync(application, HttpContext.RequestAborted));
@@ -62,10 +75,9 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         ClientHost = kind == ThirdParty.Metadata ? new Uri(asked.ClientId).Host : "registered client " + asked.ClientId;
         RedirectHost = back.Authority;
         Loopback = back.IsLoopback || back.Host == "localhost";
+        Registered = kind != ThirdParty.Metadata;
         ResourceName = resource.Mark.Name;
-        // The words as they were resolved when the consent was asked: exactly what the answer grants.
-        var words = asked.Request.GetValueOrDefault(ThirdParty.WordsField)?.Split(' ', StringSplitOptions.RemoveEmptyEntries) ?? [];
-        Words = [.. words.Select(w => (w, dispatcher.Summaries(w)))];
+        Words = [.. lines.Select(l => (l.Word, l.Line!))];
         Names = await names.OfAsync(user.Id, Partitions, HttpContext.RequestAborted);
         return Page();
     }

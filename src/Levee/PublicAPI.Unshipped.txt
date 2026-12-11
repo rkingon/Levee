@@ -1,1 +1,9 @@
 #nullable enable
+Levee.AccessWordAttribute
+Levee.AccessWordAttribute.AccessWordAttribute(string! word, string! description) -> void
+Levee.AccessWordAttribute.Description.get -> string!
+Levee.AccessWordAttribute.Word.get -> string!
+*REMOVED*Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null) -> void
+Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals) -> void
+Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>? words = null) -> void
+static Levee.LeveeServiceCollectionExtensions.AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>! words) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

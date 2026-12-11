@@ -52,8 +52,24 @@ internal static class CatalogDiff
         var changes = Between(published.Operations, built.Operations);
         Events(published.Events, built.Events, changes);
         Processes(published.Processes, built.Processes, changes);
+        Access(published.Access, built.Access, changes);
         Tested(published, built, changes);
         return changes;
+    }
+
+    /// <summary>An access word's line, which a person reads before they consent: what it says strands no client or job.</summary>
+    private static void Access(IReadOnlyDictionary<string, string> was, IReadOnlyDictionary<string, string> now, List<CatalogChange> changes)
+    {
+        foreach (var word in was.Keys.Union(now.Keys).Order(StringComparer.Ordinal))
+        {
+            var (before, after) = (was.GetValueOrDefault(word), now.GetValueOrDefault(word));
+            if (before != after)
+            {
+                changes.Add(new(null, false, before is null ? $"the access word '{word}' is described: \"{after}\"."
+                    : after is null ? $"the access word '{word}' is no longer described (it was \"{before}\")."
+                    : $"the access word '{word}' is described as \"{after}\", was \"{before}\"."));
+            }
+        }
     }
 
     /// <summary>
