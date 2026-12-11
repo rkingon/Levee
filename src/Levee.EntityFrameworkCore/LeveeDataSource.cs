@@ -154,7 +154,7 @@ public static class LeveeDataSource
         // The connection beside an operation's is a pool of its own built the same way: a clone of a connection keeps the
         // data source's client certificate and SSL options callbacks, but not a root certificate callback. Built later, by the
         // callback again, so it's held to what this one was.
-        DatabaseTls.Made.AddOrUpdate(source, new MadeDataSource(options.VerifiedElsewhere, login, ceiling, new Lazy<NpgsqlDataSource>(() =>
+        DatabaseTls.Made.AddOrUpdate(source, new MadeDataSource(options.VerifiedElsewhere, development, login, ceiling, new Lazy<NpgsqlDataSource>(() =>
         {
             var beside = Builder(beside: true).Build();
             if (Unheld(new NpgsqlConnectionStringBuilder(beside.ConnectionString), beside: true) is { } unheldBeside)
@@ -169,10 +169,6 @@ public static class LeveeDataSource
             }
             return beside;
         })));
-        if (weak is not null)
-        {
-            DatabaseTls.Relaxed.TryAdd(DatabaseTls.Key(source.ConnectionString), 0);
-        }
         return source;
     }
 
@@ -203,29 +199,15 @@ public sealed class LeveeDataSourceOptions
 /// A data source <see cref="LeveeDataSource.Create"/> made: why it may connect unverified if it may, and its twin for
 /// connections beside an operation's, made as it's first needed and kept for the process.
 /// </summary>
+/// <param name="Development">Whether it was made where the environment is Development, which lets it connect unverified.</param>
 /// <param name="Ceiling">The login's <c>Postgres:Logins:&lt;login&gt;:MaxConnections</c>, its two pools' together; null where unset.</param>
-internal sealed record MadeDataSource(string? VerifiedElsewhere, string Login, int? Ceiling, Lazy<NpgsqlDataSource> Beside);
+internal sealed record MadeDataSource(string? VerifiedElsewhere, bool Development, string Login, int? Ceiling, Lazy<NpgsqlDataSource> Beside);
 
 /// <summary>What verified TLS to the database is, for a connection string, and the data sources Levee made.</summary>
 internal static class DatabaseTls
 {
     /// <summary>Each data source <see cref="LeveeDataSource.Create"/> made, for as long as it's held: by the instance, never its settings.</summary>
     public static System.Runtime.CompilerServices.ConditionalWeakTable<System.Data.Common.DbDataSource, MadeDataSource> Made { get; } = new();
-
-    /// <summary>
-    /// The settings of each data source <see cref="LeveeDataSource.Create"/> made unverified, its environment or its reason
-    /// allowing it: what an owner's transaction, which carries neither its data source nor its password, is known by. Settings,
-    /// not a source: what's allowed is reaching that server that way, in this process.
-    /// </summary>
-    public static ConcurrentDictionary<string, byte> Relaxed { get; } = new(StringComparer.Ordinal);
-
-    public static string Key(string connectionString)
-    {
-        var settings = new NpgsqlConnectionStringBuilder(connectionString);
-        settings.Remove("Password");
-        settings.Remove("Persist Security Info");
-        return settings.ConnectionString;
-    }
 
     /// <summary>
     /// The data source <see cref="LeveeDataSource.Create"/> made that made the context's connection, as it is now (its
@@ -263,6 +245,26 @@ internal static class DatabaseTls
             return null;
         }
         return weak;
+    }
+
+    /// <summary>
+    /// Why the owner's <paramref name="connection"/> may not work across scopes, or null: verified TLS, a socket, or made by a data
+    /// source <see cref="LeveeDataSource.Create"/> let connect unverified as it made it (in Development, or verified elsewhere).
+    /// The owner's needs no Host's start: its maker's own judgment is the one that held it.
+    /// </summary>
+    public static string? OwnerProblem(System.Data.Common.DbConnection connection)
+    {
+        if (Weakness(connection.ConnectionString) is not { } weak)
+        {
+            return null;
+        }
+        var held = Of(connection);
+        if (held.Source is not { } source || !Made.TryGetValue(source, out var made))
+        {
+            return DataSourceChecks.OwnerUnverified.Format(weak, "no data source LeveeDataSource.Create made opened it");
+        }
+        return made.Development || made.VerifiedElsewhere is not null ? null
+            : DataSourceChecks.OwnerUnverified.Format(weak, $"the {made.Login} login's data source that opened it was made outside Development and isn't VerifiedElsewhere");
     }
 
     /// <summary>A Unix-domain socket's path (or an abstract one's): no network, so nothing for TLS to verify.</summary>
@@ -544,7 +546,8 @@ internal static class DataSourceChecks
         + "set Postgres:RootCertificate instead and leave VerifiedElsewhere unset.");
 
     public static readonly StartupCheck OwnerUnverified = new(Area,
-        "LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS ({0}), and LeveeDataSource.Create "
-        + "didn't make it, so nothing held it to the environment the Tool runs in. Fix: open the owner's connection from "
-        + "LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\").");
+        "LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS ({0}), and {1}, so nothing held "
+        + "it to the environment the Tool runs in. Fix: open the owner's connection from "
+        + "LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\"), on verified TLS outside Development "
+        + "(Postgres:RootCertificate, where the server's certificate doesn't chain to the OS's trust store).");
 }
