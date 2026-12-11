@@ -279,9 +279,15 @@ internal delegate Task<Result<object?>> HandleOperation(IOperation operation, Op
 /// <summary>Operations a composition contributes to the catalog: the app's, then a test's own on top.</summary>
 public sealed class OperationCatalogPart(IReadOnlyList<OperationDescriptor> operations, IReadOnlyList<string>? refusals = null)
 {
+    internal OperationCatalogPart(IReadOnlyList<OperationDescriptor> operations, IReadOnlyList<string>? refusals, IReadOnlyList<KeyValuePair<string, string>> words)
+        : this(operations, refusals) => Words = words;
+
     public IReadOnlyList<OperationDescriptor> Operations { get; } = operations;
 
     public IReadOnlyList<string> Refusals { get; } = refusals ?? [];
+
+    /// <summary>The access words' lines this part declares, each as it was declared: the catalog made of every part judges them together.</summary>
+    internal IReadOnlyList<KeyValuePair<string, string>> Words { get; } = [];
 }
 
 /// <summary>Every operation the app offers. The dispatcher, the projections and the jobs all read this one list.</summary>
@@ -292,7 +298,15 @@ public sealed class OperationCatalog
 
     /// <param name="operations">Every operation.</param>
     /// <param name="refusals">The codes the access policy and admissions refuse with, before any operation runs (<see cref="RefusesAttribute"/>).</param>
-    public OperationCatalog(IEnumerable<OperationDescriptor> operations, IEnumerable<string>? refusals = null)
+    public OperationCatalog(IEnumerable<OperationDescriptor> operations, IEnumerable<string>? refusals)
+        : this(operations, refusals, null)
+    {
+    }
+
+    /// <param name="operations">Every operation.</param>
+    /// <param name="refusals">The codes the access policy and admissions refuse with, before any operation runs (<see cref="RefusesAttribute"/>).</param>
+    /// <param name="words">Each access word's line, as <see cref="AccessWordAttribute"/> declares it: one per word, each a word some operation declares.</param>
+    public OperationCatalog(IEnumerable<OperationDescriptor> operations, IEnumerable<string>? refusals = null, IEnumerable<KeyValuePair<string, string>>? words = null)
     {
         Refusals = [.. (refusals ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         var list = operations.OrderBy(o => o.Name, StringComparer.Ordinal).ToList();
@@ -311,6 +325,8 @@ public sealed class OperationCatalog
         RefuseParentLevelEffects(list);
         RefuseUnfitJoins(list);
         RefuseUndiscardable(list);
+        Words = [.. words ?? []];
+        AccessWords = Described(list, Words);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
@@ -413,6 +429,21 @@ public sealed class OperationCatalog
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, refused));
         }
+    }
+
+    /// <summary>LEVEE154 again, for an assembly the build didn't judge: each word's one line, of a word some operation declares.</summary>
+    private static FrozenDictionary<string, string> Described(IReadOnlyList<OperationDescriptor> operations, IReadOnlyList<KeyValuePair<string, string>> words)
+    {
+        var declared = operations.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
+        var refused = words.Select(w => AccessLines.Unfit(w.Key, w.Value) is { } why ? ContractChecks.WordUnfit.Format(w.Key, why) : null)
+            .Concat(words.GroupBy(w => w.Key, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => ContractChecks.WordDescribedTwice.Format(g.Key, g.Count())))
+            .Concat(words.Select(w => w.Key).Distinct(StringComparer.Ordinal).Where(w => !declared.Contains(w)).Select(w => ContractChecks.WordUndeclared.Format(w)))
+            .OfType<string>().ToList();
+        if (refused.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, refused));
+        }
+        return words.ToFrozenDictionary(w => w.Key, w => w.Value, StringComparer.Ordinal);
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, string?> Readable = new();
@@ -626,6 +657,12 @@ public sealed class OperationCatalog
 
     /// <summary>What any operation may be refused with before it runs: the access policy's and admissions' declared codes.</summary>
     public IReadOnlyList<string> Refusals { get; }
+
+    /// <summary>Each described access word's line, by the word: what the consent page and OpenAPI show.</summary>
+    internal FrozenDictionary<string, string> AccessWords { get; }
+
+    /// <summary>The lines as the parts declared them, for a catalog made again from parts (<see cref="OperationCatalogPart"/>).</summary>
+    internal IReadOnlyList<KeyValuePair<string, string>> Words { get; }
 
     public OperationDescriptor? Find(string name) => _byName.GetValueOrDefault(name);
 

@@ -944,3 +944,17 @@ Long step … answers …, which carries a secret (…), and what a long step an
 ```text wrap
 … … what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.
 ```
+
+## LEVEE154: An access word is described once, where it's declared
+
+```text wrap
+The access word '…' is described by a line that can't be shown to a person consenting: …. Fix: one line, written to them, saying what they let an app do: [assembly: AccessWord("…", "<YourLine>")]
+```
+
+```text wrap
+The access word '…' is described …, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in one Contracts project whose operations declare '…'
+```
+
+```text wrap
+The access word '…' is described in …, and no operation of … declares it: its line belongs beside the operations it describes. Fix: move [assembly: AccessWord("…", "<YourLine>")] to the Contracts project whose operations declare '…', or remove it if none does
+```

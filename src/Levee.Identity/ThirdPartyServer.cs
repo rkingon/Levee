@@ -223,6 +223,11 @@ internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, SignedInCa
             {
                 throw new InvalidOperationException(ThirdPartyChecks.UnknownWord.Format(resource.Mark.Name, unknown));
             }
+            // The line is all the consent page says of a word: an operation's summary says what the code does, and an internal one's is shown to no one.
+            if (resource.Mark.Access.FirstOrDefault(w => dispatcher?.Line(w) is null) is { } undescribed)
+            {
+                throw new InvalidOperationException(ThirdPartyChecks.UndescribedWord.Format(resource.Mark.Name, undescribed));
+            }
         }
         return Task.CompletedTask;
     }
@@ -273,6 +278,11 @@ internal static class ThirdPartyChecks
     public static readonly StartupCheck UnknownWord = new("Security",
         "The resource {0} is marked for '{1}', which no operation declares, so a client consented to it could do nothing it names. "
         + "Fix: mark it for the access words its operations declare, .LeveeResource(\"{0}\", \"<your.access>\").");
+
+    public static readonly StartupCheck UndescribedWord = new("Security",
+        "The resource {0} offers '{1}', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word "
+        + "and nothing a person reads. Fix: describe it once, in the Contracts project whose operations declare it, "
+        + "[assembly: AccessWord(\"{1}\", \"<YourLine>\")], a line saying what they let an app do (LEVEE154).");
 
     public static readonly StartupCheck Untaken = new("Security",
         "The resource {0} is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. "

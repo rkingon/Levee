@@ -83,7 +83,10 @@ internal static class CatalogMerge
             .Select(g => $"the operation whose input is {g.Key} (named {string.Join(" and ", g.Select(o => o.Name))})"));
         conflicts.AddRange(events.GroupBy(e => e.Type, StringComparer.Ordinal).Where(g => g.Count() > 1)
             .Select(g => $"the event whose record is {g.Key} (named {string.Join(" and ", g.Select(e => $"'{e.Name}'"))})"));
-        var merged = new Catalog(operations, events) { Processes = processes };
+        var access = Keyed(@base.Access, ours.Access, theirs.Access, w => $"the access word {w}'s line", conflicts);
+        // Each side's edits may be to different entries and still leave a line whose every operation the other side removed.
+        conflicts.AddRange(access.Keys.Where(w => !operations.Any(o => o.Access == w)).Select(w => $"the access word {w}'s line (no operation declares {w} once merged)"));
+        var merged = new Catalog(operations, events) { Processes = processes, Access = access };
         merged = merged with { Tested = Tested(@base, ours, theirs, merged, conflicts) };
         conflicts.AddRange(Described(@base, ours, theirs, merged));
         return conflicts.Count > 0 ? (null, conflicts) : (merged, []);

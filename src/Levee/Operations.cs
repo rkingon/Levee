@@ -425,6 +425,26 @@ public sealed class VocabularyAttribute(Type terms) : Attribute
 }
 
 /// <summary>
+/// What an access word lets a caller do, in the one line a person reads before letting an app act for them: the consent
+/// page shows it, and <c>catalog.json</c> and OpenAPI publish it. Declared once in the app (LEVEE154), in the Contracts
+/// project whose operations declare the word or one they reference; a word a third-party resource offers needs one, or
+/// the Host doesn't start.
+/// </summary>
+/// <param name="word">The access word, as <c>[Operation(name, access)]</c> declares it.</param>
+/// <param name="description">One line, written to the person consenting: what they let an app do with it.</param>
+[AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)]
+[Brief("What an access word lets an app do, said to the person consenting",
+    Shape = "[assembly: AccessWord(\"<your.access>\", \"<YourLine>\")] in Contracts, once per word, one line written to the person consenting; every word a .LeveeResource(...) offers needs one.",
+    Index = "`[assembly: AccessWord(word, description)]` in Contracts",
+    Doc = "docs/sign-in.md#Third-party clients")]
+public sealed class AccessWordAttribute(string word, string description) : Attribute
+{
+    public string Word { get; } = word;
+
+    public string Description { get; } = description;
+}
+
+/// <summary>
 /// Personal data (a name, an address, an email): the handler and the result see it, but the audit and
 /// <see cref="IOperationOutcome"/> keep <c>[personal]</c> in its place, since an append-only record can never forget it.
 /// Property-only, like <see cref="SecretAttribute"/>: <c>[property: Personal]</c> on a positional record.

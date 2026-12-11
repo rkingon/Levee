@@ -319,6 +319,24 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 … is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
 ```
 
+### Word described twice
+
+```text wrap
+The access word '…' is described … times, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in the Contracts project whose operations declare it (LEVEE154).
+```
+
+### Word undeclared
+
+```text wrap
+The access word '…' is described, and no operation of the catalog declares it, so its line describes nothing a caller can be granted. Fix: remove the [assembly: AccessWord] describing '…', or name the word its operations declare (LEVEE154).
+```
+
+### Word unfit
+
+```text wrap
+The access word '…' is described by an [assembly: AccessWord] that can't be shown to a person consenting: …. Fix: one line, written to them, [assembly: AccessWord("…", "<YourLine>")] (LEVEE154).
+```
+
 ## Connections
 
 ### Endpoint twice
@@ -937,6 +955,12 @@ AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Calle
 
 ```text wrap
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Undescribed word
+
+```text wrap
+The resource … offers '…', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word and nothing a person reads. Fix: describe it once, in the Contracts project whose operations declare it, [assembly: AccessWord("…", "<YourLine>")], a line saying what they let an app do (LEVEE154).
 ```
 
 ### Unknown word

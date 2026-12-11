@@ -30,6 +30,18 @@ internal static class ContractChecks
     public static readonly StartupCheck JoinUnfit = new(Area,
         "{0} joins its caller to a partition (Joins = Join.{1}) and {2}. Fix: {3} (LEVEE129).");
 
+    public static readonly StartupCheck WordUnfit = new(Area,
+        "The access word '{0}' is described by an [assembly: AccessWord] that can't be shown to a person consenting: {1}. "
+        + "Fix: one line, written to them, [assembly: AccessWord(\"{0}\", \"<YourLine>\")] (LEVEE154).");
+
+    public static readonly StartupCheck WordDescribedTwice = new(Area,
+        "The access word '{0}' is described {1} times, and a person consenting reads one line for it. "
+        + "Fix: keep one [assembly: AccessWord(\"{0}\", \"<YourLine>\")], in the Contracts project whose operations declare it (LEVEE154).");
+
+    public static readonly StartupCheck WordUndeclared = new(Area,
+        "The access word '{0}' is described, and no operation of the catalog declares it, so its line describes nothing a caller can be granted. "
+        + "Fix: remove the [assembly: AccessWord] describing '{0}', or name the word its operations declare (LEVEE154).");
+
     public static readonly StartupCheck NotInLanguage = new(Area, "{0} isn't in the contract language." + Language);
 
     public static readonly StartupCheck NotOwnRecord = new(Area, "{0} is {1}'s, not the contract's own." + Language);

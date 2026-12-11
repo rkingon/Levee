@@ -434,6 +434,14 @@ internal static class CatalogFile
         {
             throw Unwritten(source, $"{twice.Key} is in it twice");
         }
+        if (catalog.Access.Select(a => AccessLines.Unfit(a.Key, a.Value) is { } why ? $"the access word '{a.Key}': {why}" : null).FirstOrDefault(p => p is not null) is { } unfit)
+        {
+            throw Unwritten(source, unfit);
+        }
+        if (catalog.Access.Keys.FirstOrDefault(w => !catalog.Operations.Any(o => o.Access == w)) is { } undeclared)
+        {
+            throw Unwritten(source, $"it describes the access word '{undeclared}', which none of its operations declares");
+        }
         if (catalog.Events.GroupBy(e => e.Name, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } eventTwice)
         {
             throw Unwritten(source, $"the event {eventTwice.Key} is in it twice");
