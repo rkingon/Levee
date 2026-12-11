@@ -3477,3 +3477,77 @@ internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploy
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE158: A post fragment's [Parameter]s are its form's fields
+
+A fragment marked `Method = FragmentMethod.Post` is rendered from its route's values and the fields its form posts: each
+`[Parameter]` the route doesn't name, its own or a base's, is set from the field of its name. A form posts text, so a
+field binds only what reads from text: text, a type that parses (`IParsable<T>`: a number, a `Guid`, a date, a value
+object), a `Nullable<T>` of one (an empty field is null), or a `T[]`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>` or
+`IEnumerable<T>` of one (a field repeated, in order). A parameter of any other type (child content, a dictionary, an
+object, a `List<T>`) is never set, whatever the form posts, and nothing says so: the fragment renders as if the field
+were left empty. The build refuses it, and so does the web's start ([startup checks](reference/startup-checks.md#webs)),
+for a fragment the build didn't see. What isn't the form's (child content, a setting of the page) goes on the component
+that renders the form, which renders the post fragment's answer in its place.
+
+Wrong: a footer the page passed in, which the post never sets.
+
+<!-- snippet: levee158-wrong -->
+```csharp
+// Wrong: the form posts its fields, and no field is ever a RenderFragment, so Footer is never set when it's posted to.
+[Fragment("/{tenant}/notes/rename", Method = FragmentMethod.Post)]
+public sealed partial class RenameNote : ComponentBase
+{
+    [Parameter] public string Tenant { get; set; } = "";
+
+    [Parameter] public string? Text { get; set; }
+
+    [Parameter] public RenderFragment? Footer { get; set; }
+}
+```
+<!-- end-snippet -->
+
+Right: the post's parameters are its route's values and its form's fields.
+
+<!-- snippet: web-form -->
+```razor
+@attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inherits Fragment<NoteView>
+@inject LeveeClient Platform
+
+@if (Refused is not null)
+{
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@Refused" />
+}
+else
+{
+    <NoteForm Tenant="@Tenant" />
+}
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // A post's other parameters are its form's fields, by name.
+    [Parameter] public Guid Id { get; set; }
+
+    [Parameter] public string? Text { get; set; }
+
+    // Refused by the web or by the platform (a validation failure), the form comes back as it was sent, 422, each error by
+    // its field; any other failure fails the render, as OrFail does.
+    protected override async Task<Result<NoteView>> LoadAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            return Refuse("text", "Write something first.");
+        }
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), ct);
+        if (created.IsSuccess)
+        {
+            Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+                .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+        }
+        return created;
+    }
+}
+```
+<!-- end-snippet -->

@@ -40,6 +40,12 @@ internal sealed class DispatchNote
     public required string Tenant { get; init; }
 }
 
+/// <summary>A feed keyed by a column the entity has no member for.</summary>
+internal sealed class DispatchShadow
+{
+    public required string Tenant { get; init; }
+}
+
 /// <summary>Dispatches, and a table beside them that isn't a feed.</summary>
 internal abstract class DispatchesModel(DbContextOptions options, bool feed) : DbContext(options)
 {
@@ -59,6 +65,16 @@ internal abstract class DispatchesModel(DbContextOptions options, bool feed) : D
             }
         });
         modelBuilder.Entity<DispatchTag>(e => e.ToTable("dispatch_tags"));
+        modelBuilder.Entity<DispatchShadow>(e =>
+        {
+            e.ToTable("dispatch_shadows");
+            e.Property<Guid>("Id");
+            e.HasKey("Id");
+            if (feed)
+            {
+                e.HasFeed();
+            }
+        });
         modelBuilder.Entity<DispatchNote>(e =>
         {
             e.ToTable("dispatch_notes");
@@ -103,8 +119,10 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
                 {LeveeSchema.Isolation("dispatches", "Tenant")}
                 {LeveeSchema.Isolation("dispatch_tags", "Tenant")}
                 {LeveeSchema.Isolation("dispatch_notes", "Tenant")}
+                {LeveeSchema.Isolation("dispatch_shadows", "Tenant")}
                 {LeveeSchema.Feed("dispatches", "Id")}
                 {LeveeSchema.Feed("dispatch_notes", "Id")}
+                {LeveeSchema.Feed("dispatch_shadows", "Id")}
                 """);
         }
     }
@@ -131,10 +149,14 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
     private static Task<object?> InsertAsync(NpgsqlConnection connection, string tenant, Guid id, string body, bool ready = true) =>
         RunAsync(connection, "insert into dispatches (\"Id\", \"Tenant\", \"Body\", \"Ready\") values ($1, $2, $3, $4)", id, tenant, body, ready);
 
-    private IHost Host()
+    private IHost Host(Action<DbContextOptionsBuilder>? options = null, Action<Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure.NpgsqlDbContextOptionsBuilder>? npgsql = null)
     {
         var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder();
-        builder.Services.AddDbContext<DispatchesDb>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddDbContext<DispatchesDb>(o =>
+        {
+            o.UseNpgsql(postgres.App, n => npgsql?.Invoke(n));
+            options?.Invoke(o);
+        });
         builder.Services.AddLeveePostgres<DispatchesDb>();
         builder.Services.AddLeveeOxbow(postgres.JobsSource);
         return builder.Build();
@@ -178,6 +200,302 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
         Assert.Equal(FeedCursor.Start, held.Next);
         Assert.Equal([early, late], after.Rows.Select(d => d.Id));
         Assert.Empty((await PageAsync(host, tenant, after.Next, 10)).Rows);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_page_says_a_committed_row_is_held_back_behind_an_older_transaction_still_running_and_only_one_its_query_keeps()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var (old, early, late) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, old, "old");
+            await RunAsync(writer, "commit");
+        }
+
+        await using var first = await AsAppAsync(tenant);
+        await InsertAsync(first, tenant, early, "early");
+        await using (var second = await AsAppAsync(tenant))
+        {
+            await InsertAsync(second, tenant, late, "late", ready: false);
+            await RunAsync(second, "commit");
+        }
+        var held = await PageAsync(host, tenant, FeedCursor.Start, 10);
+        var heldReady = await PageAsync(host, tenant, FeedCursor.Start, 10, q => q.Where(d => d.Ready));
+        var heldPast = await PageAsync(host, tenant, held.Next, 10);
+        await RunAsync(first, "commit");
+        var after = await PageAsync(host, tenant, held.Next, 10);
+
+        Assert.Equal("old pending", Said(held));
+        Assert.Equal("old", Said(heldReady));
+        Assert.Equal(" pending", Said(heldPast));
+        Assert.Equal("early,late", Said(after));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>
+    /// What's waiting is read in the page's own statement: in read committed (a write's), with the context's null semantics
+    /// the database's own, an empty page and a full one each answer in one command.
+    /// </summary>
+    [Fact]
+    public async Task A_page_and_what_it_says_is_waiting_are_one_statement_in_read_committed_under_relational_nulls()
+    {
+        await TablesAsync();
+        var commands = new Commands();
+        using var host = Host(o => o.AddInterceptors(commands), n => n.UseRelationalNulls());
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var (old, early, late) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, old, "old");
+            await RunAsync(writer, "commit");
+        }
+        await using var first = await AsAppAsync(tenant);
+        await InsertAsync(first, tenant, early, "early");
+        await using (var second = await AsAppAsync(tenant))
+        {
+            await InsertAsync(second, tenant, late, "late");
+            await RunAsync(second, "commit");
+        }
+
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(tenant, ReadOnly: false), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+        var dispatches = scope.ServiceProvider.GetRequiredService<DispatchesDb>().Set<Dispatch>();
+        var before = commands.Count;
+        var full = await dispatches.AfterAsync(FeedCursor.Start, 10, Ct);
+        var between = commands.Count;
+        var empty = await dispatches.AfterAsync(full.Next, 10, Ct);
+
+        Assert.Equal("old pending", Said(full));
+        Assert.Equal(" pending", Said(empty));
+        Assert.Equal((1, 1), (between - before, commands.Count - between));
+        await RunAsync(first, "rollback");
+        await host.StopAsync(Ct);
+    }
+
+    private sealed class Commands : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private int _count;
+
+        public int Count => _count;
+
+        public override ValueTask<System.Data.Common.DbDataReader> ReaderExecutedAsync(System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandExecutedEventData eventData, System.Data.Common.DbDataReader result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _count);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task A_feed_keyed_by_a_column_with_no_member_is_paged_by_it()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                await RunAsync(writer, "insert into dispatch_shadows (\"Id\", \"Tenant\") values (gen_random_uuid(), $1)", tenant);
+            }
+            await RunAsync(writer, "commit");
+        }
+
+        async Task<FeedPage<DispatchShadow>> PageAsync(FeedCursor cursor)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+            return await scope.ServiceProvider.GetRequiredService<DispatchesDb>().Set<DispatchShadow>().AsNoTracking().AfterAsync(cursor, 2, Ct);
+        }
+        var first = await PageAsync(FeedCursor.Start);
+        var second = await PageAsync(Wire(first.Next));
+
+        Assert.Equal((2, 1), (first.Rows.Count, second.Rows.Count));
+        Assert.Empty((await PageAsync(Wire(second.Next))).Rows);
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A page as its rows' bodies, and whether it says rows are waiting.</summary>
+    private static string Said(FeedPage<Dispatch> page) => string.Join(",", page.Rows.Select(d => d.Body)) + (page.Pending ? " pending" : "");
+
+    /// <summary>A write reads its own inserts, which carry its transaction: none of them is committed, so none is waiting.</summary>
+    [Fact]
+    public async Task A_writer_reading_its_feed_before_it_rolls_back_isnt_told_its_own_rows_are_waiting()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        FeedPage<Dispatch> page;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: false), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+            var db = scope.ServiceProvider.GetRequiredService<DispatchesDb>();
+            db.Add(new Dispatch { Id = Guid.NewGuid(), Tenant = tenant, Body = "mine", Ready = true });
+            await scope.ServiceProvider.GetRequiredService<IFlush>().FlushAsync(Ct);
+
+            page = await db.Set<Dispatch>().AfterAsync(FeedCursor.Start, 10, Ct);
+        }
+
+        Assert.False(page.Pending);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from dispatches where \"Tenant\" = $1", tenant));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>The cursor at now, made in a read-only unit, its snapshot the unit's.</summary>
+    private static async Task<FeedCursor> NowAsync(IHost host, string tenant)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+            .BeginAsync(new WorkScope(tenant, ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+        return await scope.ServiceProvider.GetRequiredService<DispatchesDb>().Set<Dispatch>().NowAsync(Ct);
+    }
+
+    /// <summary>A cursor as a client keeps it: written to the wire and read back.</summary>
+    private static FeedCursor Wire(FeedCursor cursor)
+    {
+        var read = System.Text.Json.JsonSerializer.Deserialize<FeedCursor>(System.Text.Json.JsonSerializer.Serialize(cursor, LeveeJson.Options), LeveeJson.Options);
+        Assert.True(FeedCursor.TryParse(cursor.ToString(), out var parsed));
+        Assert.Equal(cursor, read);
+        Assert.Equal(cursor, parsed);
+        return read;
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(1)]
+    public async Task A_cursor_at_now_hands_what_commits_after_it_a_transaction_running_then_included_and_nothing_committed_before(int take)
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var (before, running, committed, later) = (Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, before, "before");
+            await RunAsync(writer, "commit");
+        }
+        // Running begins first and commits after the cursor; committed begins after it and commits before the cursor.
+        await using var open = await AsAppAsync(tenant);
+        await InsertAsync(open, tenant, running, "running");
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, committed, "committed");
+            await RunAsync(writer, "commit");
+        }
+
+        var now = Wire(await NowAsync(host, tenant));
+        await RunAsync(open, "commit");
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, later, "later");
+            await RunAsync(writer, "commit");
+        }
+        var read = new List<Guid>();
+        var cursor = now;
+        for (FeedPage<Dispatch> page; (page = await PageAsync(host, tenant, cursor, take)).Rows.Count > 0; cursor = Wire(page.Next))
+        {
+            read.AddRange(page.Rows.Select(d => d.Id));
+        }
+
+        Assert.Equal([running, later], read);
+        Assert.Equal([before, running, committed, later], (await PageAsync(host, tenant, FeedCursor.Start, 10)).Rows.Select(d => d.Id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>Now is the read's own snapshot, taken as its unit opened: a row committed since is after the cursor it makes.</summary>
+    [Fact]
+    public async Task A_cursor_at_now_made_in_a_read_is_at_the_snapshot_that_read_took_as_it_opened()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var since = Guid.CreateVersion7();
+        FeedCursor now;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: true), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+            await using (var writer = await AsAppAsync(tenant))
+            {
+                await InsertAsync(writer, tenant, since, "since");
+                await RunAsync(writer, "commit");
+            }
+            now = await scope.ServiceProvider.GetRequiredService<DispatchesDb>().Set<Dispatch>().NowAsync(Ct);
+        }
+
+        Assert.Equal([since], (await PageAsync(host, tenant, Wire(now), 10)).Rows.Select(d => d.Id));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A write's own inserts aren't committed as it asks for now: they're after the cursor, each handed once it commits.</summary>
+    [Fact]
+    public async Task A_cursor_at_now_a_writer_makes_hands_its_own_rows_once_it_commits_each_once_across_pages()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var mine = Enumerable.Range(0, 3).Select(_ => Guid.NewGuid()).Order().ToList();
+        FeedCursor now;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: false), new SystemPrincipal("test"), Unwitnessed.Instance, Ct);
+            var db = scope.ServiceProvider.GetRequiredService<DispatchesDb>();
+            db.AddRange(mine.Select(id => new Dispatch { Id = id, Tenant = tenant, Body = "mine", Ready = true }));
+            await scope.ServiceProvider.GetRequiredService<IFlush>().FlushAsync(Ct);
+            now = Wire(await db.Set<Dispatch>().NowAsync(Ct));
+            await unit.CommitAsync(Ct);
+        }
+
+        var read = new List<Guid>();
+        var cursor = now;
+        for (FeedPage<Dispatch> page; (page = await PageAsync(host, tenant, cursor, 1)).Rows.Count > 0; cursor = Wire(page.Next))
+        {
+            read.AddRange(page.Rows.Select(d => d.Id));
+        }
+
+        Assert.Equal(mine, read);
+        await host.StopAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_cursor_at_now_on_a_quiet_feed_hands_only_what_comes_next()
+    {
+        await TablesAsync();
+        using var host = Host();
+        await host.StartAsync(Ct);
+        var tenant = NewTenant();
+        var (before, after) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, before, "before");
+            await RunAsync(writer, "commit");
+        }
+
+        var now = Wire(await NowAsync(host, tenant));
+        var empty = await PageAsync(host, tenant, now, 10);
+        await using (var writer = await AsAppAsync(tenant))
+        {
+            await InsertAsync(writer, tenant, after, "after");
+            await RunAsync(writer, "commit");
+        }
+
+        Assert.Equal((0, false, now), (empty.Rows.Count, empty.Pending, empty.Next));
+        Assert.Equal([after], (await PageAsync(host, tenant, empty.Next, 10)).Rows.Select(d => d.Id));
         await host.StopAsync(Ct);
     }
 
@@ -416,6 +734,7 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
                 {LeveeSchema.Isolation("dispatches", "Tenant")}
                 {LeveeSchema.Isolation("dispatch_tags", "Tenant")}
                 {LeveeSchema.Isolation("dispatch_notes", "Tenant")}
+                {LeveeSchema.Isolation("dispatch_shadows", "Tenant")}
                 set levee.platform = 'on';
                 insert into dispatches ("Id", "Tenant", "Body", "Ready") values (gen_random_uuid(), 'a', 'before', true), (gen_random_uuid(), 'b', 'before', true);
                 """, connection);
@@ -446,7 +765,7 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
         await using (var connection = new NpgsqlConnection(owner))
         {
             await connection.OpenAsync(Ct);
-            await using var feed = new NpgsqlCommand(LeveeSchema.Feed("dispatches", "Id") + LeveeSchema.Feed("dispatch_notes", "Id"), connection);
+            await using var feed = new NpgsqlCommand(LeveeSchema.Feed("dispatches", "Id") + LeveeSchema.Feed("dispatch_notes", "Id") + LeveeSchema.Feed("dispatch_shadows", "Id"), connection);
             await feed.ExecuteNonQueryAsync(Ct);
         }
         await StartAsync();

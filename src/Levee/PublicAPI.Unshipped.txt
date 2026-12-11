@@ -1,1 +1,7 @@
 #nullable enable
+*REMOVED*Levee.FeedPage<T>.Deconstruct(out System.Collections.Generic.IReadOnlyList<T>! Rows, out Levee.FeedCursor Next) -> void
+*REMOVED*Levee.FeedPage<T>.FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next) -> void
+Levee.FeedPage<T>.Deconstruct(out System.Collections.Generic.IReadOnlyList<T>! Rows, out Levee.FeedCursor Next, out bool Pending) -> void
+Levee.FeedPage<T>.FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next, bool Pending) -> void
+Levee.FeedPage<T>.Pending.get -> bool
+Levee.FeedPage<T>.Pending.init -> void

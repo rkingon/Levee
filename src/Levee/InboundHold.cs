@@ -337,7 +337,7 @@ internal sealed partial class InboundSocketHolder
         var holding = source.Options.Socket ?? throw new ArgumentException($"The inbound source {source.Name} holds no socket.", nameof(source));
         var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
         // The roots and the claims in one snapshot: a claim this sees no root name is swept only as it was then.
-        var (listed, rows) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's held sockets", async (unit, token) =>
+        var (listed, rows) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's held sockets", async (unit, token) =>
         {
             var roots = await InboundPoller.Roots(unit, source, source.Options.Root!).ListAsync(source.Name, source.Options.Root!, token);
             var inbox = unit.GetRequiredService<IInbox>();

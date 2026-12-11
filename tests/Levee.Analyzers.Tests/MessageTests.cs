@@ -459,6 +459,16 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_post_fragments_parameter_no_field_binds_is_told_the_shapes_a_field_carries_and_where_the_rest_goes()
+    {
+        var fix = Fix("LEVEE158");
+
+        Assert.StartsWith("Fix: declare it as a type a field carries, [Parameter] public string? {2} {{ get; set; }}", fix, StringComparison.Ordinal);
+        Assert.Contains("a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one", fix, StringComparison.Ordinal);
+        Assert.Contains("goes on the component that renders the form", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_fragment_the_build_cant_write_a_url_for_is_told_its_conventional_shape()
     {
         Assert.Contains("@attribute [Fragment(\"/{{<yourValue>}}/<your-path>\")] with [Parameter] public string <YourValue> {{ get; set; }} = \"\"; the build writes {0}.For(<yourValue>)", Fix("LEVEE035", "so the build can't write its URL"), StringComparison.Ordinal);

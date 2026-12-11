@@ -944,3 +944,9 @@ Long step … answers …, which carries a secret (…), and what a long step an
 ```text wrap
 … … what it's handed of a credential, and nothing of a handed credential leaves the call it's handed to. Fix: use it there (an environment variable of the process it starts, a header of the socket it opens), and answer what it did, never the value.
 ```
+
+## LEVEE158: A post fragment's [Parameter]s are its form's fields
+
+```text wrap
+… is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries, [Parameter] public string? … { get; set; } (or a number, a Guid, a date, a value object that's IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one); what isn't the form's (child content, a setting of the page) goes on the component that renders the form
+```

@@ -63,12 +63,17 @@ internal static partial class ReferencePages
         return text.ToString();
     }
 
-    private static IEnumerable<ApiLine> ApiLines(string package) =>
-        new[] { "PublicAPI.Shipped.txt", "PublicAPI.Unshipped.txt" }
+    /// <summary>What a package declares, shipped and not yet, less what Unshipped marks removed until a release drops it from Shipped.</summary>
+    private static IEnumerable<ApiLine> ApiLines(string package)
+    {
+        var lines = new[] { "PublicAPI.Shipped.txt", "PublicAPI.Unshipped.txt" }
             .SelectMany(f => File.ReadAllLines(Repo.Path("src", package, f)))
-            .Where(l => l.Length > 0 && !l.StartsWith('#') && !l.StartsWith("*REMOVED*", StringComparison.Ordinal))
+            .Where(l => l.Length > 0 && !l.StartsWith('#')).ToList();
+        var removed = lines.Where(l => l.StartsWith("*REMOVED*", StringComparison.Ordinal)).Select(l => l["*REMOVED*".Length..]).ToHashSet(StringComparer.Ordinal);
+        return lines.Where(l => !l.StartsWith("*REMOVED*", StringComparison.Ordinal) && !removed.Contains(l))
             .Distinct(StringComparer.Ordinal)
             .Select(ApiLine.Parse);
+    }
 
     /// <summary>A property's accessors as one line: its name, what it holds, and get, set or init.</summary>
     private static IEnumerable<ApiLine> Accessors(List<ApiLine> members)

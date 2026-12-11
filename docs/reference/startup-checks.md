@@ -1186,6 +1186,12 @@ The web's Vite manifest (…) links …, which isn't in …: a page would ask fo
 The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every page. Fix: keep the web's entries where levee() builds them, ui/src/main.ts and ui/src/main.css, and publish again.
 ```
 
+### Fragment field unbound
+
+```text wrap
+… is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one): [Parameter] public string? … { get; set; }; what isn't the form's (child content, a setting of the page) goes on the component that renders the form. LEVEE158 refuses this in the build.
+```
+
 ### Fragment unbound
 
 ```text wrap

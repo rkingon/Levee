@@ -63,6 +63,36 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
         Assert.Equal([note.Id], page.Value.Notes.Select(n => n.Id));
     }
 
+    /// <summary>A note committed behind a write still running is held back, and the page says so; once it ends, it's read.</summary>
+    [Fact]
+    public async Task The_feed_says_a_note_is_held_back_and_a_reader_from_now_gets_only_what_comes_after()
+    {
+        var ada = NewMember();
+        var before = await WriteAsync(ada, "Before");
+        var now = await Dispatcher.SendAsync(new NotesNow(ada.Tenant), ada, Ct);
+        await using var running = new Npgsql.NpgsqlConnection(pipeline.App);
+        await running.OpenAsync(Ct);
+        await using var held = await running.BeginTransactionAsync(Ct);
+        foreach (var sql in new[] { "select set_config('levee.scope', $1, true)",
+            "insert into notes (\"Id\", \"Tenant\", \"Text\", \"CreatedAt\") values (gen_random_uuid(), $1, 'held', now())" })
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, running, held);
+            command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = ada.Tenant });
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+        var after = await WriteAsync(ada, "After");
+
+        var page = await Dispatcher.SendAsync(new NotesSince(ada.Tenant, FeedCursor.Start), ada, Ct);
+        await held.RollbackAsync(Ct);
+        var since = await Dispatcher.SendAsync(new NotesSince(ada.Tenant, now.Value), ada, Ct);
+
+        // The horizon is the cluster's: another test's transaction may hold back more, never less.
+        Assert.True(page.Value.Pending);
+        Assert.DoesNotContain(after.Id, page.Value.Notes.Select(n => n.Id));
+        Assert.DoesNotContain(before.Id, since.Value.Notes.Select(n => n.Id));
+        Assert.True(since.Value.Notes.Count == 1 || since.Value.Pending);
+    }
+
     [Fact]
     public async Task A_watch_opens_with_the_tenants_notes()
     {

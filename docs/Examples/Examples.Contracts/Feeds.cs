@@ -10,5 +10,15 @@ public sealed record NotesSince(string Tenant, FeedCursor After) : IOperation<No
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next);
+// Pending: rows are committed past Next but held back behind an older transaction still running, so ask again soon.
+public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next, bool Pending);
+// end-snippet
+
+// begin-snippet: feed-now-contract
+// A live view that wants only what comes next: it starts at the cursor this answers, past every note committed now.
+[Operation("notes.now", "member", Summary = "The cursor past the tenant's notes committed now.")]
+public sealed record NotesNow(string Tenant) : IOperation<FeedCursor>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
 // end-snippet
