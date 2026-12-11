@@ -214,18 +214,18 @@ describe('what an element owns', () => {
     assert.deepEqual(said, []);
   });
 
-  it('leaves a dialog open or closed as the browser has it, and morphs the rest of it', async () => {
-    render('<div hx-ext="morph" id="region"><dialog id="opened" class="a"><p>Before</p></dialog><dialog id="shut" open></dialog></div>');
-    document.getElementById('opened').setAttribute('open', '');
-    document.getElementById('shut').removeAttribute('open');
+  // happy-dom has no :modal, so a modal dialog kept open is held by the browser tests.
+  it('brings a nonmodal dialog open or closed as the server rendered it, and morphs the rest of it', async () => {
+    render('<div hx-ext="morph" id="region"><dialog id="opens" class="a"><p>Before</p></dialog><dialog id="shuts" open></dialog><dialog id="mine" data-client-owned="open"></dialog></div>');
+    document.getElementById('mine').show();
     await tick();
 
-    const said = await warnings(() => morph(document.getElementById('region'), '<dialog id="opened" class="b"><p>After</p></dialog><dialog id="shut" open></dialog>'));
+    const said = await warnings(() => morph(document.getElementById('region'), '<dialog id="opens" class="b" open><p>After</p></dialog><dialog id="shuts"></dialog><dialog id="mine" data-client-owned="open"></dialog>'));
 
-    const [opened, shut] = ['opened', 'shut'].map((id) => document.getElementById(id));
-    assert.deepEqual([opened.hasAttribute('open'), shut.hasAttribute('open')], [true, false]);
-    assert.equal(opened.getAttribute('class'), 'b');
-    assert.equal(opened.textContent, 'After');
+    const [opens, shuts, mine] = ['opens', 'shuts', 'mine'].map((id) => document.getElementById(id));
+    assert.deepEqual([opens.open, shuts.open, mine.open], [true, false, true]);
+    assert.equal(opens.getAttribute('class'), 'b');
+    assert.equal(opens.textContent, 'After');
     assert.deepEqual(said, []);
   });
 });

@@ -215,16 +215,21 @@ public sealed class LiveTests
 
     /// <summary>
     /// A stream held open as <paramref name="caller"/>, rechecked every <see cref="Recheck"/> on its own clock, and what it has
-    /// written so far. Its first recheck is answered as <paramref name="answer"/> as it's written, as a browser answers it.
+    /// written so far. Its first recheck is answered as <paramref name="answer"/> as it's written, as a browser answers it. It
+    /// follows as it opens unless <paramref name="follows"/> is false; its fragments' loads are answered by <paramref name="load"/>,
+    /// the page's first paint by default, and a change pushes <paramref name="onChange"/>, the list by default.
     /// </summary>
     private static async Task<(Task Streaming, Heard Body, CancellationTokenSource Ended, System.IO.Pipelines.Pipe Held, FakeTimeProvider Time)> Held(
-        ClaimsPrincipal caller, string awaited, ClaimsPrincipal? answer = null)
+        ClaimsPrincipal caller, string awaited, ClaimsPrincipal? answer = null, bool follows = true, Func<HttpResponseMessage>? load = null, LiveEvent[]? onChange = null)
     {
         var held = new System.IO.Pipelines.Pipe();
-        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Following), TestContext.Current.CancellationToken);
+        if (follows)
+        {
+            await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Following), TestContext.Current.CancellationToken);
+        }
         var platform = new FakePlatform(r => r.RequestUri!.AbsolutePath.EndsWith("/events", StringComparison.Ordinal)
             ? new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(held.Reader.AsStream()) { Headers = { ContentType = new("text/event-stream") } } }
-            : FakePlatform.Json(NotesJson));
+            : load?.Invoke() ?? FakePlatform.Json(NotesJson));
         var client = platform.Client(LeveeCatalog.Catalog);
         var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-06T12:00:00Z", System.Globalization.CultureInfo.InvariantCulture));
         var http = Http.Context(services: s => s.AddSingleton(client).AddSingleton<TimeProvider>(time).AddOptions<LeveeWebOptions>().Configure(o => o.LiveRecheck = Recheck));
@@ -234,7 +239,7 @@ public sealed class LiveTests
         Showed(NotesJson)(http.Request);
         var ended = new CancellationTokenSource();
         http.RequestAborted = ended.Token;
-        return (client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)).ExecuteAsync(http), body, ended, held, time);
+        return (client.Live(new WatchNotes("acme"), onChange ?? [LiveEvent.Push(Notes, List)]).ExecuteAsync(http), body, ended, held, time);
     }
 
     /// <summary>
@@ -344,6 +349,104 @@ public sealed class LiveTests
 
         Assert.DoesNotContain(LeveeEvents.Completed, Said(body), StringComparison.Ordinal);
         Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Done before it followed as a recheck is out, its catch-up rendering as the browser answers: rendered as whoever the page
+    /// was for, none of it is sent to someone else, nor once they signed out, and nothing more is rendered for them.
+    /// </summary>
+    [Theory]
+    [InlineData("bea", false)]
+    [InlineData(null, false)]
+    [InlineData("ada", true)]
+    public async Task Answered_as_its_last_push_renders_it_sends_that_push_only_to_the_same_caller(string? now, bool pushed)
+    {
+        var loads = 0;
+        var rendering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new System.IO.Pipelines.Pipe();
+        var (streaming, body, ended, held, time) = await Held(Member("ada"), "event: levee:recheck", follows: false, load: () =>
+        {
+            if (Interlocked.Increment(ref loads) > 1)
+            {
+                return FakePlatform.Json(WrittenSinceJson);
+            }
+            rendering.TrySetResult();
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StreamContent(first.Reader.AsStream()) { Headers = { ContentType = new("application/json") } } };
+        }, onChange: [LiveEvent.Push(Notes, List), LiveEvent.Push(new SseEvent("tally"), List)]);
+        using var _ = ended;
+        await Advancing(time, () => body.Written.IsCompleted);
+
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Completed), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+        await rendering.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        LiveCaller.Answer(Token(Said(body)), now is null ? new() : Member(now));
+        await first.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(WrittenSinceJson), TestContext.Current.CancellationToken);
+        await first.Writer.CompleteAsync();
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var said = Said(body);
+        if (pushed)
+        {
+            Assert.Equal(2, loads);
+            Assert.True(said.IndexOf("event: notes", StringComparison.Ordinal) is var push and >= 0 && push < said.IndexOf("event: tally", StringComparison.Ordinal));
+            Assert.EndsWith(Done, said, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(1, loads);
+            Assert.DoesNotContain("event: notes", said, StringComparison.Ordinal);
+            Assert.DoesNotContain("event: tally", said, StringComparison.Ordinal);
+            Assert.Equal(LeveeErrors.CallerChanged, JsonDocument.Parse(Closed(said)).RootElement.GetProperty("code").GetString());
+            Assert.DoesNotContain(LeveeEvents.Completed, said, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>Answered as the browser takes a burst's first push, the rest of the burst, rendered for whoever it was, isn't sent.</summary>
+    [Fact]
+    public async Task Answered_between_a_bursts_pushes_it_sends_none_after()
+    {
+        var (streaming, body, ended, held, time) = await Held(Member("ada"), "event: notes", answer: Member("bea"), follows: false,
+            load: () => FakePlatform.Json(WrittenSinceJson), onChange: [LiveEvent.Push(Notes, List), LiveEvent.Push(new SseEvent("tally"), List)]);
+        using var _ = ended;
+        await Advancing(time, () => Said(body).Contains("event: levee:recheck", StringComparison.Ordinal));
+
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Completed), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        var said = Said(body);
+        var push = said.IndexOf("event: notes", StringComparison.Ordinal);
+        Assert.True(push >= 0, said);
+        Assert.DoesNotContain("event: tally", said, StringComparison.Ordinal);
+        Assert.StartsWith("event: levee:closed", said[said.IndexOf("event: ", push + 1, StringComparison.Ordinal)..], StringComparison.Ordinal);
+        Assert.Equal(LeveeErrors.CallerChanged, JsonDocument.Parse(Closed(said)).RootElement.GetProperty("code").GetString());
+    }
+
+    /// <summary>A render refused for whoever the page was for isn't shown to someone else: the page loads again as who's there now.</summary>
+    [Theory]
+    [InlineData("bea", LeveeErrors.CallerChanged)]
+    [InlineData("ada", "access.tenant")]
+    public async Task Answered_as_its_last_push_is_refused_it_ends_as_the_caller_now_says(string now, string code)
+    {
+        var rendering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refusal = new System.IO.Pipelines.Pipe();
+        var (streaming, body, ended, held, time) = await Held(Member("ada"), "event: levee:recheck", follows: false, load: () =>
+        {
+            rendering.TrySetResult();
+            return new HttpResponseMessage(System.Net.HttpStatusCode.Forbidden) { Content = new StreamContent(refusal.Reader.AsStream()) { Headers = { ContentType = new("application/problem+json") } } };
+        });
+        using var _ = ended;
+        await Advancing(time, () => body.Written.IsCompleted);
+
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(Completed), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+        await rendering.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        LiveCaller.Answer(Token(Said(body)), Member(now));
+        await refusal.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes(FakePlatform.Problem(Error.Forbidden("access.tenant", "Not your tenant."))), TestContext.Current.CancellationToken);
+        await refusal.Writer.CompleteAsync();
+        await streaming.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(code, JsonDocument.Parse(Closed(Said(body))).RootElement.GetProperty("code").GetString());
     }
 
     [Fact]
