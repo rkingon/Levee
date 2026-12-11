@@ -25,6 +25,7 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
     [InlineData("0.11.0")]
     [InlineData("0.12.0")]
     [InlineData("0.12.1")]
+    [InlineData("0.12.2")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
         var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Grants);
