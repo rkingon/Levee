@@ -138,6 +138,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    /// <summary>The call whose admission sent this one, which holds no authority of it: what that call's kept result depends on.</summary>
+    internal OperationContext? AdmittedFor { get; init; }
+
     /// <summary>
     /// Whether its transaction took a parent's turn by naming the parent (<c>IMemberships.GrantAsync(parent, ...)</c> and its
     /// kin), held with the rows it changed until it commits: a write sent from inside it could wait on them forever.

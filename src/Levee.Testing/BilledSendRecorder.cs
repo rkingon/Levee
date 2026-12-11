@@ -6,7 +6,8 @@ namespace Levee.Testing;
 /// <summary>
 /// The billed vendor sends a test made, recorded in memory where the app records them in its database: what a test of an
 /// adapter alone, outside any operation, asserts instead of a database. A send from an operation's handler is recorded
-/// under that operation and its caller; one from outside any, under <c>(none)</c>.
+/// under that operation and its caller, one from a process's long step under the process and its caller; one from outside
+/// both, under <c>(none)</c>.
 /// </summary>
 public sealed class BilledSendRecorder : IBilledSendLedger
 {
@@ -31,17 +32,17 @@ public sealed class BilledSendRecorder : IBilledSendLedger
 
     bool IBilledSendLedger.RecordsOutsideOperations => true;
 
-    Task<Error?> IBilledSendLedger.SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
+    Task<Error?> IBilledSendLedger.SendingAsync(BilledSendStart send, BilledFor? sentFor, CancellationToken ct)
     {
         lock (_lock)
         {
-            _sends.Add(new BilledSend(send.Id, DateTimeOffset.UtcNow, send.Provider, send.Action, call?.Descriptor.Name ?? "(none)",
-                call?.Principal.Subject ?? "(none)", BilledOutcome.Unknown, null, null, MayHaveReached: true, null) { Connection = send.Connection, RetryOf = send.RetryOf, Origin = send.Origin });
+            _sends.Add(new BilledSend(send.Id, DateTimeOffset.UtcNow, send.Provider, send.Action, sentFor?.Operation ?? "(none)",
+                sentFor?.Principal.Subject ?? "(none)", BilledOutcome.Unknown, null, null, MayHaveReached: true, null) { Connection = send.Connection, RetryOf = send.RetryOf, Origin = send.Origin });
         }
         return Task.FromResult<Error?>(null);
     }
 
-    Task IBilledSendLedger.SentAsync(Guid id, BilledSendEnd end, ICallContext? call)
+    Task IBilledSendLedger.SentAsync(Guid id, BilledSendEnd end, BilledFor? sentFor)
     {
         lock (_lock)
         {

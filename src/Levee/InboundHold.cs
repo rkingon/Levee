@@ -227,7 +227,7 @@ internal sealed partial class InboundSocketHolder
         }
         var fenced = new ProcessRun(run?.Jobs ?? "levee_inbound_socket", run?.Job ?? 0, (unit, t) => FenceAsync(unit, hold, t), seal: null);
         var context = new ProcessContext(caller, scope?.Key, attempt: 1, dispatcher, (_, step, t) => step(t), sealedResults: false, fenced, run?.Heartbeat,
-            new LongSteps(root, scope, run?.HeartbeatEvery ?? lease, log, ending.Token) { Holds = (source.Options.Root!.Type, connection) });
+            new LongSteps(source.Name, root, scope, run?.HeartbeatEvery ?? lease, log, ending.Token) { Holds = (source.Options.Root!.Type, connection) });
         LogHeld(log, source.Name, term);
         var end = HoldEnd.Ended;
         try

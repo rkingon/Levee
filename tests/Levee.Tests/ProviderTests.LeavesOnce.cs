@@ -416,13 +416,13 @@ public sealed partial class ProviderTests
     {
         public bool RecordsOutsideOperations => ledger.RecordsOutsideOperations;
 
-        public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
+        public async Task<Error?> SendingAsync(BilledSendStart send, BilledFor? call, CancellationToken ct)
         {
             await gate;
             return await ledger.SendingAsync(send, call, ct);
         }
 
-        public Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call) => ledger.SentAsync(id, end, call);
+        public Task SentAsync(Guid id, BilledSendEnd end, BilledFor? call) => ledger.SentAsync(id, end, call);
     }
 }
 

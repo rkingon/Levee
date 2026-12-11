@@ -106,6 +106,19 @@ Every kept result holds the billed sends its fill made, and a call it answers is
 sends that were made ([Product events](events.md#a-vendors-sends)). Nothing is written for it. A key holds the format its
 value is kept in, so a store holding an earlier release's never answers this one.
 
+## When many ask at once
+
+A read that's popular the moment its result expires is asked by many callers before any has kept it. In one process,
+those misses under one key wait on one run of its handler: the first runs it; the rest, each past its own policy,
+admissions and quota, let go of their transaction and connection and wait, then are answered what it kept as a hit is,
+each told the billed sends it saved, whether or not the store then keeps it. A fill that keeps nothing (its handler
+refused or failed, its caller cancelled, a read beyond its partition) leaves each waiter to run the read itself, checked
+again from its scope on and counted once in all. A caller whose own admissions read beyond its partition neither waits
+nor is answered from what's kept. A caller holds what it's in while it waits, so a read sent from another call (a
+handler, an admission, what a fill's handler sends) never waits: it runs, as does a read counted under its parent's
+quota. Across processes, each may fill once
+([decision](decisions/one-fill-per-kept-read.md), [held](decisions/one-fill-across-replicas.md)).
+
 ## What it costs
 
 A hit still opens the read's transaction, runs the policy and admissions, and reads its generation: one round trip, in
