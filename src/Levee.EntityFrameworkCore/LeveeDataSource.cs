@@ -261,10 +261,11 @@ internal static class DatabaseTls
         var held = Of(connection);
         if (held.Source is not { } source || !Made.TryGetValue(source, out var made))
         {
-            return DataSourceChecks.OwnerUnverified.Format(weak, "no data source LeveeDataSource.Create made opened it");
+            return DataSourceChecks.OwnerUnverified.Format(weak, "no data source LeveeDataSource.Create made opened it", DataSourceChecks.OwnerUnmade);
         }
         return made.Development || made.VerifiedElsewhere is not null ? null
-            : DataSourceChecks.OwnerUnverified.Format(weak, $"the {made.Login} login's data source that opened it was made outside Development and isn't VerifiedElsewhere");
+            : DataSourceChecks.OwnerUnverified.Format(weak, $"the {made.Login} login's data source that opened it was made outside Development and isn't VerifiedElsewhere",
+                DataSourceChecks.OwnerUnjustified);
     }
 
     /// <summary>A Unix-domain socket's path (or an abstract one's): no network, so nothing for TLS to verify.</summary>
@@ -547,7 +548,11 @@ internal static class DataSourceChecks
 
     public static readonly StartupCheck OwnerUnverified = new(Area,
         "LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS ({0}), and {1}, so nothing held "
-        + "it to the environment the Tool runs in. Fix: open the owner's connection from "
-        + "LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\"), on verified TLS outside Development "
-        + "(Postgres:RootCertificate, where the server's certificate doesn't chain to the OS's trust store).");
+        + "it to the environment the Tool runs in. Fix: {2}.");
+
+    public const string OwnerUnmade = "open the owner's connection from LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\")";
+
+    public const string OwnerUnjustified = "outside Development, leave Postgres:SslMode unset (or VerifyFull), with Postgres:RootCertificate where the "
+        + "server's certificate doesn't chain to the OS's trust store; where a proxy beside the process verifies the server, say so on the "
+        + "owner's data source, o.VerifiedElsewhere = \"<YourReason>\"";
 }

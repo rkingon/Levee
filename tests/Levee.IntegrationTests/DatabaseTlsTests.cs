@@ -406,6 +406,8 @@ public sealed class DatabaseTlsTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.NotNull(refused);
         Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
         Assert.Contains("and no data source LeveeDataSource.Create made opened it", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: open the owner's connection from LeveeDataSource.Create(builder.Configuration, builder.Environment, \"owner\").",
+            refused.Message, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -423,6 +425,9 @@ public sealed class DatabaseTlsTests(OwnPostgresFixture postgres) : IClassFixtur
         Assert.NotNull(refused);
         Assert.StartsWith("LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (SSL Mode=Prefer", refused.Message, StringComparison.Ordinal);
         Assert.Contains("the owner login's data source that opened it was made outside Development and isn't VerifiedElsewhere", refused.Message, StringComparison.Ordinal);
+        Assert.EndsWith("Fix: outside Development, leave Postgres:SslMode unset (or VerifyFull), with Postgres:RootCertificate where the server's certificate "
+            + "doesn't chain to the OS's trust store; where a proxy beside the process verifies the server, say so on the owner's data source, "
+            + "o.VerifiedElsewhere = \"<YourReason>\".", refused.Message, StringComparison.Ordinal);
     }
 
     /// <summary>Verified, the owner's transaction is held only to who owns the schema, whoever made its connection.</summary>
