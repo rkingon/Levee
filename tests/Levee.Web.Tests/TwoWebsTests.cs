@@ -75,6 +75,13 @@ public sealed class TwoWebsTests : IDisposable
         Assert.Contains(Banner, await StartAsync<Pictured.Components.App>("Levee.Web.Sample"), StringComparison.Ordinal);
     }
 
+    /// <summary>A web whose application is named for no assembly is the process that runs it: this one, which references Pictured.</summary>
+    [Fact]
+    public async Task A_web_named_for_no_assembly_is_held_to_the_process_it_runs_as()
+    {
+        Assert.Contains(Banner, await StartAsync<WebSample.Components.App>("Acme.Portal"), StringComparison.Ordinal);
+    }
+
     /// <summary>The hosting web references the web whose component shows it (a shared Web project), its root component elsewhere.</summary>
     [Fact]
     public async Task A_web_is_held_to_the_images_of_the_webs_it_references()

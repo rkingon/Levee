@@ -234,8 +234,7 @@ public static class LeveeEndpointRouteBuilderExtensions
                         ? new SseItem<string>("", SubscriptionFollowing.Event)
                         : new SseItem<string>(item.GetRawText()), stop.Token);
                 }
-                // A stopping host ends its watches as it disposes them, which a handler reads as its stream ending: not done.
-                if (!stop.IsCancellationRequested && !stopping.IsCancellationRequested)
+                if (!stop.IsCancellationRequested)
                 {
                     await channel.Writer.WriteAsync(new SseItem<string>("", SubscriptionCompleted.Event), stop.Token);
                 }
@@ -287,8 +286,18 @@ public static class LeveeEndpointRouteBuilderExtensions
                 // Up to the recheck's deadline: a producer that keeps the channel full mustn't put the recheck off.
                 while (DateTimeOffset.UtcNow < recheckAt && channel.Reader.TryRead(out var next))
                 {
+                    if (next.EventType == SubscriptionCompleted.Event)
+                    {
+                        // A stopping host ends its watches as it disposes them, which a handler reads as its stream ending:
+                        // not done, however long ago it was queued.
+                        if (!stopping.IsCancellationRequested)
+                        {
+                            yield return next;
+                        }
+                        yield break;
+                    }
                     yield return next;
-                    if (next.EventType is "error" or SubscriptionCompleted.Event)
+                    if (next.EventType == "error")
                     {
                         yield break;
                     }

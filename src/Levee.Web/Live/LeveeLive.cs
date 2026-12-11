@@ -195,7 +195,9 @@ public static class LeveeLive
             // data is what the page showed isn't sent.
             void CatchUp()
             {
-                if (caughtUp || !stream.Following)
+                // Done before it ever followed (what the page waited on finished as the stream opened), the page is still
+                // brought to what is, once.
+                if (caughtUp || !(stream.Following || stream.Completed))
                 {
                     return;
                 }

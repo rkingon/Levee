@@ -76,6 +76,6 @@ internal static class WebChecks
         "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no form field "
         + "carries, so MapLeveeWeb can't bind it and it would always render unset. Fix: declare it as a type a field carries (text, a number, "
         + "a Guid, a date, a value object that parses, IParsable<T>, any of them nullable; an array or IReadOnlyList<T> of one for a repeated "
-        + "field), as the form sends it: [Parameter] public string? {2} {{ get; set; }}, read as what it means in LoadAsync; what the form "
+        + "field), as the form sends it: [Parameter] public {4}, read as what it means in LoadAsync; what the form "
         + "doesn't send, the fragment loads rather than takes.");
 }

@@ -34,7 +34,8 @@ internal static class FragmentEndpoints
             var post = fragment.Method == FragmentMethod.Post;
             var fields = post
                 ? Inherited(type).Where(p => route.All(r => r.Parameter.Name != p.Name)).Select(p => new Field(p.Name, p, Fields(p.PropertyType)
-                    ?? throw new InvalidOperationException(WebChecks.FragmentFieldUnbound.Format(type.FullName, fragment.Route, p.Name, Display(p.PropertyType))))).ToList()
+                    ?? throw new InvalidOperationException(WebChecks.FragmentFieldUnbound.Format(type.FullName, fragment.Route, p.Name, Display(p.PropertyType),
+                        Repeated(p.PropertyType) is null ? $"string? {p.Name} {{ get; set; }}" : $"IReadOnlyList<string> {p.Name} {{ get; set; }} = []")))).ToList()
                 : [];
             var endpoint = app.MapMethods(fragment.Route, [post ? HttpMethods.Post : HttpMethods.Get], (HttpContext http) => RenderAsync(http, type, route, fields));
             // A page answers a post to its own route too (Blazor's form handling), which a fragment's post means instead.
@@ -202,13 +203,30 @@ internal static class FragmentEndpoints
         return (Nullable.GetUnderlyingType(each) ?? each).Name;
     }
 
-    /// <summary>A type as C# writes it: <c>Status?</c>, <c>IReadOnlyList&lt;Tag&gt;</c>, <c>RenderFragment</c>.</summary>
-    private static string Display(Type type) =>
-        Nullable.GetUnderlyingType(type) is { } underlying ? $"{Display(underlying)}?"
-        : type.IsArray ? $"{Display(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]"
-        // A type nested in a generic one is generic too, its own name with no arity (List<int>.Enumerator is Enumerator).
-        : type.IsGenericType ? $"{type.Name.Split('`')[0]}<{string.Join(", ", type.GetGenericArguments().Select(Display))}>"
-        : type.Name;
+    /// <summary>A type as C# writes it: <c>Status?</c>, <c>IReadOnlyList&lt;Tag&gt;</c>, <c>List&lt;Int32&gt;.Enumerator</c>.</summary>
+    private static string Display(Type type)
+    {
+        if (Nullable.GetUnderlyingType(type) is { } underlying)
+        {
+            return $"{Display(underlying)}?";
+        }
+        if (type.IsArray)
+        {
+            return $"{Display(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]";
+        }
+        // A nested type carries its declaring type's arguments before its own.
+        var arguments = type.IsGenericType ? type.GetGenericArguments() : [];
+        var outer = "";
+        if (type is { IsNested: true, IsGenericParameter: false })
+        {
+            var declaring = type.DeclaringType!;
+            var theirs = declaring.GetGenericArguments().Length;
+            outer = $"{Display(theirs > 0 ? declaring.MakeGenericType(arguments[..theirs]) : declaring)}.";
+            arguments = arguments[theirs..];
+        }
+        var name = type.Name.Split('`')[0];
+        return arguments.Length > 0 ? $"{outer}{name}<{string.Join(", ", arguments.Select(Display))}>" : $"{outer}{name}";
+    }
 
     /// <summary>How text becomes a parameter's type: as itself, or by the type's own parse (<see cref="IParsable{TSelf}"/>), invariant.</summary>
     private static BindText? Binder(Type type)

@@ -411,7 +411,7 @@ public sealed class MessageTests
     {
         var check = typeof(global::Levee.Web.LeveeResults).Assembly.GetType("Levee.Web.WebChecks")!
             .GetField("FragmentFieldUnbound", BindingFlags.Public | BindingFlags.Static)!.GetValue(null)!;
-        var message = (string)check.GetType().GetMethod("Format")!.Invoke(check, [new object?[] { "Desk.Web.CloseTicket", "/{team}/close", "Reason", "CloseReason?" }])!;
+        var message = (string)check.GetType().GetMethod("Format")!.Invoke(check, [new object?[] { "Desk.Web.CloseTicket", "/{team}/close", "Reason", "CloseReason?", "string? Reason { get; set; }" }])!;
         var fix = message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
 
         Assert.StartsWith("Desk.Web.CloseTicket is a post fragment ([Fragment(\"/{team}/close\", Method = FragmentMethod.Post)]) whose [Parameter] Reason is a CloseReason?, "

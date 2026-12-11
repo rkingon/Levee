@@ -1169,7 +1169,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Fragment field unbound
 
 ```text wrap
-… is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no form field carries, so MapLeveeWeb can't bind it and it would always render unset. Fix: declare it as a type a field carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>, any of them nullable; an array or IReadOnlyList<T> of one for a repeated field), as the form sends it: [Parameter] public string? … { get; set; }, read as what it means in LoadAsync; what the form doesn't send, the fragment loads rather than takes.
+… is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no form field carries, so MapLeveeWeb can't bind it and it would always render unset. Fix: declare it as a type a field carries (text, a number, a Guid, a date, a value object that parses, IParsable<T>, any of them nullable; an array or IReadOnlyList<T> of one for a repeated field), as the form sends it: [Parameter] public …, read as what it means in LoadAsync; what the form doesn't send, the fragment loads rather than takes.
 ```
 
 ### Fragment unbound

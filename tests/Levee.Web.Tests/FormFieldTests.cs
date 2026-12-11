@@ -95,7 +95,7 @@ public sealed class FormFieldTests : IAsyncDisposable
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.EnumField)));
 
-        Assert.Contains("is a post fragment ([Fragment(\"/{tenant}/state\", Method = FragmentMethod.Post)]) whose [Parameter] State is a Status?, which no form field carries",
+        Assert.Contains("is a post fragment ([Fragment(\"/{tenant}/state\", Method = FragmentMethod.Post)]) whose [Parameter] State is a FormFieldTests.Status?, which no form field carries",
             refused.Message, StringComparison.Ordinal);
         Assert.Contains("Fix: declare it as a type a field carries", refused.Message, StringComparison.Ordinal);
         Assert.Contains("[Parameter] public string? State { get; set; }", refused.Message, StringComparison.Ordinal);
@@ -113,6 +113,15 @@ public sealed class FormFieldTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_repeated_field_no_field_carries_is_told_to_take_each_as_text()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.States)));
+
+        Assert.Contains("whose [Parameter] Chosen is a IReadOnlyList<FormFieldTests.Status>, which no form field carries", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("[Parameter] public IReadOnlyList<string> Chosen { get; set; } = [], read as what it means in LoadAsync", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_rectangular_array_is_no_repeated_field_and_is_refused_as_the_web_maps_it()
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.Grid)));
@@ -125,7 +134,7 @@ public sealed class FormFieldTests : IAsyncDisposable
     {
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.Walked)));
 
-        Assert.Contains("whose [Parameter] At is a Enumerator<Int32>, which no form field carries", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("whose [Parameter] At is a List<Int32>.Enumerator, which no form field carries", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -195,6 +204,14 @@ public sealed class FormFieldTests : IAsyncDisposable
             [Parameter] public string Tenant { get; set; } = "";
 
             [Parameter] public Status? State { get; set; }
+        }
+
+        [Fragment("/{tenant}/states", Method = FragmentMethod.Post)]
+        public sealed class States : ComponentBase
+        {
+            [Parameter] public string Tenant { get; set; } = "";
+
+            [Parameter] public IReadOnlyList<Status> Chosen { get; set; } = [];
         }
 
         [Fragment("/{tenant}/grid", Method = FragmentMethod.Post)]

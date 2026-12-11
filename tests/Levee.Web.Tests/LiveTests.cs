@@ -490,6 +490,19 @@ public sealed class LiveTests
         Assert.DoesNotContain("event: notes", quiet, StringComparison.Ordinal);
     }
 
+    /// <summary>What the page waited on finished as the stream opened: done before it followed, the page is still brought to what is.</summary>
+    [Fact]
+    public async Task A_subscription_done_before_it_followed_still_pushes_a_page_that_shows_what_was_once()
+    {
+        var (stale, _, _) = await Stream(Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), Showed(WrittenSinceJson));
+        var (current, _, _) = await Stream(Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), Showed(NotesJson));
+
+        Assert.Equal(1, Count(stale, "event: notes"));
+        Assert.EndsWith(Done, stale, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: notes", current, StringComparison.Ordinal);
+        Assert.EndsWith(Done, current, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_subscription_that_just_stopped_or_failed_in_a_way_that_may_pass_isnt_done_so_the_browser_opens_it_again()
     {

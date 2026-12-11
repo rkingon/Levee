@@ -28,26 +28,22 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
 
     /// <summary>
     /// What's wrong with the images a production web starts with: one its assemblies show that the build lacks, or a file
-    /// missing. Its assemblies are its own (the application's) and its root component's, never the process's entry assembly,
-    /// which in a test process referencing several webs is none of them.
+    /// missing. Its assemblies are its own and its root component's. Its own is the one its application is named for, not the
+    /// process's entry assembly, which in a test process referencing several webs is none of them.
     /// </summary>
     public static IReadOnlyList<string> Problems(IWebHostEnvironment environment, Assembly? app) =>
         Problems(environment, new[] { app, Own(environment) }.OfType<Assembly>().Distinct());
 
     private static Assembly? Own(IWebHostEnvironment environment)
     {
-        if (string.IsNullOrEmpty(environment.ApplicationName))
-        {
-            return null;
-        }
         try
         {
             return Assembly.Load(new AssemblyName(environment.ApplicationName));
         }
-        // Named for an assembly the process doesn't have (a test's own name for its web): the root component's alone.
-        catch (Exception e) when (e is FileNotFoundException or FileLoadException or BadImageFormatException)
+        // An application named for no assembly (renamed in its options) is the process that runs it, launched as itself.
+        catch (Exception e) when (e is ArgumentException or FileNotFoundException or FileLoadException or BadImageFormatException)
         {
-            return null;
+            return Assembly.GetEntryAssembly();
         }
     }
 
