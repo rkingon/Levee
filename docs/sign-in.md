@@ -283,7 +283,12 @@ so it says nothing of who's signed up, and it says the hourly cap to everyone; a
 and a send the cap refused is logged at Warning, naming which cap and never the address.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), and
-a second factor's code only for the password it follows. The operation that sends it is the app's: the code in a
+a second factor's code only for the password it follows. It signs into the account holding the address as it was
+written: Identity finds an account by an email's normalized form, under which two mailboxes a mail server delivers apart
+(`ς` and `σ`) are one, so a code to one spelling never signs into the account holding the other, nor merges a guest into
+it. Until the code proves the mailbox, that address answers as one with no account; once it has, the page says the address
+can't sign in here and links back to signing in. A case is no spelling: sign-in keeps an email lower-cased, and compares the
+one an account holds so too. The operation that sends it is the app's: the code in a
 `[property: Secret]` member and in no other (Levee checks, at start and on each send, that two codes make the same audit),
 internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
 job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
@@ -312,8 +317,8 @@ if (args is ["persona", { } address, { } workspace])
 `+15550100100` are one person), however many Tools run at once, and beside live sign-in: whatever confirms an address takes
 one claim on it, so a code's sign-in racing the Tool signs into the persona, and an address a guest is confirming for itself
 just now is refused the Tool until it's the guest's, when the Tool answers the guest. An email another account holds spelled
-otherwise (two spellings Identity normalizes alike) is refused, not answered as that account, and a Host that replaces
-Identity's normalizer doesn't start, so the Tool and sign-in compare alike. The address's form is its method, and
+otherwise (two spellings Identity normalizes alike) is refused, not answered as that account, as a code to it signs into no
+one ([One-time codes](#one-time-codes)), and a Host that replaces Identity's normalizer doesn't start, so the Tool and sign-in compare alike. The address's form is its method, and
 the persona signs in by a code to it, so the Host declares that method (`SmsCodes` for a phone number, `EmailCodes` for an
 email): one seeded for a method the Host doesn't declare has no way in. Seed once every Host runs this release, since an
 earlier one decides a guest's promotion without the claim.
@@ -365,11 +370,16 @@ any replica carries it, for an hour from the first try. A guest gone or merged b
 without it, logged; so does one whose merge was decided longer ago than the dispatcher keeps its answer, which is logged at
 Error and left for an operator to finish;
 a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
+So does a sign-in begun with no guest that comes back to one the web made meanwhile, or to a merge still to finish whose
+guest's session lapsed: its failure page's try is a sign-in that carries the guest (the app's own start where it began one,
+the sign-in path where a page's own request did), and the provider's session the person already had goes on for its other
+clients. A guest's link taken again over the guest it began on still replaces it, as asked.
 
 **What it takes.** The Host runs this release before the web makes guests: the web keeps only a guest whose identity token
 names it as the web that made it, so against an earlier Host it answers `guest.unavailable` and holds nothing no merge could
-take. The web admits a person who signs in for the first time: the provider asks the app's sign-in decision
-(`Decides`) at the authorization and at the code exchange, before any merge could grant a membership, so a web whose
+take. So does every replica of the web that answers the sign-in's callback: an earlier one writes the person's cookie with
+no merge, over the guest and its work. The web admits a person who signs in for the first time: the provider asks the
+app's sign-in decision (`Decides`) at the authorization and at the code exchange, before any merge could grant a membership, so a web whose
 decision admits only members refuses a first-time person carrying a guest (its work kept, the guest still usable). A rule
 like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
 out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#signing-in)). A web's guest has no way back: it's held by that

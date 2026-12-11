@@ -49,7 +49,10 @@ internal sealed class IdentityAddressHolders(CurrentOperation current, UserManag
             throw new InvalidOperationException(AddressChecks.NotThePlatform.Format(context.Descriptor.Name,
                 context.Descriptor is { Platform: true, Internal: true } ? $"as {context.Principal.GetType().Name}" : "from an operation not declared Platform = true, Internal = true"));
         }
-        return Addresses.Classify(address) is var (channel, held) ? (await Accounts.HolderAsync(users, channel, held, ct))?.Id : null;
+        return Addresses.Classify(address) is var (channel, held) && await Accounts.HolderAsync(users, channel, held, ct) is { } holder
+            && Accounts.HeldAs(holder, channel, held)
+            ? holder.Id
+            : null;
     }
 }
 

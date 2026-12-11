@@ -21,7 +21,9 @@ accounts, a pending promotion's on the guests) each settle one table; the claim 
 make one person, a sign-in racing a Tool finds the other's account and signs into it (a registration that lost is
 removed), and an address a guest is confirming for itself is refused the Tool until the guest has it, when it answers the
 guest. An email whose account holds it spelled otherwise (two spellings Identity normalizes alike, which a mail server may
-deliver to two people) is refused, never answered as that account. Every Host compares by Identity's own normalizer,
+deliver to two people) is refused, never answered as that account, and sign-in compares it the same way: a code to one
+spelling signs into no account holding the other, found before its claim or by it, so no guest is merged into it either.
+An email in another case is one mailbox, kept lower-cased and compared so. Every Host compares by Identity's own normalizer,
 refused at start where it's replaced, so the Tool and sign-in find one holder. Seed once every Host runs 0.13.0: an
 earlier Host decides a guest's promotion without the claim.
 

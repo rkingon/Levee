@@ -191,4 +191,21 @@ public sealed partial class IdentityHostTests
         // Internal: no client of the catalog's reaches it.
         Assert.Equal(System.Net.HttpStatusCode.NotFound, overHttp.Status);
     }
+
+    [Fact]
+    public async Task Who_holds_a_mailbox_is_never_an_account_holding_it_spelled_otherwise()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Codes);
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        var (final, medial) = Confusable();
+        var holder = await PersonAsync(db, medial);
+
+        var asWritten = (await dispatcher.SendAsync(new AddressHolderOf(medial), new SystemPrincipal("platform-admin"), Ct)).Value.Subject;
+        var otherwise = (await dispatcher.SendAsync(new AddressHolderOf(final), new SystemPrincipal("platform-admin"), Ct)).Value.Subject;
+
+        Assert.Equal(holder, asWritten);
+        // Sign-in signs no one into it by a code to the other spelling, so neither is it who holds that one.
+        Assert.Null(otherwise);
+    }
 }

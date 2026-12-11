@@ -1,29 +1,37 @@
 @page
 @model CodeModel
 @{
-    ViewData["Title"] = "Enter your code";
+    ViewData["Title"] = Model.Refused ? "Sign in another way" : "Enter your code";
 }
 @if (Model.Flow is { } flow)
 {
-    <p>If @flow.Address can sign in here, a code is on its way to it. It works once, for ten minutes.</p>
-    <p>An address is sent @Model.PerHour codes an hour at most; past that, none is sent until the hour is up.</p>
-    @if (Model.Error is { } error)
+    @if (Model.Refused)
     {
-        <p role="alert">@error</p>
+        <p role="alert">@Model.Error</p>
+        <p><a asp-page="Login" asp-route-returnUrl="@flow.ReturnUrl">Sign in</a></p>
     }
-    <form method="post" asp-page-handler="Verify">
-        <label for="code">Code</label>
-        <input id="code" name="Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus />
-        <button type="submit">Continue</button>
-    </form>
-    @if (flow.Purpose == CodePurpose.SignIn)
+    else
     {
-        <form method="post" asp-page-handler="Send">
-            <input type="hidden" name="Via" value="@(flow.Channel == CodeChannel.Email ? "email" : "sms")" />
-            <input type="hidden" name="Address" value="@flow.Address" />
-            <input type="hidden" name="ReturnUrl" value="@flow.ReturnUrl" />
-            <button type="submit">Send a new code</button>
+        <p>If @flow.Address can sign in here, a code is on its way to it. It works once, for ten minutes.</p>
+        <p>An address is sent @Model.PerHour codes an hour at most; past that, none is sent until the hour is up.</p>
+        @if (Model.Error is { } error)
+        {
+            <p role="alert">@error</p>
+        }
+        <form method="post" asp-page-handler="Verify">
+            <label for="code">Code</label>
+            <input id="code" name="Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus />
+            <button type="submit">Continue</button>
         </form>
+        @if (flow.Purpose == CodePurpose.SignIn)
+        {
+            <form method="post" asp-page-handler="Send">
+                <input type="hidden" name="Via" value="@(flow.Channel == CodeChannel.Email ? "email" : "sms")" />
+                <input type="hidden" name="Address" value="@flow.Address" />
+                <input type="hidden" name="ReturnUrl" value="@flow.ReturnUrl" />
+                <button type="submit">Send a new code</button>
+            </form>
+        }
     }
 }
 else

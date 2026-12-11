@@ -83,10 +83,13 @@ public static partial class LeveeSignIn
     internal static readonly Error SessionEnded = Error.Of(ErrorKind.Unauthenticated, LeveeErrors.Unauthenticated, "The session ended; sign in again.");
 
     /// <summary>The authorization request's parameter that starts a guest, as Levee.Identity reads it.</summary>
-    private const string GuestParameter = "levee_guest";
+    internal const string GuestParameter = "levee_guest";
 
     /// <summary>Where an app's own sign-in began, kept in the challenge's state for its failure page.</summary>
-    private const string StartedAt = "levee.started_at";
+    internal const string StartedAt = "levee.started_at";
+
+    /// <summary>Set beside <see cref="StartedAt"/> when it's the page whose own GET asked for the sign-in, not a form's page.</summary>
+    internal const string StartedByItsGet = "levee.started_get";
 
     /// <summary>Marks the sign-in a session's end starts, which the failure page starts again as Levee's own.</summary>
     internal const string SignInAfterSessionEnded = "levee.session_ended";
@@ -168,6 +171,10 @@ public static partial class LeveeSignIn
                 if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest is "1" or "resume")
                 {
                     context.ProtocolMessage.SetParameter(GuestParameter, guest);
+                    if (guest == "resume")
+                    {
+                        await GuestMerge.NoteReplacedAsync(context);
+                    }
                 }
                 else
                 {
@@ -176,6 +183,10 @@ public static partial class LeveeSignIn
                 if (Started(context.Request, context.Properties) is { } started)
                 {
                     context.Properties.Items[StartedAt] = started;
+                    if (HttpMethods.IsGet(context.Request.Method))
+                    {
+                        context.Properties.Items[StartedByItsGet] = "1";
+                    }
                 }
             };
             o.Events.OnTicketReceived = async context =>
@@ -186,6 +197,7 @@ public static partial class LeveeSignIn
                 }
                 // The failure page's alone: not carried into the session's cookie.
                 context.Properties!.Items.Remove(StartedAt);
+                context.Properties.Items.Remove(StartedByItsGet);
                 GuestMerge.Unbind(context.Properties);
                 Begin(context.Properties!, Now(context.HttpContext), options);
             };
@@ -640,7 +652,7 @@ public static partial class LeveeSignIn
     internal static bool IsLocal(string url) =>
         url.Length > 0 && url[0] == '/' && (url.Length == 1 || url[1] is not ('/' or '\\')) && !url.Any(char.IsControl);
 
-    private static string Local(string? returnUrl) => returnUrl is { Length: > 0 } url && IsLocal(url) ? url : "/";
+    internal static string Local(string? returnUrl) => returnUrl is { Length: > 0 } url && IsLocal(url) ? url : "/";
 }
 
 /// <summary>

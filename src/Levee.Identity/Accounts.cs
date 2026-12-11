@@ -103,6 +103,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>
+    /// Whether <paramref name="holder"/> holds <paramref name="address"/> as it's written: Identity finds a holder by its normalized
+    /// form, under which two mailboxes a mail server delivers apart (<c>ς</c> and <c>σ</c>) are one, so an email is compared again in
+    /// the form sign-in keeps it. A phone number's one form is the one its holder is found by.
+    /// </summary>
+    public static bool HeldAs(IdentityUser holder, CodeChannel channel, string address) =>
+        channel != CodeChannel.Email || Levee.Addresses.Email(holder.Email) == address;
+
+    /// <summary>
     /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>; a <paramref name="guest"/> on this browser that
     /// isn't them is merged into them first: its work moved by the app's operation, its account removed, its tokens revoked.
     /// <paramref name="existing"/> says the branch proved an account that was there before: only that sign-in, of an established
