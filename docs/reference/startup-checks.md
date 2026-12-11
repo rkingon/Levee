@@ -754,7 +754,7 @@ The … login's data source is VerifiedElsewhere, but says nothing of what verif
 ### Owner unverified
 
 ```text wrap
-LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (…), and …, so nothing held it to the environment the Tool runs in. Fix: open the owner's connection from LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner"), on verified TLS outside Development (Postgres:RootCertificate, where the server's certificate doesn't chain to the OS's trust store).
+LeveeOwner.AcrossScopesAsync was handed a transaction whose connection isn't verified TLS (…), and …, so nothing held it to the environment the Tool runs in. Fix: ….
 ```
 
 ### Unset
