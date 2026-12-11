@@ -110,6 +110,25 @@ public sealed class FormFieldTests : IAsyncDisposable
         await WebAsync(typeof(Shell));
     }
 
+    [Fact]
+    public async Task A_post_parameter_no_field_binds_its_base_declares_refuses_the_start_naming_it()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.UnboundField)));
+
+        Assert.Contains("is a post fragment ([Fragment(\"/{tenant}/unbound\", Method = FragmentMethod.Post)]) whose [Parameter] Footer is a RenderFragment, "
+            + "which no field of a form binds", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("[Parameter] public string? Footer { get; set; }", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The route's value binds the component's own parameter; a base's of the same name in another case is still a field.</summary>
+    [Fact]
+    public async Task A_bases_parameter_named_as_the_route_value_in_another_case_is_a_field_and_refused_when_none_binds()
+    {
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.CasedField)));
+
+        Assert.Contains("whose [Parameter] tenant is a RenderFragment", refused.Message, StringComparison.Ordinal);
+    }
+
     [Fragment("/{tenant}/fields", Method = FragmentMethod.Post)]
     private sealed class Nullables : ComponentBase
     {
@@ -162,6 +181,30 @@ public sealed class FormFieldTests : IAsyncDisposable
             [Parameter] public string Tenant { get; set; } = "";
 
             [Parameter] public int? Count { get; set; }
+        }
+
+        public abstract class Footed : ComponentBase
+        {
+            [Parameter] public RenderFragment? Footer { get; set; }
+        }
+
+        public abstract class Cased : ComponentBase
+        {
+            [Parameter] public RenderFragment? tenant { get; set; }
+        }
+
+        [Fragment("/{tenant}/cased", Method = FragmentMethod.Post)]
+        public sealed class CasedField : Cased
+        {
+            [Parameter] public string Tenant { get; set; } = "";
+        }
+
+        [Fragment("/{tenant}/unbound", Method = FragmentMethod.Post)]
+        public sealed class UnboundField : Footed
+        {
+            [Parameter] public string Tenant { get; set; } = "";
+
+            [Parameter] public IReadOnlyCollection<Guid?> Owners { get; set; } = [];
         }
     }
 }

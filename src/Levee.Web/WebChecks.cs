@@ -71,4 +71,10 @@ internal static class WebChecks
         "{0} is a fragment ([Fragment(\"{1}\")]) whose route names {{{2}}}, but the component {3}, so MapLeveeWeb can't render it. "
         + "Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object "
         + "that parses, IParsable<T>): [Parameter] public string Team {{ get; set; }} = \"\"; LEVEE035 refuses this in the build.");
+
+    public static readonly StartupCheck FragmentFieldUnbound = new(Area,
+        "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no field of a form "
+        + "binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, "
+        + "a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one): [Parameter] public string? {2} {{ get; set; }}; "
+        + "what isn't the form's (child content, a setting of the page) goes on the component that renders the form. LEVEE158 refuses this in the build.");
 }

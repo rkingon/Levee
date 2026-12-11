@@ -170,7 +170,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
     internal async Task<PollListing> ListAsync(InboundSource source, CancellationToken ct)
     {
         var now = time.GetUtcNow();
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's connections", async (unit, token) =>
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's connections", async (unit, token) =>
         {
             var targets = new List<PollTarget>();
             foreach (var polled in source.Options.Roots)
@@ -239,7 +239,7 @@ internal sealed partial class InboundPoller(IServiceScopeFactory scopes, Dispatc
         InboundAcceptor.Fits(source, polled.Caller, polled.Binding);
         if (child is not null)
         {
-            var found = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's connection", (unit, token) =>
+            var found = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's connection", (unit, token) =>
                 Roots(unit, source, polledRoot).ChildAsync(source.Name, polledRoot, connection, polled.Binding, child, locking: false, token), ct);
             if (found is null || Wait(source, found, time.GetUtcNow()) is null)
             {

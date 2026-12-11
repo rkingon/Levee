@@ -370,7 +370,7 @@ public static class LeveeLive
                         }
                         ending = true;
                     }
-                    var (sent, failure, expired) = await SendAsync(batch, http, time, due, asked?.Answered, ct);
+                    var (sent, failure, reopen) = await SendAsync(batch, http, time, due, recheckAt, asked?.Answered, ct);
                     batch.Clear();
                     foreach (var (item, push) in sent)
                     {
@@ -392,7 +392,7 @@ public static class LeveeLive
                         yield return outranks;
                         yield break;
                     }
-                    if (expired)
+                    if (reopen)
                     {
                         yield break;
                     }
@@ -437,11 +437,13 @@ public static class LeveeLive
         /// caller, one whose data is what the page showed left out, unless a change in the same burst sends it. Expired once
         /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: nothing of the
         /// burst is sent, whatever the render answered, and the stream ends there to be opened again, which brings the page up
-        /// to date, rather than closed for good. Nothing more is rendered once <paramref name="rechecked"/> says the browser's
-        /// caller changed.
+        /// to date, rather than closed for good. A push whose render is stale every time ends it the same way, after what
+        /// rendered before it, and so does one stale once the browser is due to be asked who it is (<paramref name="recheckAt"/>),
+        /// which the stream asks only between bursts. Nothing more is rendered once <paramref name="rechecked"/> says the
+        /// browser's caller changed.
         /// </summary>
-        private static async Task<(IReadOnlyList<(SseItem<string> Item, bool Push)> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
-            HttpContext http, TimeProvider time, DateTimeOffset due, Task<Error?>? rechecked, CancellationToken ct)
+        private static async Task<(IReadOnlyList<(SseItem<string> Item, bool Push)> Sent, Error? Failure, bool Reopen)> SendAsync(IReadOnlyList<Pending> batch,
+            HttpContext http, TimeProvider time, DateTimeOffset due, DateTimeOffset recheckAt, Task<Error?>? rechecked, CancellationToken ct)
         {
             var once = new List<Pending>();
             var at = new Dictionary<(LiveEventKind, string, string?), int>();
@@ -472,35 +474,57 @@ public static class LeveeLive
                     sent.Add((new SseItem<string>(made.Data!, made.Event.Name), false));
                     continue;
                 }
-                if (time.GetUtcNow() >= due)
+                for (var renders = 1; ; renders++)
                 {
-                    return ([], null, true);
-                }
-                if (rechecked is { IsCompleted: true } && await rechecked is not null)
-                {
-                    return (sent, null, false);
-                }
-                try
-                {
-                    var (html, digest) = await FragmentRenderer.RenderAsync(http, made.Fragment, ct);
-                    // Its load may have been sent past it, however late the render began.
                     if (time.GetUtcNow() >= due)
                     {
                         return ([], null, true);
                     }
-                    if (showed is null || digest != showed)
+                    if (rechecked is { IsCompleted: true } && await rechecked is not null)
                     {
-                        sent.Add((new SseItem<string>(html, made.Event.Name), true));
+                        return (sent, null, false);
                     }
-                }
-                catch (FragmentFailedException failed)
-                {
-                    // Past it, the failure may be the stale token's, and nothing of the burst goes out with it.
-                    return time.GetUtcNow() >= due ? ([], null, true) : (sent, failed.Error, false);
+                    try
+                    {
+                        var (html, digest) = await FragmentRenderer.RenderAsync(http, made.Fragment, ct);
+                        // Its load may have been sent past it, however late the render began.
+                        if (time.GetUtcNow() >= due)
+                        {
+                            return ([], null, true);
+                        }
+                        if (showed is null || digest != showed)
+                        {
+                            sent.Add((new SseItem<string>(html, made.Event.Name), true));
+                        }
+                        break;
+                    }
+                    catch (FragmentFailedException failed)
+                    {
+                        // Past it, the failure may be the stale token's, and nothing of the burst goes out with it.
+                        if (time.GetUtcNow() >= due)
+                        {
+                            return ([], null, true);
+                        }
+                        // A write committed under the render: rendered again while the push is still in hand, since an item's
+                        // push has no catch-up to make it again. Stale every time, the stream ends for the browser to open
+                        // again, which LiveRetry paces.
+                        if (failed.Error.Code == LeveeErrors.Stale)
+                        {
+                            if (renders < StaleRenders && time.GetUtcNow() < recheckAt)
+                            {
+                                continue;
+                            }
+                            return (sent, null, true);
+                        }
+                        return (sent, failed.Error, false);
+                    }
                 }
             }
             return (sent, null, false);
         }
+
+        /// <summary>How many times a push refused <c>store.stale</c> is rendered before the stream ends to be opened again.</summary>
+        private const int StaleRenders = 3;
 
         /// <summary>An event to send; for a push sent as the stream catches up, the digest of what the page showed, which it isn't sent again for.</summary>
         private readonly record struct Pending(LiveEvent Event, string? Showed);

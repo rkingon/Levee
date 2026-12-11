@@ -895,7 +895,11 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 
 `AddLeveePostgres<TContext>()` makes each operation's unit of work the scoped context and one transaction on it:
 
-1. `begin`; `set transaction read only` when the operation declares only reads.
+1. `begin`; for an operation that declares only reads, at repeatable read and `set transaction read only`, so every
+   statement it makes reads the one snapshot its first took: a root and its rows read in two statements agree, whatever
+   commits between ([its decision](decisions/a-read-on-one-snapshot.md)). Read only, it takes no row lock, so it's never
+   refused as a serialization failure. A write runs at read committed, holding what it checked until it commits, and so
+   does a read filling a cache kept across scopes, which proves a sealed table's policy after locking the table.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
    `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held
@@ -1098,13 +1102,20 @@ internal sealed class EfNoteFeed(AppDbContext db) : INoteFeed
     public async Task<FeedPage<NoteView>> AfterAsync(FeedCursor after, int take, CancellationToken ct)
     {
         var page = await db.Notes.AfterAsync(after, take, ct);
-        return new FeedPage<NoteView>([.. page.Rows.Select(n => new NoteView(n.Id, n.Text, n.CreatedAt))], page.Next);
+        return new FeedPage<NoteView>([.. page.Rows.Select(n => new NoteView(n.Id, n.Text, n.CreatedAt))], page.Next, page.Pending);
     }
+
+    // Past every note committed in this read's snapshot, none of them read.
+    public Task<FeedCursor> NowAsync(CancellationToken ct) => db.Notes.NowAsync(ct);
 }
 ```
 <!-- end-snippet -->
 
-The cursor is a contract value, opaque text on the wire: the client keeps `Next` and sends it back.
+The cursor is a contract value, opaque text on the wire: the client keeps `Next` and sends it back. `Pending` says rows
+the query keeps are committed past the page but held back behind an older transaction still running, so a reader at the
+end asks again soon rather than on a fixed interval ([its decision](decisions/a-feeds-page-says-rows-are-still-to-come.md)).
+It's read in the page's own statement, so of one snapshot with it; a row a running transaction writes is unseen until it
+commits, so false says only that nothing committed is waiting.
 
 <!-- snippet: feed-contract -->
 ```csharp
@@ -1115,9 +1126,30 @@ public sealed record NotesSince(string Tenant, FeedCursor After) : IOperation<No
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next);
+// Pending: rows are committed past Next but held back behind an older transaction still running, so ask again soon.
+public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next, bool Pending);
 ```
 <!-- end-snippet -->
+
+A reader that wants only what comes next (a live view opening on a long feed) starts at `NowAsync`, rather than paging
+every row before it ([its decision](decisions/a-feed-read-from-now.md)):
+
+<!-- snippet: feed-now-contract -->
+```csharp
+// A live view that wants only what comes next: it starts at the cursor this answers, past every note committed now.
+[Operation("notes.now", "member", Summary = "The cursor past the tenant's notes committed now.")]
+public sealed record NotesNow(string Tenant) : IOperation<FeedCursor>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+`db.Notes.NowAsync(ct)` is the cursor after exactly what's committed in the reader's snapshot, the operation's own in a
+read: a page past it hands every row committed after, a transaction running then included however long it runs, and none
+committed before. It carries that snapshot's end and the transactions running below it until the reader has passed them,
+each written as its distance from the next, so a cursor made while a dozen writes are in flight is a few dozen
+characters longer, under 3 KB with 100 mid-write however far apart, and longer again on a server running more at once.
 
 What's covered: every row present when a page is read is handed out once, past the cursor, in `(levee_txid, key)` order.
 A deleted row isn't. A filter is the app's, and covers a row that matches it from its insert through every page read

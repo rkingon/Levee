@@ -295,6 +295,74 @@ public sealed class FragmentRulesTests
         Assert.StartsWith(says, Assert.Single(Messages(output)), StringComparison.Ordinal);
     }
 
+    private static Task<Probe.Output> Posted(string members, string method = ", Method = FragmentMethod.Post", string bases = "") =>
+        Web(Files(("Components/SaveNote.razor", $"@attribute [Fragment(\"/{{tenant}}/notes\"{method})]\n<p>Saved</p>\n@code {{ [Parameter] public string Tenant {{ get; set; }} = \"\"; }}")),
+            razor: new Dictionary<string, string>
+            {
+                ["/app/App.Web/obj/SaveNote.razor.g.cs"] = $$"""
+                    #nullable enable
+                    namespace App.Web.Components
+                    {
+                        using global::Microsoft.AspNetCore.Components;
+                        using global::System.Collections.Generic;
+                        public abstract class Footed : ComponentBase
+                        {
+                            {{bases}}
+                        }
+                        [global::Levee.Web.Fragment("/{tenant}/notes"{{method.Replace("FragmentMethod", "global::Levee.Web.FragmentMethod", StringComparison.Ordinal)}})]
+                        public partial class SaveNote : Footed
+                        {
+                            [Parameter] public string Tenant { get; set; } = "";
+                            {{members}}
+                        }
+                    }
+                    """,
+            });
+
+    [Theory]
+    [InlineData("[Parameter] public RenderFragment? ChildContent { get; set; }", "", "ChildContent", "RenderFragment?")]
+    [InlineData("[Parameter(CaptureUnmatchedValues = true)] public IReadOnlyDictionary<string, object>? Attributes { get; set; }", "", "Attributes", "IReadOnlyDictionary<string, object>?")]
+    [InlineData("[Parameter] public object? Value { get; set; }", "", "Value", "object?")]
+    [InlineData("[Parameter] public List<int> Ranks { get; set; } = [];", "", "Ranks", "List<int>")]
+    [InlineData("[Parameter] public int[,] Grid { get; set; } = new int[0, 0];", "", "Grid", "int[,]")]
+    [InlineData("", "[Parameter] public RenderFragment? Footer { get; set; }", "Footer", "RenderFragment?")]
+    [InlineData("", "[Parameter] public RenderFragment? tenant { get; set; }", "tenant", "RenderFragment?")]
+    public async Task A_post_fragments_parameter_no_field_binds_is_refused(string members, string bases, string name, string type)
+    {
+        var output = await Posted(members, bases: bases);
+
+        var error = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE158", error.Id);
+        Assert.StartsWith($"SaveNote is a post fragment ([Fragment(\"/{{tenant}}/notes\", Method = FragmentMethod.Post)]) whose [Parameter] {name} is a {type}, which no field of a form binds",
+            error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+        Assert.Contains($"Fix: declare it as a type a field carries, [Parameter] public string? {name} {{ get; set; }}", error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("[Parameter] public int? Count { get; set; }")]
+    [InlineData("[Parameter] public IReadOnlyList<int?> Ranks { get; set; } = [];")]
+    [InlineData("[Parameter] public IReadOnlyCollection<global::System.Guid> Owners { get; set; } = [];")]
+    [InlineData("[Parameter] public IEnumerable<string> Tags { get; set; } = [];")]
+    [InlineData("[Parameter] public global::System.DateOnly?[] Dues { get; set; } = [];")]
+    [InlineData("[Parameter] public string? Note { get; set; }")]
+    [InlineData("public RenderFragment? Footer { get; set; }")]
+    [InlineData("[Parameter] public RenderFragment? Footer { get; }")]
+    [InlineData("[CascadingParameter] public object? Shared { get; set; }")]
+    public async Task A_post_fragments_fields_a_form_binds_build_clean(string members)
+    {
+        var output = await Posted(members);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_get_fragments_other_parameters_are_its_callers_to_give()
+    {
+        var output = await Posted("[Parameter] public RenderFragment? ChildContent { get; set; }", method: "", bases: "[Parameter] public object? Footer { get; set; }");
+
+        Assert.Empty(output.Errors);
+    }
+
     [Theory]
     [InlineData("products", "its route doesn't start with /")]
     [InlineData("/{*rest}", "its segment {*rest} isn't a literal or a {name} segment")]

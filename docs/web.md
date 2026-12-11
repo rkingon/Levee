@@ -172,9 +172,13 @@ A fragment is a Razor component marked `@attribute [Fragment("/{tenant}/notes/li
 the web and in the shared Web projects it references, and renders it alone, whole before it's sent, as
 `LeveeResults.Fragment<T>()` does. Its route's values bind to the `[Parameter]`s of the same names, read back as their
 types (text, a number, a `Guid`, a date, a value object that parses: `IParsable<T>`); a value that doesn't read is a 404.
-A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s to its form's fields by name, a repeated field to
-a `T[]` or an `IReadOnlyList<T>`. A nullable value type's field (`int?`, `DateOnly?`) sent empty is null, and a field not
-sent leaves its parameter as it was ([the decision](decisions/a-post-fragments-nullable-field.md)). The build writes the URL of each as a static `For` on
+A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s, its own and its bases', to its form's fields by
+name, a repeated field to a `T[]`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>` or `IEnumerable<T>`. A nullable value
+type's field (`int?`, `DateOnly?`) sent empty is null, and a field not sent leaves its parameter as it was
+([the decision](decisions/a-post-fragments-nullable-field.md)). A post's parameter no field binds (child content, a
+dictionary, a `List<T>`) would never be set, so the build refuses it
+([LEVEE158](rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)), and so does the web's start
+([the decision](decisions/an-unbindable-post-parameter-refused-at-start.md)). The build writes the URL of each as a static `For` on
 the component, its arguments the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
 
 A fragment loads what it shows before it renders: it derives `Fragment<TData>` (`@inherits
@@ -946,7 +950,9 @@ is the first paint, and the stream pushes the list again when notes change.
   known: a push, or a signal.
 - **Ended for good** (the caller signed out or lost access, at a recheck), its last event is `levee:closed` with the
   problem: the browser closes it rather than open it again, and `<levee-failure>` shows why. A push whose fragment is
-  refused ends it the same way. The platform rechecks an open stream as it does any other
+  refused ends it the same way, but for `store.stale` (a write committed under its render), which is rendered again while
+  the push is in hand, since an item's push has no catch-up to make it later; stale three times running, the stream ends
+  to be opened again rather than for good ([the decision](decisions/a-read-on-one-snapshot.md)). The platform rechecks an open stream as it does any other
   ([Subscriptions](subscriptions.md#opening-and-rechecking)).
 - **Done** (the subscription's handler ended its stream): what changed before is sent, then `levee/completed`, and the
   browser closes the stream with nothing shown, rather than open it again. A recheck the browser hasn't answered yet
@@ -1471,14 +1477,15 @@ export default class XEditor extends LeveeElement {
   wired by its components to typed fragments and to the page's stream, never by hand, each fragment's route one its URL
   can be written for, each value a parameter, and each event a response raises typed for an element
   ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments);
-  [the decision](decisions/web-htmx-is-typed.md)), what a component shows loaded before it renders, never awaited in
+  [the decision](decisions/web-htmx-is-typed.md)), each of a post's other parameters a field its form binds
+  ([LEVEE158](rules.md#levee158-a-post-fragments-parameters-are-its-forms-fields)), what a component shows loaded before it renders, never awaited in
   `OnInitializedAsync` ([LEVEE036](rules.md#levee036-a-component-loads-what-it-shows-before-it-renders);
   [the decision](decisions/web-fragments-load-first.md)), a component's image shown only through its member
   ([LEVEE042](rules.md#levee042-a-components-image-is-shown-through-its-member)), the scripts' rules, LEVEE026 and LEVEE028 to LEVEE033, and
   the web's TypeScript, `tsc` against the events the build wrote, above; `dotnet publish` checks its TypeScript again
   before `vite build`. In Levee's Vite plugin, as Vite serves and `vite build` and `dotnet publish` bundle: the scripts'
   rules again, and a page's budget, LEVEE034, which only a bundle can measure.
-- **At start:** Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
+- **At start:** every fragment's route values and a post's fields bound to its parameters, Node.js present and new enough, pnpm (or corepack) when the web's packages are installed, the web's Vite
   project where it's looked for, and, outside Development,
   Vite's manifest with every file it links, and every component image its pages show
   ([startup checks](reference/startup-checks.md#webs)); and no Development

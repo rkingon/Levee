@@ -275,16 +275,17 @@ there to write it with.
 - `Beginning = 0 -> Levee.EventsFrom`: Every record the audit holds, the oldest first: a warehouse's backfill.
 - `Now = 1 -> Levee.EventsFrom`: Only what commits from its first start: a receiver that acts on what it's sent must never be sent history.
 
-**`Levee.FeedCursor`**: Where a reader of a feed is: past every row it was handed. Opaque: a client keeps the text it was handed and sends it back, and never reads it. `FeedCursor.Start` (the default) is before every row.
+**`Levee.FeedCursor`**: Where a reader of a feed is: past every row it was handed, or past exactly what was committed as the set's `NowAsync` was asked. Opaque: a client keeps the text it was handed and sends it back, and never reads it. `FeedCursor.Start` (the default) is before every row.
 
 - `FeedCursor() -> void`
 - `static Start { get; } -> Levee.FeedCursor`: Before every row: a reader's first page.
 - `static TryParse(string? text, out Levee.FeedCursor cursor) -> bool`: The cursor `text` is, as `FeedCursor.ToString` wrote it; empty is `FeedCursor.Start`.
 
-**`Levee.FeedPage<T>`**: A page of a feed: its rows, in the feed's order, and the cursor after the last of them (the one handed in when there are none).
+**`Levee.FeedPage<T>`**: A page of a feed: its rows, in the feed's order; the cursor after the last of them (the one handed in when there are none); and whether rows the query keeps are committed past it but held back behind an older transaction still running, so a reader at the end asks again soon. A row a running transaction writes is unseen until it commits: false says only that nothing committed is waiting.
 
-- `FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next) -> void`
+- `FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next, bool Pending) -> void`
 - `Next { get; init; } -> Levee.FeedCursor`
+- `Pending { get; init; } -> bool`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
 **`Levee.HandedCredential<TCredential>`**: A sealed credential opened for the call it's handed to (`ICredentialHandover`): the members selected, read by name. It prints as its connection alone, isn't written as JSON, and reads nothing once its call has ended.
@@ -1563,6 +1564,7 @@ there to write it with.
 
 - `static AfterAsync<T>(this System.Linq.IQueryable<T!>! query, Levee.FeedCursor cursor, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedPage<T!>!>!`
 - `static HasFeed<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!`
+- `static NowAsync<T>(this Microsoft.EntityFrameworkCore.DbSet<T!>! feed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedCursor>!`
 
 **`Levee.EntityFrameworkCore.LeveeInputsExtensions`**: The members of a root a value derived from it reads (its inputs), named in the model, and their fingerprint: what a write held to the root it read (`IReadVersionedOperation.ReadInputs`) is held to, rather than every write of the root.
 

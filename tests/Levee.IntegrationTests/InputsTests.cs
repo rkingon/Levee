@@ -97,6 +97,63 @@ public sealed class InputsTests(PostgresFixture postgres) : IClassFixture<Postgr
         Assert.Equal(LeveeErrors.Stale, published.Error?.Code);
     }
 
+    /// <summary>
+    /// A read sees one snapshot, whoever reads: a guest's (read committed before 0.13.0) loads a plan, a write commits a step and
+    /// a rate between, and its next statements read the plan as it loaded it, so its inputs are fingerprinted, not stale. A
+    /// write still reads what committed before each statement.
+    /// </summary>
+    [Fact]
+    public async Task A_guests_read_of_a_root_and_its_rows_in_two_statements_sees_one_snapshot_around_a_commit()
+    {
+        using var host = await BuildAsync();
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (tenant, ada) = NewTenant();
+        var (plan, _, _) = await OpenAndReadAsync(dispatcher, tenant, ada);
+        var guest = new Visitor($"guest-{tenant}", tenant, "session");
+
+        async Task<(int Loaded, int Then, string? Inputs, bool Stale)> ReadAroundAsync(bool readOnly)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            await using var unit = await scope.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>()
+                .BeginAsync(new WorkScope(tenant, ReadOnly: readOnly), guest, Unwitnessed.Instance, Ct);
+            var db = scope.ServiceProvider.GetRequiredService<EstimatesDb>();
+            var loaded = await db.Set<EstPlan>().Include(p => p.Steps).SingleAsync(p => p.Id == plan, Ct);
+            await using (var writer = new NpgsqlConnection(postgres.App))
+            {
+                await writer.OpenAsync(Ct);
+                await using var tx = await writer.BeginTransactionAsync(Ct);
+                foreach (var sql in new[]
+                {
+                    "select set_config('levee.scope', $1, true)",
+                    "update est_plans set rate = rate + 1 where tenant = $1",
+                    "insert into est_steps (id, plan_id, tenant, hours, note) select gen_random_uuid(), id, tenant, 1, 'more' from est_plans where tenant = $1",
+                })
+                {
+                    await using var command = new NpgsqlCommand(sql, writer, tx);
+                    command.Parameters.Add(new NpgsqlParameter { Value = tenant });
+                    await command.ExecuteNonQueryAsync(Ct);
+                }
+                await tx.CommitAsync(Ct);
+            }
+            var then = await db.Set<EstStep>().CountAsync(s => s.PlanId == plan, Ct);
+            try
+            {
+                return (loaded.Steps.Count, then, await db.InputsOfAsync(loaded, "estimate", Ct), false);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                return (loaded.Steps.Count, then, null, true);
+            }
+        }
+
+        var read = await ReadAroundAsync(readOnly: true);
+        var write = await ReadAroundAsync(readOnly: false);
+
+        Assert.Equal((1, 1, false), (read.Loaded, read.Then, read.Stale));
+        Assert.NotNull(read.Inputs);
+        Assert.Equal((2, 3, true), (write.Loaded, write.Then, write.Stale));
+    }
+
     [Fact]
     public async Task Inputs_fingerprinted_over_steps_loaded_in_part_are_refused()
     {

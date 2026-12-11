@@ -566,6 +566,10 @@ internal static class Descriptors
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
         "{0}'s route names {{{1}}}, but {2}. Fix: declare it on the component, by that name, as a type a route carries: [Parameter] public string {3} {{ get; set; }} = \"\" (or a Guid, a number, a date, a value object that's IParsable<T>), read from the route's text");
 
+    public static readonly DiagnosticDescriptor FragmentField = Rule(
+        "LEVEE158", "A post fragment's [Parameter]s are its form's fields",
+        "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries, [Parameter] public string? {2} {{ get; set; }} (or a number, a Guid, a date, a value object that's IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one); what isn't the form's (child content, a setting of the page) goes on the component that renders the form");
+
     public static readonly DiagnosticDescriptor FragmentUrlByHand = Rule(
         "LEVEE035", "htmx is wired by Levee.Web's components, to typed fragments",
         "{0} makes a fragment's URL by hand, where nothing checks that a fragment answers it or that it carries the route's values. Fix: call the URL the build writes for the fragment, {1}.For({3}), on the component marked [Fragment(\"{2}\")]");
@@ -918,6 +922,7 @@ internal static class Descriptors
         "LEVEE150", "LEVEE151",
         "LEVEE152", "LEVEE153",
         "LEVEE154",
+        "LEVEE158",
         "LEVEE162",
     ];
 }
