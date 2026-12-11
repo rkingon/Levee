@@ -1512,4 +1512,5 @@ export default class XEditor extends LeveeElement {
   fragment's own content.
 - [Shadows' dark values and spacing by width](decisions/theme-shadows-and-spacing-in-dark-mode-and-by-width.md): the
   web's `main.css`.
-- [Font preloads written by `<ViteAssets>`](decisions/font-preloads-in-vite-assets.md): the layout's own, from `public/`.
+- [Font preloads written by `<ViteAssets>`](decisions/font-preloads-in-vite-assets.md): the layout's own, from
+  `ui/public/` under `/_vite/` in Development and `/dist/` published.

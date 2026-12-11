@@ -6,9 +6,10 @@ from: a consumer
 
 # Sign-in's code and login pages replaced by the app's own
 
-Held: an app restyles a page with its own at the same path, posting to Levee's handlers as the default does, or every
-page at once by the layout's ([Sign-in](../sign-in.md)); the flow behind them (codes, lockout, a guest's promotion) stays
-Levee's. Reopened once a second app needs the page's model itself.
+Held: an app restyles every page at once by its own layout at the layout's path ([Sign-in](../sign-in.md)). A page it
+replaces at the page's path is its own, handlers and all: a Login of the app's posts its code forms to the Code page
+Levee keeps, and has no password or passkey handler of Levee's; a Code page of the app's has none of Levee's at all. Reopened
+once a second app needs the page's model itself.
 
 **Why:** one app has asked, and a page model made public carries the flow with it: an app's copy of it would be a second
 sign-in.

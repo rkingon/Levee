@@ -12,11 +12,10 @@ and what a member reads before they consent, each shaped for every app rather th
 - **A caller's verified addresses read by kind, and who holds one found:** an operation reads its caller's email or phone,
   of a channel the app declares, and an internal read of the platform's finds who holds an address
   ([its decision](decisions/verified-addresses-read-by-kind.md)).
-- **A person found or made by the Tool:** `LeveeIdentitySetup.PersonAsync(owner, address, ct)`, the address kept in the
-  form sign-in compares, so a seed's persona signs in by a code as anyone does
+- **A person found or made by the Tool:** a call of `LeveeIdentitySetup`'s, the address kept in the form sign-in compares, so a seed's persona signs in by a code as anyone does
   ([its decision](decisions/a-person-made-by-the-tool.md)).
 - **An access word described once:** one line where it's declared, read by consent, MCP and the docs; the consent page
-  saying how the client became known, and when it's unverified ([its decision](decisions/an-access-word-described-once.md)).
+  saying how the client became known, and that it's unverified ([its decision](decisions/an-access-word-described-once.md)).
 - **A sign-in hinted by its client:** `login_hint` prefills the page, never more
   ([its decision](decisions/a-sign-in-hinted-by-its-client.md)).
 

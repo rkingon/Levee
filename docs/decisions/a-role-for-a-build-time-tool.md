@@ -6,7 +6,9 @@ from: a consumer
 
 # A role for a build-time tool over a Domain's data (an importer)
 
-Held: a process that writes the app's data runs as the owner, the Tool ([a seed is the Tool's](a-seed-is-the-tools.md));
-one that writes none is a test or a program with no role. Reopened once a second app finds a wrong shape it compiles.
+Held: a process that references the app's Levee projects and writes its data runs as the owner, the Tool
+([a seed is the Tool's](a-seed-is-the-tools.md)), since every project that sees Levee declares a role (LEVEE001); a program
+that references none of them, reading plain data and writing a file the app reads, needs no role. Reopened once a second
+app finds a wrong shape it compiles.
 
 **Why:** a role is a rule every project is checked against; one is added only for a shape the build would otherwise let through.
