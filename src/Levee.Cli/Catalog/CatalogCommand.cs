@@ -218,7 +218,7 @@ internal static partial class CatalogCommand
             JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events, read.Tested)
             {
                 Processes = read.Processes ?? [],
-                Access = read.Access is null ? new SortedDictionary<string, string>(StringComparer.Ordinal) : new SortedDictionary<string, string>(read.Access.ToDictionary(), StringComparer.Ordinal),
+                Access = read.Access ?? new SortedDictionary<string, string>(StringComparer.Ordinal),
             },
             _ => throw new JsonException("A catalog is the list of its operations, or an object of its operations and its events."),
         };

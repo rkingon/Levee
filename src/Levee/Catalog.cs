@@ -325,8 +325,7 @@ public sealed class OperationCatalog
         RefuseParentLevelEffects(list);
         RefuseUnfitJoins(list);
         RefuseUndiscardable(list);
-        Words = [.. words ?? []];
-        AccessWords = Described(list, Words);
+        AccessWords = Described(list, [.. words ?? []]);
         _byName = list.ToFrozenDictionary(o => o.Name, StringComparer.Ordinal);
         _byType = list.ToFrozenDictionary(o => o.InputType);
         All = list;
@@ -660,9 +659,6 @@ public sealed class OperationCatalog
 
     /// <summary>Each described access word's line, by the word: what the consent page and OpenAPI show.</summary>
     internal FrozenDictionary<string, string> AccessWords { get; }
-
-    /// <summary>The lines as the parts declared them, for a catalog made again from parts (<see cref="OperationCatalogPart"/>).</summary>
-    internal IReadOnlyList<KeyValuePair<string, string>> Words { get; }
 
     public OperationDescriptor? Find(string name) => _byName.GetValueOrDefault(name);
 

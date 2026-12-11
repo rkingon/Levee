@@ -16,6 +16,8 @@ namespace Levee.Identity.Pages.Account;
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
     IOpenIddictApplicationManager applications, PartitionNames names) : PageModel
 {
+    private const string Unanswerable = "That request isn't one waiting for your answer. Start again from the app.";
+
     public Guid Id { get; private set; }
 
     public string? Refused { get; private set; }
@@ -56,7 +58,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
             || !asked.Request.TryGetValue(Parameters.RedirectUri, out var redirect) || !Uri.TryCreate(redirect, UriKind.Absolute, out var back)
             || !asked.Request.TryGetValue(Parameters.Resource, out var named) || resources.Find(named) is not { } resource)
         {
-            Refused = "That request isn't one waiting for your answer. Start again from the app.";
+            Refused = Unanswerable;
             return Page();
         }
         // The words as they were resolved when the consent was asked: exactly what the answer grants, so each must still be offered and described.
@@ -64,7 +66,7 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         var lines = words.Select(w => (Word: w, Line: resource.Mark.Access.Contains(w, StringComparer.Ordinal) ? dispatcher.Line(w) : null)).ToList();
         if (lines.Count == 0 || lines.Any(l => l.Line is null))
         {
-            Refused = "That request isn't one waiting for your answer. Start again from the app.";
+            Refused = Unanswerable;
             return Page();
         }
         var kind = ThirdParty.Kind(await applications.GetPropertiesAsync(application, HttpContext.RequestAborted));
