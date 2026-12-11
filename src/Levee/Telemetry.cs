@@ -167,6 +167,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// <summary>The handler that sent it, if one did: told when this reads beyond what that handler's kept result is under.</summary>
     public OperationContext? SentBy { get; set; }
 
+    /// <summary>The operation reading the subscription whose handler sent it, if one did.</summary>
+    public OperationContext? ReadFrom { get; set; }
+
     /// <summary>
     /// Whether it was sent from inside a call (a handler, a check, or a task either left running), which may hold a connection
     /// and a transaction it can't let go of while it waits: so it never waits on another caller's fill of a kept read.

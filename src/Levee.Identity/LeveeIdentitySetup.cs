@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -153,6 +154,82 @@ public static class LeveeIdentitySetup
         return SaveAsync(owner, client, ct);
     }
 
+    /// <summary>
+    /// The subject of the person holding <paramref name="address"/> confirmed, made with nothing but it where no one does: a seed's
+    /// persona, who then signs in as any person does, by a code to that address, so long as the Host declares that code method
+    /// (<c>EmailCodes</c> for an email, <c>SmsCodes</c> for a phone number). The address's form is its method: an <c>@</c> makes it
+    /// an email, otherwise it's a phone number of <c>+</c>, digits and the punctuation people write one with. Kept as sign-in keeps
+    /// it, so the same person answers however it's written, and safe to run again, beside live sign-in and other Tools: it's
+    /// claimed as sign-in claims an address, and an address a guest's sign-in is confirming for itself is refused until it has.
+    /// </summary>
+    public static async Task<string> PersonAsync(NpgsqlDataSource owner, string address, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (Addresses.Classify(address) is not var (channel, held))
+        {
+            throw new ArgumentException(IdentitySetupChecks.NoAddress.Format(), nameof(address));
+        }
+        for (var attempt = 0; ; attempt++)
+        {
+            await using var connection = await owner.OpenConnectionAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddDbContext<LeveeUsersDb>(o => o.UseNpgsql(connection));
+            services.AddIdentityCore<IdentityUser>(o =>
+                {
+                    o.Lockout.AllowedForNewUsers = true;
+                    o.User.RequireUniqueEmail = false;
+                    o.Stores.SchemaVersion = IdentitySchemaVersions.Version3;
+                })
+                .AddEntityFrameworkStores<LeveeUsersDb>();
+            await using var provider = services.BuildServiceProvider();
+            await using var scope = provider.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<LeveeUsersDb>().Database.UseTransactionAsync(transaction, ct);
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            var claim = await AddressClaim.TakeAsync(connection, transaction, users.KeyNormalizer, channel, held, ct);
+            var (holder, reserved) = await claim.StateAsync(except: null, ct);
+            if (holder is not null)
+            {
+                // A mail server may deliver two spellings Identity normalizes alike to two people: the persona is the one written.
+                if (channel == CodeChannel.Email && Levee.Addresses.Email((await users.FindByIdAsync(holder))?.Email) != held)
+                {
+                    throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
+                }
+                await transaction.CommitAsync(ct);
+                return holder;
+            }
+            if (reserved)
+            {
+                throw new InvalidOperationException(IdentitySetupChecks.AddressReserved.Format());
+            }
+            var person = new IdentityUser();
+            person.UserName = person.Id;
+            if (channel == CodeChannel.Email)
+            {
+                (person.Email, person.EmailConfirmed) = (held, true);
+            }
+            else
+            {
+                (person.PhoneNumber, person.PhoneNumberConfirmed) = (held, true);
+            }
+            try
+            {
+                var made = await users.CreateAsync(person);
+                if (!made.Succeeded)
+                {
+                    throw new InvalidOperationException(string.Join(" ", made.Errors.Select(e => e.Description)));
+                }
+            }
+            catch (DbUpdateException e) when (attempt == 0 && AddressClaim.Conflicted(e))
+            {
+                continue;
+            }
+            await transaction.CommitAsync(ct);
+            return person.Id;
+        }
+    }
+
     private static OpenIddictApplicationDescriptor Client(string clientId, string secret)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clientId);
@@ -243,6 +320,18 @@ public static class LeveeIdentitySetup
 
 internal static class IdentitySetupChecks
 {
+    public static readonly RunTimeCheck NoAddress = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address that's neither an email nor a phone number (+ and 8 to 15 digits), which no code signs anyone in by. "
+        + "Fix: seed an address sign-in sends a code to, \"<your-persona>@example.test\" or \"+<YourNumber>\", the Host declaring that code method (o.SignIn.EmailCodes(...) or SmsCodes(...)).");
+
+    public static readonly RunTimeCheck AddressHeldAs = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. "
+        + "Fix: seed the persona as the address that account holds, or a mailbox of its own, \"<your-persona>@example.test\".");
+
+    public static readonly RunTimeCheck AddressReserved = new("Security",
+        "The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming for itself just now, so that guest is about to be its person. "
+        + "Fix: run the Tool again in a minute; the address is the guest's then, and PersonAsync answers its subject.");
+
     public static readonly RunTimeCheck ClientLed = new("Security",
         "The Tool registered the client {0}, whose id leads '{1}', which is Levee's own (an adopted client's subject), so a token "
         + "issued to it could be taken for one of theirs. Fix: give the Tool's client an id of its own, <YourClientId>.");

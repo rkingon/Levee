@@ -7,3 +7,30 @@ Levee.AccessWordAttribute.Word.get -> string!
 Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals) -> void
 Levee.OperationCatalog.OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>? words = null) -> void
 static Levee.LeveeServiceCollectionExtensions.AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>! words) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+*REMOVED*Levee.IVerifiedAddresses.OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!
+Levee.AddressKind
+Levee.AddressKind.Email = 0 -> Levee.AddressKind
+Levee.AddressKind.Phone = 1 -> Levee.AddressKind
+Levee.AddressVerification
+Levee.AddressVerification.Confirmed = 0 -> Levee.AddressVerification
+Levee.AddressVerification.Vouched = 1 -> Levee.AddressVerification
+Levee.IAddressHolders
+Levee.IAddressHolders.HolderAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!
+Levee.ICallerAddresses
+Levee.ICallerAddresses.MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!
+Levee.IVerifiedAddresses.OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!
+Levee.VerifiedAddress
+Levee.VerifiedAddress.Address.get -> string!
+Levee.VerifiedAddress.Address.init -> void
+Levee.VerifiedAddress.Deconstruct(out string! Address, out Levee.AddressVerification Verification) -> void
+Levee.VerifiedAddress.Equals(Levee.VerifiedAddress? other) -> bool
+Levee.VerifiedAddress.Kind.get -> Levee.AddressKind
+Levee.VerifiedAddress.Verification.get -> Levee.AddressVerification
+Levee.VerifiedAddress.Verification.init -> void
+Levee.VerifiedAddress.VerifiedAddress(string! Address, Levee.AddressVerification Verification) -> void
+Levee.VerifiedAddress.<Clone>$() -> Levee.VerifiedAddress!
+override Levee.VerifiedAddress.Equals(object? obj) -> bool
+override Levee.VerifiedAddress.GetHashCode() -> int
+override Levee.VerifiedAddress.ToString() -> string!
+static Levee.VerifiedAddress.operator !=(Levee.VerifiedAddress? left, Levee.VerifiedAddress? right) -> bool
+static Levee.VerifiedAddress.operator ==(Levee.VerifiedAddress? left, Levee.VerifiedAddress? right) -> bool

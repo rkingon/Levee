@@ -1,4 +1,3 @@
-using System.Net.Mail;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
@@ -56,15 +55,27 @@ internal static class Addresses
 {
     public static string? Normalize(CodeChannel channel, string? typed)
     {
-        var text = typed?.Trim() ?? "";
         if (channel == CodeChannel.Email)
         {
             // One form per mailbox, so its quota, its live code and a promotion's reservation are one, however it's typed.
-            return text.Length is > 3 and <= 254 && MailAddress.TryCreate(text, out var address) && address.Address == text ? text.ToLowerInvariant() : null;
+            return Levee.Addresses.Email(typed);
         }
+        var text = typed?.Trim() ?? "";
         var digits = new string([.. text.Where(char.IsAsciiDigit)]);
         return text.StartsWith('+') && digits.Length is >= 8 and <= 15 ? "+" + digits : null;
     }
+
+    /// <summary>
+    /// An address no person typed into a field of its kind (a client's hint, a Tool's seed, a platform's lookup), its kind read
+    /// once from its form (an <c>@</c> makes it an email), and kept as sign-in keeps it: null when it's neither. A phone number
+    /// is only <c>+</c>, digits and the punctuation people write one with, where the Code page's field takes any text around them.
+    /// </summary>
+    public static (CodeChannel Channel, string Address)? Classify(string? typed) => Levee.Addresses.SignIn(typed) switch
+    {
+        (AddressKind.Email, var email) => (CodeChannel.Email, email),
+        (AddressKind.Phone, var phone) => (CodeChannel.Sms, phone),
+        _ => null,
+    };
 
     /// <summary>A local return URL, or the root: never another site's.</summary>
     public static string Local(string? returnUrl) =>

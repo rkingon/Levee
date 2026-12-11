@@ -119,6 +119,44 @@ public sealed class CachedReadRuleTests
         Assert.StartsWith(saying, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
+    private const string Addressed = """
+        using Levee;
+        namespace App;
+        public sealed record PlanView(string Name, string Owner);
+        [Operation("plans.mine", "member", CallerScoped = true)] [Cached(Seconds = 60)] public sealed record Mine : IOperation<PlanView>;
+        [Operation("plans.board", "member", CallerScoped = true)] [Cached(Seconds = 60, Shared = true)] public sealed record Board : IOperation<PlanView>;
+        [Operation("plans.profile", "member", Unscoped = true)] public sealed record Profile : IOperation<PlanView>;
+        """;
+
+    private const string Handles = "public async System.Threading.Tasks.Task<Result<PlanView>> HandleAsync";
+
+    [Theory]
+    [InlineData($"internal sealed class MineHandler(ICallerAddresses addresses) : IOperationHandler<Mine, PlanView> {{ {Handles}(Mine operation, OperationContext context, System.Threading.CancellationToken ct) => new PlanView(\"mine\", (await addresses.MineAsync(ct)).Count.ToString()); }}",
+        "MineHandler answers Mine, which is [Cached], but it reads ICallerAddresses.MineAsync")]
+    [InlineData($"internal sealed class BoardHandler(ICallerAddresses addresses) : IOperationHandler<Board, PlanView> {{ {Handles}(Board operation, OperationContext context, System.Threading.CancellationToken ct) {{ async System.Threading.Tasks.Task<int> Count() => (await addresses.MineAsync(ct)).Count; return new PlanView(\"board\", (await Count()).ToString()); }} }}",
+        "BoardHandler answers Board, which is [Cached], but it reads ICallerAddresses.MineAsync")]
+    [InlineData($"internal sealed class ProfileHandler(ICallerAddresses addresses) : IOperationHandler<Profile, PlanView> {{ {Handles}(Profile operation, OperationContext context, System.Threading.CancellationToken ct) => new PlanView(\"profile\", (await addresses.MineAsync(ct)).Count.ToString()); }}",
+        null)]
+    // A class handling an uncached read beside a cached one reads addresses in that read's method alone.
+    [InlineData($"internal sealed class PlansHandler(ICallerAddresses addresses) : IOperationHandler<Mine, PlanView>, IOperationHandler<Profile, PlanView> {{ {Handles}(Mine operation, OperationContext context, System.Threading.CancellationToken ct) => new PlanView(\"mine\", \"\"); {Handles}(Profile operation, OperationContext context, System.Threading.CancellationToken ct) => new PlanView(\"profile\", (await addresses.MineAsync(ct)).Count.ToString()); }}",
+        null)]
+    public async Task A_cached_read_reads_no_verified_address(string handler, string? saying)
+    {
+        var contracts = await Probe.CompileAsync(new Probe.Settings("Contracts"), Addressed, "App.Contracts", GeneratorTests.Levee);
+        Assert.Empty(contracts.Errors);
+        var output = await Probe.CompileAsync(new Probe.Settings("Application"), $"using Levee;\nnamespace App;\n{handler}", "App.Application", GeneratorTests.Levee,
+            contracts.Compilation.ToMetadataReference());
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        if (saying is null)
+        {
+            Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE162");
+            return;
+        }
+        var error = Assert.Single(output.Errors, e => e.Id == "LEVEE162");
+        Assert.StartsWith(saying, error.GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
     private static readonly MetadataReference Caches = MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.Caching.Hybrid.HybridCache).Assembly.Location);
 
     private static readonly MetadataReference Memory = MetadataReference.CreateFromFile(typeof(Microsoft.Extensions.Caching.Memory.MemoryCache).Assembly.Location);

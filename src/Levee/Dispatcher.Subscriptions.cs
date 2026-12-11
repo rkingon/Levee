@@ -338,7 +338,9 @@ public sealed partial class Dispatcher
                 try
                 {
                     // Its reader's, before the stream's own is entered: one opened elsewhere and read inside a fill is refused too.
-                    HoldFromSharedFill(descriptor, AmbientOperation.Current as OperationContext, "read");
+                    var reader = AmbientOperation.Current as OperationContext;
+                    HoldFromSharedFill(descriptor, reader, "read");
+                    context.Reader = reader;
                     using (AmbientOperation.Enter(context, caller))
                     {
                         more = await items.MoveNextAsync();

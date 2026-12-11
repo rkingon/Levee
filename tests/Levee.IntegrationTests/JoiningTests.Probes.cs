@@ -7,8 +7,10 @@ internal sealed class ProbeAddresses : IVerifiedAddresses
 {
     public static ConcurrentDictionary<string, string[]> Confirmed { get; } = new(StringComparer.Ordinal);
 
-    public Task<IReadOnlyList<string>> OfAsync(VerifiedAddressRequest request, CancellationToken ct) =>
-        Task.FromResult<IReadOnlyList<string>>(Confirmed.TryGetValue(request.Subject, out var addresses) ? addresses : []);
+    public Task<IReadOnlyList<VerifiedAddress>> OfAsync(VerifiedAddressRequest request, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<VerifiedAddress>>(Confirmed.TryGetValue(request.Subject, out var addresses)
+            ? [.. addresses.Select(a => new VerifiedAddress(a, AddressVerification.Confirmed))]
+            : []);
 }
 
 /// <summary>A person's new workspace and its first note, in one write: the founder becomes its owner as it opens.</summary>

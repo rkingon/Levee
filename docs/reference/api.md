@@ -46,6 +46,16 @@ there to write it with.
 - `Get(string! name) -> TPort!`
 - `Names { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`
 
+**`Levee.AddressKind`**: What an address is: an email, or a phone number.
+
+- `Email = 0 -> Levee.AddressKind`
+- `Phone = 1 -> Levee.AddressKind`
+
+**`Levee.AddressVerification`**: How a verified address is held.
+
+- `Confirmed = 0 -> Levee.AddressVerification`: Confirmed on the person's account, which alone holds it so: by a code sent to it, or made so by the Tool (`LeveeIdentitySetup.PersonAsync`).
+- `Vouched = 1 -> Levee.AddressVerification`: The word of a provider the app trusts (an external login's `EmailVouchedBy`, another provider's token): two people's logins may vouch for the same one.
+
 **`Levee.AggregateChange`**: One committed write of an aggregate: when, by whom (the principal's subject), and through which operation.
 
 - `AggregateChange(System.DateTimeOffset At, string! Subject, string! Operation) -> void`
@@ -296,6 +306,10 @@ there to write it with.
 - `Get(string! name) -> TPort!`: The adapter named `name`; throws naming the others when there's none.
 - `Names { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`
 
+**`Levee.IAddressHolders`**: Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an address only vouched for. Registered by `AddLeveeIdentity` alone: on another provider, that provider's own directory is it.
+
+- `HolderAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The subject of the one account holding `address` confirmed (an email, or a phone number of `+` and digits, compared as sign-in keeps it); null where none does, it's only vouched for, or it's no address. From the handler of an internal platform operation (`Platform = true, Internal = true`) sent by the system, staff or the platform's client, never in a `[Cached]` read.
+
 **`Levee.IAdmission`**: An app's check that needs the operation's own transaction (a membership row, a lease), run after the unit of work opens and before the handler. Registered as scoped; every one is asked, in registration order.
 
 - `AdmitAsync(Levee.IOperation! operation, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error?>!`
@@ -316,6 +330,10 @@ there to write it with.
 **`Levee.IBilledSends`**: Every send of a billed vendor action (`[ProviderAction(..., Billed = true)]`), as Levee.Http recorded it: each one committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 
 - `ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!`: The billed sends recorded from `from` up to `to`, oldest first.
+
+**`Levee.ICallerAddresses`**: The calling person's verified addresses, typed, from what the Host signs people in with (Levee.Identity's accounts, another provider's token, a test's book): asked from a handler, for the person sending it, never anyone named.
+
+- `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`: The verified addresses of the person sending the operation, each once (confirmed over vouched): from its handler, sent by a person (`IMemberPrincipal`), never in a `[Cached]` read or one sent from inside one, since what verifies an address commits in no partition a kept answer is dropped by.
 
 **`Levee.IChangeSignals`**: Change notifications, the store's own: raised inside an operation and delivered when it commits, never if it rolls back; watched by a subscription in the scope it was opened in. A subscription that pushes what changed reads it again through the signal, so a signal carries a kind and a key, never a row. The listening connection is Levee's: an app opens none of its own (LEVEE018).
 
@@ -489,9 +507,9 @@ there to write it with.
 
 **`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 
-**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by `AddLeveeIdentity`; an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`). Levee alone asks, for the calling person.
+**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of a person: what an invitation is matched against and `ICallerAddresses` answers, only ever those confirmed on their account, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by `AddLeveeIdentity`; an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`), each vouched. Levee alone asks, for the calling person.
 
-- `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!`
+- `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`
 
 **`Levee.IVersionedOperation`**: An edit made against the version of an aggregate its caller saw, its precondition: the root it names (`IVersionedOperation.RootId`) loaded at any other version refuses the edit as `LeveeErrors.Stale` before its handler acts on it, and is written only if it's still at that version. Implemented as `IVersionedOperation`, explicitly over positional parameters, as `IScopedOperation` is, on an operation that writes (LEVEE114).
 
@@ -1451,6 +1469,13 @@ there to write it with.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
 
+**`Levee.VerifiedAddress`**: One of a person's verified addresses: `VerifiedAddress.Address` in the form sign-in keeps it (an email lower-cased, a phone number its `+` and digits), and how it's held (`VerifiedAddress.Verification`). Its `VerifiedAddress.Kind` is its form's: an address with an `@` is an email, any other a phone number.
+
+- `Address { get; init; } -> string!`
+- `Kind { get; } -> Levee.AddressKind`: An email where the address has an `@`, a phone number where it doesn't.
+- `Verification { get; init; } -> Levee.AddressVerification`
+- `VerifiedAddress(string! Address, Levee.AddressVerification Verification) -> void`
+
 **`Levee.VerifiedAddressRequest`**: Whose verified addresses Levee asks for: the calling person's, made by Levee alone.
 
 - `Principal { get; } -> Levee.Principal!`: The person as the Host made them from their credential: what a provider's claims verified, carried on its record.
@@ -1728,6 +1753,7 @@ there to write it with.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the identity role may reach: the stores' tables and nothing else, never their migrations' history; reset to that list, so it's run every deploy, after `LeveeSchema.Roles` and the migrations. Refuses the app's role and the jobs role.
 - `static MigrateAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The tables Identity and OpenIddict keep, made or brought up to this release's, in the `identity` schema.
 - `static NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A native app (a phone's, a desktop's) that signs a person in through the system browser: a public client, no secret, the authorization code flow with PKCE and refresh tokens, sent back to `redirect`, which the app owns: a claimed `https` link, or a private-use scheme named for a domain it holds (`com.example.app:/signed-in`, RFC 8252). With `guests`, it may start a guest at the token endpoint with no browser, and carry that guest into its sign-in. `displayName` is what the provider's pages name it. Made, or brought to these values.
+- `static PersonAsync(Npgsql.NpgsqlDataSource! owner, string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!`: The subject of the person holding `address` confirmed, made with nothing but it where no one does: a seed's persona, who then signs in as any person does, by a code to that address, so long as the Host declares that code method (`EmailCodes` for an email, `SmsCodes` for a phone number). The address's form is its method: an `@` makes it an email, otherwise it's a phone number of `+`, digits and the punctuation people write one with. Kept as sign-in keeps it, so the same person answers however it's written, and safe to run again, beside live sign-in and other Tools: it's claimed as sign-in claims an address, and an address a guest's sign-in is confirming for itself is refused until it has.
 - `static PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The platform's own server's client (a back-office service), limited to `access`: its token's caller is the app's `[SignedIn(Caller.Platform)]` principal, granted what the access policy grants it among those words. Made, or brought to these values.
 - `static ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A resource server that checks the tokens presented to it at the introspection endpoint (`connect/introspect`), any access token this Host issued; it gets no token of its own. Made, or brought to these values.
 - `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it) and limited to `access` (operations' access words): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
@@ -2285,9 +2311,10 @@ there to write it with.
 
 - `static AddLeveeVendorWire(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! provider) -> Levee.Testing.VendorWire!`: Fakes `provider`'s wire, by its typed client's `[Provider("name")]`, and returns it to queue answers on and assert what it was sent: its primary handler alone, so every other client (another vendor's, a token endpoint's) keeps its own, and everything above it is what production runs.
 
-**`Levee.Testing.VerifiedAddressBook`**: The verified addresses a test gives each subject, in place of the provider's: what a pipeline test of an invitation's acceptance (`Joins = Join.Invited`) or of `IInvitations.MineAsync` sends through, with no provider and no request.
+**`Levee.Testing.VerifiedAddressBook`**: The verified addresses a test gives each subject, in place of the provider's: what a pipeline test of an invitation's acceptance (`Joins = Join.Invited`), of `IInvitations.MineAsync` or of `ICallerAddresses.MineAsync` sends through, with no provider and no request.
 
-- `Verify(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!`: `subject` holds `addresses` verified, in place of any given before.
+- `Verify(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!`: `subject` holds `addresses` confirmed on their account, as a code confirms one, in place of any confirmed before.
+- `Vouch(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!`: A provider the app trusts vouches for `addresses` as `subject`'s, in place of any vouched for before: another person may be vouched for the same one.
 
 **`Levee.Testing.VerifiedAddressBookServiceCollectionExtensions`**
 

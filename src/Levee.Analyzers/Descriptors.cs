@@ -897,6 +897,11 @@ internal static class Descriptors
         "The access word '{0}' is described in {1}, and no operation of {1} declares it: its line belongs beside the operations it describes. "
         + "Fix: move [assembly: AccessWord(\"{0}\", \"<YourLine>\")] to the project whose own operations declare '{0}', or remove it if none does");
 
+    public static readonly DiagnosticDescriptor CachedReadsAddresses = Rule(
+        "LEVEE162", "A cached read reads no verified address",
+        "{0} answers {1}, which is [Cached], but it reads {2}, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. "
+        + "Fix: take [Cached] off {1}; or read the address in an operation of its own that isn't [Cached]");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -913,5 +918,6 @@ internal static class Descriptors
         "LEVEE150", "LEVEE151",
         "LEVEE152", "LEVEE153",
         "LEVEE154",
+        "LEVEE162",
     ];
 }

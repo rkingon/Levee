@@ -250,8 +250,13 @@ provider's; a pipeline test of it gives each person theirs, in place of the prov
 ```csharp
 var addresses = services.AddLeveeVerifiedAddressBook(); // in place of the provider's
 addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation sent as them is matched against it
+addresses.Vouch(subject, "bo@work.example");           // a trusted provider's word, which another may share
 ```
 <!-- end-snippet -->
+
+`Verify` holds an address confirmed on the person's account, as a code confirms one; `Vouch` holds one a provider the app
+trusts vouches for, which another person may be vouched for too. An operation reading its caller's addresses
+(`ICallerAddresses`) reads them from the book, each saying which.
 
 The book stands in for every `IVerifiedAddresses` the Host composes, the provider's removed, so on a Host on Levee.Identity
 it's also what sign-in matches the platform's staff grants and invitations against: a person signed in through the

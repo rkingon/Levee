@@ -11,6 +11,7 @@ internal static class VerifiedAddresses
         // begin-snippet: verified-address-book
         var addresses = services.AddLeveeVerifiedAddressBook(); // in place of the provider's
         addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation sent as them is matched against it
+        addresses.Vouch(subject, "bo@work.example");           // a trusted provider's word, which another may share
         // end-snippet
         return addresses;
     }

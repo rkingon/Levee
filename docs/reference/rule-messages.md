@@ -958,3 +958,9 @@ The access word '…' is described …, and a person consenting reads one line f
 ```text wrap
 The access word '…' is described in …, and no operation of … declares it: its line belongs beside the operations it describes. Fix: move [assembly: AccessWord("…", "<YourLine>")] to the project whose own operations declare '…', or remove it if none does
 ```
+
+## LEVEE162: A cached read reads no verified address
+
+```text wrap
+… answers …, which is [Cached], but it reads …, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. Fix: take [Cached] off …; or read the address in an operation of its own that isn't [Cached]
+```

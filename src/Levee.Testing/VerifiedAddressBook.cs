@@ -6,29 +6,45 @@ namespace Levee.Testing;
 
 /// <summary>
 /// The verified addresses a test gives each subject, in place of the provider's: what a pipeline test of an invitation's
-/// acceptance (<c>Joins = Join.Invited</c>) or of <c>IInvitations.MineAsync</c> sends through, with no provider and no request.
+/// acceptance (<c>Joins = Join.Invited</c>), of <c>IInvitations.MineAsync</c> or of <c>ICallerAddresses.MineAsync</c> sends
+/// through, with no provider and no request.
 /// </summary>
 public sealed class VerifiedAddressBook : IVerifiedAddresses
 {
-    private readonly ConcurrentDictionary<string, string[]> _addresses = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string[]> _confirmed = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string[]> _vouched = new(StringComparer.Ordinal);
 
     internal VerifiedAddressBook()
     {
     }
 
-    /// <summary><paramref name="subject"/> holds <paramref name="addresses"/> verified, in place of any given before.</summary>
-    public VerifiedAddressBook Verify(string subject, params string[] addresses)
+    /// <summary>
+    /// <paramref name="subject"/> holds <paramref name="addresses"/> confirmed on their account, as a code confirms one, in place
+    /// of any confirmed before.
+    /// </summary>
+    public VerifiedAddressBook Verify(string subject, params string[] addresses) => Keep(_confirmed, subject, addresses);
+
+    /// <summary>
+    /// A provider the app trusts vouches for <paramref name="addresses"/> as <paramref name="subject"/>'s, in place of any vouched
+    /// for before: another person may be vouched for the same one.
+    /// </summary>
+    public VerifiedAddressBook Vouch(string subject, params string[] addresses) => Keep(_vouched, subject, addresses);
+
+    private VerifiedAddressBook Keep(ConcurrentDictionary<string, string[]> book, string subject, string[] addresses)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(subject);
         ArgumentNullException.ThrowIfNull(addresses);
-        _addresses[subject] = [.. addresses];
+        book[subject] = [.. addresses];
         return this;
     }
 
-    Task<IReadOnlyList<string>> IVerifiedAddresses.OfAsync(VerifiedAddressRequest request, CancellationToken ct)
+    Task<IReadOnlyList<VerifiedAddress>> IVerifiedAddresses.OfAsync(VerifiedAddressRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return Task.FromResult<IReadOnlyList<string>>(_addresses.TryGetValue(request.Subject, out var held) ? held : []);
+        return Task.FromResult<IReadOnlyList<VerifiedAddress>>([
+            .. (_confirmed.TryGetValue(request.Subject, out var confirmed) ? confirmed : []).Select(a => new VerifiedAddress(a, AddressVerification.Confirmed)),
+            .. (_vouched.TryGetValue(request.Subject, out var vouched) ? vouched : []).Select(a => new VerifiedAddress(a, AddressVerification.Vouched)),
+        ]);
     }
 }
 
