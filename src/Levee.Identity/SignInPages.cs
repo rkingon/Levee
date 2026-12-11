@@ -25,6 +25,7 @@ internal static class SignInPages
     public const string Logout = "/Identity/Account/Logout";
     public const string Lockout = "/Identity/Account/Lockout";
     public const string AccessDenied = "/Identity/Account/AccessDenied";
+    public const string SignedOut = "/Identity/Account/SignedOut";
 
     /// <summary>Each page, by its path in the area, and whether the declared methods route it.</summary>
     public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
@@ -42,6 +43,8 @@ internal static class SignInPages
         ("/Account/Logout", m => m.Any),
         ("/Account/Lockout", m => m.Any),
         ("/Account/AccessDenied", m => m.Any),
+        // Where ending the provider's session lands when its client named nowhere to return, whatever's declared.
+        ("/Account/SignedOut", _ => true),
     ];
 
     /// <summary>A third-party client's pages: a member's consent to it, and their consents.</summary>
@@ -53,6 +56,8 @@ internal static class SignInPages
         {
             options.Conventions.AddAreaPageRouteModelConvention(Area, page, model => model.Selectors.Clear());
         }
+        // Shown once the cookie's gone, whatever the Host's fallback policy asks of its other endpoints.
+        options.Conventions.AllowAnonymousToAreaPage(Area, "/Account/SignedOut");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Passkeys");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Password");
         options.Conventions.AuthorizeAreaPage(Area, "/Account/Logins");

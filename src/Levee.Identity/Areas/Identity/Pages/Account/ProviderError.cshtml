@@ -1,0 +1,10 @@
+@* OpenIddict's error (ViewData "Error", "Description") and the request's "TraceId", where the client can't be sent back. *@
+@{
+    // A view rendered outside any page, so its layout is named by its path.
+    Layout = "/Areas/Identity/Pages/Shared/_LeveeIdentityLayout.cshtml";
+    ViewData["Title"] = "Sign-in can't go on";
+    var description = ViewData["Description"] as string;
+}
+<p role="alert">The app that sent you here asked for something this sign-in can't do, so there's nowhere to send you back to.</p>
+<p><code>@ViewData["Error"]</code>@if (description is { Length: > 0 }) {<text>: @description</text>}</p>
+<p><small>Trace id: <code>@ViewData["TraceId"]</code></small></p>

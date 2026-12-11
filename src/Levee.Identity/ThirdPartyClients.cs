@@ -86,6 +86,12 @@ internal static class ThirdParty
     /// <summary>The access words a consent asked for, as they were resolved when it was asked: what the page shows and the answer grants.</summary>
     public const string WordsField = "levee_words";
 
+    /// <summary>
+    /// The protocol's scopes a connector asks beside the words it wants, or instead of them: never access words, so a request
+    /// naming only these asks for what one naming none does.
+    /// </summary>
+    public static readonly string[] Protocol = ["openid", "profile", "offline_access"];
+
     /// <summary>The OAuth scopes a consent never names as access words.</summary>
     public static readonly string[] Reserved = ["openid", "profile", "email", "phone", "address", "offline_access"];
 
