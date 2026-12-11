@@ -1,6 +1,12 @@
 ---
-bump: minor
+bump: major
 ---
+
+## Upgrading
+- **A guest grant whose sign-in decision couldn't be answered is 400 `temporarily_unavailable`, where it was 429:** 429
+  (with `Retry-After`) now means the address's or device's hour of guests is spent, and nothing else. A native app retries
+  both: after `Retry-After` on 429, and soon, with backoff, on a 400 whose `error` is `temporarily_unavailable`; any other
+  error is no guest ([Sign-in](docs/sign-in.md#a-native-app)).
 
 ## Levee.Web
 - **`await HttpContext.SignInAsGuestAsync(ct)`:** a visitor made a guest on the web's own server the first time it needs a
@@ -26,7 +32,7 @@ bump: minor
   still able to; a merge decided and not finished is finished by its retry or the sweep, and reported done once it is.
   `identity.levee_guests` gains `web_client` (a migration of the Tool's).
 - **A guest grant past its count alone is 429:** an unanswered sign-in decision is `temporarily_unavailable` at 400, as
-  OAuth says, so a client tells the visitor's rate from an outage.
+  OAuth says, so a client tells the visitor's rate from an outage (see Upgrading).
 - **A merged guest's account a stop left behind is removed by the sweep**, its row kept until it is.
 
 ## Levee

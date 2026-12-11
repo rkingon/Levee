@@ -1109,8 +1109,9 @@ come from the code.
 shares one address among many phones. An app that attests its devices (App Attest, Play Integrity) registers an
 `IGuestAttestation`, `services.AddScoped<IGuestAttestation, <YourAttestation>>()`, asked on every grant with what the app
 sent as `levee_attestation`: refused starts no guest (`invalid_grant`), a device it vouches for is counted on its own
-(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429. Any
-challenge the attestation signs is the app's own endpoint's.
+(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429 with
+`Retry-After`; a sign-in decision that couldn't be answered is 400 `temporarily_unavailable`, tried again soon with backoff.
+Any challenge the attestation signs is the app's own endpoint's.
 
 <!-- snippet: guest-attestation -->
 ```csharp
