@@ -398,6 +398,21 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unauthenticated, Web = true)]
     public const string CallerChanged = "live.caller_changed";
 
+    /// <summary>
+    /// The visitor's address started its hour's guests already (the provider's <c>GuestsPerAddressPerHour</c>): try again
+    /// after <see cref="Error.RetryAfter"/>. 429 over HTTP: the visitor's own rate, not the provider down.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable, Web = true, Status = 429)]
+    public const string GuestsTooMany = "guest.too_many";
+
+    /// <summary>The provider refused the visitor a guest: the app's sign-in decision, or its attestation, said no.</summary>
+    [LeveeCode(ErrorKind.Forbidden, Web = true)]
+    public const string GuestRefused = "guest.refused";
+
+    /// <summary>The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again.</summary>
+    [LeveeCode(ErrorKind.Unavailable, Web = true)]
+    public const string GuestUnavailable = "guest.unavailable";
+
     /// <summary>The person denied the device's sign-in: it isn't signed in.</summary>
     [LeveeCode(ErrorKind.Forbidden, Client = true)]
     public const string DeviceDenied = "device.denied";

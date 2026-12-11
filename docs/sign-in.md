@@ -331,35 +331,78 @@ declared, a scheme still added). A guest manages neither: its credentials come f
 
 ## Guests
 
-A visitor builds something before signing in. A web starts a guest with no page, from a link to
-`/_levee/guest?returnUrl=/<your-path>` ([Webs](web.md#signing-in)):
-the provider makes an account of nothing, signs this browser in as it, and issues a token whose caller is the app's
-`[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its own, its subject. The dispatcher refuses
-a guest any other partition and every scope at once (`scope.guest`), whatever the access policy grants it, and so for the
-jobs and processes a guest starts, which run as the guest that started them.
+A visitor builds something before signing in. A web makes its visitor a guest on its own server, the first time the visitor
+does something that needs a caller (the funnel's first answer), with no redirect and no page: `await
+HttpContext.SignInAsGuestAsync(ct)` ([Webs](web.md#signing-in)) asks the provider for one at its token endpoint with the
+web's own client credentials, and signs the browser in with the web's cookie. The provider makes an account of nothing and
+issues a token whose caller is the app's `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its
+own, its subject. The dispatcher refuses a guest any other partition and every scope at once (`scope.guest`), whatever the
+access policy grants it, and so for the jobs and processes a guest starts, which run as the guest that started them. The
+Tool registers the web for it:
 
-Verifying makes it a member, through the provider: a code to an address no account holds, or a passkey or a password made
-for it, and the guest becomes that account, keeping its subject; a code to an address an account already holds, or a
-sign-in to one, and the guest is merged into it. Either way the app's operation `Guests(...)` names is sent once, in the
-guest's partition, as the system, with the member's subject, and the member's cookie is issued only once it commits, so
-what the guest made never goes unkept. Its usual body is `IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the
-partition the guest built becomes the member's. Whatever the guest held ends (its tokens, its cookie on another browser).
+<!-- snippet: tool-web-guests -->
+```csharp
+// A web whose visitors become guests server-to-server: its client registered for the guest grant, the rest as any web's.
+await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
+    new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, ct);
+```
+<!-- end-snippet -->
+
+**Signing in keeps what it made.** The person signs in at the provider as anyone does, asked afresh (`prompt=login`, so a
+person the provider already had signed in on a shared computer never takes a visitor's work). Before the web writes their
+cookie, it asks the provider, server-to-server (`connect/guest/merge`), to merge the guest into them, proving both: the
+guest's token it alone holds, and the person's, issued to it for a sign-in made after its challenge began. The app's
+operation `Guests(...)` names is sent once, in the guest's partition, as the system, with the member's subject, and the
+member's cookie is written only once it commits, so what the guest made never goes unkept. Its usual body is
+`IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's. A web's
+guest is always merged, never promoted in place: a person who verifies for the first time is a new account, and the
+guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
+
+A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one
+decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
+sent twice. The challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from
+any replica carries it, for an hour from the first try. A guest gone or merged by another sign-in lets the person sign in
+without it, logged; so does one whose merge was decided longer ago than the dispatcher keeps its answer, which is logged at
+Error and left for an operator to finish;
+a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
+
+**What it takes.** The Host runs this release before the web makes guests: the web keeps only a guest whose identity token
+names it as the web that made it, so against an earlier Host it answers `guest.unavailable` and holds nothing no merge could
+take. The web admits a person who signs in for the first time: the provider asks the app's sign-in decision
+(`Decides`) at the authorization and at the code exchange, before any merge could grant a membership, so a web whose
+decision admits only members refuses a first-time person carrying a guest (its work kept, the guest still usable). A rule
+like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
+out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#signing-in)). A web's guest has no way back: it's held by that
+browser's cookie alone, so no link is made for it, `/_levee/guest/link` answers 409, and it never reaches the provider's
+cookie or a native app's proof. Its sign-out is the web's alone: its tokens revoked and its cookie cleared, no provider
+session to end. The provider counts the visitor's address the web names (`GuestsPerAddressPerHour`, ten an hour), which
+only a confidential web registered for guests may name: the web's `Connection.RemoteIpAddress`, so behind a proxy it runs
+`ForwardedHeaders` first; a web that names none is counted by its own address. Past the count the web is answered
+`guest.too_many` (429, with its wait), which the app shows; an unanswered decision is `guest.unavailable`, never 429. An
+`IGuestAttestation` is asked for a web's guest too, its `ClientId` the web's and no evidence (the web checks its own, a
+captcha, before it asks). Two first writes at once from a browser with no cookie yet are two visitors to the provider: two
+guests, the browser keeping the last; the other, one request's work, is swept with its tokens after `GuestLifetime`, and
+its partition is the app's to keep or sweep. So the app makes the guest on one action, never on several at once.
+
+**Or a link, made in the browser.** A web may still start a guest from a link to `/_levee/guest?returnUrl=/<your-path>`:
+the provider makes it on its own page, signs the provider's cookie in as it, and the browser comes back; verifying through
+the provider's pages promotes or merges it there. Such a guest isn't held to one browser: a web links it to
+`/_levee/guest/link?returnUrl=/<your-path>`, and the provider's page makes a link back to it, on request. Opened on another
+device, or here after the cookie is cleared, the link signs that browser in as the same guest and returns it to the web,
+which takes that guest (`/_levee/guest?resume=1`) and never starts another. Its key rides after the `#`, which no server,
+proxy, log or referrer sees: the page's script posts it and takes it out of the address and the history. A new link ends
+the last, and the link ends with the guest. Using it is using the guest, so it lasts another `GuestLifetime`. A browser a
+person is signed into is refused the link. Anyone holding it is that guest, just as anyone holding its cookie is, so the
+page tells the guest to keep it to themselves. A credential one browser's attempt attached to the guest (a password set
+before its code) ends when the guest becomes a person by another.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
 decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
-after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A
-client address starts ten guests an hour (`GuestsPerAddressPerHour`; the address is what the Host sees, so behind a proxy
-it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30 days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
-
-A guest isn't held to one browser. A web links its guest to `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's
-page makes a link back to it, on request. Opened on another device, or here after the cookie is cleared, the link signs
-that browser in as the same guest and returns it to the web, which takes that guest (`/_levee/guest?resume=1`) and never
-starts another. Its key rides after the `#`, which no server, proxy, log or referrer sees: the page's script posts it and
-takes it out of the address and the history. A new link ends the last, and the link ends with the guest. Using it is using
-the guest, so it lasts another `GuestLifetime`. A browser a person is signed into is refused the link. Anyone holding it
-is that guest, just as anyone holding its cookie is, so the page tells the guest to keep it to themselves. A credential one
-browser's attempt attached to the guest (a password set before its code) ends when the guest becomes a person by another.
+after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A guest
+unused for `GuestLifetime` (30 days) is removed with its tokens, and an account a merge marked removed and didn't delete is
+deleted by the next sweep. What it made in its partition is the app's to keep or sweep
+([the decision](decisions/a-webs-guest-made-server-to-server.md)).
 
 ## Staff, and who signs into which web
 
@@ -1070,8 +1113,9 @@ come from the code.
 shares one address among many phones. An app that attests its devices (App Attest, Play Integrity) registers an
 `IGuestAttestation`, `services.AddScoped<IGuestAttestation, <YourAttestation>>()`, asked on every grant with what the app
 sent as `levee_attestation`: refused starts no guest (`invalid_grant`), a device it vouches for is counted on its own
-(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429. Any
-challenge the attestation signs is the app's own endpoint's.
+(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429 with
+`Retry-After`; a sign-in decision that couldn't be answered is 400 `temporarily_unavailable`, tried again soon with backoff.
+Any challenge the attestation signs is the app's own endpoint's.
 
 <!-- snippet: guest-attestation -->
 ```csharp
@@ -1092,7 +1136,8 @@ internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttest
 <!-- end-snippet -->
 
 A web's guest link (`levee_guest`) is a web's alone: a public client starts its guest by the grant, where its attestation
-is asked.
+is asked. A native app's proof and handoff are a native app's alone: a web registered for guests is a confidential client,
+and its guest is never carried into a browser.
 
 ## Third-party clients
 
@@ -1523,9 +1568,10 @@ first token, as any client is, and read only by this release's Hosts.
   that doesn't verify, a guest's no longer one, a registered client's revoked, a sign-in ended, a staff grant revoked) is
   401 on every route, refused at introspection and ends a stream at its recheck, one rule for all of them; a registered client
   is issued a token only while its row is live, bound to what its activation answers; a guest and its jobs reach no
-  partition but its own (`scope.guest`); a password set where none is declared, keys or clients asked for outside a
+  partition but its own (`scope.guest`); a web's guest never reaches a browser (no link, no proof, no provider cookie) and is
+  merged only by the web that made it, for a person signed in after its sign-in began; a password set where none is declared, keys or clients asked for outside a
   scope's write, and staff granted outside the platform's write or undeclared, throw ([run-time checks](reference/run-time-checks.md#security)).
-- **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a code spent once; a confirmed address held by one
+- **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
   its login's row, attached with it in one transaction and removed with it, never older than the one it replaces.
@@ -1556,7 +1602,10 @@ first token, as any client is, and read only by this release's Hosts.
   lifetime (`LeveeThirdPartyClients`).
 - **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
   `GuestsPerDevicePerHour`, `GuestLifetime`.
-- **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none.
+- **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none; asked for a web's guest
+  too, by the address it names.
+- **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or by a link in the
+  browser; when the app makes one is its own, on one action that needs a caller.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).

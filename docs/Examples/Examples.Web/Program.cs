@@ -53,6 +53,7 @@ app.MapDriveConsent();
 // The pages and fragments, antiforgery on every request but a GET; what the pages link is served ahead of all of it.
 app.MapLeveeWeb<App>();
 // end-snippet
+app.MapFunnel();
 
 app.Run();
 

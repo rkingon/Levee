@@ -66,9 +66,15 @@ internal sealed class RevokeSessionWithRefreshToken(IOpenIddictAuthorizationMana
     }
 }
 
-/// <summary>A guest grant past its hour's count is told so as HTTP says it: 429, as a quota is.</summary>
+/// <summary>
+/// A guest grant past its hour's count is told so as HTTP says it: 429, as a quota is. Its refusal alone: an unanswered
+/// decision, also <c>temporarily_unavailable</c>, isn't the visitor's rate, and a web tells the two apart by the status.
+/// </summary>
 internal sealed class GuestsTooMany : IOpenIddictServerHandler<OpenIddictServerEvents.ApplyTokenResponseContext>
 {
+    /// <summary>The refusal's item marking it the count's.</summary>
+    public const string Item = "levee.guests_too_many";
+
     public static OpenIddictServerHandlerDescriptor Descriptor { get; } = OpenIddictServerHandlerDescriptor
         .CreateBuilder<OpenIddictServerEvents.ApplyTokenResponseContext>()
         .UseSingletonHandler<GuestsTooMany>()
@@ -79,6 +85,7 @@ internal sealed class GuestsTooMany : IOpenIddictServerHandler<OpenIddictServerE
     public ValueTask HandleAsync(OpenIddictServerEvents.ApplyTokenResponseContext context)
     {
         if (context.Error is Errors.TemporarilyUnavailable && context.Request?.GrantType == IdentityEndpoints.GuestGrant
+            && context.Transaction.GetProperty<AuthenticationProperties>(typeof(AuthenticationProperties).FullName!)?.Items.ContainsKey(Item) == true
             && context.Transaction.GetHttpRequest()?.HttpContext.Response is { } response)
         {
             response.StatusCode = StatusCodes.Status429TooManyRequests;

@@ -76,7 +76,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public async Task<IdentityUser?> GuestAsync(HttpContext http, CancellationToken ct)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { } row)
+        // A web's server-made guest is that web's cookie's alone: never one a browser signed in here carries in.
+        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { Web: null } row)
         {
             return null;
         }

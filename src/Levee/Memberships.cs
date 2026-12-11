@@ -269,6 +269,12 @@ public static class LeveeClaims
     /// <summary>A parent's client's parent, the one it was registered at (an organization's id).</summary>
     public const string Parent = "levee_parent";
 
+    /// <summary>
+    /// A guest's identity token, naming the web that made it server-to-server: what a web reads before keeping the guest, so a
+    /// provider of a release before, which made the guest without marking it the web's, never leaves a guest no merge can take.
+    /// </summary>
+    internal const string WebGuest = "levee_web_guest";
+
     /// <summary><see cref="Levee.Caller"/> as the claim writes it.</summary>
     public static string Of(Caller caller) => caller switch
     {

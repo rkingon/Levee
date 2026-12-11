@@ -40,6 +40,9 @@ public static class IdentityEndpoints
     /// <summary>The guest grant's parameter carrying the app's attestation, as the app's <see cref="IGuestAttestation"/> reads it.</summary>
     internal const string AttestationParameter = "levee_attestation";
 
+    /// <summary>The guest grant's parameter by which a web registered for guests names its visitor's address, which it counts by.</summary>
+    internal const string AddressParameter = "levee_address";
+
     /// <summary>Where a device's user approves it: a page of the Identity area, signed in by Identity's cookie.</summary>
     internal const string Verify = "Identity/Account/Device";
 
@@ -73,6 +76,7 @@ public static class IdentityEndpoints
         endpoints.MapMethods("/" + Authorize, ["GET", "POST"], (Delegate)AuthorizeAsync);
         endpoints.MapPost("/" + Token, (Delegate)TokenAsync);
         endpoints.MapPost("/" + GuestProof, (Delegate)GuestProofAsync);
+        endpoints.MapPost("/" + GuestMerges.Path, (Delegate)GuestMerges.MergeAsync);
         endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
         if (endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().ThirdParty is { } thirdParty)
         {
@@ -129,10 +133,12 @@ public static class IdentityEndpoints
         var proved = Accounts.Proved(cookie);
         var recent = !request.HasPromptValue(PromptValues.Login)
             && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
-        // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's.
-        if (cookie.Principal is { } signedIn && await signIn.ValidateSecurityStampAsync(signedIn) is { } user)
+        // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's; and a
+        // web's server-made guest, which no browser holds here, is no one's either: neither a guest's token nor a person's.
+        var user = cookie.Principal is { } signedIn ? await signIn.ValidateSecurityStampAsync(signedIn) : null;
+        var row = user is null ? null : await guests.FindAsync(user.Id, ct);
+        if (user is not null && row is not { Web: not null })
         {
-            var row = await guests.FindAsync(user.Id, ct);
             var guest = row is { Live: true, Member: null };
             // A guest whose promotion is decided and not finished is no one's yet: neither a guest's token nor a member's.
             var promoting = row is { Live: true, Member: not null };
@@ -143,7 +149,7 @@ public static class IdentityEndpoints
                 return Refusal(decided) ?? await CallerAsync(users, identity.Value, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant);
             }
         }
-        else if (wantsGuest && asked == "1" && !request.HasPromptValue(PromptValues.Login))
+        else if (user is null && wantsGuest && asked == "1" && !request.HasPromptValue(PromptValues.Login))
         {
             return await GuestAsync(http, users, guests, accounts, decisions, options, identity.Value, request);
         }
@@ -208,7 +214,7 @@ public static class IdentityEndpoints
         {
             return refused;
         }
-        if (!await guests.StartAsync(user.Id, http.Connection.RemoteIpAddress?.ToString(), methods.GuestsPerAddressPerHour, ct))
+        if (!await guests.StartAsync(user.Id, Canonical(http.Connection.RemoteIpAddress)?.ToString(), methods.GuestsPerAddressPerHour, ct))
         {
             return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address; try again later.");
         }
@@ -240,7 +246,10 @@ public static class IdentityEndpoints
         }
         if (request.GrantType == GuestGrant && options.SignIn.Guest is not null)
         {
-            return await NativeGuestAsync(http, users, guests, decisions, options, identity.Value, request);
+            // OpenIddict authenticated the client and held it to the grant's permission: a confidential one is a web's.
+            var web = request.ClientId is { } guestClient && await applications.FindByClientIdAsync(guestClient, http.RequestAborted) is { } guestApplication
+                && await applications.HasClientTypeAsync(guestApplication, ClientTypes.Confidential, http.RequestAborted);
+            return await GuestGrantAsync(http, users, guests, decisions, options, identity.Value, request, web);
         }
         if (request.IsAuthorizationCodeGrantType() || request.IsRefreshTokenGrantType() || request.IsDeviceCodeGrantType())
         {
@@ -329,16 +338,30 @@ public static class IdentityEndpoints
         }
     }
 
-    // A native app's guest, started at its token endpoint with no browser: asked of the app's attestation when it registered one,
-    // counted per attested device, or else per client address as a web's guest is; no cookie, the app keeps its tokens.
-    private static async Task<IResult> NativeGuestAsync(HttpContext http, UserManager<IdentityUser> users, GuestStore guests, SignInDecisions decisions,
-        LeveeIdentityOptions options, IdentityOptions identity, OpenIddictRequest request)
+    // A guest started at the token endpoint with no browser, by a native app or a web's server: asked of the app's attestation
+    // when it registered one, counted per attested device, or else per address (the web's visitor's, which it alone may name);
+    // no cookie, the client keeps its tokens.
+    private static async Task<IResult> GuestGrantAsync(HttpContext http, UserManager<IdentityUser> users, GuestStore guests, SignInDecisions decisions,
+        LeveeIdentityOptions options, IdentityOptions identity, OpenIddictRequest request, bool web)
     {
         var methods = options.SignIn;
         var ct = http.RequestAborted;
-        var address = http.Connection.RemoteIpAddress;
+        var address = Canonical(http.Connection.RemoteIpAddress);
+        if ((string?)request[AddressParameter] is { } asserted)
+        {
+            if (!web)
+            {
+                return Refused(Errors.InvalidRequest, "Only a web's server names its visitor's address.");
+            }
+            if (!System.Net.IPAddress.TryParse(asserted, out var visitor) || asserted.Contains('/', StringComparison.Ordinal))
+            {
+                return Refused(Errors.InvalidRequest, "The visitor's address isn't one IP address.");
+            }
+            address = Canonical(visitor);
+        }
+        // A web's visitor brings no evidence of its own: the web checks what it asks for (a captcha) before it asks.
         var attested = http.RequestServices.GetService<IGuestAttestation>() is { } attestation
-            ? await attestation.AttestAsync(new GuestAttempt(request.ClientId!, (string?)request[AttestationParameter], address), ct)
+            ? await attestation.AttestAsync(new GuestAttempt(request.ClientId!, web ? null : (string?)request[AttestationParameter], address), ct)
             : GuestAttestation.Unattested;
         if (attested.IsRefused)
         {
@@ -359,27 +382,32 @@ public static class IdentityEndpoints
             {
                 return Refused(Errors.ServerError, "The device's count can't be read: the Host's key ring doesn't open its key.");
             }
-            started = await guests.StartOnDeviceAsync(user.Id, kept, methods.GuestsPerDevicePerHour, ct);
+            started = await guests.StartOnDeviceAsync(user.Id, kept, methods.GuestsPerDevicePerHour, ct, web ? request.ClientId : null);
         }
         else
         {
             // An address the Host can't see is still counted: every such grant shares one.
-            started = await guests.StartAsync(user.Id, address?.ToString() ?? "unknown", methods.GuestsPerAddressPerHour, ct);
+            started = await guests.StartAsync(user.Id, address?.ToString() ?? "unknown", methods.GuestsPerAddressPerHour, ct, web ? request.ClientId : null);
         }
         if (!started)
         {
-            return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address or device; try again later.");
+            return Refused(Errors.TemporarilyUnavailable, "Too many guests started from this address or device; try again later.", GuestsTooMany.Item);
         }
         if (!(await users.CreateAsync(user)).Succeeded)
         {
             return Refused(Errors.ServerError, "The guest couldn't be started.");
         }
-        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes());
+        return await CallerAsync(users, identity, options, user, Caller.Guest, new Proof(session, Accounts.GuestMethod, null), request.GetScopes(),
+            web: web ? request.ClientId : null);
     }
 
-    /// <summary>Whether <paramref name="clientId"/> is a native app registered, as it is now, to start guests.</summary>
+    /// <summary>
+    /// Whether <paramref name="clientId"/> is a native app registered, as it is now, to start guests: a public client. A web
+    /// registered for them is confidential, and its guest never reaches a browser.
+    /// </summary>
     internal static async Task<bool> GuestClientAsync(IOpenIddictApplicationManager applications, string? clientId, CancellationToken ct) =>
         clientId is { Length: > 0 } && await applications.FindByClientIdAsync(clientId, ct) is { } application
+        && await applications.HasClientTypeAsync(application, ClientTypes.Public, ct)
         && await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + GuestGrant, ct);
 
     /// <summary>Whether the session a token or a proof is bound to still holds; one bound to none holds by its token alone.</summary>
@@ -419,8 +447,8 @@ public static class IdentityEndpoints
     }
 
     private static async Task<IResult> CallerAsync(UserManager<IdentityUser> users, IdentityOptions identity, LeveeIdentityOptions options, IdentityUser user,
-        Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null) =>
-        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff),
+        Caller kind, Proof proof, IEnumerable<string> scopes, Guid? staff = null, string? web = null) =>
+        Results.SignIn(await PrincipalAsync(users, identity, user, scopes, kind, proof, kind == Caller.Guest ? options.SignIn.GuestLifetime : null, staff, web),
             authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
 
     /// <summary>
@@ -429,7 +457,7 @@ public static class IdentityEndpoints
     /// partition, its subject.
     /// </summary>
     internal static async Task<ClaimsPrincipal> PrincipalAsync(UserManager<IdentityUser> users, IdentityOptions identity, IdentityUser user,
-        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime, Guid? staff = null)
+        IEnumerable<string> scopes, Caller kind, Proof proof, TimeSpan? guestLifetime, Guid? staff = null, string? web = null)
     {
         var subject = await users.GetUserIdAsync(user);
         var claims = new ClaimsIdentity(TokenValidationParameters.DefaultAuthenticationType, Claims.Name, Claims.Role)
@@ -441,9 +469,17 @@ public static class IdentityEndpoints
         {
             claims.SetClaim(SignInEvidence.Login, login);
         }
+        if (kind != Caller.Guest && proof.At is { } at)
+        {
+            claims.SetClaim(Claims.AuthenticationTime, at.ToUnixTimeSeconds());
+        }
         if (staff is { } grant)
         {
             claims.SetClaim(StaffUnit.Claim, grant.ToString());
+        }
+        if (web is not null)
+        {
+            claims.SetClaim(LeveeClaims.WebGuest, web);
         }
         if (guestLifetime is { } lifetime)
         {
@@ -459,8 +495,11 @@ public static class IdentityEndpoints
         claims.SetScopes(scopes).SetResources(LeveeIdentityServiceCollectionExtensions.Audience);
         claims.SetDestinations(c => c.Type switch
         {
-            // Which kind of caller, and which sign-in, in the identity token too, so a web tells them apart from its own cookie.
-            Claims.Subject or LeveeClaims.Caller or LeveeClaims.SessionId => [Destinations.AccessToken, Destinations.IdentityToken],
+            // Which kind of caller, which sign-in and when, in the identity token too, so a web tells them apart from its own cookie
+            // and a guest's merge knows the person's sign-in is the one just asked for.
+            Claims.Subject or LeveeClaims.Caller or LeveeClaims.SessionId or Claims.AuthenticationTime => [Destinations.AccessToken, Destinations.IdentityToken],
+            // The web reads it as it keeps its guest, and nothing else does.
+            LeveeClaims.WebGuest => [Destinations.IdentityToken],
             // Read by the Host as each staff token is used; never told at introspection.
             LeveeClaims.Scope or StaffUnit.Claim => [Destinations.AccessToken],
             // How the sign-in was proved stays in the code and the refresh token, for the app's decision at every issuance.
@@ -604,13 +643,30 @@ public static class IdentityEndpoints
         return Results.SignOut(new() { RedirectUri = http.Request.PathBase + SignInPages.SignedOut }, [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
     }
 
-    internal static IResult Refused(string error, string description) =>
-        Results.Forbid(new(new Dictionary<string, string?>
+    /// <param name="marked">An item of the refusal's own a handler of the response reads (<see cref="GuestsTooMany.Item"/>).</param>
+    internal static IResult Refused(string error, string description, string? marked = null)
+    {
+        var items = new Dictionary<string, string?>
         {
             [OpenIddictServerAspNetCoreConstants.Properties.Error] = error,
             [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = description,
             [LeveesOwnRefusal.Item] = "",
-        }), [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+        };
+        if (marked is not null)
+        {
+            items[marked] = "";
+        }
+        return Results.Forbid(new(items), [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+    }
+
+    /// <summary>One address however it's written: an IPv4 address mapped into IPv6 as IPv4, an IPv6 one without its zone.</summary>
+    internal static System.Net.IPAddress? Canonical(System.Net.IPAddress? address) => address switch
+    {
+        null => null,
+        { IsIPv4MappedToIPv6: true } => address.MapToIPv4(),
+        { AddressFamily: System.Net.Sockets.AddressFamily.InterNetworkV6, ScopeId: not 0 } => new System.Net.IPAddress(address.GetAddressBytes()),
+        _ => address,
+    };
 }
 
 /// <summary>
@@ -640,9 +696,10 @@ internal sealed class LeveesOwnRefusal : IOpenIddictServerHandler<OpenIddictServ
 
 /// <summary>
 /// The provider's sign-in a token comes from: its session id (the cookie's sign-in, or a device's approval), how it was proved,
-/// and the external login that proved it, kept in the code and the refresh token so every issuance asks the app with them.
+/// and the external login that proved it, kept in the code and the refresh token so every issuance asks the app with them; and
+/// when it was proved (<c>auth_time</c>), which a refresh keeps, so a token is never fresher than the login it came from.
 /// </summary>
-internal sealed record Proof(string Session, string Method, string? Login)
+internal sealed record Proof(string Session, string Method, string? Login, DateTimeOffset? At = null)
 {
     public SignInAttempt Attempt(string subject, string client) => new(subject, client, Method, SignInEvidence.Read(Login)) { Session = Session };
 
@@ -652,7 +709,8 @@ internal sealed record Proof(string Session, string Method, string? Login)
         var items = cookie.Properties?.Items;
         return new(items?.TryGetValue(Accounts.SignInId, out var id) == true && !string.IsNullOrEmpty(id) ? id : Guid.NewGuid().ToString("N"),
             guest ? Accounts.GuestMethod : Accounts.Proved(cookie)?.Method ?? "",
-            items?.TryGetValue(SignInEvidence.Login, out var login) == true ? login : null);
+            items?.TryGetValue(SignInEvidence.Login, out var login) == true ? login : null,
+            guest ? null : Accounts.Proved(cookie)?.At);
     }
 
     /// <summary>
@@ -662,5 +720,7 @@ internal sealed record Proof(string Session, string Method, string? Login)
     public static Proof Of(ClaimsPrincipal issued, bool guest) =>
         new(issued.GetClaim(LeveeClaims.SessionId) is { Length: > 0 } session ? session : issued.GetAuthorizationId() ?? Guid.NewGuid().ToString("N"),
             guest ? Accounts.GuestMethod : issued.GetClaim(SignInEvidence.Method) ?? "",
-            issued.GetClaim(SignInEvidence.Login));
+            issued.GetClaim(SignInEvidence.Login),
+            !guest && long.TryParse(issued.GetClaim(Claims.AuthenticationTime), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var at)
+                ? DateTimeOffset.FromUnixTimeSeconds(at) : null);
 }

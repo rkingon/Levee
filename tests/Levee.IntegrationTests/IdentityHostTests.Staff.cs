@@ -21,14 +21,16 @@ public sealed partial class IdentityHostTests
             .. attempt.Invitations.Select(i => $"{(i.Level == ScopeLevel.Parent ? "parent-invited" : "invited")}:{i.Partition}:{i.Role}")], attempt.Staff));
 
     /// <summary>The browser signed in on the provider's own page, before any client asks.</summary>
-    private static async Task PasswordAsync(HttpClient http, string email, string password)
+    /// <param name="followed">A browser that follows the redirect back, to a page of the provider's own.</param>
+    private static async Task PasswordAsync(HttpClient http, string email, string password, bool followed = false)
     {
         var page = await http.GetStringAsync("Identity/Account/Login", Ct);
         using var signedIn = await http.PostAsync("Identity/Account/Login?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
         {
-            ["Name"] = email, ["Password"] = password, ["ReturnUrl"] = "/", ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
+            ["Name"] = email, ["Password"] = password, ["ReturnUrl"] = followed ? "/Identity/Account/Login" : "/",
+            ["__RequestVerificationToken"] = Antiforgery().Match(page).Groups[1].Value,
         }), Ct);
-        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.Equal(followed ? HttpStatusCode.OK : HttpStatusCode.Redirect, signedIn.StatusCode);
     }
 
     /// <summary>A web's authorization with the browser's cookie: its tokens, or the error the provider sent it back with.</summary>
