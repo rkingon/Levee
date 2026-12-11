@@ -270,6 +270,77 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         Assert.Empty(sample.Logged);
     }
 
+    /// <summary>
+    /// A subscription its handler ended is done: what changed before it shows, and the page's stream stays closed, nothing
+    /// shown. One that just stopped, as a platform going away stops it, is opened again.
+    /// </summary>
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_subscription_done_closes_the_pages_stream_for_good_and_one_that_stopped_is_opened_again(string engine)
+    {
+        await using var sample = await OpenAsync(engine, options: o => o.LiveRetry = TimeSpan.FromMilliseconds(100));
+        var page = sample.Page;
+        var id = sample.Platform.First;
+        await page.GotoAsync("/");
+        await Expect(page.Locator($"#note-{id}-pin")).ToBeVisibleAsync();
+        await sample.Platform.Opened;
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = true });
+        await sample.Platform.CompleteAsync();
+        await Expect(page.Locator($"#note-{id}-pin")).ToHaveTextAsync("Unpin");
+        await page.WaitForTimeoutAsync(1000);
+
+        Assert.Single(sample.Platform.WatchedFor);
+        await Expect(page.Locator("levee-failure")).ToBeHiddenAsync();
+
+        await page.ReloadAsync();
+        await Until(() => sample.Platform.WatchedFor.Count == 2);
+        await page.WaitForTimeoutAsync(200);
+        sample.Platform.Close();
+        await Until(() => sample.Platform.WatchedFor.Count == 3);
+        Assert.Empty(sample.Thrown);
+    }
+
+    public static TheoryData<string, bool> EnginesWithTransitions { get; } = new()
+    {
+        { "chromium", true }, { "chromium", false }, { "firefox", true }, { "firefox", false }, { "webkit", true }, { "webkit", false },
+    };
+
+    /// <summary>
+    /// A dialog the reader opened inside a region a push morphs: the server renders it closed, and a morph that put that back
+    /// would take its open away while it stays modal, invisible over an inert page. With view transitions or without.
+    /// </summary>
+    [Theory, MemberData(nameof(EnginesWithTransitions))]
+    public async Task A_dialog_open_in_a_pushed_region_stays_open_through_the_push_and_closes_as_the_reader_closes_it(string engine, bool transitions)
+    {
+        await using var sample = await OpenAsync(engine, options: o => o.ViewTransitions = transitions);
+        var page = sample.Page;
+        var id = sample.Platform.First;
+        await page.GotoAsync("/");
+        var details = page.Locator($"#note-{id}-details");
+        var shows = page.Locator($"#note-{id}-show");
+        await Expect(shows).ToBeVisibleAsync();
+        await sample.Platform.Opened;
+
+        await shows.ClickAsync();
+        await Expect(details).ToBeVisibleAsync();
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Text = "Shipped", Pinned = true });
+
+        await Expect(page.Locator($"#note-{id}-pin")).ToHaveTextAsync("Unpin");
+        await Expect(details).ToHaveTextAsync("Shipped");
+        await Expect(details).ToBeVisibleAsync();
+        Assert.True(await details.EvaluateAsync<bool>("dialog => dialog.open && dialog.matches(':modal')"));
+
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(details).ToBeHiddenAsync();
+        await shows.ClickAsync();
+        var box = (await details.BoundingBoxAsync())!;
+        await page.Mouse.ClickAsync(box.X + box.Width + 20, box.Y + box.Height + 20);
+        await Expect(details).ToBeHiddenAsync();
+        Assert.False(await details.EvaluateAsync<bool>("dialog => dialog.open || dialog.matches(':modal')"));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
     /// <summary>How a view transition ended: 'finished', 'skipped: AbortError' and the like, or 'none' where none ran.</summary>
     private const string Ended = "t => t ? t.ready.then(() => t.finished).then(() => 'finished', e => `skipped: ${e?.name}`) : Promise.resolve('none')";
 

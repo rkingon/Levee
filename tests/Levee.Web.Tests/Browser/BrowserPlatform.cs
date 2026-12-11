@@ -109,6 +109,22 @@ internal sealed class BrowserPlatform : HttpMessageHandler
         }
     }
 
+    /// <summary>Every stream ended as its handler ended it, which the platform says before it closes.</summary>
+    public async Task CompleteAsync()
+    {
+        Pipe[] streams;
+        lock (_gate)
+        {
+            streams = [.. _streams];
+            _streams.Clear();
+        }
+        foreach (var stream in streams)
+        {
+            await stream.Writer.WriteAsync(Encoding.UTF8.GetBytes("event: completed\ndata:\n\n"));
+            await stream.Writer.CompleteAsync();
+        }
+    }
+
     /// <summary>Every stream ended, as the platform going away ends them.</summary>
     public void Close()
     {

@@ -92,9 +92,10 @@ public static class LeveeLive
     /// <see cref="LeveeResults.Failure(Error)"/>. Ended for a reason that may pass (the platform out of reach), the browser
     /// opens it again and is sent <paramref name="onChange"/> once it follows, for what changed meanwhile; ended for good (the
     /// caller signed out or lost access, a recheck's refusal), its last event is <c>levee:closed</c> with the problem, and
-    /// the browser doesn't open it again. Held to the browser's caller as well as to its credential: it won't open as anyone
-    /// but whom the page was rendered for, and every <see cref="LeveeWebOptions.LiveRecheck"/> it asks the browser who's
-    /// signed in there now, ending with <see cref="LeveeErrors.CallerChanged"/> when it's someone else or no one.
+    /// the browser doesn't open it again; done (the subscription's handler ended its stream), its last event, after what
+    /// changed before, closes it with nothing shown. Held to the browser's caller as well as to its credential: it won't
+    /// open as anyone but whom the page was rendered for, and every <see cref="LeveeWebOptions.LiveRecheck"/> it asks the
+    /// browser who's signed in there now, ending with <see cref="LeveeErrors.CallerChanged"/> when it's someone else or no one.
     /// </summary>
     public static IResult Live<TItem>(this LeveeClient client, ISubscription<TItem> subscription, params LiveEvent[] onChange)
     {
@@ -194,7 +195,9 @@ public static class LeveeLive
             // data is what the page showed isn't sent.
             void CatchUp()
             {
-                if (caughtUp || !stream.Following)
+                // Done before it ever followed (what the page waited on finished as the stream opened), the page is still
+                // brought to what is, once.
+                if (caughtUp || !(stream.Following || stream.Completed))
                 {
                     return;
                 }
@@ -213,6 +216,29 @@ public static class LeveeLive
             var caller = LiveCaller.Of(http.User);
             var recheckAt = caller is null ? DateTimeOffset.MaxValue : time.GetUtcNow() + options.LiveRecheck;
             (string Token, Task<Error?> Answered)? asked = null;
+            // The last event of a subscription that ended without failing: levee/completed once the platform said it's done, which
+            // the browser closes the stream on; none when it just stopped, so the browser opens it again. A recheck still asked
+            // outranks it: unanswered, the stream is opened again and checked as it opens; answered with someone else, it ends
+            // as any caller changed does.
+            async Task<SseItem<string>?> Ending()
+            {
+                if (!stream.Completed)
+                {
+                    return null;
+                }
+                if (asked is { } pending)
+                {
+                    if (!pending.Answered.IsCompleted)
+                    {
+                        return null;
+                    }
+                    if (await pending.Answered is { } changed)
+                    {
+                        return Closing(changed, http);
+                    }
+                }
+                return new SseItem<string>("completed", LeveeEvents.Completed);
+            }
             // Ended here as well as by the request (a recheck unanswered, a caller changed), the read under way stops with it.
             using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct);
             await using var items = stream.GetAsyncEnumerator(reading.Token);
@@ -340,7 +366,7 @@ public static class LeveeLive
                         CatchUp();
                         if (last is not null || batch.Count == 0)
                         {
-                            if (last is { } closed)
+                            if ((last ?? await Ending()) is { } closed)
                             {
                                 yield return closed;
                             }
@@ -373,6 +399,10 @@ public static class LeveeLive
                     }
                     if (ending)
                     {
+                        if (await Ending() is { } done)
+                        {
+                            yield return done;
+                        }
                         yield break;
                     }
                 }

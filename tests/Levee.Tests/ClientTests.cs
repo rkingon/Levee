@@ -412,6 +412,24 @@ public sealed partial class ClientTests : IAsyncDisposable
         Assert.Equal(read, answered.Error!.Code);
     }
 
+    [Theory]
+    [InlineData("data: {\"number\":1}\n\nevent: completed\ndata: \n\ndata: {\"number\":2}\n\n", true)]
+    [InlineData("data: {\"number\":1}\n\n", false)]
+    public async Task A_stream_the_platform_says_is_done_ends_there_and_one_that_just_stops_isnt_done(string body, bool completed)
+    {
+        var events = Answering(HttpStatusCode.OK, "text/event-stream", body);
+
+        await using var opened = (await Client(retries: 0, between: events).SubscribeAsync(new Ticks(1), Ct)).Value;
+        var read = new List<int>();
+        await foreach (var tick in opened.WithCancellation(Ct))
+        {
+            read.Add(tick.Number);
+        }
+
+        Assert.Equal([1], read);
+        Assert.Equal(completed, opened.Completed);
+    }
+
     [Fact]
     public async Task Only_a_message_event_is_an_item()
     {

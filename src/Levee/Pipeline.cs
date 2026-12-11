@@ -317,6 +317,15 @@ internal sealed class SubscriptionFollowing
     public bool Follows => _following.Task.IsCompleted || !Watches;
 }
 
+/// <summary>
+/// The server-sent event a projection writes last when the handler's stream ended on its own: a reader tells a subscription
+/// that's done from a connection that closed, and one that doesn't know it skips it.
+/// </summary>
+internal static class SubscriptionCompleted
+{
+    public const string Event = "completed";
+}
+
 internal sealed class CurrentOperation
 {
     public OperationContext? Context { get; internal set; }

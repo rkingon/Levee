@@ -328,6 +328,22 @@ public sealed class LiveTests
 
         Assert.Equal(1, Regex.Count(Said(body), "event: levee:recheck"));
         Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+        Assert.DoesNotContain(LeveeEvents.Completed, Said(body), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Done_while_a_recheck_is_unanswered_it_ends_for_the_browser_to_open_again_and_be_checked_as_it_opens()
+    {
+        var (streaming, body, ended, held, time) = await Held(Member("ada"), "event: levee:recheck");
+        using var _ = ended;
+        await Advancing(time, () => body.Written.IsCompleted);
+
+        await held.Writer.WriteAsync(System.Text.Encoding.UTF8.GetBytes("event: completed\ndata: \n\n"), TestContext.Current.CancellationToken);
+        await held.Writer.CompleteAsync();
+        await streaming;
+
+        Assert.DoesNotContain(LeveeEvents.Completed, Said(body), StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -456,6 +472,63 @@ public sealed class LiveTests
         var (body, _, _) = await Stream($"event: error\ndata: {down}\n\n", client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
 
         Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    private const string Completed = "event: completed\ndata: \n\n";
+
+    private const string Done = "event: levee/completed\ndata: completed\n\n";
+
+    [Fact]
+    public async Task A_subscription_done_sends_what_changed_before_then_closes_the_browsers_stream_for_good()
+    {
+        var (pushed, _, _) = await Stream(Note("1") + Following + Note("2") + Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)));
+        var (quiet, _, _) = await Stream(Following + Completed, client => client.Live(new WatchNotes("acme"), note => LiveEvent.Html(Notes, $"<li>{note.Text}</li>")));
+
+        Assert.EndsWith(Done, pushed, StringComparison.Ordinal);
+        Assert.True(pushed.IndexOf("event: notes", StringComparison.Ordinal) is var push and >= 0 && push < pushed.IndexOf(Done, StringComparison.Ordinal));
+        Assert.EndsWith(Done, quiet, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: notes", quiet, StringComparison.Ordinal);
+    }
+
+    /// <summary>What the page waited on finished as the stream opened: done before it followed, the page is still brought to what is.</summary>
+    [Fact]
+    public async Task A_subscription_done_before_it_followed_still_pushes_a_page_that_shows_what_was_once()
+    {
+        var (stale, _, _) = await Stream(Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), Showed(WrittenSinceJson));
+        var (current, _, _) = await Stream(Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)), Showed(NotesJson));
+
+        Assert.Equal(1, Count(stale, "event: notes"));
+        Assert.EndsWith(Done, stale, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: notes", current, StringComparison.Ordinal);
+        Assert.EndsWith(Done, current, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_subscription_that_just_stopped_or_failed_in_a_way_that_may_pass_isnt_done_so_the_browser_opens_it_again()
+    {
+        var down = FakePlatform.Problem(Error.Unavailable(LeveeErrors.StoreUnavailable, "Down."));
+
+        var (stopped, _, _) = await Stream(Following + Note("1"), client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+        var (failed, _, _) = await Stream(Following + $"event: error\ndata: {down}\n\n" + Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Changed(Notes)));
+
+        Assert.Contains("event: notes", stopped, StringComparison.Ordinal);
+        Assert.DoesNotContain(LeveeEvents.Completed, stopped, StringComparison.Ordinal);
+        Assert.DoesNotContain(LeveeEvents.Completed, failed, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", failed, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_subscription_done_whose_last_push_fails_ends_as_that_failure_says()
+    {
+        var (refused, _, _) = await Stream(Following + Note("1") + Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            answer: _ => FakePlatform.Refused(Error.Forbidden("access.tenant", "Not your tenant.")));
+        var (unreachable, _, _) = await Stream(Following + Note("1") + Completed, client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            answer: _ => FakePlatform.Refused(Error.Unavailable(LeveeErrors.StoreUnavailable, "Down.")));
+
+        Assert.Equal("access.tenant", JsonDocument.Parse(Closed(refused)).RootElement.GetProperty("code").GetString());
+        Assert.DoesNotContain(LeveeEvents.Completed, refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", unreachable, StringComparison.Ordinal);
+        Assert.DoesNotContain(LeveeEvents.Completed, unreachable, StringComparison.Ordinal);
     }
 
     [Fact]

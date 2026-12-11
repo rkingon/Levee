@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <!-- A second web in the web tests' process, whose component shows an image: what each web's start is held to is its own. -->
+  <Import Project="../../../src/Levee.Web/build/Levee.Web.props" />
+  <PropertyGroup>
+    <LeveeRole>Web</LeveeRole>
+    <LeveeWebCheckScripts>false</LeveeWebCheckScripts>
+    <RootNamespace>Pictured</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../../src/Levee.Web/Levee.Web.csproj" />
+  </ItemGroup>
+  <Import Project="../../../src/Levee.Web/build/Levee.Web.targets" />
+</Project>

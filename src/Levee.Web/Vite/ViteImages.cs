@@ -16,7 +16,7 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
 
     private readonly Lazy<IReadOnlyDictionary<string, Built>> _built = new(() => Read(Path(environment)) ?? new Dictionary<string, Built>());
 
-    /// <summary>The root component's assembly, set by MapLeveeWeb: with the host's own, where the images its pages may show are found.</summary>
+    /// <summary>The root component's assembly, set by MapLeveeWeb: with the web's own, where the images its pages may show are found.</summary>
     public Assembly? App { get; set; }
 
     public Built Of(ComponentImage image) =>
@@ -26,9 +26,26 @@ internal sealed class ViteImages(IWebHostEnvironment environment)
 
     public static string Path(IWebHostEnvironment environment) => System.IO.Path.Combine(ViteLayout.BuildDirectory(environment), ".vite", "images.json");
 
-    /// <summary>What's wrong with the images a production web starts with: one its assemblies show that the build lacks, or a file missing.</summary>
+    /// <summary>
+    /// What's wrong with the images a production web starts with: one its assemblies show that the build lacks, or a file
+    /// missing. Its assemblies are its own and its root component's. Its own is the one its application is named for, not the
+    /// process's entry assembly, which in a test process referencing several webs is none of them.
+    /// </summary>
     public static IReadOnlyList<string> Problems(IWebHostEnvironment environment, Assembly? app) =>
-        Problems(environment, new[] { app, Assembly.GetEntryAssembly() }.OfType<Assembly>().Distinct());
+        Problems(environment, new[] { app, Own(environment) }.OfType<Assembly>().Distinct());
+
+    private static Assembly? Own(IWebHostEnvironment environment)
+    {
+        try
+        {
+            return Assembly.Load(new AssemblyName(environment.ApplicationName));
+        }
+        // An application named for no assembly (renamed in its options) is the process that runs it, launched as itself.
+        catch (Exception e) when (e is ArgumentException or FileNotFoundException or FileLoadException or BadImageFormatException)
+        {
+            return Assembly.GetEntryAssembly();
+        }
+    }
 
     internal static IReadOnlyList<string> Problems(IWebHostEnvironment environment, IEnumerable<Assembly> roots)
     {

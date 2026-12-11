@@ -329,6 +329,37 @@ public sealed class HttpTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_stream_its_handler_ended_says_so_last_and_one_that_failed_doesnt()
+    {
+        var ended = await _http.GetStringAsync(new Uri("/ops/probe.ticks/events?input=" + Uri.EscapeDataString("""{"count":2}"""), UriKind.Relative),
+            TestContext.Current.CancellationToken);
+        var failed = await _http.GetStringAsync(new Uri("/ops/probe.crashing_ticks/events", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.EndsWith("data: {\"number\":2}\n\nevent: completed\ndata: \n\n", ended, StringComparison.Ordinal);
+        Assert.Contains("event: error", failed, StringComparison.Ordinal);
+        Assert.DoesNotContain("event: completed", failed, StringComparison.Ordinal);
+    }
+
+    /// <summary>A stopping host ends its watches as it disposes them, which a handler reads as its stream ending.</summary>
+    [Fact]
+    public async Task A_stream_whose_handler_ends_as_the_host_stops_isnt_said_to_be_done()
+    {
+        var key = Guid.NewGuid().ToString();
+        using var response = await _http.GetAsync(new Uri("/ops/probe.until_told/events?input=" + Uri.EscapeDataString($$"""{"key":"{{key}}"}"""), UriKind.Relative),
+            HttpCompletionOption.ResponseHeadersRead, TestContext.Current.CancellationToken);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(TestContext.Current.CancellationToken));
+        while (await reader.ReadLineAsync(TestContext.Current.CancellationToken) is { } line && line != "data: {\"number\":1}")
+        {
+        }
+
+        _app.Lifetime.StopApplication();
+        UntilToldHandler.Tell(key);
+        var rest = await reader.ReadToEndAsync(TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain("completed", rest, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_quiet_stream_answers_its_status_as_it_opens()
     {
         using var opened = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
