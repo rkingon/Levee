@@ -557,6 +557,101 @@ public sealed class LiveTests
         Assert.Equal("access.tenant", JsonDocument.Parse(Closed(body)).RootElement.GetProperty("code").GetString());
     }
 
+    private static Func<HttpRequestMessage, HttpResponseMessage> StaleFor(int renders, Action counted) => _ =>
+    {
+        counted();
+        return Interlocked.Decrement(ref renders) >= 0
+            ? FakePlatform.Refused(Error.Conflict(LeveeErrors.Stale, "Changed under the read."))
+            : FakePlatform.Json(NotesJson);
+    };
+
+    /// <summary>An item's push has no catch-up: its render, refused stale as a write commits under it, is made again while it's in hand.</summary>
+    [Fact]
+    public async Task An_items_push_whose_render_is_stale_is_rendered_again_with_no_later_item()
+    {
+        var renders = 0;
+
+        var (body, _, _) = await Stream(Following + Note("1"), client => client.Live(new WatchNotes("acme"), _ => LiveEvent.Push(Notes, List)),
+            answer: StaleFor(1, () => renders++));
+
+        Assert.Equal(2, renders);
+        Assert.Equal(1, Count(body, "event: notes\ndata: <ul"));
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_change_whose_push_renders_stale_is_pushed_once_it_renders()
+    {
+        var (body, _, _) = await Stream(Following + Note("1"), client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            answer: StaleFor(2, () => { }));
+
+        Assert.Equal(1, Count(body, "event: notes\ndata: <ul"));
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>Stale every time, it isn't rendered on and on: the stream ends for the browser to open again, LiveRetry apart.</summary>
+    [Fact]
+    public async Task A_push_stale_every_time_ends_the_stream_for_the_browser_to_open_again_not_for_good()
+    {
+        var renders = 0;
+
+        var (body, _, _) = await Stream(Following + Note("1") + Note("2"), client => client.Live(new WatchNotes("acme"), _ => LiveEvent.Push(Notes, List)),
+            answer: StaleFor(int.MaxValue, () => renders++));
+
+        Assert.Equal(3, renders);
+        Assert.DoesNotContain("event: notes", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", body, StringComparison.Ordinal);
+    }
+
+    /// <summary>Stale as the browser comes due to be asked who it is, the push isn't rendered again for whoever it was.</summary>
+    [Fact]
+    public async Task A_push_stale_as_a_recheck_comes_due_isnt_rendered_again_and_the_browser_opens_the_stream_again()
+    {
+        var loads = 0;
+        FakeTimeProvider? clock = null;
+        var (streaming, body, ended, held, time) = await Held(Member("ada"), "event: notes", load: () =>
+        {
+            if (Interlocked.Increment(ref loads) == 1)
+            {
+                clock!.Advance(Recheck);
+            }
+            return FakePlatform.Refused(Error.Conflict(LeveeErrors.Stale, "Changed under the read."));
+        });
+        clock = time;
+        using var _ = ended;
+
+        for (var waited = 0; !streaming.IsCompleted; waited += 20)
+        {
+            Assert.True(waited < 5_000, "It didn't end.");
+            time.Advance(TimeSpan.FromMilliseconds(50));
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+        await streaming;
+        await held.Writer.CompleteAsync();
+
+        Assert.Equal(1, loads);
+        Assert.DoesNotContain("event: notes", Said(body), StringComparison.Ordinal);
+        Assert.DoesNotContain("levee:closed", Said(body), StringComparison.Ordinal);
+    }
+
+    /// <summary>Only a push's render is rendered again: a subscription that fails stale ends as any refusal does.</summary>
+    [Fact]
+    public async Task A_subscription_failing_stale_closes_the_stream_for_good_and_renders_nothing_again()
+    {
+        var stale = FakePlatform.Problem(Error.Conflict(LeveeErrors.Stale, "Changed under the read."));
+        var renders = 0;
+
+        var (body, _, _) = await Stream(Following + $"event: error\ndata: {stale}\n\n", client => client.Live(new WatchNotes("acme"), LiveEvent.Push(Notes, List)),
+            answer: _ =>
+            {
+                renders++;
+                return FakePlatform.Json(NotesJson);
+            });
+
+        Assert.Equal(LeveeErrors.Stale, JsonDocument.Parse(Closed(body)).RootElement.GetProperty("code").GetString());
+        Assert.Equal(0, renders);
+    }
+
     [Fact]
     public async Task A_refusal_mid_stream_closes_it_for_good_with_its_problem()
     {

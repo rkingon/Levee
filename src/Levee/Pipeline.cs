@@ -376,12 +376,6 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// </summary>
     public string? Parent { get; init; }
 
-    /// <summary>
-    /// A read-only transaction that reads one snapshot throughout, so two of its statements read the same rows: Levee's own
-    /// read of a connection's root.
-    /// </summary>
-    internal bool Snapshot { get; init; }
-
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;
 

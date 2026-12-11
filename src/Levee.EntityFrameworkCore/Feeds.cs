@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Microsoft.EntityFrameworkCore.Query;
@@ -50,6 +51,13 @@ public static class LeveeFeedExtensions
             horizon.Translation = _ => new SqlFunctionExpression("pg_snapshot_xmin",
                 [new SqlFunctionExpression("pg_current_snapshot", [], nullable: false, [], typeof(string), Feeds.Snapshot)],
                 nullable: false, [false], typeof(ulong), typeMapping: null);
+            var own = type.Model.AddDbFunction(Feeds.OwnMethod);
+            own.StoreType = "xid8";
+            // 0 is no transaction's, so the comparison holds whatever null semantics the app's context chose.
+            own.Translation = _ => new SqlFunctionExpression("coalesce",
+                [new SqlFunctionExpression("pg_current_xact_id_if_assigned", [], nullable: true, [], typeof(ulong), Feeds.Xid),
+                    new SqlFragmentExpression("'0'::xid8")],
+                nullable: false, [false, false], typeof(ulong), Feeds.Xid);
         }
         return entity;
     }
@@ -67,7 +75,24 @@ public static class LeveeFeedExtensions
         ArgumentNullException.ThrowIfNull(query);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(take);
         var key = Feeds.Of(query);
-        return (Task<FeedPage<T>>)Feeds.PageMethod.MakeGenericMethod(typeof(T), key.ClrType).Invoke(null, [query, key, cursor, take, ct])!;
+        // Read as nullable too: an empty page's one row is the left join's, its key null.
+        var read = key.ClrType.IsValueType && Nullable.GetUnderlyingType(key.ClrType) is null ? typeof(Nullable<>).MakeGenericType(key.ClrType) : key.ClrType;
+        return (Task<FeedPage<T>>)Feeds.PageMethod.MakeGenericMethod(typeof(T), key.ClrType, read).Invoke(null, [query, key, cursor, take, ct])!;
+    }
+
+    /// <summary>
+    /// The cursor after exactly what's committed now, as the reader's snapshot sees it: a page past it hands every row
+    /// committed after (a transaction running now included, however long it runs, and the reader's own uncommitted inserts),
+    /// and none committed before, without reading them. In a read-only operation, now is its snapshot, taken by its first
+    /// statement, so the cursor is after exactly what the rest of that read saw. Refused unless <typeparamref name="T"/>
+    /// <see cref="HasFeed"/>.
+    /// </summary>
+    public static Task<FeedCursor> NowAsync<T>(this DbSet<T> feed, CancellationToken ct)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(feed);
+        Feeds.Of(feed);
+        return Feeds.NowAsync(feed.GetService<ICurrentDbContext>().Context, ct);
     }
 }
 
@@ -79,10 +104,15 @@ internal static class Feeds
 
     public static readonly MethodInfo HorizonMethod = typeof(Feeds).GetMethod(nameof(Horizon), BindingFlags.Static | BindingFlags.NonPublic)!;
 
+    public static readonly MethodInfo OwnMethod = typeof(Feeds).GetMethod(nameof(Own), BindingFlags.Static | BindingFlags.NonPublic)!;
+
     public static readonly MethodInfo PageMethod = typeof(Feeds).GetMethod(nameof(PageAsync), BindingFlags.Static | BindingFlags.NonPublic)!;
 
     // Never written as a value: only named, as pg_current_snapshot()'s, so the tree is typed throughout.
     public static readonly RelationalTypeMapping Snapshot = new StringTypeMapping("pg_snapshot", System.Data.DbType.String);
+
+    // Likewise: a transaction's id, as levee_txid stores it.
+    public static readonly RelationalTypeMapping Xid = new StringTypeMapping("xid8", System.Data.DbType.String);
 
     private static readonly HashSet<MethodInfo> Kept =
     [
@@ -92,6 +122,9 @@ internal static class Feeds
 
     /// <summary>The oldest transaction still running: every one below it has committed or rolled back, so no row is still to come below it.</summary>
     private static ulong Horizon() => throw new InvalidOperationException("Only translated into SQL.");
+
+    /// <summary>The reader's own transaction, 0 until it writes: rows it inserted are visible to it but not committed.</summary>
+    private static ulong Own() => throw new InvalidOperationException("Only translated into SQL.");
 
     private static readonly Type[] Keys = [typeof(Guid), typeof(string), typeof(short), typeof(int), typeof(long)];
 
@@ -124,30 +157,97 @@ internal static class Feeds
         return Keys.Contains(Stored(key)) ? key : throw new InvalidOperationException(FeedChecks.FeedUnkeyed.Format(typeof(T).Name));
     }
 
-    private static async Task<FeedPage<T>> PageAsync<T, TKey>(IQueryable<T> query, IProperty key, FeedCursor cursor, int take, CancellationToken ct)
+    private static async Task<FeedPage<T>> PageAsync<T, TKey, TRead>(IQueryable<T> query, IProperty key, FeedCursor cursor, int take, CancellationToken ct)
         where T : class
     {
         var name = key.Name;
+        var past = Past<T, TKey>(query, key, cursor);
+        // Every row past the cursor below the horizon is the page's to hand; what's at or above it and committed is waiting.
+        // The reader's own inserts are visible to it, carrying its transaction, but aren't committed.
+        var waiting = past.Where(e => EF.Property<ulong>(e, Column) >= Horizon() && EF.Property<ulong>(e, Column) != Own());
+        // One statement, so the rows and what's waiting are of one snapshot and one horizon, in read committed too; left
+        // joined to one row, so an empty page still answers what's waiting.
+        var read = await past
+            .Where(e => EF.Property<ulong>(e, Column) < Horizon())
+            .OrderBy(e => EF.Property<ulong>(e, Column)).ThenBy(e => EF.Property<TKey>(e, name))
+            .Take(take)
+            .DefaultIfEmpty()
+            .OrderBy(e => EF.Property<ulong>(e!, Column)).ThenBy(e => EF.Property<TKey>(e!, name))
+            .Select(e => new Row<T>(e, (ulong?)EF.Property<ulong>(e!, Column), EF.Property<TRead>(e!, name), waiting.Any()))
+            .ToListAsync(ct);
+        var rows = read.Where(r => r.Value is not null).ToList();
+        var next = rows.Count == 0 ? cursor : After(cursor, rows[^1].Transaction!.Value, Format(key, rows[^1].Key!));
+        return new FeedPage<T>([.. rows.Select(r => r.Value!)], next, read[0].Waiting);
+    }
+
+    /// <summary>The rows of <paramref name="query"/> past <paramref name="cursor"/>: after its position, and, below a snapshot it was made in, only a transaction's then running.</summary>
+    private static IQueryable<T> Past<T, TKey>(IQueryable<T> query, IProperty key, FeedCursor cursor)
+        where T : class
+    {
+        var name = key.Name;
+        var transaction = cursor.Transaction;
         if (cursor.Key is { } text)
         {
-            var (transaction, after) = (cursor.Transaction, (TKey)(Parse(key, text)
-                ?? throw new ArgumentException(FeedChecks.CursorOfAnotherFeed.Format(key.DeclaringType.ClrType.Name, Stored(key).Name), nameof(cursor))));
+            var after = (TKey)(Parse(key, text)
+                ?? throw new ArgumentException(FeedChecks.CursorOfAnotherFeed.Format(key.DeclaringType.ClrType.Name, Stored(key).Name), nameof(cursor)));
             query = query.Where(e => EF.Functions.GreaterThan(
                 ValueTuple.Create(EF.Property<ulong>(e, Column), EF.Property<TKey>(e, name)),
                 ValueTuple.Create(transaction, after)));
         }
-        var rows = await query
-            .Where(e => EF.Property<ulong>(e, Column) < Horizon())
-            .OrderBy(e => EF.Property<ulong>(e, Column)).ThenBy(e => EF.Property<TKey>(e, name))
-            .Take(take)
-            .Select(e => new Row<T, TKey>(e, EF.Property<ulong>(e, Column), EF.Property<TKey>(e, name)))
-            .ToListAsync(ct);
-        return new FeedPage<T>(
-            [.. rows.Select(r => r.Value)],
-            rows.Count == 0 ? cursor : new FeedCursor(rows[^1].Transaction, Format(key, rows[^1].Key!)));
+        else if (transaction > 0)
+        {
+            query = query.Where(e => EF.Property<ulong>(e, Column) >= transaction);
+        }
+        if (cursor.Until != 0)
+        {
+            var until = cursor.Until;
+            var running = cursor.Running.ToArray();
+            query = query.Where(e => EF.Property<ulong>(e, Column) >= until || running.Contains(EF.Property<ulong>(e, Column)));
+        }
+        return query;
     }
 
-    private sealed record Row<T, TKey>(T Value, ulong Transaction, TKey Key);
+    /// <summary>
+    /// The cursor past a page whose last row is <paramref name="key"/> of <paramref name="transaction"/>: a snapshot it was made
+    /// in kept while a transaction running then is still to come (its own rows past the key among them), and otherwise the
+    /// later of the row and the snapshot's end.
+    /// </summary>
+    private static FeedCursor After(FeedCursor cursor, ulong transaction, string key)
+    {
+        if (cursor.Until == 0)
+        {
+            return new FeedCursor(transaction, key);
+        }
+        var running = cursor.Running.Where(r => r >= transaction).ToArray();
+        return running.Length > 0 ? new FeedCursor(transaction, key, cursor.Until, running)
+            : transaction >= cursor.Until ? new FeedCursor(transaction, key)
+            : new FeedCursor(cursor.Until, null);
+    }
+
+    /// <summary>
+    /// The cursor at the reader's snapshot: its end, and what was running below it, the reader's own transaction among them,
+    /// which Postgres leaves out of a snapshot's running ones, though its rows aren't committed.
+    /// </summary>
+    public static async Task<FeedCursor> NowAsync(DbContext db, CancellationToken ct) => Now((await db.Database.SqlQueryRaw<string>(
+        "select pg_is_in_recovery()::text || '/' || pg_current_snapshot()::text || '/' || coalesce(pg_current_xact_id_if_assigned()::text, '') as \"Value\"")
+        .ToListAsync(ct)).Single());
+
+    /// <summary>The cursor <paramref name="now"/> says: whether the server is a standby, its snapshot (xmin:xmax:running,...), then the reader's own transaction, empty until it writes.</summary>
+    internal static FeedCursor Now(string now)
+    {
+        var (recovering, snapshot, own) = (now.Split('/')[0], now.Split('/')[1].Split(':'), now.Split('/')[2]);
+        // A standby's snapshot names none of what's running, so a transaction open there would be passed for good.
+        if (recovering == "true")
+        {
+            throw new InvalidOperationException(FeedChecks.NowOnStandby.Format());
+        }
+        var until = ulong.Parse(snapshot[1], CultureInfo.InvariantCulture);
+        var running = snapshot[2].Split(',', StringSplitOptions.RemoveEmptyEntries).Append(own).Where(r => r.Length > 0)
+            .Select(r => ulong.Parse(r, CultureInfo.InvariantCulture)).Where(r => r < until).Order().ToArray();
+        return running.Length == 0 ? new FeedCursor(until, null) : new FeedCursor(running[0], null, until, running);
+    }
+
+    private sealed record Row<T>(T? Value, ulong? Transaction, object? Key, bool Waiting);
 
     private static ValueConverter? Converter(IProperty key) => key.GetValueConverter() ?? key.GetTypeMapping().Converter;
 
@@ -191,6 +291,11 @@ internal static class FeedChecks
         "A page of {0}'s feed was asked of a query with {1} on it: only the set's own rows, filtered, are read once each in the feed's order "
         + "(a join or SelectMany can repeat a row, a projection or GroupBy loses its key, an order or a Take is the feed's). "
         + "Fix: <yourContext>.Set<{0}>().Where(x => <yourCondition>).AfterAsync(<yourCursor>, <yourTake>, ct), and map or join what it answers after.");
+
+    public static readonly RunTimeCheck NowOnStandby = new(Area,
+        "A feed's cursor at now was asked of a standby, whose snapshot doesn't say which transactions are still running, so one "
+        + "open as it was made could be passed for good. Fix: ask <yourSet>.NowAsync(ct) on a connection to the primary, as the "
+        + "operation's own unit of work has.");
 
     public static readonly RunTimeCheck CursorOfAnotherFeed = new(Area,
         "The cursor isn't one of {0}'s pages: its key isn't a {1}. Fix: hand AfterAsync the Next of {0}'s last page, or FeedCursor.Start.");

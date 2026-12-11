@@ -33,8 +33,9 @@ internal static class FragmentEndpoints
                     : throw new InvalidOperationException(WebChecks.FragmentUnbound.Format(type.FullName, fragment.Route, name, "has no [Parameter] of that name"))).ToList();
             var post = fragment.Method == FragmentMethod.Post;
             var fields = post
-                ? Inherited(type).Where(p => route.All(r => r.Parameter.Name != p.Name)).Select(p => Fields(p.PropertyType) is { } bind ? new Field(p.Name, p, bind) : null)
-                    .OfType<Field>().ToList()
+                ? Inherited(type).Where(p => route.All(r => r.Parameter.Name != p.Name)).Select(p => new Field(p.Name, p, Fields(p.PropertyType)
+                    ?? throw new InvalidOperationException(WebChecks.FragmentFieldUnbound.Format(type.FullName, fragment.Route, p.Name, Display(p.PropertyType)))))
+                    .ToList()
                 : [];
             var endpoint = app.MapMethods(fragment.Route, [post ? HttpMethods.Post : HttpMethods.Get], (HttpContext http) => RenderAsync(http, type, route, fields));
             // A page answers a post to its own route too (Blazor's form handling), which a fragment's post means instead.
@@ -202,8 +203,12 @@ internal static class FragmentEndpoints
         return (Nullable.GetUnderlyingType(each) ?? each).Name;
     }
 
-    /// <summary>A route parameter's type as its refusal names it: a nullable value type is the one a route most often can't carry.</summary>
-    private static string Display(Type type) => Nullable.GetUnderlyingType(type) is { } underlying ? $"{underlying.Name}?" : type.Name;
+    /// <summary>A parameter's type as its refusal names it, in C#'s own words (<c>int?</c>, <c>RenderFragment</c>, <c>IReadOnlyDictionary&lt;string, object&gt;</c>).</summary>
+    private static string Display(Type type) => Nullable.GetUnderlyingType(type) is { } underlying ? $"{Display(underlying)}?"
+        : type.IsArray ? $"{Display(type.GetElementType()!)}[{new string(',', type.GetArrayRank() - 1)}]"
+        : type.IsGenericType && type.Name.IndexOf('`', StringComparison.Ordinal) is > 0 and var tick
+            ? $"{type.Name[..tick]}<{string.Join(", ", type.GetGenericArguments().Select(Display))}>"
+        : type.Name;
 
     /// <summary>How text becomes a parameter's type: as itself, or by the type's own parse (<see cref="IParsable{TSelf}"/>), invariant.</summary>
     private static BindText? Binder(Type type)

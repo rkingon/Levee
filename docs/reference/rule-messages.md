@@ -959,6 +959,12 @@ The access word '…' is described …, and a person consenting reads one line f
 The access word '…' is described in …, and no operation of … declares it: its line belongs beside the operations it describes. Fix: move [assembly: AccessWord("…", "<YourLine>")] to the project whose own operations declare '…', or remove it if none does
 ```
 
+## LEVEE158: A post fragment's [Parameter]s are its form's fields
+
+```text wrap
+… is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries, [Parameter] public string? … { get; set; } (or a number, a Guid, a date, a value object that's IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one); what isn't the form's (child content, a setting of the page) goes on the component that renders the form
+```
+
 ## LEVEE162: A cached read reads no verified address
 
 ```text wrap

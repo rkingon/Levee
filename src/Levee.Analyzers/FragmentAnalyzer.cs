@@ -18,7 +18,7 @@ namespace Levee.Analyzers;
 public sealed class FragmentAnalyzer : DiagnosticAnalyzer
 {
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentUrlByHand, Descriptors.HxEventShape,
+        ImmutableArray.Create(Descriptors.FragmentShape, Descriptors.FragmentParameter, Descriptors.FragmentField, Descriptors.FragmentUrlByHand, Descriptors.HxEventShape,
             Descriptors.LoadBeforeRender, Descriptors.ImageMadeByHand);
 
     public override void Initialize(AnalysisContext context)
@@ -121,6 +121,10 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.FragmentParameter, location, type.Name, name, unbound, property?.Name ?? pascal));
             }
         }
+        if (marked.NamedArguments.Any(a => a.Key == "Method" && a.Value.Value is 1))
+        {
+            Fields(context, type, names, known, route, location);
+        }
         if (bound && !type.GetMembers("For").OfType<IMethodSymbol>().Any(m => m.IsStatic
             && SymbolEqualityComparer.Default.Equals(m.ReturnType, known.Url) && m.Locations.Any(l => Known.IsLeveeGenerated(l.SourceTree))))
         {
@@ -172,6 +176,49 @@ public sealed class FragmentAnalyzer : DiagnosticAnalyzer
             }
         }
         return ("<YourData>", "<YourClient>", "new <YourOperation>(<YourInput>)");
+    }
+
+    /// <summary>
+    /// LEVEE158: a post fragment's form fields are its public, settable [Parameter]s and its bases' (each name once, as the most
+    /// derived declares it) but the ones bound to its route's values, as MapLeveeWeb binds them: for each value, the first of
+    /// the component's own by that name in any case; each is a type a field binds.
+    /// </summary>
+    private static void Fields(SymbolAnalysisContext context, INamedTypeSymbol type, IReadOnlyList<string> route, Symbols known, string? template, Location location)
+    {
+        bool Parameter(IPropertySymbol property) => !property.IsStatic && property.DeclaredAccessibility == Accessibility.Public && property.SetMethod is not null
+            && property.GetAttributes().Any(a => SymbolEqualityComparer.Default.Equals(a.AttributeClass, known.Parameter));
+        var own = type.GetMembers().OfType<IPropertySymbol>().Where(Parameter).ToList();
+        var routed = new HashSet<string>(route.Select(r => own.FirstOrDefault(p => string.Equals(p.Name, r, StringComparison.OrdinalIgnoreCase))?.Name)
+            .OfType<string>(), StringComparer.Ordinal);
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        for (var at = type; at is not null; at = at.BaseType)
+        {
+            foreach (var property in at.GetMembers().OfType<IPropertySymbol>())
+            {
+                if (!Parameter(property) || !named.Add(property.Name) || routed.Contains(property.Name) || Field(property.Type, known))
+                {
+                    continue;
+                }
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.FragmentField, location, type.Name, template, property.Name,
+                    property.Type.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat)));
+            }
+        }
+    }
+
+    /// <summary>What a form's field binds: a value a route carries, a Nullable&lt;T&gt; of one, or a T[], IReadOnlyList&lt;T&gt;, IReadOnlyCollection&lt;T&gt; or IEnumerable&lt;T&gt; of either.</summary>
+    private static bool Field(ITypeSymbol type, Symbols known)
+    {
+        bool One(ITypeSymbol one) => Routable(one, known)
+            || (one is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable && Routable(nullable.TypeArguments[0], known));
+        var element = type switch
+        {
+            IArrayTypeSymbol { IsSZArray: true } array => array.ElementType,
+            INamedTypeSymbol { IsGenericType: true } generic when generic.OriginalDefinition.SpecialType
+                is SpecialType.System_Collections_Generic_IReadOnlyList_T or SpecialType.System_Collections_Generic_IReadOnlyCollection_T
+                or SpecialType.System_Collections_Generic_IEnumerable_T => generic.TypeArguments[0],
+            _ => null,
+        };
+        return One(type) || (element is not null && One(element));
     }
 
     /// <summary>What a route carries: text, or a type that reads itself back from text (IParsable&lt;T&gt;: a number, a Guid, a date, a value object).</summary>

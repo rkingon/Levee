@@ -81,7 +81,7 @@ what's still missing as Levee's gap.
 - [Another service, a CLI or a web calling the platform](#another-service-a-cli-or-a-web-calling-the-platform) → `AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`; `LeveeDeviceSignIn` on a device
 - [Data about a person (a name, a phone number, an email)](#data-about-a-person-a-name-a-phone-number-an-email) → `[Personal]` on the property
 - [Data that belongs to one tenant (a team, an account)](#data-that-belongs-to-one-tenant-a-team-an-account) → `IScopedOperation.ScopeKey`, each table under `LeveeSchema.Isolation`
-- [Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late](#everything-since-a-client-last-asked-a-sync-a-partners-poll-none-missed-even-a-row-committed-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`
+- [Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late](#everything-since-a-client-last-asked-a-sync-a-partners-poll-none-missed-even-a-row-committed-late) → `HasFeed()` on the entity, `query.AfterAsync(cursor, take, ct)`, `db.Notes.NowAsync(ct)`
 - [Field descriptions in one vocabulary, not on each member, and a number's unit](#field-descriptions-in-one-vocabulary-not-on-each-member-and-a-numbers-unit) → `[property: Unit("USD")]` on a number or numbers, `[Unit("USD")]` on a numeric value object; `[assembly: Vocabulary(typeof(Terms))]` in Contracts
 - [One vendor source over connections kept in several tables (an organization's lines, a tenant's accounts)](#one-vendor-source-over-connections-kept-in-several-tables-an-organizations-lines-a-tenants-accounts) → `o.ConnectFrom<TRoot, TKey>("<root>", ...)` per root, `MapLeveeWebhook<TSource>(pattern, "<root>")`
 - [Pages a browser shows (a marketing site, the app, an admin)](#pages-a-browser-shows-a-marketing-site-the-app-an-admin) → a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`
@@ -383,7 +383,7 @@ what's still missing as Levee's gap.
 
 ### Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late
 
-- `FeedCursor`: The entity HasFeed() in the model, EnableFeed(table, key) in its migration; the read: the entity's set, filtered, AfterAsync(cursor, take, ct), answering a FeedPage&lt;T> whose Next the contract carries back as a FeedCursor. Never "where id > last" or "where created_at > last". ([Postgres & RLS: A feed](../postgres.md#a-feed))
+- `FeedCursor`: The entity HasFeed() in the model, EnableFeed(table, key) in its migration; the read: the entity's set, filtered, AfterAsync(cursor, take, ct), answering a FeedPage&lt;T> whose Next the contract carries back as a FeedCursor, and whose Pending says rows are held back to ask for soon; a reader that wants only what comes next starts at the entity's set's NowAsync(ct). Never "where id > last" or "where created_at > last". ([Postgres & RLS: A feed](../postgres.md#a-feed))
 
 ### Field descriptions in one vocabulary, not on each member, and a number's unit
 

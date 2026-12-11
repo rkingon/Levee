@@ -61,7 +61,7 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         {
             return null;
         }
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", async (unit, token) =>
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a vendor's connection", async (unit, token) =>
             await Roots(unit, root).ReadAsync(Name, root, key, accepting, keyed, locking: false, token) is { } read ? read with { Root = root, Key = key } : null, ct);
     }
 
@@ -81,7 +81,7 @@ internal sealed class InboundSource(string name, Type type, Type record, Inbound
         {
             return (null, false);
         }
-        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Reader, "a vendor's connection", async (unit, token) =>
+        return await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Reader, "a vendor's connection", async (unit, token) =>
         {
             foreach (var root in Options.Roots)
             {

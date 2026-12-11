@@ -35,6 +35,8 @@ public sealed partial class SealedCredentialTests
         Assert.Equal((7m, 7m), (paid.Value, saved.Value));
         Assert.Equal(via == SharedRateVia.NestedPlatform ? 2 : 1, _wire.Accounts.Count);
         Assert.All(_wire.Accounts, a => Assert.Equal(("platform-acct", "platform-key"), a));
+        // Its table's policy is proven after it's locked, which only a statement's own snapshot sees as it is.
+        Assert.True(via != SharedRateVia.Platform || ReadSharedRateHandler.Isolation == "read committed");
         Assert.Equal(_wire.Accounts.Count, await postgres.CountAsync("select count(*) from levee_billed_send where connection = $1",
             $"public.{MeterConnectionsDb.PlatformTable}/{connection:D}"));
     }

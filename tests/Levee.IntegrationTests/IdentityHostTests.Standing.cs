@@ -86,9 +86,10 @@ public sealed partial class IdentityHostTests
         accept.Arm(() => dispatcher.SendAsync(new JoinInvited(partition), new Person(ivy), Ct));
         var standing = await dispatcher.MemberStandingAsync(ivy, [Addresses.Canonical("ivy.snapshot@example.test")!], Ct);
 
+        // The read's one snapshot was taken as it opened, before the acceptance committed: the invitation, not the membership.
         Assert.True(accept.Accepted is { IsSuccess: true });
-        Assert.Equal([$"{ScopeLevel.Partition}:{partition}", $"{ScopeLevel.Parent}:{organization}"],
-            [.. standing.Memberships.Select(m => $"{m.Level}:{m.Partition}"), .. standing.Invitations.Select(i => $"{i.Level}:{i.Partition}")]);
+        Assert.Equal([$"{ScopeLevel.Parent}:{organization}"], standing.Memberships.Select(m => $"{m.Level}:{m.Partition}"));
+        Assert.Equal([$"{ScopeLevel.Partition}:{partition}"], standing.Invitations.Select(i => $"{i.Level}:{i.Partition}"));
     }
 
     /// <summary>The invitee's acceptance, committed as the standing's read of invitations is about to run, once.</summary>
