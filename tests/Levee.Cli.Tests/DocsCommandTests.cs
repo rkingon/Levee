@@ -84,12 +84,21 @@ public sealed class DocsCommandTests
             .SelectMany(page => page.Value.TryGetProperty("fragments", out var fragments)
                 ? fragments.EnumerateObject().Select(f => (Link: $"{page.Name}#{f.Name}", To: f.Value.GetString()!)) : [])
             .Where(f => !f.To.Contains("://", StringComparison.Ordinal) && !f.To.StartsWith("rules/", StringComparison.Ordinal))
+            // A status's heading is the page's own while some decision has the status, and only then not followed.
+            .Where(f => !(f.Link.StartsWith("decisions#", StringComparison.Ordinal) && Docs.Decisions.Any(d => "decisions#" + d.Status == f.Link)))
             .Where(f => Throws(() => Docs.Read(f.Link)) || Docs.Read(f.Link) != Docs.Read(f.To))
             .Select(f => $"{f.Link} -> {f.To}");
         Assert.Empty(unread);
         // A page moved whole keeps the fragment, and a status heading the page doesn't write is followed where it moved.
         Assert.Equal(Docs.Read("clients#options"), Docs.Read("mcp#options"));
-        Assert.Equal(Docs.Read("decisions/#built"), Docs.Read("decisions#open"));
+        if (Docs.Decisions.Any(d => d.Status == "open"))
+        {
+            Assert.NotEqual(Docs.Read("decisions/#built"), Docs.Read("decisions#open"));
+        }
+        else
+        {
+            Assert.Equal(Docs.Read("decisions/#built"), Docs.Read("decisions#open"));
+        }
         Assert.Contains("moved outside the docs, to https://github.com/rkingon/Levee#read-more",
             Assert.Throws<CliException>(() => Docs.Read("overview#build")).Message, StringComparison.Ordinal);
 
