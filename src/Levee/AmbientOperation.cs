@@ -17,6 +17,18 @@ internal static class AmbientOperation
     // the delivery, so unlike a handler's it isn't ended as the hook returns.
     private static readonly AsyncLocal<HookHolder?> Hook = new();
 
+    private static readonly AsyncLocal<OperationContext?> Checked = new();
+
+    /// <summary>
+    /// The call what a check sends is part of, holding no authority of it: the call an admission admits, or what sent the call a
+    /// policy checks. What that call keeps depends on it.
+    /// </summary>
+    public static OperationContext? CheckedFor
+    {
+        get => Checked.Value;
+        set => Checked.Value = value;
+    }
+
     /// <summary>The handler running, or null: none, a check, or one that has ended.</summary>
     public static ICallContext? Current => Running.Value is { State: State.Handler } holder ? holder.Context : null;
 
@@ -91,8 +103,10 @@ internal static class AmbientOperation
     {
         var outer = Running.Value;
         var hook = Hook.Value;
+        var checkedFor = Checked.Value;
         Running.Value = null;
         Hook.Value = null;
+        Checked.Value = null;
         try
         {
             // Nor the long step's it was started in: it acts for no step either.
@@ -102,6 +116,7 @@ internal static class AmbientOperation
         {
             Running.Value = outer;
             Hook.Value = hook;
+            Checked.Value = checkedFor;
         }
     }
 

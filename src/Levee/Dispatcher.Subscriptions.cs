@@ -334,6 +334,7 @@ public sealed partial class Dispatcher
         {
             items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
         }
+        var pulled = false;
         try
         {
             while (true)
@@ -346,7 +347,12 @@ public sealed partial class Dispatcher
                     HoldFromSharedFill(descriptor, AmbientOperation.Current as OperationContext, "read");
                     var reader = Running;
                     ReadsIn(reader, context.Scope);
-                    context.Reader = reader;
+                    // What its handler read for an earlier reader (a batch it holds) may be what this one is handed.
+                    if (pulled && !ReferenceEquals(reader, context.Reader))
+                    {
+                        reader?.ReadsBeyondEveryPartition();
+                    }
+                    (context.Reader, pulled) = (reader, true);
                     using (AmbientOperation.Enter(context, caller))
                     {
                         more = await items.MoveNextAsync();

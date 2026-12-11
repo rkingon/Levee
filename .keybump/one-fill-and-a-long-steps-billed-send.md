@@ -9,9 +9,9 @@ bump: minor
   Across replicas each process may still fill once ([guide](docs/caching.md#when-many-ask-at-once),
   [held](docs/decisions/one-fill-across-replicas.md)).
 - **A kept read keeps nothing it depends on beyond its partition:** a read of another partition sent two sends below
-  it, by its admission, by a stream it reads (however deep) or that stream's admission, and a stream of another partition
-  it opens, keep nothing of each read above whose key holds no generation of that partition, as a read its handler sent
-  already didn't ([guide](docs/caching.md#when-its-dropped)).
+  it, by its admission, by a stream it reads (however deep) or that stream's admission, or by the access policy of a
+  call it sends, and a stream of another partition it opens, keep nothing of each read above whose key holds no
+  generation of that partition, as a read its handler sent already didn't ([guide](docs/caching.md#when-its-dropped)).
 
 ## Levee.Http
 - **A billed send from a long step:** a process's long step's adapter sends a billed read, recorded under the process

@@ -279,6 +279,60 @@ public sealed class CachedReadTests
     }
 
     [Fact]
+    public async Task A_read_handed_a_stream_another_reader_pulled_isnt_kept()
+    {
+        var dispatcher = Build();
+        var root = new Member("root", null, Admin: true);
+        var tag = Tag();
+        var opened = (await dispatcher.SubscribeAsync(new Constant("acme", Count: 2), root, CancellationToken.None)).Value;
+        var handed = opened.GetAsyncEnumerator(CancellationToken.None);
+        await handed.MoveNextAsync();
+        Opened.Handed[tag] = handed;
+
+        await dispatcher.SendAsync(new KeptPulledOverview(tag, "acme", Handed: true), root, CancellationToken.None);
+        var again = await dispatcher.SendAsync(new KeptPulledOverview(tag, "acme", Handed: true), root, CancellationToken.None);
+        await handed.DisposeAsync();
+
+        Assert.Equal(2, again.Value);
+    }
+
+    [Fact]
+    public async Task What_a_stream_its_handler_opens_is_authorized_by_is_part_of_the_read()
+    {
+        var (tag, near) = (Tag(), Tag());
+        var dispatcher = Build(s => s.AddSingleton<IAccessPolicy>(sp => new ReadsElsewhereAsItAuthorizes(sp, tag)));
+        var root = new Member("root", null, Admin: true);
+
+        await dispatcher.SendAsync(new KeptOpenedOverview(tag, "acme", "acme"), root, CancellationToken.None);
+        var beyond = await dispatcher.SendAsync(new KeptOpenedOverview(tag, "acme", "acme"), root, CancellationToken.None);
+        await dispatcher.SendAsync(new KeptOpenedOverview(near, "acme", "acme"), root, CancellationToken.None);
+        var within = await dispatcher.SendAsync(new KeptOpenedOverview(near, "acme", "acme"), root, CancellationToken.None);
+
+        Assert.Equal((2, 1), (beyond.Value, within.Value));
+    }
+
+    [Fact]
+    public async Task What_an_outcome_recorder_sends_is_no_part_of_the_read_whose_admission_it_followed()
+    {
+        var tag = Tag();
+        var recorder = new ReadsElsewhereOnOutcome(tag);
+        var dispatcher = Build(s => s
+            .AddScoped<IAdmission>(sp => new SendsTallyAsItAdmits(sp.GetRequiredService<Dispatcher>(), tag))
+            .AddSingleton<IOperationOutcome>(sp =>
+            {
+                recorder.Dispatcher = sp.GetRequiredService<Dispatcher>();
+                return recorder;
+            }));
+        var root = new Member("root", null, Admin: true);
+
+        await dispatcher.SendAsync(new KeptTally(tag, "acme"), root, CancellationToken.None);
+        var again = await dispatcher.SendAsync(new KeptTally(tag, "acme"), root, CancellationToken.None);
+
+        Assert.True(recorder.Sent);
+        Assert.Equal(1, again.Value);
+    }
+
+    [Fact]
     public async Task Two_callers_of_one_subject_are_answered_their_own()
     {
         var dispatcher = Build();
@@ -575,9 +629,9 @@ internal sealed class KeptStreamedOverviewHandler(Dispatcher dispatcher) : IOper
     }
 }
 
-/// <summary>A stream of one item in its tenant, which sends nothing.</summary>
+/// <summary>A stream of <see cref="Count"/> items in its tenant, which sends nothing.</summary>
 [Operation("probe.constant", "member")]
-public sealed record Constant(string Tenant, string? Tag = null) : ISubscription<int>, IScopedOperation
+public sealed record Constant(string Tenant, string? Tag = null, int Count = 1) : ISubscription<int>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -595,8 +649,11 @@ internal sealed class ConstantHandler : ISubscriptionHandler<Constant, int>
         {
             Read.GetOrAdd(tag, _ => []).Add(context);
         }
-        await Task.Yield();
-        yield return 1;
+        for (var i = 1; i <= subscription.Count; i++)
+        {
+            await Task.Yield();
+            yield return i;
+        }
     }
 }
 
@@ -604,12 +661,15 @@ internal sealed class ConstantHandler : ISubscriptionHandler<Constant, int>
 internal static class Opened
 {
     public static System.Collections.Concurrent.ConcurrentDictionary<string, IAsyncEnumerable<int>> Streams { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Enumerations a test began, to be read on by a handler.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, IAsyncEnumerator<int>> Handed { get; } = new(StringComparer.Ordinal);
 }
 
-/// <summary>Reads the stream a test opened under its tag, wherever that is.</summary>
+/// <summary>Reads the stream a test opened under its tag, wherever that is, or reads on an enumeration a test began.</summary>
 [Operation("probe.kept_pulled_overview", "member")]
 [Cached(Seconds = 60)]
-public sealed record KeptPulledOverview(string Tag, string Tenant) : IOperation<int>, IScopedOperation
+public sealed record KeptPulledOverview(string Tag, string Tenant, bool Handed = false) : IOperation<int>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
@@ -618,10 +678,61 @@ internal sealed class KeptPulledOverviewHandler : IOperationHandler<KeptPulledOv
 {
     public async Task<Result<int>> HandleAsync(KeptPulledOverview operation, OperationContext context, CancellationToken ct)
     {
+        if (operation.Handed)
+        {
+            await Opened.Handed[operation.Tag].MoveNextAsync();
+            return Runs.Next($"pulled:{operation.Tag}");
+        }
         await foreach (var _ in Opened.Streams[operation.Tag].WithCancellation(ct))
         {
             break;
         }
         return Runs.Next($"pulled:{operation.Tag}");
+    }
+}
+
+/// <summary>Reads another partition's tally as it authorizes a stream of <paramref name="tag"/>, then grants as the tests' policy does.</summary>
+internal sealed class ReadsElsewhereAsItAuthorizes(IServiceProvider services, string tag) : IAccessPolicy
+{
+    private readonly TestAccess _access = new();
+
+    public async ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct)
+    {
+        if (request.Operation.Name == "probe.other_tallies" && request.Input is OtherTallies { } tallies && tallies.Tag == tag)
+        {
+            await services.GetRequiredService<Dispatcher>().SendAsync(new KeptTally(tag, "globex"), request.Principal, ct);
+        }
+        return await _access.AuthorizeAsync(request, ct);
+    }
+}
+
+/// <summary>Sends a tally of its own as it admits <paramref name="tag"/>'s.</summary>
+internal sealed class SendsTallyAsItAdmits(Dispatcher dispatcher, string tag) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is KeptTally { } tally && tally.Tag == tag)
+        {
+            await dispatcher.SendAsync(new KeptTally($"{tag}:child", "acme"), context.Principal, ct);
+        }
+        return null;
+    }
+}
+
+/// <summary>As the admitted tally's own is told, reads another partition's, once: work detached from the call that told it.</summary>
+internal sealed class ReadsElsewhereOnOutcome(string tag) : IOperationOutcome
+{
+    private int _sent;
+
+    public Dispatcher? Dispatcher { get; set; }
+
+    public bool Sent => Volatile.Read(ref _sent) == 1;
+
+    public async Task RecordAsync(OperationOutcome outcome, CancellationToken ct)
+    {
+        if (outcome.Input.Contains($"{tag}:child", StringComparison.Ordinal) && Interlocked.Exchange(ref _sent, 1) == 0)
+        {
+            await Dispatcher!.SendAsync(new KeptTally($"{tag}:far", "globex"), new Member("root", null, Admin: true), ct);
+        }
     }
 }

@@ -400,8 +400,10 @@ public sealed class FeedTests(OwnPostgresFixture postgres) : IClassFixture<OwnPo
         var held = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
         var again = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
         await RunAsync(holder, "rollback");
+        var after = await dispatcher.SendAsync(new KeptDispatchesAdmitted(tenant), member, Ct);
 
-        Assert.Equal((1, 1, 2, 3), (warmed.Value, kept.Value, held.Value, again.Value));
+        // Neither held call kept what it read over the result kept before.
+        Assert.Equal((1, 1, 2, 3, 1), (warmed.Value, kept.Value, held.Value, again.Value, after.Value));
     }
 
     /// <summary>A page as its rows' bodies, and whether it says rows are waiting.</summary>
