@@ -18,13 +18,13 @@ public static class LeveeServiceCollectionExtensions
         configure?.Invoke(options);
         // Checked here: a detached teller has no caller to throw to.
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(options.CredentialOpeningTimeout, TimeSpan.Zero, nameof(LeveeOptions.CredentialOpeningTimeout));
-        services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals));
+        services.AddSingleton(new OperationCatalogPart(catalog.All, catalog.Refusals, [.. catalog.AccessWords]));
         // The generated catalog, whatever was registered before: a catalog built by hand claims flags no rule checked.
         services.RemoveAll<OperationCatalog>();
         services.AddSingleton(provider =>
         {
             var parts = provider.GetServices<OperationCatalogPart>().ToList();
-            return new OperationCatalog(parts.SelectMany(p => p.Operations), parts.SelectMany(p => p.Refusals));
+            return new OperationCatalog(parts.SelectMany(p => p.Operations), parts.SelectMany(p => p.Refusals), parts.SelectMany(p => p.Words));
         });
         services.AddSingleton(options);
         services.TryAddSingleton(TimeProvider.System);
@@ -54,10 +54,19 @@ public static class LeveeServiceCollectionExtensions
     /// More operations in the catalog: a test's own, on top of the app's composition. The catalog is the sum of every part;
     /// a name in two parts fails when it's first resolved.
     /// </summary>
-    public static IServiceCollection AddLeveePart(this IServiceCollection services, IEnumerable<OperationDescriptor> operations)
+    public static IServiceCollection AddLeveePart(this IServiceCollection services, IEnumerable<OperationDescriptor> operations) =>
+        AddLeveePart(services, operations, []);
+
+    /// <summary>
+    /// More operations in the catalog, and the access words' lines their project declares (<see cref="AccessWordAttribute"/>),
+    /// judged with every other part's: a word described in two parts fails when the catalog is first resolved.
+    /// </summary>
+    public static IServiceCollection AddLeveePart(this IServiceCollection services, IEnumerable<OperationDescriptor> operations,
+        IEnumerable<KeyValuePair<string, string>> words)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(operations);
-        return services.AddSingleton(new OperationCatalogPart([.. operations]));
+        ArgumentNullException.ThrowIfNull(words);
+        return services.AddSingleton(new OperationCatalogPart([.. operations], null, [.. words]));
     }
 }

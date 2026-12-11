@@ -3478,6 +3478,45 @@ internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploy
 ```
 <!-- end-snippet -->
 
+## LEVEE154: An access word is described once, where it's declared
+
+A person letting an app act for them reads each access word it asks for, and an operation's summary says what the code
+does, not what they're allowing. So a word is described once, in the one line the consent page shows them,
+`[assembly: AccessWord("member", "...")]`, beside the operations that declare it; `catalog.json` and OpenAPI
+(`x-levee-access-description`) publish the same line.
+
+- **Beside an operation of its word:** in a project at least one of whose own operations declares the word, internal
+  ones included. A word several Contracts projects share is described in one of them. A line anywhere else would be
+  read by a catalog that doesn't hold its operations, and missed by one that does.
+- **Once:** a word described twice, in one project or in two a composition holds, would show a person one of two lines.
+  The build refuses both where it sees them, and the catalog again as it's made, for an assembly the build didn't judge.
+- **One line:** not blank, with no line break, written to the person consenting.
+
+A word no line describes is built as before: most words never reach a consent page. One a third-party resource offers
+(`.LeveeResource(...)`) does, so the Host doesn't start until it's described. A line changed is a description changed:
+`levee diff` lists it, never as breaking.
+
+Wrong: a line for a word no operation of the project declares.
+
+<!-- snippet: levee154-wrong -->
+```csharp
+// Wrong: a line for a word no operation here declares; the notes' operations declare member.
+[assembly: AccessWord("notes", "Read and change your notes.")]
+```
+<!-- end-snippet -->
+
+Right: the word described beside the operations that declare it.
+
+<!-- snippet: access-word -->
+```csharp
+// What a member lets a connected app do with each word a resource offers: the one line the consent page shows them.
+[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, its notes, bills, keys and connected services included.")]
+```
+<!-- end-snippet -->
+```csharp
+// What a member lets a connected app do with each word a resource offers: the one line the consent page shows them.
+[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, its notes, bills, keys and connected services included.")]
+
 ## LEVEE162: A cached read reads no verified address
 
 `[Cached]` keeps a read's result until a write in its partition commits. What verifies an address commits in no

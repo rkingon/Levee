@@ -71,6 +71,11 @@ internal static partial class CatalogCommand
                 o.Handled ? "yes" : "NO", o.Event is null ? "" : o.Event.Name ?? "none", o.Summary,
             })]);
         }
+        if (catalog.Access.Count > 0)
+        {
+            await output.WriteLineAsync();
+            await TableAsync(output, ["ACCESS", "LINE"], [.. catalog.Access.Select(a => new[] { a.Key, a.Value })]);
+        }
         if (catalog.Events.Count > 0)
         {
             await output.WriteLineAsync();
@@ -173,6 +178,9 @@ internal static partial class CatalogCommand
         /// <summary>What each process's job keeps; none in a catalog from before they were published.</summary>
         public IReadOnlyList<ProcessView> Processes { get; init; } = [];
 
+        /// <summary>Each described access word's line, by the word (<c>[assembly: AccessWord]</c>); none in a catalog from before they were published.</summary>
+        public IReadOnlyDictionary<string, string> Access { get; init; } = new SortedDictionary<string, string>(StringComparer.Ordinal);
+
         /// <summary>Each status a vendor action in the build reads its answer by: what a test may answer, never written.</summary>
         [JsonIgnore]
         public IReadOnlyList<VendorMap> Maps { get; init; } = [];
@@ -196,10 +204,11 @@ internal static partial class CatalogCommand
     /// <param name="Codes">The declared codes a test asserts it fails with, on its send's result.</param>
     internal sealed record OperationTested(bool Sent, IReadOnlyList<string> Codes);
 
-    /// <summary>A catalog with events, processes or what's tested, as it's written; one with none of them is the list of its operations alone.</summary>
+    /// <summary>A catalog with events, processes, what's tested or access words' lines, as it's written; one with none of them is the list of its operations alone.</summary>
     private sealed record WithEvents(IReadOnlyList<OperationView> Operations, IReadOnlyList<EventView> Events,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TestedView? Tested = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProcessView>? Processes = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProcessView>? Processes = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Access = null);
 
     private sealed class CatalogJson : JsonConverter<CatalogView>
     {
@@ -209,19 +218,21 @@ internal static partial class CatalogCommand
             JsonTokenType.StartObject when JsonSerializer.Deserialize<WithEvents>(ref reader, options) is { } read => new(read.Operations, read.Events, read.Tested)
             {
                 Processes = read.Processes ?? [],
+                Access = read.Access ?? new SortedDictionary<string, string>(StringComparer.Ordinal),
             },
             _ => throw new JsonException("A catalog is the list of its operations, or an object of its operations and its events."),
         };
 
         public override void Write(Utf8JsonWriter writer, CatalogView value, JsonSerializerOptions options)
         {
-            if (value.Events.Count == 0 && value.Tested is null && value.Processes.Count == 0)
+            if (value.Events.Count == 0 && value.Tested is null && value.Processes.Count == 0 && value.Access.Count == 0)
             {
                 JsonSerializer.Serialize(writer, value.Operations, options);
             }
             else
             {
-                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events, value.Tested, value.Processes.Count == 0 ? null : value.Processes), options);
+                JsonSerializer.Serialize(writer, new WithEvents(value.Operations, value.Events, value.Tested, value.Processes.Count == 0 ? null : value.Processes,
+                    value.Access.Count == 0 ? null : new SortedDictionary<string, string>(value.Access.ToDictionary(), StringComparer.Ordinal)), options);
             }
         }
     }
@@ -409,7 +420,54 @@ internal static partial class CatalogCommand
             .Select(g => g.First())
             .OrderBy(p => p.Name, StringComparer.Ordinal)
             .ToList();
-        return new(views, events) { Maps = maps, Unmapped = unmapped, Processes = processes };
+        // A line is declared beside an operation of its word (LEVEE154), so it's read from the assemblies whose operations are served.
+        var access = Access(owners is null ? roled : roled.Where(a => owners.Contains(a.FullName)), views);
+        return new(views, events) { Maps = maps, Unmapped = unmapped, Processes = processes, Access = access };
+    }
+
+    /// <summary>
+    /// The lines of the words <paramref name="served"/> declare, each judged as the build judges it where it's declared: one line,
+    /// once, beside an operation of its word; one that isn't is refused, as the build would have refused it.
+    /// </summary>
+    private static SortedDictionary<string, string> Access(IEnumerable<Assembly> owners, IReadOnlyList<OperationView> served)
+    {
+        var lines = new List<(string Word, string Line, string Assembly)>();
+        foreach (var assembly in owners)
+        {
+            if (assembly.GetCustomAttributesData().Where(d => d.AttributeType.FullName == "Levee.AccessWordAttribute").ToList() is not { Count: > 0 } described)
+            {
+                continue;
+            }
+            var declared = Types(assembly)
+                .Select(t => t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.OperationAttribute")?.ConstructorArguments)
+                .Select(a => a is { Count: 2 } ? a[1].Value as string : null)
+                .OfType<string>()
+                .ToHashSet(StringComparer.Ordinal);
+            var name = assembly.GetName().Name!;
+            foreach (var attribute in described)
+            {
+                var (word, line) = (attribute.ConstructorArguments[0].Value as string, attribute.ConstructorArguments[1].Value as string);
+                if (AccessLines.Unfit(word, line) is { } why)
+                {
+                    throw new CliException($"{name} describes the access word '{word}' by a line that can't be shown to a person consenting: {why}. "
+                        + $"Fix: one line, written to them, [assembly: AccessWord(\"{(string.IsNullOrWhiteSpace(word) ? "<your.access>" : word)}\", \"<YourLine>\")] (LEVEE154).");
+                }
+                if (!declared.Contains(word!))
+                {
+                    throw new CliException($"{name} describes the access word '{word}', and no operation of {name} declares it. "
+                        + $"Fix: move its [assembly: AccessWord] to the project whose own operations declare '{word}', or remove it if none does (LEVEE154).");
+                }
+                lines.Add((word!, line!, name));
+            }
+        }
+        if (lines.GroupBy(l => l.Word, StringComparer.Ordinal).FirstOrDefault(g => g.Count() > 1) is { } twice)
+        {
+            var assemblies = twice.Select(l => l.Assembly).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            throw new CliException($"The access word '{twice.Key}' is described {(assemblies.Count == 1 ? $"{twice.Count()} times in {assemblies[0]}" : $"in {string.Join(" and ", assemblies)}")}, "
+                + $"and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord(\"{twice.Key}\", \"<YourLine>\")] (LEVEE154).");
+        }
+        var words = served.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
+        return new(lines.Where(l => words.Contains(l.Word)).ToDictionary(l => l.Word, l => l.Line, StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     /// <summary>A process as the generator wrote what its job keeps, named as the worker resolves a queued job's: its input's type and assembly.</summary>

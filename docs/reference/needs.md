@@ -99,6 +99,7 @@ what's still missing as Levee's gap.
 - [The app's own facts about an operation (which agent may call it, its feature)](#the-apps-own-facts-about-an-operation-which-agent-may-call-it-its-feature) → an app attribute marked `[OperationMetadata]`
 - [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
+- [What an access word lets an app do, said to the person consenting](#what-an-access-word-lets-an-app-do-said-to-the-person-consenting) → `[assembly: AccessWord(word, description)]` in Contracts
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)](#who-holds-an-email-or-phone-number-for-the-platforms-own-work-suppression-by-address-a-support-lookup) → `IAddressHolders.HolderAsync` in a platform operation
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
@@ -460,6 +461,10 @@ what's still missing as Levee's gap.
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 
 - `IConsents`: o.ThirdPartyClients() on AddLeveeIdentity; MapMcp(...).LeveeResource("&lt;YourName>", "&lt;your.access>"); [SignedIn(Caller.Delegate)] record (string Subject, string ScopeKey, string Client, IReadOnlySet&lt;string> Access) : Principal(Subject), IDelegatePrincipal; IConsents.MineAsync(), RevokeAsync(id). ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
+
+### What an access word lets an app do, said to the person consenting
+
+- `[AccessWord]`: [assembly: AccessWord("&lt;your.access>", "&lt;YourLine>")] in Contracts, once per word, one line written to the person consenting; every word a .LeveeResource(...) offers needs one. ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
 
 ### Who changed a record, and when
 

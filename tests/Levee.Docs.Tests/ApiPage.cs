@@ -63,15 +63,13 @@ internal static partial class ReferencePages
         return text.ToString();
     }
 
-    // A shipped line an Unshipped *REMOVED* names is gone from what the package declares.
     private static IEnumerable<ApiLine> ApiLines(string package)
     {
-        var lines = new[] { "PublicAPI.Shipped.txt", "PublicAPI.Unshipped.txt" }
-            .SelectMany(f => File.ReadAllLines(Repo.Path("src", package, f)))
-            .Where(l => l.Length > 0 && !l.StartsWith('#'))
-            .ToList();
-        var removed = lines.Where(l => l.StartsWith("*REMOVED*", StringComparison.Ordinal)).Select(l => l["*REMOVED*".Length..]).ToHashSet(StringComparer.Ordinal);
-        return lines.Where(l => !l.StartsWith("*REMOVED*", StringComparison.Ordinal) && !removed.Contains(l))
+        const string Removed = "*REMOVED*";
+        var lines = new[] { "PublicAPI.Shipped.txt", "PublicAPI.Unshipped.txt" }.SelectMany(f => File.ReadAllLines(Repo.Path("src", package, f))).ToList();
+        // A shipped member an unshipped change removes (a default dropped, a signature changed) is no longer what an app writes against.
+        var removed = lines.Where(l => l.StartsWith(Removed, StringComparison.Ordinal)).Select(l => l[Removed.Length..]).ToHashSet(StringComparer.Ordinal);
+        return lines.Where(l => l.Length > 0 && !l.StartsWith('#') && !l.StartsWith(Removed, StringComparison.Ordinal) && !removed.Contains(l))
             .Distinct(StringComparer.Ordinal)
             .Select(ApiLine.Parse);
     }

@@ -1205,7 +1205,8 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
   `openid`, `profile` and `offline_access` are never words, so a connector asking only those is asked for the resource's
   own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
-  each as its operations' summaries say, and the member's partitions to choose from, each by the name
+  each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
+  registering itself) and that who runs it hasn't been verified, and the member's partitions to choose from, each by the name
   `t.PartitionNames(...)` gives it, asked only of partitions the member belongs to as the page shows them, its key where
   the app names none. It grants only words the member's role there grants (`access.beyond_issuer` otherwise, as
   `invalid_scope`), and is answered once.
@@ -1231,6 +1232,24 @@ origin. A connector developed beside the Host serves its metadata document from 
 `ThirdPartyClients(..., localhost: builder.Environment.IsDevelopment())`: Development's alone, with the issuer and every
 address the Host listens on loopback, refused at start anywhere else. A client with no document registers itself where
 `t.DynamicRegistration()` allows it.
+
+### An access word's line
+
+Each word a resource offers is described once, in the line the consent page shows the member, beside the operations that
+declare it in Contracts:
+
+<!-- snippet: access-word -->
+```csharp
+// What a member lets a connected app do with each word a resource offers: the one line the consent page shows them.
+[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, its notes, bills, keys and connected services included.")]
+```
+<!-- end-snippet -->
+
+A Host whose resource offers a word no line describes doesn't start. The same line is `catalog.json`'s `access` and
+OpenAPI's `x-levee-access-description` ([Clients](clients.md)). MCP's `tools/list` describes tools, each by its
+operation's summary: a delegate's call of a tool its token lacks is answered 403 with the word as the scope it needs, and
+a client that asks for it, where the resource offers it, reaches the consent page, where its line is
+([the decision](decisions/an-access-word-described-once.md)).
 
 ## Resource servers
 
@@ -1481,10 +1500,12 @@ first token, as any client is, and read only by this release's Hosts.
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape (staff that are members, or
   not recorded as operators, included), two of a kind, or outside where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); a principal made
-  anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012).
+  anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012); an access
+  word's line anywhere but beside an operation of its word, twice, or not one line
+  ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
 - **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
-  declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
+  declares or no line describes, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
   outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that

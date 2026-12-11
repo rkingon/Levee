@@ -59,6 +59,10 @@ internal sealed class LeveeOperationTransformer : IOpenApiOperationTransformer
         operation.Extensions ??= new Dictionary<string, IOpenApiExtension>();
         operation.Extensions["x-levee-operation"] = new JsonNodeExtension(JsonValue.Create(d.Name));
         operation.Extensions["x-levee-access"] = new JsonNodeExtension(JsonValue.Create(d.Access));
+        if (catalog.AccessWords.TryGetValue(d.Access, out var line))
+        {
+            operation.Extensions["x-levee-access-description"] = new JsonNodeExtension(JsonValue.Create(line));
+        }
         operation.Extensions["x-levee-effects"] = new JsonNodeExtension(JsonValue.Create(EffectsJson.Name(d.Effects)));
         // What a client may branch on: a string, since a code a handler fails with undeclared still reaches the caller.
         var codes = d.Errors.Concat(catalog.Refusals).Concat(LeveeErrors.All)
