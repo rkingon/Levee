@@ -434,7 +434,7 @@ public sealed class OperationCatalog
     private static FrozenDictionary<string, string> Described(IReadOnlyList<OperationDescriptor> operations, IReadOnlyList<KeyValuePair<string, string>> words)
     {
         var declared = operations.Select(o => o.Access).ToHashSet(StringComparer.Ordinal);
-        var refused = words.Select(w => AccessLines.Unfit(w.Key, w.Value) is { } why ? ContractChecks.WordUnfit.Format(w.Key, why) : null)
+        var refused = words.Select(w => AccessLines.Unfit(w.Key, w.Value) is { } why ? ContractChecks.WordUnfit.Format(string.IsNullOrWhiteSpace(w.Key) ? "<your.access>" : w.Key, why) : null)
             .Concat(words.GroupBy(w => w.Key, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => ContractChecks.WordDescribedTwice.Format(g.Key, g.Count())))
             .Concat(words.Select(w => w.Key).Distinct(StringComparer.Ordinal).Where(w => !declared.Contains(w)).Select(w => ContractChecks.WordUndeclared.Format(w)))
             .OfType<string>().ToList();

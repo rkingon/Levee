@@ -27,7 +27,7 @@ public sealed class AccessWordTests
             new OperationCatalog([Echoing("member")], words: [Line("member", "Read your notes."), Line("member", "Read and write your notes.")]));
 
         Assert.Equal("The access word 'member' is described 2 times, and a person consenting reads one line for it. "
-            + "Fix: keep one [assembly: AccessWord(\"member\", \"<YourLine>\")], in the Contracts project whose operations declare it (LEVEE154).", refused.Message);
+            + "Fix: keep one [assembly: AccessWord(\"member\", \"<YourLine>\")], in the project whose own operations declare it (LEVEE154).", refused.Message);
     }
 
     [Fact]

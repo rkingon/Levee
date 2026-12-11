@@ -6,7 +6,7 @@ from: a consumer
 
 # An access word described once, and a third-party client's provenance on its consent
 
-Built: `[assembly: AccessWord("member", "Read and change your tenant's notes and teams, as you can yourself.")]`, the
+Built: `[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, ...")]`, the
 one line a person reads for a word, declared once in a project whose own operations declare it, in Contracts beside them
 (LEVEE154: beside an operation of its word, once, one line). The consent page shows each word it asks for by that line,
 in place of the summaries of every operation that declares it, and a Host whose resource (`.LeveeResource(...)`) offers a
@@ -26,8 +26,8 @@ consent page.
 
 Where a line reaches, and where it doesn't:
 - **MCP:** `tools/list` describes tools, each by its operation's summary. A delegate's call of a tool its token lacks is
-  answered 403 by the resource's gate, the challenge naming the scope it needs; a client that asks for it reaches the
-  consent page, where the line is. MCP has no place of its own where a client shows a permission.
+  answered 403 by the resource's gate, the challenge naming the scope it needs; a client that asks for it, where the
+  resource offers it, reaches the consent page, where the line is. MCP has no place of its own where a client shows a permission.
 - **Protected-resource metadata:** `scopes_supported` lists the words, as RFC 9728 has it, with no description.
 - **A Contracts project's client catalog:** its own lines alone, so its metadata accounts for every line it holds. A word
   described in another project is described in the Host's catalog, which is the one consent reads.

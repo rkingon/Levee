@@ -890,12 +890,12 @@ internal static class Descriptors
     public static readonly DiagnosticDescriptor AccessWordTwice = Rule(
         "LEVEE154", "An access word is described once, where it's declared",
         "The access word '{0}' is described {1}, and a person consenting reads one line for it. "
-        + "Fix: keep one [assembly: AccessWord(\"{0}\", \"<YourLine>\")], in one Contracts project whose operations declare '{0}'");
+        + "Fix: keep one [assembly: AccessWord(\"{0}\", \"<YourLine>\")], in one project whose own operations declare '{0}'");
 
     public static readonly DiagnosticDescriptor AccessWordUndeclared = Rule(
         "LEVEE154", "An access word is described once, where it's declared",
         "The access word '{0}' is described in {1}, and no operation of {1} declares it: its line belongs beside the operations it describes. "
-        + "Fix: move [assembly: AccessWord(\"{0}\", \"<YourLine>\")] to the Contracts project whose operations declare '{0}', or remove it if none does");
+        + "Fix: move [assembly: AccessWord(\"{0}\", \"<YourLine>\")] to the project whose own operations declare '{0}', or remove it if none does");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =

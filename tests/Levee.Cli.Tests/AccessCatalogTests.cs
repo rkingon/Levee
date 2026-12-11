@@ -89,6 +89,19 @@ public sealed class AccessCatalogTests
     }
 
     [Fact]
+    public void A_line_edited_alone_is_an_unrecorded_change_until_the_catalog_is_written_again()
+    {
+        var built = Generated.Published(Notes);
+        var published = CatalogFile.Serialize(built with { Access = new SortedDictionary<string, string>(StringComparer.Ordinal) { ["member"] = "Read your notes." } });
+
+        var change = Assert.Single(CatalogDiff.Of(published, "catalog.json", built));
+
+        Assert.Equal((null, false), (change.Operation, change.Breaking));
+        Assert.Equal("the access word 'member' is described as \"Read your team's notes.\", was \"Read your notes.\".", change.Message);
+        Assert.Empty(CatalogDiff.Of(CatalogFile.Serialize(built), "catalog.json", built));
+    }
+
+    [Fact]
     public void Lines_each_side_changed_apart_merge_word_by_word()
     {
         var @base = Of(Lines(("member", "Read your notes."), ("owner", "Run your tenant.")), Op("notes.ping"), Op("tenants.close", "owner"));

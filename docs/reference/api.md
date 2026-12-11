@@ -17,7 +17,7 @@ there to write it with.
 - `Principal { get; init; } -> Levee.Principal!`
 - `Scope { get; init; } -> Levee.WorkScope!`
 
-**`Levee.AccessWordAttribute`**: What an access word lets a caller do, in the one line a person reads before letting an app act for them: the consent page shows it, and `catalog.json` and OpenAPI publish it. Declared once in the app (LEVEE154), in the Contracts project whose operations declare the word or one they reference; a word a third-party resource offers needs one, or the Host doesn't start.
+**`Levee.AccessWordAttribute`**: What an access word lets a caller do, in the one line a person reads before letting an app act for them: the consent page shows it, and `catalog.json` and OpenAPI publish it. Declared once in the app (LEVEE154), in a project whose own operations declare the word (Contracts, or Application for an internal one); a word a third-party resource offers needs one, or the Host doesn't start.
 
 - `AccessWordAttribute(string! word, string! description) -> void`
 - `Description { get; } -> string!`
@@ -1023,7 +1023,6 @@ there to write it with.
 - `All { get; } -> System.Collections.Generic.IReadOnlyList<Levee.OperationDescriptor!>!`
 - `Find(System.Type! inputType) -> Levee.OperationDescriptor?`
 - `Find(string! name) -> Levee.OperationDescriptor?`
-- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null) -> void`
 - `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>? words = null) -> void`
 - `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals) -> void`
 - `Refusals { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`: What any operation may be refused with before it runs: the access policy's and admissions' declared codes.

@@ -1205,14 +1205,14 @@ declare it in Contracts:
 <!-- snippet: access-word -->
 ```csharp
 // What a member lets a connected app do with each word a resource offers: the one line the consent page shows them.
-[assembly: AccessWord("member", "Read and change your tenant's notes and teams, as you can yourself.")]
+[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, its notes, bills, keys and connected services included.")]
 ```
 <!-- end-snippet -->
 
 A Host whose resource offers a word no line describes doesn't start. The same line is `catalog.json`'s `access` and
 OpenAPI's `x-levee-access-description` ([Clients](clients.md)). MCP's `tools/list` describes tools, each by its
 operation's summary: a delegate's call of a tool its token lacks is answered 403 with the word as the scope it needs, and
-a client that asks for it reaches the consent page, where its line is
+a client that asks for it, where the resource offers it, reaches the consent page, where its line is
 ([the decision](decisions/an-access-word-described-once.md)).
 
 ## Resource servers

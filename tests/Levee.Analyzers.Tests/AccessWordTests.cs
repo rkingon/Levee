@@ -68,7 +68,7 @@ public sealed class AccessWordTests
 
         Assert.Equal(["LEVEE154", "LEVEE154"], output.Ids);
         Assert.Equal("The access word 'member' is described 2 times in App.Notes.Contracts, and a person consenting reads one line for it. "
-            + "Fix: keep one [assembly: AccessWord(\"member\", \"<YourLine>\")], in one Contracts project whose operations declare 'member' (dotnet levee explain LEVEE154)",
+            + "Fix: keep one [assembly: AccessWord(\"member\", \"<YourLine>\")], in one project whose own operations declare 'member' (dotnet levee explain LEVEE154)",
             Message(output.Errors[0]));
     }
 
@@ -80,7 +80,7 @@ public sealed class AccessWordTests
         var refused = Assert.Single(output.Errors);
         Assert.Equal("LEVEE154", refused.Id);
         Assert.Equal("The access word 'notes.read' is described in App.Notes.Contracts, and no operation of App.Notes.Contracts declares it: its line belongs beside the "
-            + "operations it describes. Fix: move [assembly: AccessWord(\"notes.read\", \"<YourLine>\")] to the Contracts project whose operations declare 'notes.read', "
+            + "operations it describes. Fix: move [assembly: AccessWord(\"notes.read\", \"<YourLine>\")] to the project whose own operations declare 'notes.read', "
             + "or remove it if none does (dotnet levee explain LEVEE154)", Message(refused));
         Assert.Contains("AccessWord(\"notes.read\"", refused.Location.SourceTree!.ToString().Substring(refused.Location.SourceSpan.Start, refused.Location.SourceSpan.Length),
             StringComparison.Ordinal);
@@ -89,6 +89,8 @@ public sealed class AccessWordTests
     [Theory]
     [InlineData("\"\"", "its line says nothing")]
     [InlineData("\"Read your notes.\\nAnd write them.\"", "its line breaks across lines")]
+    [InlineData("\"Read your notes.\\vAnd write them.\"", "its line breaks across lines")]
+    [InlineData("\"Read your notes.\\fAnd write them.\"", "its line breaks across lines")]
     public async Task A_line_a_person_cant_read_as_one_is_refused(string line, string why)
     {
         var output = await Probe.CompileAsync("Contracts", Contracts("Notes", $"[assembly: AccessWord(\"member\", {line})]"), "App.Notes.Contracts", Levee);
@@ -96,6 +98,16 @@ public sealed class AccessWordTests
         var refused = Assert.Single(output.Errors);
         Assert.Equal($"The access word 'member' is described by a line that can't be shown to a person consenting: {why}. Fix: one line, written to them, saying what "
             + "they let an app do: [assembly: AccessWord(\"member\", \"<YourLine>\")] (dotnet levee explain LEVEE154)", Message(refused));
+    }
+
+    [Fact]
+    public async Task A_line_for_no_word_is_fixed_with_the_word_its_operations_declare()
+    {
+        var output = await Probe.CompileAsync("Contracts", Contracts("Notes", """[assembly: AccessWord(" ", "Read your team's notes.")]"""), "App.Notes.Contracts", Levee);
+
+        var refused = Assert.Single(output.Errors);
+        Assert.Contains("it names no word. Fix: one line, written to them, saying what they let an app do: [assembly: AccessWord(\"<your.access>\", \"<YourLine>\")]",
+            Message(refused), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -952,9 +952,9 @@ The access word '…' is described by a line that can't be shown to a person con
 ```
 
 ```text wrap
-The access word '…' is described …, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in one Contracts project whose operations declare '…'
+The access word '…' is described …, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in one project whose own operations declare '…'
 ```
 
 ```text wrap
-The access word '…' is described in …, and no operation of … declares it: its line belongs beside the operations it describes. Fix: move [assembly: AccessWord("…", "<YourLine>")] to the Contracts project whose operations declare '…', or remove it if none does
+The access word '…' is described in …, and no operation of … declares it: its line belongs beside the operations it describes. Fix: move [assembly: AccessWord("…", "<YourLine>")] to the project whose own operations declare '…', or remove it if none does
 ```

@@ -434,24 +434,28 @@ internal static partial class CatalogCommand
         var lines = new List<(string Word, string Line, string Assembly)>();
         foreach (var assembly in owners)
         {
+            if (assembly.GetCustomAttributesData().Where(d => d.AttributeType.FullName == "Levee.AccessWordAttribute").ToList() is not { Count: > 0 } described)
+            {
+                continue;
+            }
             var declared = Types(assembly)
                 .Select(t => t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.OperationAttribute")?.ConstructorArguments)
                 .Select(a => a is { Count: 2 } ? a[1].Value as string : null)
                 .OfType<string>()
                 .ToHashSet(StringComparer.Ordinal);
             var name = assembly.GetName().Name!;
-            foreach (var described in assembly.GetCustomAttributesData().Where(d => d.AttributeType.FullName == "Levee.AccessWordAttribute"))
+            foreach (var attribute in described)
             {
-                var (word, line) = (described.ConstructorArguments[0].Value as string, described.ConstructorArguments[1].Value as string);
+                var (word, line) = (attribute.ConstructorArguments[0].Value as string, attribute.ConstructorArguments[1].Value as string);
                 if (AccessLines.Unfit(word, line) is { } why)
                 {
                     throw new CliException($"{name} describes the access word '{word}' by a line that can't be shown to a person consenting: {why}. "
-                        + $"Fix: one line, written to them, [assembly: AccessWord(\"{word}\", \"<YourLine>\")] (LEVEE154).");
+                        + $"Fix: one line, written to them, [assembly: AccessWord(\"{(string.IsNullOrWhiteSpace(word) ? "<your.access>" : word)}\", \"<YourLine>\")] (LEVEE154).");
                 }
                 if (!declared.Contains(word!))
                 {
                     throw new CliException($"{name} describes the access word '{word}', and no operation of {name} declares it. "
-                        + $"Fix: move its [assembly: AccessWord] to the Contracts project whose operations declare '{word}', or remove it if none does (LEVEE154).");
+                        + $"Fix: move its [assembly: AccessWord] to the project whose own operations declare '{word}', or remove it if none does (LEVEE154).");
                 }
                 lines.Add((word!, line!, name));
             }

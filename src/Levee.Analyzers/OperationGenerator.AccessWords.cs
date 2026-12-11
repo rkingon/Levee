@@ -63,7 +63,7 @@ public sealed partial class OperationGenerator
             var at = own ? line.Location : Location.None;
             if (AccessLines.Unfit(line.Word, line.Line) is { } why)
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.AccessWordUnfit, at, line.Word, own ? why : $"{why} (in {line.Assembly})"));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.AccessWordUnfit, at, Named(line.Word), own ? why : $"{why} (in {line.Assembly})"));
             }
             else if (!words.Contains(line.Word))
             {
@@ -84,6 +84,9 @@ public sealed partial class OperationGenerator
         }
         return [.. kept.GroupBy(l => l.Word, StringComparer.Ordinal).Where(g => g.Count() == 1).Select(g => g.Single())];
     }
+
+    /// <summary>A word as a Fix names it: a blank one is the placeholder for the word its operations declare.</summary>
+    private static string Named(string word) => string.IsNullOrWhiteSpace(word) ? "<your.access>" : word;
 
     private static IEnumerable<WordLine> Lines(IAssemblySymbol assembly) => assembly.GetAttributes()
         .Where(a => a.AttributeClass?.ToDisplayString() == AccessWordAttribute && a.ConstructorArguments.Length == 2)

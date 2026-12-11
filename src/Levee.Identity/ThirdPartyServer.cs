@@ -281,7 +281,7 @@ internal static class ThirdPartyChecks
 
     public static readonly StartupCheck UndescribedWord = new("Security",
         "The resource {0} offers '{1}', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word "
-        + "and nothing a person reads. Fix: describe it once, in the Contracts project whose operations declare it, "
+        + "and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, "
         + "[assembly: AccessWord(\"{1}\", \"<YourLine>\")], a line saying what they let an app do (LEVEE154).");
 
     public static readonly StartupCheck Untaken = new("Security",

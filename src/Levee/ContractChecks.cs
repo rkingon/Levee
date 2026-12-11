@@ -36,7 +36,7 @@ internal static class ContractChecks
 
     public static readonly StartupCheck WordDescribedTwice = new(Area,
         "The access word '{0}' is described {1} times, and a person consenting reads one line for it. "
-        + "Fix: keep one [assembly: AccessWord(\"{0}\", \"<YourLine>\")], in the Contracts project whose operations declare it (LEVEE154).");
+        + "Fix: keep one [assembly: AccessWord(\"{0}\", \"<YourLine>\")], in the project whose own operations declare it (LEVEE154).");
 
     public static readonly StartupCheck WordUndeclared = new(Area,
         "The access word '{0}' is described, and no operation of the catalog declares it, so its line describes nothing a caller can be granted. "

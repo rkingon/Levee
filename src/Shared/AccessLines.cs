@@ -6,7 +6,7 @@ namespace Levee;
 /// </summary>
 internal static class AccessLines
 {
-    private static readonly char[] Breaks = ['\r', '\n', (char)0x85, (char)0x2028, (char)0x2029];
+    private static readonly char[] Breaks = ['\r', '\n', '\v', '\f', (char)0x85, (char)0x2028, (char)0x2029];
 
     /// <summary>Why <paramref name="word"/>'s <paramref name="line"/> can't be shown as one line, or null when it can.</summary>
     public static string? Unfit(string? word, string? line) =>

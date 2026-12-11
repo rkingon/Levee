@@ -1,6 +1,7 @@
 // The words the third-party Host's resources offer, each in the line its consent page shows.
 [assembly: Levee.AccessWord("integration", "Read and touch the tenant's integration probes.")]
 [assembly: Levee.AccessWord("keys", "Issue the tenant's keys and hand its clients over.")]
+[assembly: Levee.AccessWord("member.read", "Read the tenant's members.")]
 
 namespace Levee.IntegrationTests;
 

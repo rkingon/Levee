@@ -322,7 +322,7 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 ### Word described twice
 
 ```text wrap
-The access word '…' is described … times, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in the Contracts project whose operations declare it (LEVEE154).
+The access word '…' is described … times, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in the project whose own operations declare it (LEVEE154).
 ```
 
 ### Word undeclared
@@ -960,7 +960,7 @@ AddLeveeIdentity declares a password's second factor and no code to send for it.
 ### Undescribed word
 
 ```text wrap
-The resource … offers '…', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word and nothing a person reads. Fix: describe it once, in the Contracts project whose operations declare it, [assembly: AccessWord("…", "<YourLine>")], a line saying what they let an app do (LEVEE154).
+The resource … offers '…', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord("…", "<YourLine>")], a line saying what they let an app do (LEVEE154).
 ```
 
 ### Unknown word

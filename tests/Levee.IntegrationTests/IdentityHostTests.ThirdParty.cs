@@ -658,17 +658,17 @@ public sealed partial class IdentityHostTests
         Assert.Contains("It registered itself here, under the name it gave; who runs it hasn't been verified.", registeredPage, StringComparison.Ordinal);
         Assert.DoesNotContain("Its name is the one its own document", registeredPage, StringComparison.Ordinal);
 
-        // A request asked before a deploy took a word off the resource: asked again, never shown with a word it can't describe.
+        // A request asked before a deploy took a word off the resource (member.read, still described): asked again, never shown with it.
         await using (var owner = new NpgsqlConnection(db.Owner))
         {
             await owner.OpenAsync(Ct);
-            await using var stale = new NpgsqlCommand("update identity.levee_consent_requests set request = jsonb_set(request, '{levee_words}', '\"integration gone\"') where id = $1", owner);
+            await using var stale = new NpgsqlCommand("update identity.levee_consent_requests set request = jsonb_set(request, '{levee_words}', '\"integration member.read\"') where id = $1", owner);
             stale.Parameters.Add(new() { Value = Guid.Parse(System.Web.HttpUtility.ParseQueryString(new Uri(new Uri(Origin), asked.Headers.Location!).Query)["id"]!) });
             Assert.Equal(1, await stale.ExecuteNonQueryAsync(Ct));
         }
         var refused = await PageAsync(asked);
         Assert.Contains("That request isn't one waiting for your answer. Start again from the app.", refused, StringComparison.Ordinal);
-        Assert.DoesNotContain("<code>gone</code>", refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("<code>member.read</code>", refused, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -684,7 +684,7 @@ public sealed partial class IdentityHostTests
         var undescribed = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
             map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
         Assert.Equal("The resource Elsewhere offers 'signed-in', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the "
-            + "word and nothing a person reads. Fix: describe it once, in the Contracts project whose operations declare it, [assembly: AccessWord(\"signed-in\", "
+            + "word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord(\"signed-in\", "
             + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
         Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
