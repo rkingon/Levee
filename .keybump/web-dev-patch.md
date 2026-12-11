@@ -3,9 +3,6 @@ bump: patch
 ---
 
 ## Levee.Web
-- **A post fragment's `[Parameter]` no form field can carry (an enum, a record, a `RenderFragment`) is refused as the
-  web starts**, where it was skipped and always rendered unset: the refusal says the declaration to write
-  ([startup checks](docs/reference/startup-checks.md#fragment-field-unbound)).
 - **A post fragment's nullable field (`int?`, `DateOnly?`) binds:** sent, it's read as its type; sent empty, it's null;
   not sent, the parameter is left as it was. A repeated field's empty values are null in place, and fields a base
   component declares bind too ([the decision](docs/decisions/a-post-fragments-nullable-field.md)).

@@ -9,8 +9,8 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Web.Tests;
 
 /// <summary>
-/// A post fragment's form fields, each bound to the [Parameter] of its name: a nullable value type's empty field is null,
-/// and a parameter no field can carry is refused as the web maps it, never left unset without a word.
+/// A post fragment's form fields, each bound to the [Parameter] of its name, its own or its base's: a nullable value type's
+/// empty field is null, and a route still carries none.
 /// </summary>
 public sealed class FormFieldTests : IAsyncDisposable
 {
@@ -91,17 +91,6 @@ public sealed class FormFieldTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_post_fragments_parameter_no_field_carries_is_refused_as_the_web_maps_it()
-    {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.EnumField)));
-
-        Assert.Contains("is a post fragment ([Fragment(\"/{tenant}/state\", Method = FragmentMethod.Post)]) whose [Parameter] State is a FormFieldTests.Status?, which no form field carries",
-            refused.Message, StringComparison.Ordinal);
-        Assert.Contains("Fix: declare it as a type a field carries", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("[Parameter] public string? State { get; set; }", refused.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public async Task A_field_its_base_declares_binds_as_its_own_does()
     {
         var web = await WebAsync(typeof(Derived));
@@ -110,31 +99,6 @@ public sealed class FormFieldTests : IAsyncDisposable
         using var posted = await web.SendAsync(request, Ct);
 
         Assert.Equal("count=null;note=Ship it", await posted.Content.ReadAsStringAsync(Ct));
-    }
-
-    [Fact]
-    public async Task A_repeated_field_no_field_carries_is_told_to_take_each_as_text()
-    {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.States)));
-
-        Assert.Contains("whose [Parameter] Chosen is a IReadOnlyList<FormFieldTests.Status>, which no form field carries", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("[Parameter] public IReadOnlyList<string> Chosen { get; set; } = [], read as what it means in LoadAsync", refused.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_rectangular_array_is_no_repeated_field_and_is_refused_as_the_web_maps_it()
-    {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.Grid)));
-
-        Assert.Contains("whose [Parameter] Cells is a Int32?[,], which no form field carries", refused.Message, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_parameter_of_a_type_nested_in_a_generic_one_is_refused_naming_it()
-    {
-        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => WebAsync(typeof(Unmapped<int>.Walked)));
-
-        Assert.Contains("whose [Parameter] At is a List<Int32>.Enumerator, which no form field carries", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -189,47 +153,9 @@ public sealed class FormFieldTests : IAsyncDisposable
         [Parameter] public RenderFragment? ChildContent { get; set; }
     }
 
-    public enum Status
-    {
-        Open,
-        Closed,
-    }
-
-    /// <summary>Fragments the web refuses: inside a generic class, so no test that maps this assembly's fragments maps them.</summary>
+    /// <summary>A fragment the web refuses: inside a generic class, so no test that maps this assembly's fragments maps it.</summary>
     private static class Unmapped<T>
     {
-        [Fragment("/{tenant}/state", Method = FragmentMethod.Post)]
-        public sealed class EnumField : ComponentBase
-        {
-            [Parameter] public string Tenant { get; set; } = "";
-
-            [Parameter] public Status? State { get; set; }
-        }
-
-        [Fragment("/{tenant}/states", Method = FragmentMethod.Post)]
-        public sealed class States : ComponentBase
-        {
-            [Parameter] public string Tenant { get; set; } = "";
-
-            [Parameter] public IReadOnlyList<Status> Chosen { get; set; } = [];
-        }
-
-        [Fragment("/{tenant}/grid", Method = FragmentMethod.Post)]
-        public sealed class Grid : ComponentBase
-        {
-            [Parameter] public string Tenant { get; set; } = "";
-
-            [Parameter] public int?[,] Cells { get; set; } = new int?[0, 0];
-        }
-
-        [Fragment("/{tenant}/walked", Method = FragmentMethod.Post)]
-        public sealed class Walked : ComponentBase
-        {
-            [Parameter] public string Tenant { get; set; } = "";
-
-            [Parameter] public List<int>.Enumerator At { get; set; }
-        }
-
         [Fragment("/{tenant}/count/{count}")]
         public sealed class NullableRoute : ComponentBase
         {

@@ -174,9 +174,7 @@ the web and in the shared Web projects it references, and renders it alone, whol
 types (text, a number, a `Guid`, a date, a value object that parses: `IParsable<T>`); a value that doesn't read is a 404.
 A post (`Method = FragmentMethod.Post`) binds its other `[Parameter]`s to its form's fields by name, a repeated field to
 a `T[]` or an `IReadOnlyList<T>`. A nullable value type's field (`int?`, `DateOnly?`) sent empty is null, and a field not
-sent leaves its parameter as it was. A parameter no field can carry (an enum, a record, a `RenderFragment`) is refused as
-the web starts: what the form doesn't send, the fragment loads
-([the decision](decisions/a-post-fragments-nullable-field.md)). The build writes the URL of each as a static `For` on
+sent leaves its parameter as it was ([the decision](decisions/a-post-fragments-nullable-field.md)). The build writes the URL of each as a static `For` on
 the component, its arguments the route's values: `NoteList.For(string tenant)`, `SaveNote.For(string tenant)`.
 
 A fragment loads what it shows before it renders: it derives `Fragment<TData>` (`@inherits
