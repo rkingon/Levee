@@ -323,12 +323,12 @@ internal static partial class GuestMerge
         var properties = context.Properties!;
         var kept = Read(http);
         var log = http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge));
-        var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         if (!properties.Items.TryGetValue(BoundTransfer, out var transfer) || transfer is null)
         {
-            return await UnboundAsync(context, session, kept, log);
+            return await UnboundAsync(context, kept, log);
         }
         var (guest, sid, since) = (properties.Items[BoundGuest]!, properties.Items[BoundSession]!, properties.Items[BoundSince]!);
+        var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         var same = session is { Succeeded: true, Principal: { } principal }
             && principal.FindFirst(LeveeClaims.Subject)?.Value == guest && principal.FindFirst(LeveeClaims.SessionId)?.Value == sid;
         // The browser's session changed under the sign-in (another tab's guest, a sign-out): it stays, and this sign-in writes nothing.
@@ -365,15 +365,18 @@ internal static partial class GuestMerge
     // A sign-in its challenge bound to no guest writes no cookie over one the web made since (another tab's), whose cookie is its
     // only credential, nor leaves one's merge unanswered; the one exception is a guest's link taken again over the very guest it
     // began on, as it was asked to.
-    private static async Task<bool> UnboundAsync(TicketReceivedContext context, AuthenticateResult session, Reference? kept, ILogger log)
+    private static async Task<bool> UnboundAsync(TicketReceivedContext context, Reference? kept, ILogger log)
     {
         var properties = context.Properties!;
         var byLink = properties.Items.TryGetValue(LeveeSignIn.GuestParameter, out var asked) ? asked : null;
-        var over = session is { Succeeded: true, Principal: { } here } && MadeByTheWeb(session.Properties)
+        // The cookie as the browser sent it, unvalidated: a validation would refresh the session and renew its cookie on this
+        // response, written over whatever another tab signed in meanwhile. A guest's lapsed session is still its guest's here.
+        var held = Held(context.HttpContext);
+        var over = held is { Principal: var here } && MadeByTheWeb(held.Properties)
             ? !(byLink == "resume" && properties.Items.TryGetValue(Replaces, out var replaced) && replaced is not null
                 && replaced == here.FindFirst(LeveeClaims.SessionId)?.Value
                 && LeveeClaims.Parse(context.Principal?.FindFirst(LeveeClaims.Caller)?.Value) == Caller.Guest)
-            : !session.Succeeded && kept is not null && byLink is null;
+            : held is null && kept is not null && byLink is null;
         if (over)
         {
             LogGuestMeanwhile(log);
@@ -398,6 +401,14 @@ internal static partial class GuestMerge
             Forget(context.HttpContext);
         }
         return true;
+    }
+
+    private static AuthenticationTicket? Held(HttpContext http)
+    {
+        var cookies = http.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+        return cookies.Cookie.Name is { } name && cookies.CookieManager.GetRequestCookie(http, name) is { Length: > 0 } cookie
+            ? cookies.TicketDataFormat.Unprotect(cookie)
+            : null;
     }
 
     // A sign-in that writes no cookie, and the page to try again from; a bound one's tokens revoked, since nothing holds them now

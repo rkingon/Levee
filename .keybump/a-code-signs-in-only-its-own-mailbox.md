@@ -18,7 +18,7 @@ bump: major
   ([Security](docs/security.md#who-holds-an-address)).
 
 ## Levee.Web
-- **A sign-in begun with no guest writes nothing over one the web made meanwhile:** another tab's guest, or a lapsed
-  guest's merge still to finish, is kept, and the failure page's try is a sign-in that carries it; the provider's session
-  the person already had isn't ended. A guest's link taken again over the guest it began on still replaces it
+- **A sign-in begun with no guest writes nothing over one the web made before it came back:** another tab's guest, or a
+  lapsed guest's merge still to finish, is kept, and the failure page's try is a sign-in that carries it; the provider's
+  session the person already had isn't ended. A guest's link taken again over the guest it began on still replaces it
   ([Sign-in](docs/sign-in.md#guests)).

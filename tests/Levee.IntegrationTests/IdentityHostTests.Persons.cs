@@ -384,7 +384,7 @@ public sealed partial class IdentityHostTests
         await using (connection)
         {
             var verifying = VerifyAsync(http, final);
-            await ClaimWaitedOnAsync(db);
+            await BlockedOnAsync(db, connection);
             await using (var confirm = new NpgsqlCommand("""
                 update identity."AspNetUsers" set "Email" = $1, "NormalizedEmail" = $2, "EmailConfirmed" = true where "Id" = $3
                 """, connection, transaction)
@@ -424,5 +424,23 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(seeded, await CodeSubjectAsync(upper, "email", $"EVE.{local.ToUpperInvariant()}@EXAMPLE.TEST"));
         Assert.Equal(mixed, await CodeSubjectAsync(lower, "email", typed.ToLowerInvariant()));
+    }
+
+    [Fact]
+    public async Task A_registration_by_a_mailbox_another_account_holds_spelled_otherwise_goes_and_the_holder_stays()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords()));
+        var (final, medial) = Confusable();
+        var holder = await PersonAsync(db, medial);
+        using var http = Client(app);
+        using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", final), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
+        var registering = (string)(await OwnerScalarAsync(db, "select subject from identity.levee_registrations order by started_at desc limit 1"))!;
+
+        using var refused = await VerifyAsync(http, final);
+
+        Assert.Contains(NotHere, await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(await FindAsync(app, registering));
+        Assert.Equal((medial, true), ((await FindAsync(app, holder))!.Email, (await FindAsync(app, holder))!.EmailConfirmed));
     }
 }

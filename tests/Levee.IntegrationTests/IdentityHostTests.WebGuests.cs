@@ -465,12 +465,14 @@ public sealed partial class IdentityHostTests
         Assert.NotNull(await FindAsync(host, guest));
     }
 
-    [Fact]
-    public async Task A_sign_in_started_with_no_one_that_comes_back_to_a_guest_another_tab_made_keeps_the_guest_and_its_try_merges_it()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sign_in_started_with_no_one_that_comes_back_to_a_guest_another_tab_made_keeps_the_guest_and_its_try_merges_it(bool refreshDue)
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
-        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
+        var (web, _) = await WebAsync(host, recheck: refreshDue ? TimeSpan.Zero : TimeSpan.FromMinutes(5), client: "funnel");
         await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
         var address = Address();
@@ -483,7 +485,9 @@ public sealed partial class IdentityHostTests
         using var sent = await SendCodeAsync(browser, address, back);
         using var refused = await VerifyAsync(browser, address);
         var page = await refused.Content.ReadAsStringAsync(Ct);
-        var kept = await browser.GetStringAsync("https://web.test/anyone", Ct);
+        // Read as the browser sent it, never refreshed: no renewal of the guest's cookie rides on the refusal.
+        var renewed = refused.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal));
+        var kept = await SubjectAsync(host, await browser.GetStringAsync("https://web.test/anyone", Ct));
         using var retried = await browser.GetAsync("https://web.test" + WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
         // Asked to sign in afresh, the guest bound to it now.
         var at = retried.RequestMessage!.RequestUri!;
@@ -491,7 +495,9 @@ public sealed partial class IdentityHostTests
         using var signedIn = await VerifyAsync(browser, address);
 
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-        Assert.Equal(token, kept);
+        Assert.False(renewed);
+        // Still the guest, its token refreshed where one was due.
+        Assert.Equal(guest, kept);
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
         Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
         var person = await SubjectAsync(host, await AccessAsync(browser));
