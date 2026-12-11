@@ -323,20 +323,55 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
 
         await shows.ClickAsync();
         await Expect(details).ToBeVisibleAsync();
-        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Text = "Shipped", Pinned = true });
+        // Not pinned: that opens the row's nonmodal dialog over this one, and a browser sends Escape to the topmost.
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Text = "Shipped" });
 
-        await Expect(page.Locator($"#note-{id}-pin")).ToHaveTextAsync("Unpin");
         await Expect(details).ToHaveTextAsync("Shipped");
         await Expect(details).ToBeVisibleAsync();
         Assert.True(await details.EvaluateAsync<bool>("dialog => dialog.open && dialog.matches(':modal')"));
 
         await page.Keyboard.PressAsync("Escape");
         await Expect(details).ToBeHiddenAsync();
+        // Closed, it's no longer modal, and its open is the server's again: rendered closed, it stays closed.
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Text = "Shipped again" });
+        await Expect(details).ToHaveTextAsync("Shipped again");
+        await Expect(details).ToBeHiddenAsync();
         await shows.ClickAsync();
         var box = (await details.BoundingBoxAsync())!;
         await page.Mouse.ClickAsync(box.X + box.Width + 20, box.Y + box.Height + 20);
         await Expect(details).ToBeHiddenAsync();
         Assert.False(await details.EvaluateAsync<bool>("dialog => dialog.open || dialog.matches(':modal')"));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    /// <summary>
+    /// A nonmodal dialog's open is the server's, and so is a modal one's once the reader closed it: a push opens it and closes it
+    /// as it renders it, morphing the same element each time.
+    /// </summary>
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_nonmodal_dialog_opens_and_closes_as_a_push_renders_it(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var id = sample.Platform.First;
+        await page.GotoAsync("/");
+        var pinned = page.Locator($"#note-{id}-pinned");
+        await Expect(pinned).ToBeAttachedAsync();
+        await Expect(pinned).ToBeHiddenAsync();
+        await sample.Platform.Opened;
+        await pinned.EvaluateAsync("dialog => { dialog.rendered = 'first'; dialog.showModal(); }");
+        // Closed by the reader, it's no longer modal, and its open is the server's again.
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(pinned).ToBeHiddenAsync();
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = true });
+        await Expect(pinned).ToBeVisibleAsync();
+        Assert.True(await pinned.EvaluateAsync<bool>("dialog => dialog.open && !dialog.matches(':modal') && dialog.rendered === 'first'"));
+
+        await sample.Platform.ChangeElsewhereAsync(notes => notes[0] = notes[0] with { Pinned = false });
+        await Expect(pinned).ToBeHiddenAsync();
+        Assert.True(await pinned.EvaluateAsync<bool>("dialog => !dialog.open && dialog.rendered === 'first'"));
         Assert.Empty(sample.Thrown);
         Assert.Empty(sample.Logged);
     }

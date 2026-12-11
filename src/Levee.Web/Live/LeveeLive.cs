@@ -216,6 +216,9 @@ public static class LeveeLive
             var caller = LiveCaller.Of(http.User);
             var recheckAt = caller is null ? DateTimeOffset.MaxValue : time.GetUtcNow() + options.LiveRecheck;
             (string Token, Task<Error?> Answered)? asked = null;
+            // Once the browser said it's someone else, that outranks whatever else would be sent or end the stream.
+            async Task<SseItem<string>?> CallerChanged() =>
+                asked is { Answered.IsCompleted: true } rechecked && await rechecked.Answered is { } someoneElse ? Closing(someoneElse, http) : null;
             // The last event of a subscription that ended without failing: levee/completed once the platform said it's done, which
             // the browser closes the stream on; none when it just stopped, so the browser opens it again. A recheck still asked
             // outranks it: unanswered, the stream is opened again and checked as it opens; answered with someone else, it ends
@@ -226,18 +229,11 @@ public static class LeveeLive
                 {
                     return null;
                 }
-                if (asked is { } pending)
+                if (asked is { Answered.IsCompleted: false })
                 {
-                    if (!pending.Answered.IsCompleted)
-                    {
-                        return null;
-                    }
-                    if (await pending.Answered is { } changed)
-                    {
-                        return Closing(changed, http);
-                    }
+                    return null;
                 }
-                return new SseItem<string>("completed", LeveeEvents.Completed);
+                return await CallerChanged() ?? new SseItem<string>("completed", LeveeEvents.Completed);
             }
             // Ended here as well as by the request (a recheck unanswered, a caller changed), the read under way stops with it.
             using var reading = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -366,7 +362,7 @@ public static class LeveeLive
                         CatchUp();
                         if (last is not null || batch.Count == 0)
                         {
-                            if ((last ?? await Ending()) is { } closed)
+                            if ((await CallerChanged() ?? last ?? await Ending()) is { } closed)
                             {
                                 yield return closed;
                             }
@@ -374,16 +370,27 @@ public static class LeveeLive
                         }
                         ending = true;
                     }
-                    var (sent, failure, expired) = await SendAsync(batch, http, time, due, ct);
+                    var (sent, failure, expired) = await SendAsync(batch, http, time, due, asked?.Answered, ct);
                     batch.Clear();
                     foreach (var (item, push) in sent)
                     {
+                        // Answered as the burst rendered, or as the browser took what went before: the rest was rendered for whoever it was.
+                        if (await CallerChanged() is { } elsewhere)
+                        {
+                            yield return elsewhere;
+                            yield break;
+                        }
                         // Rendered in time, a push can still be held up behind a write the browser is slow to take.
                         if (push && time.GetUtcNow() >= due)
                         {
                             yield break;
                         }
                         yield return item;
+                    }
+                    if (await CallerChanged() is { } outranks)
+                    {
+                        yield return outranks;
+                        yield break;
                     }
                     if (expired)
                     {
@@ -430,10 +437,11 @@ public static class LeveeLive
         /// caller, one whose data is what the page showed left out, unless a change in the same burst sends it. Expired once
         /// a push is due past the session's token (<paramref name="due"/>), or refused as its render crossed it: nothing of the
         /// burst is sent, whatever the render answered, and the stream ends there to be opened again, which brings the page up
-        /// to date, rather than closed for good.
+        /// to date, rather than closed for good. Nothing more is rendered once <paramref name="rechecked"/> says the browser's
+        /// caller changed.
         /// </summary>
         private static async Task<(IReadOnlyList<(SseItem<string> Item, bool Push)> Sent, Error? Failure, bool Expired)> SendAsync(IReadOnlyList<Pending> batch,
-            HttpContext http, TimeProvider time, DateTimeOffset due, CancellationToken ct)
+            HttpContext http, TimeProvider time, DateTimeOffset due, Task<Error?>? rechecked, CancellationToken ct)
         {
             var once = new List<Pending>();
             var at = new Dictionary<(LiveEventKind, string, string?), int>();
@@ -467,6 +475,10 @@ public static class LeveeLive
                 if (time.GetUtcNow() >= due)
                 {
                     return ([], null, true);
+                }
+                if (rechecked is { IsCompleted: true } && await rechecked is not null)
+                {
+                    return (sent, null, false);
                 }
                 try
                 {
