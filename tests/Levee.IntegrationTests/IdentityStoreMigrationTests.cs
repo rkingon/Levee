@@ -53,6 +53,39 @@ public sealed class IdentityStoreMigrationTests(PostgresFixture postgres) : ICla
         Assert.Equal(1L, await ScalarAsync(source, "select count(*) from identity.levee_identity_users_migrations where \"MigrationId\" = '20261211000000_EndedSessions'"));
     }
 
+    [Fact]
+    public async Task A_sign_in_store_of_0_12_2_with_a_guest_in_it_migrated_twice_keeps_it_a_browsers_and_records_a_webs_as_the_identity_role()
+    {
+        var name = $"store_{Guid.CreateVersion7():N}";
+        await postgres.DatabaseAsync(name);
+        var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
+        await postgres.ExecuteAsync("""
+            do $$ begin
+              if not exists (select from pg_roles where rolname = 'identity') then
+                create role identity login password 'identity' nosuperuser nobypassrls nocreaterole nocreatedb;
+              end if;
+            end $$;
+            """);
+        await using var source = NpgsqlDataSource.Create(owner);
+        await using (var users = LeveeIdentitySetup.Users(source))
+        {
+            // 0.12.2's last.
+            await users.GetService<IMigrator>().MigrateAsync("20261211000000_EndedSessions", cancellationToken: Ct);
+        }
+        await ExecuteAsync(source, "insert into identity.levee_guests (subject, client, created_at) values ('guest-before', '203.0.113.1', now())");
+
+        await LeveeIdentitySetup.MigrateAsync(source, Ct);
+        await LeveeIdentitySetup.MigrateAsync(source, Ct);
+        await ExecuteAsync(source, LeveeIdentitySetup.Grants("identity"));
+        var identity = new NpgsqlConnectionStringBuilder(owner) { Username = "identity", Password = "identity" }.ConnectionString;
+        await using var asIdentity = NpgsqlDataSource.Create(identity);
+        await ExecuteAsync(asIdentity, "insert into identity.levee_guests (subject, client, created_at, web_client) values ('guest-after', '203.0.113.2', now(), 'funnel')");
+
+        Assert.Equal(DBNull.Value, await ScalarAsync(asIdentity, "select web_client from identity.levee_guests where subject = 'guest-before'"));
+        Assert.Equal("funnel", await ScalarAsync(asIdentity, "select web_client from identity.levee_guests where subject = 'guest-after'"));
+        Assert.Equal(1L, await ScalarAsync(source, "select count(*) from identity.levee_identity_users_migrations where \"MigrationId\" = '20261212000000_WebGuests'"));
+    }
+
     private static async Task ExecuteAsync(NpgsqlDataSource source, string sql)
     {
         await using var command = source.CreateCommand(sql);

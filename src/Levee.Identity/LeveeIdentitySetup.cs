@@ -14,7 +14,7 @@ namespace Levee.Identity;
 /// grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync, ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
+    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true for a web that starts guests server-to-server), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
     Index = "`LeveeIdentitySetup` in the Tool",
     Doc = "docs/sign-in.md#You write")]
 public static class LeveeIdentitySetup
@@ -43,7 +43,15 @@ public static class LeveeIdentitySetup
     /// redirected to <paramref name="redirect"/> (its <c>/signin-oidc</c>) and <paramref name="signedOut"/> (its
     /// <c>/signout-callback-oidc</c>), the paths <c>AddLeveeSignIn</c> answers at. Made, or brought to these values.
     /// </summary>
-    public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, CancellationToken ct)
+    public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, CancellationToken ct) =>
+        WebClientAsync(owner, clientId, secret, redirect, signedOut, guests: false, ct);
+
+    /// <summary>
+    /// A web that signs people in through the provider, as the overload without <paramref name="guests"/> registers one; with
+    /// <paramref name="guests"/>, it may also start a visitor's guest server-to-server (<c>SignInAsGuestAsync</c>), counted by
+    /// the visitor's address it asserts, and merge that guest into whoever signs in on its session. Made, or brought to these values.
+    /// </summary>
+    public static Task WebClientAsync(NpgsqlDataSource owner, string clientId, string secret, Uri redirect, Uri signedOut, bool guests, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(redirect);
         ArgumentNullException.ThrowIfNull(signedOut);
@@ -55,6 +63,10 @@ public static class LeveeIdentitySetup
             Permissions.GrantTypes.AuthorizationCode, Permissions.GrantTypes.RefreshToken, Permissions.ResponseTypes.Code,
             Permissions.Scopes.Profile, Permissions.Prefixes.Scope + Scopes.OfflineAccess,
         ]);
+        if (guests)
+        {
+            client.Permissions.Add(Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant);
+        }
         client.Requirements.Add(Requirements.Features.ProofKeyForCodeExchange);
         return SaveAsync(owner, client, ct);
     }

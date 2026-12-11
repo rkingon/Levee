@@ -201,6 +201,11 @@ public static class NativeApp
 {
     public static async Task RegisterAsync(NpgsqlDataSource owner, CancellationToken ct)
     {
+        // begin-snippet: tool-web-guests
+        // A web whose visitors become guests server-to-server: its client registered for the guest grant, the rest as any web's.
+        await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
+            new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, ct);
+        // end-snippet
         // begin-snippet: tool-native-client
         // A native app: a public client, no secret, sent back to an address it owns; with guests, it starts one at the token endpoint.
         await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, ct);

@@ -316,6 +316,9 @@ internal static class Staffing
     /// <summary>Clients the app refuses everyone, whoever they are.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> RefusedClients = new();
 
+    /// <summary>Clients whose decision fails to answer once, whoever signs in.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingClients = new();
+
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<DecideSignIn>> Asked = new();
 }
 
@@ -333,7 +336,7 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
     public Task<Result<SignInAs>> HandleAsync(DecideSignIn operation, OperationContext context, CancellationToken ct)
     {
         Staffing.Asked.GetOrAdd(operation.Subject, _ => new()).Enqueue(operation);
-        if (Staffing.FailingOnce.TryRemove(operation.Subject, out _))
+        if (Staffing.FailingOnce.TryRemove(operation.Subject, out _) || Staffing.FailingClients.TryRemove(operation.Client, out _))
         {
             return Task.FromResult<Result<SignInAs>>(Error.Unavailable("probe.unavailable", "The staff table couldn't be read."));
         }
@@ -341,7 +344,7 @@ internal sealed class DecideSignInHandler : IOperationHandler<DecideSignIn, Sign
         return Task.FromResult<Result<SignInAs>>((operation.Client, operation.Method) switch
         {
             _ when Staffing.RefusedClients.ContainsKey(operation.Client) => SignInAs.Refused,
-            (_, "guest") => operation.Client is "web" or "app" ? SignInAs.Guest : SignInAs.Refused,
+            (_, "guest") => operation.Client is "web" or "app" or "funnel" or "members" ? SignInAs.Guest : SignInAs.Refused,
             ("admin", _) => staff || operation.Granted ? SignInAs.Staff : SignInAs.Refused,
             // Only a member, or someone invited to be one, so the invitation can be accepted.
             ("members", _) => operation.Standing is { Count: > 0 } ? SignInAs.Person : SignInAs.Refused,

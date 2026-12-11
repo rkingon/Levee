@@ -83,7 +83,7 @@ public static class LeveeResults
             // form again, empty. Signed in, the session's own sign-in (its refresh, its guard) takes over as the page reloads.
             else if (error.Kind == ErrorKind.Unauthenticated && !httpContext.User.SignedIn() && SignInMapped(httpContext))
             {
-                response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPath}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
+                response.HxRedirect($"{httpContext.Request.PathBase}{LeveeSignIn.SignInPathOf(httpContext.RequestServices)}?returnUrl={Uri.EscapeDataString(SessionGuard.Page(httpContext.Request))}");
             }
             else if (error.Kind == ErrorKind.Unauthenticated)
             {
@@ -93,10 +93,10 @@ public static class LeveeResults
             await JsonSerializer.SerializeAsync(response.Body, problem, LeveeJson.Options, httpContext.RequestAborted);
         }
 
-        // Development's sign-in and Levee.Identity's both answer at SignInPath, taking returnUrl; a public web maps neither.
+        // Development's sign-in and Levee.Identity's both answer where the web signs in, taking returnUrl; a public web maps neither.
         private static bool SignInMapped(HttpContext http) =>
             http.RequestServices.GetService<EndpointDataSource>()?.Endpoints.Any(e => e is RouteEndpoint route
-                && string.Equals(route.RoutePattern.RawText, LeveeSignIn.SignInPath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(route.RoutePattern.RawText, LeveeSignIn.SignInPathOf(http.RequestServices), StringComparison.OrdinalIgnoreCase)
                 && route.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains(HttpMethods.Get) == true) == true;
     }
 }

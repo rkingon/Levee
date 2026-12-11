@@ -50,7 +50,7 @@ public sealed class SignInMethods
     /// </summary>
     public TimeSpan GuestLifetime { get; set; } = TimeSpan.FromDays(30);
 
-    /// <summary>How many guests one client address may start in an hour.</summary>
+    /// <summary>How many guests one client address may start in an hour: for a web's server, the visitor's address it names.</summary>
     public int GuestsPerAddressPerHour { get; set; } = 10;
 
     /// <summary>
@@ -135,7 +135,8 @@ public sealed class SignInMethods
     }
 
     /// <summary>
-    /// Guests: a visitor a web starts with no page (<c>levee_guest</c> on its sign-in), its token the app's
+    /// Guests: a visitor a web makes on its server (<c>SignInAsGuestAsync</c>, its client registered for guests) or by a link
+    /// (<c>levee_guest</c> on its sign-in), or a native app at the token endpoint, its token the app's
     /// <c>[SignedIn(Caller.Guest)]</c> record, held to a partition of its own. Verifying (a declared code or a passkey) makes
     /// it a person, and <paramref name="promote"/> makes the app's internal operation, sent once in the guest's partition as
     /// the system, that moves what it made to the member (<c>IMemberships.GrantAsync(promotion.Member, ...)</c>).

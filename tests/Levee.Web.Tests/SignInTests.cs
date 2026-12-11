@@ -23,7 +23,7 @@ namespace Levee.Web.Tests;
 /// A web's session as AddLeveeSignIn keeps it, against a provider faked at its token endpoint: when a token is refreshed, one
 /// refresh shared, and a session that ends answered as signed out, never sent on as no one.
 /// </summary>
-public sealed class SignInTests : IAsyncDisposable
+public sealed partial class SignInTests : IAsyncDisposable
 {
     [Fact]
     public void A_caller_is_named_by_a_signed_in_identity_never_one_that_isnt_ahead_of_it()
@@ -41,6 +41,7 @@ public sealed class SignInTests : IAsyncDisposable
     private readonly List<string> _asked = [];
     private Func<string, Task<HttpResponseMessage>> _provider = _ => Task.FromResult(Tokens("next-access", "next-refresh", 900));
     private WebApplication? _web;
+    private string _pathBase = "";
     private int _ran;
 
     public async ValueTask DisposeAsync()
@@ -67,7 +68,8 @@ public sealed class SignInTests : IAsyncDisposable
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => answer(request);
     }
 
-    private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false)
+    private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false, string? signInPath = null,
+        string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = "Levee.Web.Tests.SignIn" });
         builder.WebHost.UseTestServer();
@@ -78,7 +80,11 @@ public sealed class SignInTests : IAsyncDisposable
             ["Identity:ClientSecret"] = "web-secret",
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
-        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck ?? TimeSpan.FromMinutes(5));
+        builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
+        {
+            o.Recheck = recheck ?? TimeSpan.FromMinutes(5);
+            o.SignInPath = signInPath ?? o.SignInPath;
+        });
         builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
         {
             o.Backchannel = new HttpClient(new Backchannel(AnswerAsync));
@@ -87,13 +93,27 @@ public sealed class SignInTests : IAsyncDisposable
                 o.Configuration = new OpenIdConnectConfiguration
                 {
                     Issuer = "https://identity.test/",
-                    AuthorizationEndpoint = "https://identity.test/connect/authorize",
-                    TokenEndpoint = "https://identity.test/connect/token",
+                    AuthorizationEndpoint = provider + "connect/authorize",
+                    TokenEndpoint = provider + "connect/token",
+                    RevocationEndpoint = provider + "connect/revoke",
+                    EndSessionEndpoint = provider + "connect/endsession",
                 };
+                o.Configuration.SigningKeys.Add(Signing);
             }
+            oidc?.Invoke(o);
         });
+        if (development)
+        {
+            builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject"));
+        }
         builder.Services.AddAuthorization();
         var web = builder.Build();
+        _pathBase = pathBase ?? "";
+        if (pathBase is not null)
+        {
+            web.UsePathBase(pathBase);
+            web.UseRouting();
+        }
         web.UseAuthentication();
         web.UseAuthorization();
         web.MapLeveeSignIn();
@@ -109,6 +129,7 @@ public sealed class SignInTests : IAsyncDisposable
         });
         // An app's own start: a form whose post carries what the person agreed to on the way, kept in the challenge's state.
         web.MapGet("/log-in", () => Results.Text("the app's sign-in page"));
+        web.MapGet("/account/checkout", () => Results.Challenge(new AuthenticationProperties { RedirectUri = "/paid" }, [OpenIdConnectDefaults.AuthenticationScheme]));
         web.MapPost("/as-guest", () => LeveeSignIn.SignInAsGuest("/drafts"));
         web.MapMethods("/log-in", [HttpMethods.Post, HttpMethods.Head], () =>
         {
@@ -116,6 +137,20 @@ public sealed class SignInTests : IAsyncDisposable
             properties.Items["app.consents"] = "terms,privacy";
             return Results.Challenge(properties, [OpenIdConnectDefaults.AuthenticationScheme]);
         });
+        web.MapGet("/unauthenticated", () => LeveeResults.Failure(Error.Unauthenticated("Sign in to see this.")));
+        // A funnel's first write, and the token the same request forwards as the scaffold's ForwardCredentials reads it.
+        web.MapPost("/start", async (HttpContext http, CancellationToken ct) =>
+        {
+            var started = await http.SignInAsGuestAsync(ct);
+            if (!started.IsSuccess)
+            {
+                return LeveeResults.Failure(started.Error!);
+            }
+            var token = http.User.Identity?.IsAuthenticated == true ? await http.GetTokenAsync("access_token") : null;
+            return Results.Text($"{started.Value}:{token}");
+        });
+        // The app's own decision after its own check: this caller isn't one it signs in.
+        web.MapPost("/leave", (string? returnUrl) => LeveeSignIn.SignOut(returnUrl));
         web.MapGet("/me", (HttpContext http) => Results.Text(http.User.FindFirstValue("sub") ?? "")).RequireAuthorization();
         web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "none"));
         // A block, so it's the Delegate overload: an expression body would bind RequestDelegate and drop its result.
@@ -487,13 +522,17 @@ public sealed class SignInTests : IAsyncDisposable
         return (state, string.Join("; ", cookies));
     }
 
-    private async Task<HttpResponseMessage> CallbackAsync(string? cookies, params (string Key, string Value)[] form)
+    /// <summary>The provider's answer as the browser brings it back: a redirect's query (response_mode=query).</summary>
+    private Task<HttpResponseMessage> CallbackAsync(string? cookies, params (string Key, string Value)[] answer) =>
+        CallbackAsync(cookies, posted: false, answer);
+
+    private async Task<HttpResponseMessage> CallbackAsync(string? cookies, bool posted, params (string Key, string Value)[] answer)
     {
         using var client = _web!.GetTestClient();
-        using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/signin-oidc")
-        {
-            Content = new FormUrlEncodedContent(form.Select(f => KeyValuePair.Create(f.Key, f.Value))),
-        };
+        var fields = answer.Select(f => KeyValuePair.Create(f.Key, (string?)f.Value));
+        using var request = posted
+            ? new HttpRequestMessage(HttpMethod.Post, $"https://web.test{_pathBase}/signin-oidc") { Content = new FormUrlEncodedContent(fields!) }
+            : new HttpRequestMessage(HttpMethod.Get, $"https://web.test{_pathBase}/signin-oidc" + QueryString.Create(fields));
         if (cookies is not null)
         {
             request.Headers.Add("Cookie", cookies);
@@ -523,6 +562,8 @@ public sealed class SignInTests : IAsyncDisposable
 
         using var refused = await CallbackAsync(refusedAt.Cookies, ("error", "access_denied"), ("state", refusedAt.State));
         using var stateless = await CallbackAsync(cookies: null, ("error", "access_denied"));
+        // A provider that still posts its answer (form_post) is read the same.
+        using var posted = await CallbackAsync(refusedAt.Cookies, posted: true, ("error", "access_denied"), ("state", refusedAt.State));
         using var unreachable = await CallbackAsync(outageAt.Cookies, ("code", "down"), ("state", outageAt.State));
         using var failing = await CallbackAsync(failingAt.Cookies, ("code", "fails"), ("state", failingAt.State));
         using var proxied = await CallbackAsync(proxiedAt.Cookies, ("code", "proxied"), ("state", proxiedAt.State));
@@ -532,6 +573,7 @@ public sealed class SignInTests : IAsyncDisposable
         // The provider's refusal, and a callback that brought no state back, are the callback's; the provider failing is the provider's.
         Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, stateless.StatusCode);
+        Assert.Contains("href=\"/me?tab=2\"", await posted.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.BadGateway, unreachable.StatusCode);
         Assert.Equal(HttpStatusCode.BadGateway, failing.StatusCode);
         Assert.Equal(HttpStatusCode.BadGateway, proxied.StatusCode);
@@ -597,5 +639,64 @@ public sealed class SignInTests : IAsyncDisposable
 
         // Its page would answer the person as no one, the session's cookie already cleared.
         Assert.Contains("href=\"/_levee/sign-in?returnUrl=%2Fanyone%3Ftab%3D2\"", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_provider_is_asked_to_answer_with_a_redirect_never_a_page_that_posts_itself()
+    {
+        await WebAsync();
+
+        using var challenged = await SendAsync("/me", cookie: null);
+
+        // The code flow's own default, a redirect's query: asked for by asking for no other, form_post least of all.
+        Assert.Null(System.Web.HttpUtility.ParseQueryString(challenged.Headers.Location!.Query)["response_mode"]);
+    }
+
+    [Fact]
+    public async Task The_apps_sign_in_path_is_where_levee_sends_a_browser_under_its_path_base()
+    {
+        _provider = _ => Task.FromResult(Refused());
+        await WebAsync(recheck: TimeSpan.Zero, signInPath: "/login", pathBase: "/app");
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        var startedAt = await ChallengedAsync("/app/login?returnUrl=%2Fapp%2Fdrafts");
+
+        using var fragment = await WhileTimePassesAsync(SendAsync("/app/anyone", cookie, htmx: true));
+        using var recheck = await SendAsync("/app" + LiveCaller.RecheckPath, cookie);
+        using var levees = await SendAsync("/app" + LeveeSignIn.SignInPath, cookie: null);
+        using var failed = await CallbackAsync(startedAt.Cookies, ("error", "access_denied"), ("state", startedAt.State));
+        using var stateless = await CallbackAsync(cookies: null, ("error", "access_denied"));
+        using var unauthenticated = await SendAsync("/app/unauthenticated", cookie: null, htmx: true);
+
+        Assert.Equal("/app/login?returnUrl=%2Fapp%2F", fragment.Headers.GetValues("HX-Redirect").Single());
+        Assert.Equal("/app/login", recheck.Headers.GetValues("Levee-Sign-In").Single());
+        Assert.Equal(HttpStatusCode.NotFound, levees.StatusCode);
+        // Levee's own start is made again as it was; one that can't be told is a sign-in at the app's path.
+        Assert.Contains("href=\"/app/login?returnUrl=%2Fapp%2Fdrafts\"", await failed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("href=\"/app/login?returnUrl=%2F\"", await stateless.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal("/app/login?returnUrl=%2Fapp%2F", unauthenticated.Headers.GetValues("HX-Redirect").Single());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("login")]
+    [InlineData("//evil.test")]
+    [InlineData("/login?next=1")]
+    [InlineData("/login/")]
+    public async Task A_sign_in_path_that_isnt_a_path_of_the_webs_own_is_refused_as_the_web_composes(string path)
+    {
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() => WebAsync(signInPath: path));
+
+        Assert.Contains("Fix: name a path of the app's", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_apps_own_start_beneath_its_sign_in_path_is_started_again_as_its_own()
+    {
+        await WebAsync(signInPath: "/account", pathBase: "/app");
+        var at = await ChallengedAsync("/app/account/checkout?cart=3");
+
+        using var refused = await CallbackAsync(at.Cookies, ("error", "access_denied"), ("state", at.State));
+
+        Assert.Contains("href=\"/app/account/checkout?cart=3\"", await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 }

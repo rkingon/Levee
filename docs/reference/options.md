@@ -112,6 +112,7 @@ What of a web's sign-in is the app's to choose; the rest is composed by `AddLeve
 |---|---|---|---|
 | `Recheck` | `TimeSpan` | `TimeSpan.FromMinutes(5)` | How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes. |
 | `SessionLifetime` | `TimeSpan` | `TimeSpan.FromDays(14)` | How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner. |
+| `SignInPath` | `string` | `LeveeSignIn.SignInPath` | Where Levee sends a browser to sign in (a session's end, a live page's, a sign-in that didn't finish), under the web's path base, and where `MapLeveeSignIn` answers it: a path of the web's own, `/_levee/sign-in` unless the app names one (`/login`). |
 
 ### LeveeWebOptions
 

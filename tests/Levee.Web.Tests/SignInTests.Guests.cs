@@ -1,0 +1,259 @@
+using System.Globalization;
+using System.Net;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
+using Microsoft.Net.Http.Headers;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// A web's guest made server-to-server, against a provider faked at its token endpoint: the ticket written only from an answer
+/// that holds, the same request forwarding its token, what the app shows when there's none; and an endpoint's sign-out.
+/// </summary>
+public sealed partial class SignInTests
+{
+    private static readonly RsaSecurityKey Signing = new(RSA.Create(2048)) { KeyId = "test" };
+
+    /// <summary>The provider's answer to the guest grant: an identity token naming a guest, signed, its <c>at_hash</c> the access token's.</summary>
+    private static HttpResponseMessage GuestAnswer(string access = "guest-access", string? refresh = "guest-refresh", string caller = "guest",
+        string audience = "web", string? atHashOf = null, bool sid = true)
+    {
+        var claims = new Dictionary<string, object> { ["sub"] = "g1", ["levee_caller"] = caller, ["at_hash"] = AtHash(atHashOf ?? access) };
+        if (sid)
+        {
+            claims["sid"] = "s1";
+        }
+        var id = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
+        {
+            Issuer = "https://identity.test/",
+            Audience = audience,
+            Claims = claims,
+            Expires = DateTime.UtcNow.AddMinutes(10),
+            SigningCredentials = new SigningCredentials(Signing, SecurityAlgorithms.RsaSha256),
+        });
+        var body = new Dictionary<string, object> { ["access_token"] = access, ["id_token"] = id, ["token_type"] = "Bearer", ["expires_in"] = 900 };
+        if (refresh is not null)
+        {
+            body["refresh_token"] = refresh;
+        }
+        return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
+    }
+
+    private static string AtHash(string token) => Base64UrlEncoder.Encode(SHA256.HashData(Encoding.ASCII.GetBytes(token))[..16]);
+
+    private static HttpResponseMessage Answered(HttpStatusCode status, string error, int? retryAfter = null)
+    {
+        var response = new HttpResponseMessage(status) { Content = new StringContent($$"""{"error":"{{error}}"}""", Encoding.UTF8, "application/json") };
+        if (retryAfter is { } seconds)
+        {
+            response.Headers.RetryAfter = new(TimeSpan.FromSeconds(seconds));
+        }
+        return response;
+    }
+
+    private static string? SessionCookie(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var set)
+            ? SetCookieHeaderValue.ParseList([.. set]).FirstOrDefault(c => c.Name.Value!.StartsWith(".Levee.SignIn", StringComparison.Ordinal) && c.Value.Length > 0) is { } cookie
+                ? $"{cookie.Name}={cookie.Value}"
+                : null
+            : null;
+
+    [Fact]
+    public async Task A_guest_is_made_server_to_server_and_the_same_request_forwards_its_token()
+    {
+        _provider = _ => Task.FromResult(GuestAnswer());
+        await WebAsync();
+
+        using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+        var cookie = SessionCookie(started);
+        using var again = await SendAsync("/start", cookie, method: HttpMethod.Post);
+        using var caller = await SendAsync("/caller", cookie);
+
+        Assert.Equal("Guest:guest-access", await started.Content.ReadAsStringAsync(Ct));
+        Assert.Null(started.Headers.Location);
+        Assert.NotNull(cookie);
+        // The grant, asked once: who is signed in already is who they are.
+        var asked = Assert.Single(_asked);
+        Assert.Contains("grant_type=urn%3Alevee%3Aparams%3Aoauth%3Agrant-type%3Aguest", asked, StringComparison.Ordinal);
+        Assert.Contains("scope=openid+offline_access", asked, StringComparison.Ordinal);
+        Assert.Equal("Guest:guest-access", await again.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("Guest", await caller.Content.ReadAsStringAsync(Ct));
+    }
+
+    public static TheoryData<string> Unheld { get; } = new("partial", "person", "audience", "mixed", "sessionless");
+
+    [Theory]
+    [MemberData(nameof(Unheld))]
+    public async Task A_guest_answer_that_doesnt_hold_writes_no_cookie(string answer)
+    {
+        _provider = _ => Task.FromResult(answer switch
+        {
+            "partial" => GuestAnswer(refresh: null),
+            "person" => GuestAnswer(caller: "person"),
+            "audience" => GuestAnswer(audience: "another-web"),
+            // Another guest's access token beside this one's identity token.
+            "mixed" => GuestAnswer(atHashOf: "another-guests-access"),
+            _ => GuestAnswer(sid: false),
+        });
+        await WebAsync();
+
+        using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, started.StatusCode);
+        Assert.Null(SessionCookie(started));
+    }
+
+    [Fact]
+    public async Task A_guest_the_provider_refuses_or_counts_out_is_the_apps_to_show_never_an_exception()
+    {
+        await WebAsync();
+
+        _provider = _ => Task.FromResult(Answered(HttpStatusCode.TooManyRequests, "temporarily_unavailable", retryAfter: 120));
+        using var tooMany = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true);
+        _provider = _ => Task.FromResult(Answered(HttpStatusCode.BadRequest, "invalid_grant"));
+        using var refused = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true);
+        // An unanswered sign-in decision isn't the visitor's rate.
+        _provider = _ => Task.FromResult(Answered(HttpStatusCode.BadRequest, "temporarily_unavailable"));
+        using var undecided = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true);
+        _provider = _ => throw new HttpRequestException("The provider can't be reached.");
+        using var unreachable = await SendAsync("/start", cookie: null, method: HttpMethod.Post, htmx: true);
+
+        async Task<(HttpStatusCode, string?)> CodeAsync(HttpResponseMessage response) =>
+            (response.StatusCode, JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        Assert.Equal((HttpStatusCode.TooManyRequests, LeveeErrors.GuestsTooMany), await CodeAsync(tooMany));
+        Assert.Equal("120", tooMany.Headers.GetValues("Retry-After").Single());
+        Assert.Equal((HttpStatusCode.Forbidden, LeveeErrors.GuestRefused), await CodeAsync(refused));
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, LeveeErrors.GuestUnavailable), await CodeAsync(undecided));
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, LeveeErrors.GuestUnavailable), await CodeAsync(unreachable));
+    }
+
+    [Fact]
+    public async Task Outside_development_the_webs_credentials_never_go_to_a_provider_endpoint_over_http()
+    {
+        _provider = _ => Task.FromResult(GuestAnswer());
+        await WebAsync(provider: "http://identity.test/");
+
+        using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, started.StatusCode);
+        Assert.Empty(_asked);
+    }
+
+    /// <summary>A session as the provider's sign-in, or the web's guest made server-to-server (<paramref name="madeHere"/>), writes it.</summary>
+    private async Task<string> SignedInAsync(bool madeHere)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        var properties = new AuthenticationProperties();
+        LeveeSignIn.Begin(properties, _time.GetUtcNow(), scope.ServiceProvider.GetRequiredService<LeveeSignInOptions>());
+        properties.StoreTokens([new() { Name = "access_token", Value = "the-access" }, new() { Name = "refresh_token", Value = "the-refresh" },
+            new() { Name = "id_token", Value = "the-id-token" },
+            new() { Name = "expires_at", Value = _time.GetUtcNow().AddMinutes(15).ToString("o", CultureInfo.InvariantCulture) }]);
+        if (madeHere)
+        {
+            properties.Items[GuestMerge.MadeHere] = "1";
+        }
+        var identity = new ClaimsIdentity([new Claim("sub", "ada"), new Claim("levee_caller", madeHere ? "guest" : "person")], "test", "sub", null);
+        await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity), properties);
+        return string.Join("; ", SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Select(c => $"{c.Name}={c.Value}"));
+    }
+
+    private static bool Cleared(HttpResponseMessage response) =>
+        response.Headers.TryGetValues("Set-Cookie", out var set) && set.Any(c => c.StartsWith(".Levee.SignIn", StringComparison.Ordinal)
+            && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
+
+    [Fact]
+    public async Task An_endpoints_sign_out_revokes_clears_and_ends_the_providers_session_then_comes_back()
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var person = await SignedInAsync(madeHere: false);
+
+        using var left = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
+        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", person, htmx: true, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Contains("id_token_hint=the-id-token", left.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.True(Cleared(left));
+        Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal) && a.Contains("token_type_hint=refresh_token", StringComparison.Ordinal));
+        // htmx would follow a redirect in place: the whole page goes instead.
+        Assert.Equal(HttpStatusCode.OK, htmx.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/endsession?", htmx.Headers.GetValues("HX-Redirect").Single(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_endpoints_sign_out_of_a_guest_the_web_made_or_of_no_one_goes_straight_back_and_a_return_elsewhere_is_refused()
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var guest = await SignedInAsync(madeHere: true);
+        var person = await SignedInAsync(madeHere: false);
+
+        using var local = await SendAsync("/leave?returnUrl=%2Fbye", guest, method: HttpMethod.Post);
+        var revoked = _asked.Count;
+        using var noOne = await SendAsync("/leave?returnUrl=%2Fbye", cookie: null, method: HttpMethod.Post);
+        using var elsewhere = await SendAsync("/leave?returnUrl=https%3A%2F%2Fevil.test%2F", person, method: HttpMethod.Post);
+
+        // A guest the web made has no session at the provider to end: its refresh token revoked, its cookie cleared, back.
+        Assert.Equal(("/bye", 1), (local.Headers.Location!.ToString(), revoked));
+        Assert.True(Cleared(local));
+        Assert.Equal("/bye", noOne.Headers.Location!.ToString());
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.False(Cleared(elsewhere));
+        Assert.Single(_asked);
+    }
+
+    [Fact]
+    public async Task An_endpoints_sign_out_under_developments_sign_in_clears_its_cookie_and_comes_back()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject"));
+        builder.Services.AddAntiforgery();
+        await using var web = builder.Build();
+        web.UseAuthentication();
+        web.MapLeveeDevelopmentSignIn();
+        web.MapPost("/leave", (string? returnUrl) => LeveeSignIn.SignOut(returnUrl));
+        await web.StartAsync(Ct);
+        using var client = web.GetTestClient();
+
+        using var left = await client.PostAsync("/leave?returnUrl=%2Fbye", null, Ct);
+
+        Assert.Equal("/bye", left.Headers.Location!.ToString());
+        Assert.Contains(left.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.DevelopmentSignIn", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("/signin-oidc/help", null, true)]
+    [InlineData("/login", "/login", false)]
+    [InlineData("/signin-oidc", null, false)]
+    [InlineData("/_levee/guest/link", null, false)]
+    [InlineData("/_levee/sign-out", null, false)]
+    public async Task A_sign_in_path_the_provider_answers_already_is_refused_as_the_web_maps_it(string path, string? callback, bool mapped)
+    {
+        var mapping = WebAsync(signInPath: path, oidc: o => o.CallbackPath = callback ?? o.CallbackPath);
+
+        if (mapped)
+        {
+            await mapping;
+        }
+        else
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => mapping);
+            Assert.Contains("which the web answers already", refused.Message, StringComparison.Ordinal);
+        }
+    }
+}

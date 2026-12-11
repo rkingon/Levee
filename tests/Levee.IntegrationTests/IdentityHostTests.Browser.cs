@@ -16,14 +16,14 @@ public sealed partial class IdentityHostTests
     private static void Codes(SignInMethods m) => m.EmailCodes(code => new SendEmailCode(code.Address, code.Code));
 
     /// <summary>A web's authorization request, as its OpenID Connect handler sends it, and the verifier it redeems the code with.</summary>
-    private sealed record Authorization(string Url, string Verifier)
+    private sealed record Authorization(string Url, string Verifier, string Client = "web")
     {
-        public static Authorization New(string? extra = null)
+        public static Authorization New(string? extra = null, string client = "web")
         {
             var verifier = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             var challenge = Convert.ToBase64String(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(verifier))).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-            return new($"connect/authorize?client_id=web&response_type=code&scope=openid%20offline_access&redirect_uri={Uri.EscapeDataString(Web)}"
-                + $"&code_challenge={challenge}&code_challenge_method=S256&state=s{extra}", verifier);
+            return new($"connect/authorize?client_id={client}&response_type=code&scope=openid%20offline_access&redirect_uri={Uri.EscapeDataString(Web)}"
+                + $"&code_challenge={challenge}&code_challenge_method=S256&state=s{extra}", verifier, client);
         }
     }
 
@@ -53,14 +53,14 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Redirect, back.StatusCode);
         Assert.StartsWith(Web, back.Headers.Location!.ToString(), StringComparison.Ordinal);
         var code = HttpUtility.ParseQueryString(back.Headers.Location!.Query)["code"]!;
-        return await TokenAsync(http, ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", Web), ("client_id", "web"),
-            ("client_secret", "web-secret"), ("code_verifier", authorization.Verifier));
+        return await TokenAsync(http, ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", Web), ("client_id", authorization.Client),
+            ("client_secret", authorization.Client + "-secret"), ("code_verifier", authorization.Verifier));
     }
 
     /// <summary>Signs in by an emailed code, from the sign-in page an authorization sends the browser to, and answers its tokens.</summary>
-    private static async Task<JsonElement> CodeSignInAsync(HttpClient http, string address, string? extra = null)
+    private static async Task<JsonElement> CodeSignInAsync(HttpClient http, string address, string? extra = null, string client = "web")
     {
-        var authorization = Authorization.New(extra);
+        var authorization = Authorization.New(extra, client);
         using var first = await http.GetAsync(authorization.Url, Ct);
         var login = At(first);
         Assert.Equal("/Identity/Account/Login", login.AbsolutePath);
