@@ -170,6 +170,15 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// <summary>The operation reading the subscription whose handler sent it, if one did.</summary>
     public OperationContext? ReadFrom { get; set; }
 
+    /// <summary>
+    /// Whether it was sent from inside a call (a handler, a check, or a task either left running), which may hold a connection
+    /// and a transaction it can't let go of while it waits: so it never waits on another caller's fill of a kept read.
+    /// </summary>
+    public bool InCall { get; set; }
+
+    /// <summary>The call whose admission sent it, if one did: told when this reads beyond what that call's kept result is under.</summary>
+    public OperationContext? AdmittedFor { get; set; }
+
     /// <summary>Whether a read kept across scopes is filling where it runs: it's one, or one sent it, however many sends up.</summary>
     public bool UnderSharedFill => Operation.Cached?.AcrossScopes == true || SentBy?.AcrossScopesFill is not null;
 

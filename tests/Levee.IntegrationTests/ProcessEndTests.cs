@@ -160,6 +160,81 @@ public sealed class ProcessEndTests(PostgresFixture postgres) : IClassFixture<Po
         await host.StopAsync(Ct);
     }
 
+    /// <summary>A long step's adapter bills a vendor as its process: recorded under the process and its caller, naming its job, whose end says so.</summary>
+    [Fact]
+    public async Task A_process_that_billed_a_vendor_from_a_long_step_records_it_as_the_process_and_says_it_may_have_reached_it()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        _wire.Answers("p-1", 1m);
+
+        var job = await StartAsync(host, ada, id, GiveUp.BillsFromALongStepThenFails, maxAttempts: 1);
+
+        Assert.Equal("discarded", await EndedAsync(job));
+        Assert.Equal([(JobEnd.AttemptsSpent, "probe.vendor_down", 1, true)], GaveUp.Of(id));
+        Assert.Equal($"meter|reading|{nameof(GivingUp)}|{ada.Subject}|answered|200|true|{Assert.Single(_wire.Sent).SendId}", await postgres.TextAsync(
+            "select concat_ws('|', provider, action, operation, subject, outcome, status::text, may_have_reached::text, id::text) from levee_billed_send where scope = $1",
+            tenant));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>A rescuer took the run while its step was about to bill: nothing is recorded, and nothing leaves.</summary>
+    [Fact]
+    public async Task A_long_steps_billed_send_from_a_superseded_attempt_is_neither_recorded_nor_sent()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var held = MeterLongRead.Held[id] = (new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously));
+        _wire.Answers("p-1", 1m);
+
+        var job = await StartAsync(host, ada, id, GiveUp.BillsFromALongStepOnceLetGo, maxAttempts: 1);
+        await held.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await postgres.ExecuteAsync($"update oxbow_job set attempted_at = attempted_at + interval '1 second' where id = {job}");
+        held.Go.TrySetResult();
+
+        await StepHosts.EventuallyAsync(() => Task.FromResult(MeterLongRead.Thrown.ContainsKey(id)));
+        Assert.IsType<AttemptSuperseded>(MeterLongRead.Thrown[id]);
+        Assert.Empty(_wire.Sent);
+        Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant));
+        await host.StopAsync(Ct);
+    }
+
+    /// <summary>Its record refused as it commits, after its writer acknowledged it: rolled back with the run's hold, and nothing leaves.</summary>
+    [Fact]
+    public async Task A_long_steps_billed_send_whose_record_rolls_back_at_its_commit_is_never_sent()
+    {
+        using var host = Build();
+        await host.StartAsync(Ct);
+        var (tenant, ada) = NewTenant();
+        var id = Guid.CreateVersion7();
+        var trigger = $"probe_refuse_{id:N}";
+        await postgres.ExecuteAsync($"""
+            create or replace function probe_refuse_at_commit() returns trigger language plpgsql as $$ begin raise exception 'refused at commit'; end $$;
+            create constraint trigger {trigger} after insert on levee_billed_send deferrable initially deferred
+              for each row when (new.subject = '{ada.Subject}') execute function probe_refuse_at_commit();
+            """);
+        try
+        {
+            _wire.Answers("p-1", 1m);
+
+            var job = await StartAsync(host, ada, id, GiveUp.BillsFromALongStepThenFails, maxAttempts: 1);
+
+            Assert.Equal("discarded", await EndedAsync(job));
+            Assert.True(MeterLongRead.Thrown.ContainsKey(id));
+            Assert.Empty(_wire.Sent);
+            Assert.Equal(0, await postgres.CountAsync("select count(*) from levee_billed_send where scope = $1", tenant));
+        }
+        finally
+        {
+            await postgres.ExecuteAsync($"drop trigger {trigger} on levee_billed_send");
+        }
+        await host.StopAsync(Ct);
+    }
+
     /// <summary>An unbilled keyed send a step handed over, its answer lost: the process's end says it may have reached its vendor.</summary>
     [Fact]
     public async Task A_process_whose_step_handed_an_unbilled_keyed_send_over_says_it_may_have_reached_it()
@@ -260,6 +335,8 @@ public enum GiveUp
     SnoozesThenReturns,
     BillsThenFails,
     PinsThenFails,
+    BillsFromALongStepThenFails,
+    BillsFromALongStepOnceLetGo,
     RevokedThenReturns,
 }
 
@@ -333,8 +410,47 @@ internal sealed class GivingUpProcess : IProcess<GivingUp>
                 var read = await context.SendAsync(new ReadMeter(input.Tenant, "p-1"), ct);
                 Assert.True(read.IsSuccess, read.Error?.Code);
                 break;
+            case GiveUp.BillsFromALongStepThenFails or GiveUp.BillsFromALongStepOnceLetGo:
+                var billed = await context.LongStepAsync<IMeterLongRead, decimal>("read", (reader, t) => reader.ReadAsync(input.Id, "p-1", t), ct);
+                Assert.True(billed.IsSuccess, billed.Error?.Code);
+                break;
         }
         throw new InvalidOperationException("probe.vendor_down: The vendor is down.");
+    }
+}
+
+/// <summary>A meter read for minutes, outside the platform: billed, from a long step.</summary>
+[Port(RunsLong = true)]
+public interface IMeterLongRead
+{
+    Task<Result<decimal>> ReadAsync(Guid run, string point, CancellationToken ct);
+}
+
+[Adapter]
+internal sealed class MeterLongRead(MeterApi meter) : IMeterLongRead
+{
+    /// <summary>Each run's hold before it sends, where a test holds one; and that it got there.</summary>
+    public static readonly ConcurrentDictionary<Guid, (TaskCompletionSource Reached, TaskCompletionSource Go)> Held = new();
+
+    /// <summary>What a run's send threw, where it threw.</summary>
+    public static readonly ConcurrentDictionary<Guid, Exception> Thrown = new();
+
+    public async Task<Result<decimal>> ReadAsync(Guid run, string point, CancellationToken ct)
+    {
+        if (Held.TryGetValue(run, out var held))
+        {
+            held.Reached.TrySetResult();
+            await held.Go.Task.WaitAsync(ct);
+        }
+        try
+        {
+            return (await meter.ReadAsync(point, ct)).Map(r => r.Value);
+        }
+        catch (Exception e)
+        {
+            Thrown[run] = e;
+            throw;
+        }
     }
 }
 

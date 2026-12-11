@@ -318,7 +318,7 @@ public sealed class LongStepTests(OwnPostgresFixture postgres) : IClassFixture<O
     public async Task Work_Levee_detaches_from_a_long_step_acts_for_no_step()
     {
         var step = LongStep.Enter(new LongStep(new SystemPrincipal("cron"), null, typeof(ILongWork), new object(), "work",
-            new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, null), CancellationToken.None));
+            new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, null), CancellationToken.None) { Process = nameof(LongInput) });
         try
         {
             Assert.Same(step, LongStep.Current);

@@ -35,7 +35,7 @@ public sealed class CredentialHandoverTests
     private static LongStep Step(params (string Member, string Value)[] handed)
     {
         var step = new LongStep(new SystemPrincipal("cron"), null, typeof(object), new object(), "run",
-            new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, null), CancellationToken.None);
+            new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, null), CancellationToken.None) { Process = "CliRuns" };
         step.Hand(handed);
         return step;
     }

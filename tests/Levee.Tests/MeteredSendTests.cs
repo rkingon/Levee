@@ -246,6 +246,66 @@ public sealed class MeteredSendTests : IDisposable
         Assert.Equal(Assert.Single(_ledger.Started).Send.Id.ToString(), Assert.Single(Sends()).Provider!.Call);
     }
 
+    /// <summary>Tenants asking a rate at once, before anyone has kept it, pay for one send between them: each is told the send it saved.</summary>
+    [Fact]
+    public async Task Concurrent_misses_of_a_read_kept_across_scopes_pay_for_one_send_and_each_waiter_is_told_it_saved_it()
+    {
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _transport.Then(async (_, ct) =>
+        {
+            await answer.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"part_number":"p","price":2}""", System.Text.Encoding.UTF8, "application/json") };
+        });
+        var dispatcher = Build();
+        var part = $"p{Guid.NewGuid():N}";
+        var paid = dispatcher.SendAsync(new Rate(part), Ada, Ct);
+        while (_transport.Sent.IsEmpty)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        var waiters = new[] { new Member("grace", "globex"), new Member("alan", "initech") }.Select(m => dispatcher.SendAsync(new Rate(part), m, Ct)).ToArray();
+        while (dispatcher.Waiting < waiters.Length)
+        {
+            await Task.Delay(5, Ct);
+        }
+        answer.SetResult();
+        var rates = await Task.WhenAll([paid, .. waiters]);
+
+        Assert.All(rates, r => Assert.Equal(2m, r.Value));
+        Assert.Single(_transport.Sent);
+        var send = Assert.Single(_ledger.Started).Send;
+        Assert.Equal([("ada", "2xx", null), ("alan", "saved", send.Id.ToString()), ("grace", "saved", send.Id.ToString())],
+            Sends().Select(s => (s.Subject, s.Provider!.Outcome, s.Provider.SavedFrom)).OrderBy(s => s.Subject));
+    }
+
+    /// <summary>A long step's adapter sends a billed call as its process: recorded and metered under its caller and scope, by one id.</summary>
+    [Fact]
+    public async Task A_billed_send_from_a_long_step_is_recorded_and_metered_as_its_process_under_one_id()
+    {
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var services = Services();
+        var step = LongStep.Enter(new LongStep(Ada, new WorkScope("acme", ReadOnly: false), typeof(object), new object(), "price",
+            new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, null), Ct) { Process = "Repricing" });
+        Result<Quote> quote;
+        try
+        {
+            quote = await services.GetRequiredService<Vendor>().PriceAsync("p", Ct);
+        }
+        finally
+        {
+            step.End();
+        }
+
+        Assert.True(quote.IsSuccess);
+        var recorded = Assert.Single(_ledger.For)!;
+        Assert.Equal(("Repricing", "ada", "acme", (object?)step), (recorded.Operation, recorded.Principal.Subject, recorded.Scope.Key, recorded.Step));
+        var sent = Assert.Single(Sends());
+        Assert.Equal((Assert.Single(_ledger.Started).Send.Id.ToString(), "Repricing", "acme", "ada", "process"),
+            (sent.Provider!.Call, sent.Operation, sent.Scope, sent.Subject, sent.Entry));
+        Assert.Equal(BilledOutcome.Answered, Assert.Single(_ledger.Ended).End.Outcome);
+    }
+
     /// <summary>A job's run comes in as the job, established as its enqueuer was: what its sends are metered as.</summary>
     [Fact]
     public async Task A_jobs_send_is_metered_as_the_job_its_caller_established_as_its_enqueuer_was()

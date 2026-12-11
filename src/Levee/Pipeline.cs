@@ -138,6 +138,9 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     /// <summary>The operation whose handler sent this one; null for a call from outside a handler.</summary>
     internal OperationContext? SentBy { get; init; }
 
+    /// <summary>The call whose admission sent this one, which holds no authority of it: what that call's kept result depends on.</summary>
+    internal OperationContext? AdmittedFor { get; init; }
+
     /// <summary>
     /// The operation reading the subscription whose handler sent this one, as it pulled: what that reader is part of (a kept read),
     /// this is too.
