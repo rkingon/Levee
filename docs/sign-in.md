@@ -366,7 +366,9 @@ without it, logged; so does one whose merge was decided longer ago than the disp
 Error and left for an operator to finish;
 a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
 
-**What it takes.** The web admits a person who signs in for the first time: the provider asks the app's sign-in decision
+**What it takes.** The Host runs this release before the web makes guests: the web keeps only a guest whose identity token
+names it as the web that made it, so against an earlier Host it answers `guest.unavailable` and holds nothing no merge could
+take. The web admits a person who signs in for the first time: the provider asks the app's sign-in decision
 (`Decides`) at the authorization and at the code exchange, before any merge could grant a membership, so a web whose
 decision admits only members refuses a first-time person carrying a guest (its work kept, the guest still usable). A rule
 like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
