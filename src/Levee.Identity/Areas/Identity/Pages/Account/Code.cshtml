@@ -11,19 +11,26 @@
     {
         <p role="alert">@error</p>
     }
-    <form method="post" asp-page-handler="Verify">
-        <label for="code">Code</label>
-        <input id="code" name="Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus />
-        <button type="submit">Continue</button>
-    </form>
-    @if (flow.Purpose == CodePurpose.SignIn)
+    @if (Model.Refused)
     {
-        <form method="post" asp-page-handler="Send">
-            <input type="hidden" name="Via" value="@(flow.Channel == CodeChannel.Email ? "email" : "sms")" />
-            <input type="hidden" name="Address" value="@flow.Address" />
-            <input type="hidden" name="ReturnUrl" value="@flow.ReturnUrl" />
-            <button type="submit">Send a new code</button>
+        <p><a asp-page="Login" asp-route-returnUrl="@flow.ReturnUrl">Sign in</a></p>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Verify">
+            <label for="code">Code</label>
+            <input id="code" name="Code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9 ]*" maxlength="8" required autofocus />
+            <button type="submit">Continue</button>
         </form>
+        @if (flow.Purpose == CodePurpose.SignIn)
+        {
+            <form method="post" asp-page-handler="Send">
+                <input type="hidden" name="Via" value="@(flow.Channel == CodeChannel.Email ? "email" : "sms")" />
+                <input type="hidden" name="Address" value="@flow.Address" />
+                <input type="hidden" name="ReturnUrl" value="@flow.ReturnUrl" />
+                <button type="submit">Send a new code</button>
+            </form>
+        }
     }
 }
 else

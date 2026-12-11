@@ -107,6 +107,12 @@ public sealed partial class IdentityHostTests
         /// <summary>Every address a redirect sent the browser to, as a browser's history and every log between would keep it.</summary>
         public System.Collections.Concurrent.ConcurrentQueue<Uri> Visited { get; } = new();
 
+        /// <summary>Run once before the browser follows a redirect to the address it's asked about: another tab's request, say.</summary>
+        public (Func<Uri, bool> At, Func<Task> Run)? Before { get; set; }
+
+        /// <summary>A redirect the browser answers with rather than follows: another client's code, its own to redeem.</summary>
+        public Func<Uri, bool>? Stop { get; set; }
+
         /// <summary>The web's replica the browser's next requests land on, its cookies the same.</summary>
         public WebApplication Web
         {
@@ -121,8 +127,17 @@ public sealed partial class IdentityHostTests
                 if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.SeeOther && response.Headers.Location is { } location)
                 {
                     var next = location.IsAbsoluteUri ? location : new Uri(response.RequestMessage?.RequestUri ?? request.RequestUri!, location);
+                    if (Stop?.Invoke(next) == true)
+                    {
+                        return response;
+                    }
                     Visited.Enqueue(next);
                     response.Dispose();
+                    if (Before is { } before && before.At(next))
+                    {
+                        Before = null;
+                        await before.Run();
+                    }
                     response = await base.SendAsync(new HttpRequestMessage(HttpMethod.Get, next), cancellationToken);
                     continue;
                 }

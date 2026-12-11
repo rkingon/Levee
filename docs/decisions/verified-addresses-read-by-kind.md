@@ -18,8 +18,9 @@ Levee.Testing's book (`Verify` confirmed, `Vouch` vouched). What invitations, th
 standing and staff grants match is unchanged: each address as `Canonical` compares it, an email upper-cased.
 
 `IAddressHolders.HolderAsync(address)` answers the subject of the one account holding an address confirmed, compared as
-sign-in finds the account a code signs into: never by an address only vouched for. It's Levee.Identity's, registered by
-`AddLeveeIdentity`; on another provider nothing is registered, since that provider's own directory is who holds an address.
+sign-in finds the account a code signs into: never by an address only vouched for, nor an account holding an email
+spelled otherwise that Identity normalizes alike. It's Levee.Identity's, registered by `AddLeveeIdentity`; on another
+provider nothing is registered, since that provider's own directory is who holds an address.
 The lookup checks its own caller, whatever the access policy grants, since `Platform = true` only chooses the scope and
 `Internal = true` only keeps it out of generated clients: from an operation declared both, sent by the system (a
 `SystemPrincipal`, or a system job of no scope), staff (`[SignedIn(Caller.Staff)]`) or the platform's client

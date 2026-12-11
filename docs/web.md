@@ -1276,8 +1276,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   Someone signed in already stays who they are. Too many guests from the visitor's address is `guest.too_many` (429, its
   wait), a refusal `guest.refused`, the provider out of reach `guest.unavailable`: an answer the app shows, never an
   exception. Signing in carries the guest's work to the person, merged server-to-server before their cookie is written
-  ([Sign-in](sign-in.md#guests), [the decision](decisions/a-webs-guest-made-server-to-server.md)); such a guest has no way
-  back, `/_levee/guest/link` answers it 409, and its sign-out ends nothing at the provider:
+  ([Sign-in](sign-in.md#guests), [the decision](decisions/a-webs-guest-made-server-to-server.md)), and a sign-in begun
+  before the guest was made writes nothing over it: its try carries the guest. Every replica of the web runs this release,
+  as the Host does, before the web makes a guest: an earlier one's callback writes the person's cookie with no merge. Such a
+  guest has no way back, `/_levee/guest/link` answers it 409, and its sign-out ends nothing at the provider:
 
 <!-- snippet: web-guest -->
 ```csharp
