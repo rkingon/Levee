@@ -99,7 +99,7 @@ internal static class AddressReads
         var context = AmbientOperation.Current is OperationContext running && ReferenceEquals(running, current.Context)
             ? running
             : throw new InvalidOperationException(AddressChecks.OutsideHandler.Format(read));
-        for (var sent = context; sent is not null; sent = sent.SentBy ?? sent.ReadFrom)
+        for (var sent = context; sent is not null; sent = sent.PartOf)
         {
             if (sent.Descriptor.Cached is not null)
             {

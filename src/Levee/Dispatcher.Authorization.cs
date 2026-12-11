@@ -139,7 +139,13 @@ public sealed partial class Dispatcher
             {
                 return unentitled;
             }
-            var context = new OperationContext(principal, descriptor, reading, Now()) { Role = unit.MemberRole ?? unit.MemberParentRole, ParentRole = unit.MemberParentRole };
+            // What opened it depends on what its admissions read, holding no authority of it.
+            var context = new OperationContext(principal, descriptor, reading, Now())
+            {
+                Role = unit.MemberRole ?? unit.MemberParentRole,
+                ParentRole = unit.MemberParentRole,
+                AdmittedFor = observed?.PartOf,
+            };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
             {
@@ -204,13 +210,14 @@ public sealed partial class Dispatcher
         return refused;
     }
 
-    // The call an admission is admitting, for what it sends: no authority of the call's, only what that call's kept result depends on.
-    private static readonly AsyncLocal<OperationContext?> Admitting = new();
+    /// <summary>The call that code running here is part of, as a send from here would be (<see cref="OperationContext.PartOf"/>); null outside one.</summary>
+    internal static OperationContext? Running =>
+        AmbientOperation.Current as OperationContext ?? (AmbientOperation.Current as SubscriptionContext)?.Reader ?? AmbientOperation.CheckedFor;
 
     /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
     private static async Task<Error?> AdmitOneAsync(IAdmission admission, IOperation operation, OperationContext context, CancellationToken ct)
     {
-        Admitting.Value = context;
+        AmbientOperation.CheckedFor = context;
         using (AmbientOperation.Check())
         {
             return await admission.AdmitAsync(operation, context, ct);
@@ -230,6 +237,8 @@ public sealed partial class Dispatcher
         Observation? observed, CancellationToken ct)
     {
         Error? denied;
+        // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
+        AmbientOperation.CheckedFor = observed?.PartOf;
         using (AmbientOperation.Check())
         {
             denied = await access.AuthorizeAsync(new AccessRequest(principal, descriptor, operation, scope), ct);

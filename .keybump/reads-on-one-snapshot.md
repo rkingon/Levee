@@ -4,8 +4,14 @@ bump: major
 
 ## Upgrading
 - **`FeedPage<T>` takes `Pending`:** a page mapped to another, `new FeedPage<TOut>(rows, page.Next)`, passes
-  `page.Pending` too, and a contract's page carries it to its client
-  ([A feed](docs/postgres.md#a-feed)).
+  `page.Pending` too, a page deconstructed takes three values, `var (rows, next, pending) = page`, and a contract's page
+  carries it to its client ([A feed](docs/postgres.md#a-feed)).
+- **Deploy every Host that answers a feed's pages before a client whose page requires `Pending`:** a contract page's
+  positional `bool Pending` is a required parameter, so a client built against it refuses an earlier Host's page, which
+  has none.
+- **Answer a cursor made by `NowAsync` only once every Host and typed client that parses the feed's cursors runs this
+  release:** 0.12.2's `FeedCursor` reads only a transaction and a key, so it refuses a cursor at now, which has no key or
+  carries its snapshot, and the cursors after it while that snapshot's transactions are still to come.
 - **A post fragment's `[Parameter]` no form field binds fails the build (LEVEE158) and the web's start:** declare it as
   a type a field carries (text, a type that parses, a `Nullable<T>` of one, or a `T[]`, `IReadOnlyList<T>`,
   `IReadOnlyCollection<T>` or `IEnumerable<T>` of one), or move what isn't the form's (child content, a setting of the
@@ -23,6 +29,9 @@ bump: major
   that wants only what comes next starts there without paging every row before it, and a transaction running then is
   still handed once it commits ([its decision](docs/decisions/a-feed-read-from-now.md)); refused on a standby, whose
   snapshot names nothing running.
+- **A page that answers `Pending` keeps nothing:** a `[Cached]` read that read it (in its handler, an admission, or a
+  stream's handler it reads) isn't kept, nor is any read it's part of, so a reader asking again soon reads again: what's held back shows once the older
+  transaction ends, and one that rolls back moves no generation ([A feed](docs/postgres.md#a-feed)).
 - **A page's `Pending` is read in its own statement:** of one snapshot and one horizon with its rows, an empty page
   included; a write's own inserts aren't counted.
 - **Every read-only operation runs at repeatable read** (a fill kept across scopes aside, which proves a sealed table's

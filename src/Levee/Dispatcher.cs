@@ -107,7 +107,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var readFrom = (AmbientOperation.Current as SubscriptionContext)?.Reader;
         var caller = AmbientOperation.Caller;
         var inCall = AmbientOperation.InCall;
-        var admitting = Admitting.Value;
+        var admitting = AmbientOperation.CheckedFor;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
         observed.SentBy = sentBy;
@@ -116,6 +116,21 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         observed.InCall = inCall;
         observed.AdmittedFor = admitting;
         return observed;
+    }
+
+    /// <summary>
+    /// A call in <paramref name="scope"/> is part of <paramref name="above"/> and every read that one is part of, however many sends,
+    /// admissions or streams up: each whose key holds no generation of that scope keeps nothing.
+    /// </summary>
+    private static void ReadsIn(OperationContext? above, WorkScope scope)
+    {
+        for (; above is not null; above = above.PartOf)
+        {
+            if (!ReadCacheKeys.Covers(above.Scope, scope))
+            {
+                above.ReadsBeyondItsPartition = true;
+            }
+        }
     }
 
     // How each job's or process's run was established: its enqueuer's, kept with it, whoever the run is restored as.
@@ -456,15 +471,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
-            // Every read it's part of, however many sends or admissions up: a read two sends below one, or one an admission read,
-            // reads what that one's key holds no generation of too.
-            for (var sender = observed.SentBy ?? observed.AdmittedFor; sender is not null; sender = sender.SentBy ?? sender.AdmittedFor)
-            {
-                if (!ReadCacheKeys.Covers(sender.Scope, scoped.Value))
-                {
-                    sender.ReadsBeyondItsPartition = true;
-                }
-            }
+            ReadsIn(observed.PartOf, scoped.Value);
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -701,6 +708,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
             var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
+            // Where it's counted, whether or not what it reads may be kept.
+            var target = keeping?.Target;
             var caller = new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
@@ -719,14 +728,14 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A read's call counts once its admissions let it through, a kept answer's and a waiter's too, and once whichever runs it.
             if (scope.ReadOnly && !turn.Charged && descriptor.Quota is { } readQuota)
             {
-                (turn.Charged, turn.CountedAt) = (true, keeping?.Target);
+                (turn.Charged, turn.CountedAt) = (true, target);
                 if (await QuotaAsync(descriptor, readQuota, operation, principal, unit, ct) is { } spent)
                 {
                     return spent;
                 }
             }
             // Counted in one database, so run there: one chosen anew for its own run, or one it can't tell, would hold an uncounted call.
-            if (turn.CountedAt is { } countedAt && keeping?.Target != countedAt)
+            if (turn.CountedAt is { } countedAt && target != countedAt)
             {
                 return Error.Unavailable(LeveeErrors.StoreUnavailable, $"{descriptor.Name} was counted in one database and would run in another; try again.");
             }

@@ -105,3 +105,75 @@ internal sealed class StreamedSharedHandler(Dispatcher dispatcher) : IOperationH
         return 0;
     }
 }
+
+/// <summary>A read whose admission reads the caller's addresses.</summary>
+[Operation("addresses.admitted", "signed-in", Unscoped = true)]
+public sealed record AdmittedRead : IOperation<int>;
+
+internal sealed class AdmittedReadHandler : IOperationHandler<AdmittedRead, int>
+{
+    public Task<Result<int>> HandleAsync(AdmittedRead operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(0);
+}
+
+/// <summary>The same, kept: what its admission sends is part of it.</summary>
+[Operation("addresses.admitted_kept", "signed-in", Unscoped = true)]
+[Cached(Seconds = 60)]
+public sealed record AdmittedKeptRead : IOperation<int>;
+
+internal sealed class AdmittedKeptReadHandler : IOperationHandler<AdmittedKeptRead, int>
+{
+    public Task<Result<int>> HandleAsync(AdmittedKeptRead operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<int>>(0);
+}
+
+/// <summary>A stream its admission reads the caller's addresses for.</summary>
+[Operation("addresses.admitted_watch", "signed-in", Unscoped = true)]
+public sealed record AdmittedWatch : ISubscription<int>;
+
+internal sealed class AdmittedWatchHandler : ISubscriptionHandler<AdmittedWatch, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(AdmittedWatch subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        await Task.Yield();
+        yield return 0;
+    }
+}
+
+/// <summary>Opens the stream above, reading none of it.</summary>
+[Operation("addresses.opens_admitted", "signed-in", Unscoped = true)]
+public sealed record OpensAdmitted : IOperation<int>;
+
+internal sealed class OpensAdmittedHandler(Dispatcher dispatcher) : IOperationHandler<OpensAdmitted, int>
+{
+    public async Task<Result<int>> HandleAsync(OpensAdmitted operation, OperationContext context, CancellationToken ct) =>
+        (await dispatcher.SubscribeAsync(new AdmittedWatch(), context.Principal, ct)).IsSuccess ? 0 : -1;
+}
+
+/// <summary>The same, kept: what the stream's admission sends is part of it.</summary>
+[Operation("addresses.opens_admitted_kept", "signed-in", Unscoped = true)]
+[Cached(Seconds = 60)]
+public sealed record OpensAdmittedKept : IOperation<int>;
+
+internal sealed class OpensAdmittedKeptHandler(Dispatcher dispatcher) : IOperationHandler<OpensAdmittedKept, int>
+{
+    public async Task<Result<int>> HandleAsync(OpensAdmittedKept operation, OperationContext context, CancellationToken ct) =>
+        (await dispatcher.SubscribeAsync(new AdmittedWatch(), context.Principal, ct)).IsSuccess ? 0 : -1;
+}
+
+/// <summary>Sends the caller's own read as it admits the reads and the stream above, keeping how many addresses it answered: -1 where it's refused.</summary>
+internal sealed class ReadsMineAsItAdmits : IAdmission
+{
+    public Dispatcher? Dispatcher { get; set; }
+
+    public System.Collections.Concurrent.ConcurrentQueue<int> Read { get; } = new();
+
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is AdmittedRead or AdmittedKeptRead or AdmittedWatch)
+        {
+            var mine = await Dispatcher!.SendAsync(new MyAddresses(), context.Principal, ct);
+            Read.Enqueue(mine.IsSuccess ? mine.Value.Count : -1);
+        }
+        return null;
+    }
+}

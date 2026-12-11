@@ -351,6 +351,23 @@ public sealed class KeptReadFillTests
     }
 
     [Fact]
+    public async Task A_waiter_whose_own_run_reads_beyond_its_partition_runs_where_it_was_counted_and_keeps_nothing()
+    {
+        var (tag, gate) = Gate.New();
+        gate.RefuseFirst = true;
+        var dispatcher = Build(s => s.AddScoped<IAdmission>(sp => new ReadsElsewhereForGraceSecondTime(sp.GetRequiredService<Dispatcher>(), tag)));
+
+        var (leader, waiters) = await FillingAsync(dispatcher, gate, tag, "grace");
+        gate.Open();
+        var grace = await waiters[0];
+
+        Assert.Equal("probe.refused", (await leader).Error!.Code);
+        Assert.Equal((1, "grace"), (grace.Value.Run, grace.Value.Subject));
+        Assert.Equal((2, 2), (gate.Entered, _store.Counted));
+        Assert.DoesNotContain(_kept.Sets, s => s.Key.Contains("probe.gated_board", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_waiter_whose_database_cant_be_told_doesnt_run_uncounted()
     {
         var dispatcher = Build();
@@ -526,6 +543,21 @@ internal sealed class ReadsElsewhereForGrace(Dispatcher dispatcher, string tag) 
     public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
     {
         if (operation is GatedBoard && context.Principal.Subject == "grace")
+        {
+            await dispatcher.SendAsync(new KeptTally(tag, "globex"), new Member("root", null, Admin: true), ct);
+        }
+        return null;
+    }
+}
+
+/// <summary>Reads another partition's tally as it admits grace's call the second time: a waiter's own run, after its first turn waited.</summary>
+internal sealed class ReadsElsewhereForGraceSecondTime(Dispatcher dispatcher, string tag) : IAdmission
+{
+    private static readonly ConcurrentDictionary<string, int> Graces = new(StringComparer.Ordinal);
+
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is GatedBoard && context.Principal.Subject == "grace" && Graces.AddOrUpdate(tag, 1, (_, n) => n + 1) == 2)
         {
             await dispatcher.SendAsync(new KeptTally(tag, "globex"), new Member("root", null, Admin: true), ct);
         }

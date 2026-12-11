@@ -177,6 +177,12 @@ internal static class Feeds
             .ToListAsync(ct);
         var rows = read.Where(r => r.Value is not null).ToList();
         var next = rows.Count == 0 ? cursor : After(cursor, rows[^1].Transaction!.Value, Format(key, rows[^1].Key!));
+        // What's held back shows once the older transaction ends, and one that rolls back moves no generation: a kept answer
+        // would say Pending until it expired, to a reader told to ask again soon.
+        if (read[0].Waiting)
+        {
+            Dispatcher.Running?.ReadsBeyondEveryPartition();
+        }
         return new FeedPage<T>([.. rows.Select(r => r.Value!)], next, read[0].Waiting);
     }
 

@@ -1118,7 +1118,9 @@ The cursor is a contract value, opaque text on the wire: the client keeps `Next`
 the query keeps are committed past the page but held back behind an older transaction still running, so a reader at the
 end asks again soon rather than on a fixed interval ([its decision](decisions/a-feeds-page-says-rows-are-still-to-come.md)).
 It's read in the page's own statement, so of one snapshot with it; a row a running transaction writes is unseen until it
-commits, so false says only that nothing committed is waiting.
+commits, so false says only that nothing committed is waiting. A `[Cached]` read whose page says rows are held back keeps
+nothing, nor does any read it's part of ([Caching](caching.md#when-its-dropped)): what's held back shows once the older
+transaction ends, and one that rolls back moves no generation.
 
 <!-- snippet: feed-contract -->
 ```csharp
@@ -1153,6 +1155,10 @@ read: a page past it hands every row committed after, a transaction running then
 committed before. It carries that snapshot's end and the transactions running below it until the reader has passed them,
 each written as its distance from the next, so a cursor made while a dozen writes are in flight is a few dozen
 characters longer, under 3 KB with 100 mid-write however far apart, and longer again on a server running more at once.
+
+Both are new on the wire. A page contract's positional `bool Pending` is required, so the Hosts that answer pages go out
+before the clients built against it; and a cursor at now has no key, or carries its snapshot, which 0.12.2's parser
+refuses, so `NowAsync` answers a client only once every Host and typed client that parses the feed's cursors runs 0.13.0.
 
 What's covered: every row present when a page is read is handed out once, past the cursor, in `(levee_txid, key)` order.
 A deleted row isn't. A filter is the app's, and covers a row that matches it from its insert through every page read

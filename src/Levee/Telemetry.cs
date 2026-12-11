@@ -179,6 +179,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// <summary>The call whose admission sent it, if one did: told when this reads beyond what that call's kept result is under.</summary>
     public OperationContext? AdmittedFor { get; set; }
 
+    /// <summary>The call its result is part of, as <see cref="OperationContext.PartOf"/>.</summary>
+    public OperationContext? PartOf => SentBy ?? ReadFrom ?? AdmittedFor;
+
     /// <summary>Whether a read kept across scopes is filling where it runs: it's one, or one sent it, however many sends up.</summary>
     public bool UnderSharedFill => Operation.Cached?.AcrossScopes == true || SentBy?.AcrossScopesFill is not null;
 
