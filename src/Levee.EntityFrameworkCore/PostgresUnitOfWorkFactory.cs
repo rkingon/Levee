@@ -728,27 +728,29 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 && (await InboundRootIsolation.ProveAsync(db, $"{Identifiers.Quote(candidate.Schema)}.{Identifiers.Quote(candidate.Table)}", ct)).Isolation
                     is { Level: RootLevel.Platform })
             {
-                var held = !pinned;
-                foreach (var unit in enclosing)
-                {
-                    if (held || (held = await HeldByAsync(unit.Backend, candidate.Mapped, ct)))
-                    {
-                        break;
-                    }
-                }
-                (held ? platform : withheld).UnionWith(candidate.Columns);
+                (!pinned || await HeldByAnyAsync(enclosing, candidate.Mapped, ct) ? platform : withheld).UnionWith(candidate.Columns);
             }
         }
         return (platform, withheld);
     }
 
-    /// <summary>Whether <paramref name="backend"/> holds the table <paramref name="relation"/> names here for share, as a unit's begin locked it.</summary>
-    private Task<bool> HeldByAsync(int backend, string relation, CancellationToken ct) => db.Database.SqlQuery<bool>($"""
-        select exists (select 1 from pg_catalog.pg_locks l
-          where l.locktype = 'relation' and l.pid = {backend} and l.mode = 'AccessShareLock' and l.granted
-            and l.database = (select d.oid from pg_catalog.pg_database d where d.datname = current_database())
-            and l.relation = pg_catalog.to_regclass({relation})) as "Value"
-        """).SingleAsync(ct);
+    /// <summary>Whether one of <paramref name="units"/> holds the table <paramref name="relation"/> names here for share, as its begin locked it.</summary>
+    private async Task<bool> HeldByAnyAsync(IReadOnlyList<PostgresUnitOfWork> units, string relation, CancellationToken ct)
+    {
+        foreach (var unit in units)
+        {
+            if (await db.Database.SqlQuery<bool>($"""
+                    select exists (select 1 from pg_catalog.pg_locks l
+                      where l.locktype = 'relation' and l.pid = {unit.Backend} and l.mode = 'AccessShareLock' and l.granted
+                        and l.database = (select d.oid from pg_catalog.pg_database d where d.datname = current_database())
+                        and l.relation = pg_catalog.to_regclass({relation})) as "Value"
+                    """).SingleAsync(ct))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     private async Task IsolatedAsync(IsolationTarget target, CancellationToken ct)
     {
