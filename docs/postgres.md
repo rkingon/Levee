@@ -571,7 +571,7 @@ database up one way:
   passwords), so a Tool that makes or grants the roles names the ones the Hosts connect as, as the docs' own reads them.
   It runs in Development from its own directory, so its own settings are read as a Host's are: what it alone needs in
   development (the web client it registers for sign-in, [Clients](sign-in.md#clients)) is
-  `src/Acme.Billing.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
+  `src/<App>.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
   fails stops the run. `dotnet levee dev tool -- <args>` runs it the same way, with what follows `--`, for a verb of its
   own (registering a client, a seed), against the database dev made, which it refuses until dev has set it up.
   A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:

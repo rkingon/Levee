@@ -14,15 +14,18 @@ public interface INoteViews
     Task<NoteView?> FindAsync(Guid id, CancellationToken ct);
 }
 
+// begin-snippet: mail-port
 /// <summary>A message: to <paramref name="To"/> when it's a person's (a code, an invitation), else to the tenant's own account.</summary>
 public sealed record Mail(string Tenant, string Subject, string Body, string? To = null);
 
-[Port]
+// The vendor's in production, the developer's own outbox in development: Providers:Mail names which, in each environment.
+[Port(SelectedBy = "Providers:Mail")]
 public interface IMailer
 {
     /// <param name="key">What the vendor answers once: a repeat with the same key sends nothing again.</param>
     Task<Result<Unit>> SendAsync(Mail mail, [SendId] string key, CancellationToken ct);
 }
+// end-snippet
 
 // begin-snippet: post-note
 internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals signals) : IOperationHandler<PostNote, NoteView>

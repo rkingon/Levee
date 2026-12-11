@@ -698,7 +698,7 @@ What isn't a person signing in is a client the Tool registers, its secret verifi
 
 Each is made again on every run, its secret the one given, so rotating one is a deploy.
 
-In development the Tool reads them from its own settings, `src/Acme.Billing.Tool/appsettings.Development.json`, which
+In development the Tool reads them from its own settings, `src/<App>.Tool/appsettings.Development.json`, which
 `dotnet levee dev` reads as it runs the Tool from its directory ([in development](postgres.md#in-development)). The web's
 client and the platform's, as the docs' Tool reads them ([the Tool, whole](postgres.md#the-tool-whole)):
 
@@ -1410,45 +1410,140 @@ whose people sign in with an external provider. So does `dotnet levee token`, wh
 reads: a command line signs a person in to a Host on Levee.Identity as a device does ([A device](#a-device), its client
 registered by the Tool), and the platform's own work calls as its client, by client credentials ([Clients](#clients)).
 A sign-in code is delivered by the app's own operation in development too: Levee sends no mail, so the app binds its mail
-port to an adapter of its own that shows the code (a console, a local mail catcher), chosen by its setting in
+port to an adapter of its own that shows the code (a console, a local mail catcher, a directory), chosen by its setting in
 `appsettings.Development.json` ([Providers](providers.md#you-write),
-[why Levee has no stand-in](decisions/a-development-mailer-for-sign-in-codes.md)).
+[why Levee has no stand-in](decisions/a-development-mailer-for-sign-in-codes.md)). The port and its message, its adapter
+chosen by a setting:
+
+<!-- snippet: mail-port -->
+```csharp
+/// <summary>A message: to <paramref name="To"/> when it's a person's (a code, an invitation), else to the tenant's own account.</summary>
+public sealed record Mail(string Tenant, string Subject, string Body, string? To = null);
+
+// The vendor's in production, the developer's own outbox in development: Providers:Mail names which, in each environment.
+[Port(SelectedBy = "Providers:Mail")]
+public interface IMailer
+{
+    /// <param name="key">What the vendor answers once: a repeat with the same key sends nothing again.</param>
+    Task<Result<Unit>> SendAsync(Mail mail, [SendId] string key, CancellationToken ct);
+}
+```
+<!-- end-snippet -->
+
+The vendor's adapter is named (`[Adapter("acme")]`), and development's goes beside it, its directory a setting and its
+time the `TimeProvider`'s:
+
+<!-- snippet: mail-outbox -->
+```csharp
+// Development's mail: each message a file in a directory of the developer's, a sign-in code read there. Asked for only where
+// Providers:Mail chooses the outbox, so production sets none of it.
+[Settings("Outbox", Adapter = typeof(OutboxMailer))]
+internal sealed record OutboxSettings(string Directory);
+
+[Adapter("outbox")]
+internal sealed class OutboxMailer(OutboxSettings settings, TimeProvider time) : IMailer
+{
+    public async Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct)
+    {
+        Directory.CreateDirectory(settings.Directory);
+        // Named by the key, as the vendor holds it: hashed, so no address is in a file's name and no key is too long for one.
+        var sent = Path.Combine(settings.Directory, $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))}.eml");
+        // Made only if it isn't there, so of two sends with one key the first is kept; a code is a credential, so the file is
+        // its owner's alone.
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+        FileStream file;
+        try
+        {
+            file = new FileStream(sent, options);
+        }
+        catch (IOException) when (File.Exists(sent))
+        {
+            return Unit.Value;
+        }
+        try
+        {
+            await using (file)
+            {
+                await file.WriteAsync(Encoding.UTF8.GetBytes(
+                    $"Date: {time.GetUtcNow():R}\nTo: {mail.To ?? mail.Tenant}\nSubject: {mail.Subject}\n\n{mail.Body}\n"), ct);
+            }
+        }
+        catch
+        {
+            // Unwritten, it's no send: the next with its key writes it whole.
+            File.Delete(sent);
+            throw;
+        }
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+Each environment's settings name one, the outbox's directory set only where it's chosen (`obj/` is ignored by git, and a
+code is a credential):
+
+```json
+// appsettings.json
+{ "Providers": { "Mail": "acme" } }
+
+// appsettings.Development.json
+{ "Providers": { "Mail": "outbox" }, "Outbox": { "Directory": "obj/outbox" } }
+```
 
 ## From the scaffold
 
 `dotnet levee new` writes a Host that signs no one in but Development's stand-in. Moving it to Levee.Identity is these
-steps, in this order, each building:
+steps, in this order, each building and its tests passing:
 
 1. **The package:** `Levee.Identity` in `Directory.Packages.props`, at Levee's version, referenced by the Host, the Tool and
    the tests.
 2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)); the scaffold's `Member` is
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).
-3. **The Host:** `AddLeveeIdentity` with the methods it declares, then `UseAuthentication`, `UseAuthorization`,
-   `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`, `LeveeSignIn` the generated one
-   (`using Levee.Generated;`, [You write](#you-write)); its MCP
-   takes `LeveeSignIn.Principal(request.User)` where it took `Authentication.Principal(request.User)`
-   ([Third-party clients](#third-party-clients)). `AddLeveeDevelopment` and `Authentication.cs` go.
-4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
-   its own ([Security](security.md#you-write)).
-5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
+3. **What sign-in sends, with its tests:** the operations the Host's methods will name (a code's delivery, a guest's
+   work kept) and their handlers ([You write](#you-write)); the mail port a code goes out through, bound to one of the
+   app's own in development ([In development](#in-development)) and to its vendor's in production
+   (`dotnet levee generate adapter <Vendor> --port IMailer --transport http --acts bykey --write`, its request mapped
+   from the `Mail` and its generated test finished, the vendor's settings set where it's chosen,
+   [Scaffolding an adapter](providers.md#scaffolding-an-adapter)); and the policy's grants: sign-in's access to the
+   system that sends it (`SystemPrincipal { Subject: "levee.identity" }`, [Security](security.md#you-write)) and the
+   records the app adds, beside the scaffold's grants to `Member`. Their tests come with them: each operation sent
+   through the dispatcher as `new SystemPrincipal("levee.identity")`, since an operation no test sends doesn't build
+   ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)), and the policy's own, what it grants and
+   what it refuses, a member sending sign-in's among them, refused with the code the app's policy gives
+   ([Testing](testing.md#the-access-policys-own-tests)). The Host is still on the stand-in, so they run on the
+   scaffold's fixture as it is. `dotnet levee catalog --write` records the new operations.
+4. **The tests' store:** the fixture makes the identity role, migrates sign-in's store and grants it, as the Tool will,
+   and gives the Host the role's login (`Postgres:Logins:identity:Username` and `Password`)
+   ([Testing](testing.md#you-write)). Nothing reads them yet; the next step's Host does, from its first test.
+5. **The Host:** `AddLeveeIdentity` with the methods it declares, naming step 3's operations, then `UseAuthentication`,
+   `UseAuthorization`, `MapLeveeIdentity` and `MapLeveeOperations(http => LeveeSignIn.Principal(http.User))`,
+   `LeveeSignIn` the generated one (`using Levee.Generated;`, [You write](#you-write)). Its MCP takes
+   `request.User is { } user ? LeveeSignIn.Principal(user) : null` where it took `Authentication.Principal(request.User)`,
+   since a request's user may be null. `AddLeveeDevelopment` and `Authentication.cs` go. A Host that takes third-party
+   clients also serves https with an https `Identity:Issuer`, in development too; [Third-party clients](#third-party-clients)
+   has both whole.
+6. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
    (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
    server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)). The
    scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
    the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
    `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),
    as [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner).
-6. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
+7. **Each web:** `AddLeveeSignIn` and `MapLeveeSignIn` in every environment, in place of Development's
    `AddLeveeDevelopmentSignIn` and `MapLeveeDevelopmentSignIn`; `Identity:ClientId` and `Identity:ClientSecret` (the
    client the Tool registers) in its settings, and `Identity:Authority` (the Host's URL) in each environment's but
-   Development's, where `dotnet levee dev` gives the web the Host's URL as it serves it; its test signing in
-   with `LeveeWebSession.CookieAsync` ([Webs](web.md#signing-in), the steps under "Adding Levee.Identity to an app whose
-   web already exists"). With `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the
-   stand-in signs no one in to it. A web `generate web` writes once the Host references Levee.Identity is written this way.
-7. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
-
-A Host that takes third-party clients also serves https with an https `Identity:Issuer`, in development too
-([Third-party clients](#third-party-clients)).
+   Development's, where `dotnet levee dev` gives the web the Host's URL as it serves it; its test factory setting all
+   three, and the stand-in's sign-in test replaced by one signing in with `LeveeWebSession.CookieAsync`
+   ([Webs](web.md#signing-in), the steps under "Adding Levee.Identity to an app whose web already exists"). With
+   `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the stand-in signs no one in to it.
+   A web `generate web` writes once the Host references Levee.Identity is written this way, its client's id and secret
+   still the app's to set.
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
 

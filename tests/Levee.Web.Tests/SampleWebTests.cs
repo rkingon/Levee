@@ -416,10 +416,14 @@ public sealed partial class SampleWebTests(BuiltSample built)
         var token = await TokenAsync(client);
 
         using var forged = await client.SendAsync(Post("hi", token: null), Ct);
+        using var plain = await client.SendAsync(Post("hi", token: null, htmx: false), Ct);
         using var sent = await client.SendAsync(Post("hi", token), Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
         Assert.Equal("antiforgery.invalid", JsonDocument.Parse(await forged.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        // A whole page's refusal is its status alone, for the app's status pages to render.
+        Assert.Equal(HttpStatusCode.BadRequest, plain.StatusCode);
+        Assert.Empty(await plain.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
         var triggers = JsonDocument.Parse(sent.Headers.GetValues("HX-Trigger").Single()).RootElement;
         Assert.Equal("Saved.", triggers.GetProperty("levee:toast").GetProperty("message").GetString());
@@ -457,10 +461,13 @@ public sealed partial class SampleWebTests(BuiltSample built)
     private static async Task<string> TokenAsync(HttpClient client) =>
         Regex.Match(await client.GetStringAsync("/later", Ct), @"name=""levee-antiforgery"" content=""([^""]+)""").Groups[1].Value;
 
-    private static HttpRequestMessage Post(string text, string? token)
+    private static HttpRequestMessage Post(string text, string? token, bool htmx = true)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/notes") { Content = new FormUrlEncodedContent([new("text", text)]) };
-        request.Headers.Add("HX-Request", "true");
+        if (htmx)
+        {
+            request.Headers.Add("HX-Request", "true");
+        }
         if (token is not null)
         {
             request.Headers.Add("RequestVerificationToken", token);
