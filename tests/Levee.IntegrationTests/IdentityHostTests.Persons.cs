@@ -320,4 +320,127 @@ public sealed partial class IdentityHostTests
         Assert.NotEmpty(final);
         Assert.StartsWith("The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise", medial.Message, StringComparison.Ordinal);
     }
+
+    /// <summary>What the Code page says when the address it proved can't sign in here, as the page encodes it.</summary>
+    private const string NotHere = "This address can&#x27;t sign you in here.";
+
+    /// <summary>A pair of mailboxes Identity normalizes alike, which a mail server may deliver to two people: <c>ς</c> and <c>σ</c>.</summary>
+    private static (string Final, string Medial) Confusable()
+    {
+        var local = Guid.NewGuid().ToString("N")[..8];
+        return ($"{local}ς@example.test", $"{local}σ@example.test");
+    }
+
+    private static string WrongCode(string address) => Outbox.Last(address) == "000000" ? "111111" : "000000";
+
+    [Fact]
+    public async Task A_code_to_a_mailbox_another_account_holds_spelled_otherwise_signs_into_no_one_and_its_guest_stays()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Seeded);
+        var (final, medial) = Confusable();
+        var holder = await PersonAsync(db, medial);
+        using var http = Client(app);
+        var guest = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+        var authorization = Authorization.New();
+        using var first = await http.GetAsync(authorization.Url, Ct);
+        var back = HttpUtility.ParseQueryString(At(first).Query)["ReturnUrl"]!;
+
+        using var sent = await SendCodeAsync(http, final, back);
+        using var wrong = await VerifyAsync(http, final, WrongCode(final));
+        using var refused = await VerifyAsync(http, final);
+        var page = await refused.Content.ReadAsStringAsync(Ct);
+
+        // Until the code proves the mailbox it answers as an address with no account: a wrong code counts towards no one's lockout.
+        Assert.Contains("That code isn&#x27;t right.", await wrong.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(0, (await FindAsync(app, holder))!.AccessFailedCount);
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains(NotHere, page, StringComparison.Ordinal);
+        // The way back to sign-in, carrying the authorization; never another code to the same address.
+        Assert.Contains($"href=\"/Identity/Account/Login?returnUrl={Uri.EscapeDataString(back)}\"", page.Replace("&amp;", "&", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=Send", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(guest, StringComparison.Ordinal));
+        Assert.Equal(true, await OwnerScalarAsync(db, $"select member is null from identity.levee_guests where subject = '{guest}'"));
+        Assert.Equal(0L, await CountAsync(db, $"""select count(*) from identity."AspNetUsers" where "Email" = '{final}'"""));
+        // Still the guest at the provider: its next authorization asks no one to sign in.
+        var again = Authorization.New("&levee_guest=1");
+        using var guestBack = await http.GetAsync(again.Url, Ct);
+        Assert.Equal(guest, (await SendAsync(http, "identity.whoami", new { }, Access(await RedeemAsync(http, again, guestBack)))).Body.GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public async Task A_claim_that_finds_the_mailbox_held_spelled_otherwise_meanwhile_signs_into_no_one()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Seeded);
+        var (final, medial) = Confusable();
+        var other = await PersonAsync(db, Address());
+        using var http = Client(app);
+        using var sent = await SendCodeAsync(http, final);
+
+        // The page finds no holder, then waits on the claim while another account confirms the other spelling.
+        var (connection, transaction) = await ClaimAsync(db, CodeChannel.Email, final.ToUpperInvariant());
+        HttpResponseMessage verified;
+        await using (connection)
+        {
+            var verifying = VerifyAsync(http, final);
+            await BlockedOnAsync(db, connection);
+            await using (var confirm = new NpgsqlCommand("""
+                update identity."AspNetUsers" set "Email" = $1, "NormalizedEmail" = $2, "EmailConfirmed" = true where "Id" = $3
+                """, connection, transaction)
+            {
+                Parameters = { new() { Value = medial }, new() { Value = medial.ToUpperInvariant() }, new() { Value = other } },
+            })
+            {
+                await confirm.ExecuteNonQueryAsync(Ct);
+            }
+            await transaction.CommitAsync(Ct);
+            verified = await verifying;
+        }
+        using (verified)
+        {
+            Assert.Equal(final.ToUpperInvariant(), medial.ToUpperInvariant());
+            Assert.Null(verified.Headers.Location);
+            Assert.Contains(NotHere, await verified.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            Assert.Equal(0L, await CountAsync(db, $"""select count(*) from identity."AspNetUsers" where "Email" = '{final}'"""));
+        }
+    }
+
+    [Fact]
+    public async Task A_mailbox_written_in_another_case_is_one_mailbox_and_signs_into_its_account()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Seeded);
+        var local = Guid.NewGuid().ToString("N")[..8];
+        var seeded = await PersonAsync(db, $"Eve.{local}@Example.test");
+        // An account another writer stored as it was typed: sign-in keeps an email lower-cased, and compares the held one so too.
+        var mixed = await PersonAsync(db, Address());
+        var typed = $"Mixed.{local}@Example.test";
+        await OwnerAsync(db, $"""
+            update identity."AspNetUsers" set "Email" = '{typed}', "NormalizedEmail" = '{typed.ToUpperInvariant()}', "EmailConfirmed" = true where "Id" = '{mixed}'
+            """);
+        using var upper = Client(app);
+        using var lower = Client(app);
+
+        Assert.Equal(seeded, await CodeSubjectAsync(upper, "email", $"EVE.{local.ToUpperInvariant()}@EXAMPLE.TEST"));
+        Assert.Equal(mixed, await CodeSubjectAsync(lower, "email", typed.ToLowerInvariant()));
+    }
+
+    [Fact]
+    public async Task A_registration_by_a_mailbox_another_account_holds_spelled_otherwise_goes_and_the_holder_stays()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passwords()));
+        var (final, medial) = Confusable();
+        var holder = await PersonAsync(db, medial);
+        using var http = Client(app);
+        using var registered = await PostAsync(http, "Identity/Account/Register", "Password", ("Name", final), ("Password", "Correct-horse-7"), ("ReturnUrl", "/"));
+        var registering = (string)(await OwnerScalarAsync(db, "select subject from identity.levee_registrations order by started_at desc limit 1"))!;
+
+        using var refused = await VerifyAsync(http, final);
+
+        Assert.Contains(NotHere, await refused.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Null(await FindAsync(app, registering));
+        Assert.Equal((medial, true), ((await FindAsync(app, holder))!.Email, (await FindAsync(app, holder))!.EmailConfirmed));
+    }
 }

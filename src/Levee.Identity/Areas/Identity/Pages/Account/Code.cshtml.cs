@@ -16,11 +16,16 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
+    private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
+
     public CodeFlow? Flow { get; private set; }
 
     public int PerHour => methods.CodesPerAddressPerHour;
 
     public string? Error { get; private set; }
+
+    /// <summary>The address proved can't sign in here at all: the page offers the way back to sign-in, not another code to it.</summary>
+    public bool Refused { get; private set; }
 
     [BindProperty]
     public string? Via { get; set; }
@@ -90,6 +95,13 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         var holder = flow.Purpose == CodePurpose.SecondFactor
             ? await users.FindByIdAsync(flow.Pending!) is { } proved && await users.GetSecurityStampAsync(proved) == flow.Stamp ? proved : null
             : await accounts.HolderAsync(flow.Channel, flow.Address, ct);
+        // Held spelled otherwise, the account isn't this mailbox's: until the code proves the mailbox, the address answers as one
+        // with no account; once it has, it signs into no one.
+        var otherwise = flow.Purpose == CodePurpose.SignIn && holder is not null && !Accounts.HeldAs(holder, flow.Channel, flow.Address);
+        if (otherwise)
+        {
+            holder = null;
+        }
         if (flow.Purpose == CodePurpose.SecondFactor && holder is null)
         {
             CodeFlow.End(HttpContext);
@@ -116,6 +128,10 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 return Page();
         }
         CodeFlow.End(HttpContext);
+        if (otherwise)
+        {
+            return await NotHereAsync(flow, guest, ct);
+        }
         var proof = Accounts.Proof(flow.Channel, flow.Address);
         if (holder is not null)
         {
@@ -152,6 +168,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                     await registrations.EndAsync(made.Id, ct);
                 }
                 return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "otp", proof, ct), flow);
+            case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
+                return await NotHereAsync(flow, guest, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:
                 // Confirmed by another account since this page first looked (the Tool's person, another browser's code).
                 if (flow.Pending is { } losing)
@@ -165,6 +183,17 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             default:
                 return Done(SignedIn.NotAllowed, flow);
         }
+    }
+
+    private async Task<IActionResult> NotHereAsync(CodeFlow flow, IdentityUser? guest, CancellationToken ct)
+    {
+        // No account will ever hold this spelling while the other does, so a registration waiting on it has nothing to confirm.
+        if (flow.Pending is { } registering)
+        {
+            await DiscardAsync(registering, guest, ct);
+        }
+        (Error, Refused) = (NotHere, true);
+        return Page();
     }
 
     private async Task DiscardAsync(string registering, IdentityUser? guest, CancellationToken ct)

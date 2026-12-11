@@ -906,8 +906,9 @@ internal sealed class AddressHolderHandler(IAddressHolders holders) : IOperation
 <!-- end-snippet -->
 
 `IAddressHolders.HolderAsync` answers the subject of the one account holding the address confirmed, compared as sign-in
-finds the account a code signs into; null where none does, where it's only vouched for, or where it's no address. The
-lookup holds its own caller whatever the access policy grants: an operation declared `Platform = true, Internal = true`,
+finds the account a code signs into; null where none does, where it's only vouched for, where it's no address, or where an
+account holds an email spelled otherwise that Identity normalizes alike (`ς` and `σ`), which no code to this one signs
+into. The lookup holds its own caller whatever the access policy grants: an operation declared `Platform = true, Internal = true`,
 sent by the system, staff (`[SignedIn(Caller.Staff)]`) or the platform's client (`[SignedIn(Caller.Platform)]`); any
 other caller, or an operation declared otherwise, throws. It's Levee.Identity's (`AddLeveeIdentity` registers it): an app
 on another provider asks that provider's directory instead.

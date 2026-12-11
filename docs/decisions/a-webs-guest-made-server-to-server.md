@@ -18,7 +18,11 @@ and a merge that doesn't finish is the failure page with the guest kept, finishe
 replica (a reference the challenge writes, for an hour), past the dispatcher's window left to an operator. Such a guest is
 always merged, never promoted in place: a first-time person is a new account, and the guest's work moves by the operation.
 It has no way back (no link, no `resume`, no native proof, never on the provider's cookie): it's held by that browser's
-cookie alone, so its sign-out ends nothing at the provider. The browser-started guest and its link stay as they were.
+cookie alone, so its sign-out ends nothing at the provider. A sign-in begun with no guest that comes back to one the web
+made meanwhile (another tab), or to a lapsed guest's merge still to finish, writes nothing: its failure page's try is a
+sign-in that carries the guest, and the provider's session the person already had isn't ended. Every replica of the web
+that answers the callback runs 0.13.0 before the web makes guests, as the Host does: an earlier one's callback has no
+merge and writes the person's cookie over the guest. The browser-started guest and its link stay as they were.
 
 **Why:** a visitor clicking "Start" was bounced across the provider's paths and its self-posting page to get a guest they
 should never know exists. The web's server already holds the session, so it can ask for the guest itself. Logging in stays

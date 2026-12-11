@@ -203,8 +203,7 @@ public static class LeveeIdentitySetup
             var (holder, reserved) = await claim.StateAsync(except: null, ct);
             if (holder is not null)
             {
-                // A mail server may deliver two spellings Identity normalizes alike to two people: the persona is the one written.
-                if (channel == CodeChannel.Email && Levee.Addresses.Email((await users.FindByIdAsync(holder))?.Email) != held)
+                if (await users.FindByIdAsync(holder) is not { } found || !Accounts.HeldAs(found, channel, held))
                 {
                     throw new InvalidOperationException(IdentitySetupChecks.AddressHeldAs.Format());
                 }
