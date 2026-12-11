@@ -664,3 +664,5 @@ recording a breaking change is the app's decision, made in review. A public API'
   the change is recorded as breaking; a `Projection` that keeps the old code maps the new one back with `.Translates`.
 - [The catalog generated at build time and checked, rather than committed](decisions/a-catalog-generated-at-build-not-committed.md):
   it stays committed, and changes made in parallel merge through `dotnet levee catalog merge`.
+- [A hand-written MCP tool](decisions/a-hand-written-mcp-tool.md): an operation, shaped by `BoundInputs` and `Bind`, `Render`,
+  `Include` and the policy's `ListsAsync`.

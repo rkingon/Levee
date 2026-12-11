@@ -567,10 +567,10 @@ id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status
 ([the decision](decisions/a-provider-error-with-no-client-to-return-to.md)). A request that doesn't take `text/html`
 is answered OpenIddict's plain text, and an error that can go back to the client still does.
 
-An app restyles them the way Identity documents: a page of its own at the same path in the Host
-(`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same declarations, and a layout of its
-own at the layout's path restyles every page at once. A restyled Login posts its code forms to the Code page's `Send`
-handler (`Via` and `Address`) and its passkey to Login's `Passkey` handler, as the default does.
+An app restyles them by a layout of its own at the layout's path, which restyles every page at once. A page of its own at
+a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same
+declarations, and its handlers are the page's own, never Levee's: a Login of the app's can post its code forms to the
+Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has no password or passkey handler.
 
 ## The provider's sweep
 
@@ -1529,3 +1529,10 @@ first token, as any client is, and read only by this release's Hosts.
   held; the device grant, as any command line signs a person in.
 - [`AddLeveeDevelopment()` forwarding other bearers to Levee.Identity](decisions/development-authentication-beside-levee-identity.md):
   held; the provider's tokens alone, a command line's person by the device grant.
+- [A known sign-in code outside production](decisions/a-known-sign-in-code-outside-production.md): the app's own delivery
+  adapter, chosen in that environment, keeps its test addresses' codes.
+- [Which addresses a code is sent to](decisions/an-address-admitted-before-its-code.md): the app's code delivery, and its
+  sign-in decision.
+- [Sign-in's pages replaced by the app's own](decisions/sign-in-pages-replaced-by-the-app.md): the
+  layout restyled at its path; a page replaced is the app's, handlers and all.
+- [The client on a signed-in record](decisions/the-client-on-a-signed-in-record.md): asked of the app's sign-in decision.

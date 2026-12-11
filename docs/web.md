@@ -1526,3 +1526,9 @@ export default class XEditor extends LeveeElement {
   after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).
 - [`dotnet levee dev` failing with many worktrees on macOS](decisions/dev-with-many-worktrees-on-macos.md): the SDK's
   watcher; `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([The dev loop](#the-dev-loop)).
+- [A region's own content on a failed fetch](decisions/a-regions-own-failure.md): the layout's `<levee-failure>`, or the
+  fragment's own content.
+- [Shadows' dark values and spacing by width](decisions/theme-shadows-and-spacing-in-dark-mode-and-by-width.md): the
+  web's `main.css`.
+- [Font preloads written by `<ViteAssets>`](decisions/font-preloads-in-vite-assets.md): the layout's own, from
+  `ui/public/` under `/_vite/` in Development and `/dist/` published.

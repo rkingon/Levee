@@ -414,3 +414,5 @@ and whether a read whose count can't be taken runs, are the app's. Everything el
   `Join.Invited` on the generated write.
 - [A `Guid` scope key from `generate operation`](decisions/generate-operation-a-guid-scope-key.md): held; change the
   generated `string` to `Guid` and its key to `.ToString()`.
+- [A quota's limit changed at run time](decisions/a-quotas-limit-changed-at-run-time.md): the app's policy, under the
+  declared limit.
