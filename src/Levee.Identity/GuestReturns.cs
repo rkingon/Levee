@@ -11,6 +11,7 @@ namespace Levee.Identity;
 /// A guest's way back from another browser, or after its cookie is cleared: a link it keeps, its key's HMAC kept in
 /// <c>identity.levee_guests</c> under a key of its own the key ring protects, so a copy of the table opens no guest. One link
 /// per guest, a new one ending the last; it ends with the guest (promoted, merged, removed), and using it is using the guest.
+/// A guest a web started server-to-server has none: it's held by that web's cookie alone.
 /// </summary>
 internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection,
     SignInMethods methods, TimeProvider time)
@@ -34,7 +35,7 @@ internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] Npg
         var key = RandomNumberGenerator.GetBytes(32);
         await using var command = identity.CreateCommand($"""
             update identity.levee_guests g set return_key = @key, return_hash = @hash, return_client = @client, return_url = @url
-            where g.subject = @subject and {Live}
+            where g.subject = @subject and g.web_client is null and {Live}
             """);
         command.Parameters.AddWithValue("key", _keys.Protect(key));
         command.Parameters.AddWithValue("hash", HMACSHA256.HashData(key, secret));
@@ -74,7 +75,7 @@ internal sealed class GuestReturns([FromKeyedServices(IdentitySchema.Login)] Npg
         }
         await using var command = identity.CreateCommand($"""
             update identity.levee_guests g set used_at = @now
-            where g.subject = @subject and g.return_hash = @hash and {Live}
+            where g.subject = @subject and g.return_hash = @hash and g.web_client is null and {Live}
             returning g.return_client, g.return_url
             """);
         command.Parameters.AddWithValue("subject", guest);

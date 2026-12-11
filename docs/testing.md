@@ -27,6 +27,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
+    /// <summary>The app's role, as the Host connects: held to the scope each transaction sets.</summary>
+    public string App => _postgres!.App;
+
     /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
     public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
 
@@ -250,8 +253,13 @@ provider's; a pipeline test of it gives each person theirs, in place of the prov
 ```csharp
 var addresses = services.AddLeveeVerifiedAddressBook(); // in place of the provider's
 addresses.Verify(subject, "bo@example.test");          // an AcceptInvitation sent as them is matched against it
+addresses.Vouch(subject, "bo@work.example");           // a trusted provider's word, which another may share
 ```
 <!-- end-snippet -->
+
+`Verify` holds an address confirmed on the person's account, as a code confirms one; `Vouch` holds one a provider the app
+trusts vouches for, which another person may be vouched for too. An operation reading its caller's addresses
+(`ICallerAddresses`) reads them from the book, each saying which.
 
 The book stands in for every `IVerifiedAddresses` the Host composes, the provider's removed, so on a Host on Levee.Identity
 it's also what sign-in matches the platform's staff grants and invitations against: a person signed in through the

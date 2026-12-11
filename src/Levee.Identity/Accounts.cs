@@ -2,9 +2,30 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using Npgsql;
 using OpenIddict.Abstractions;
 
 namespace Levee.Identity;
+
+/// <summary>What claiming an address came to (<see cref="Accounts.ClaimAsync"/>).</summary>
+internal enum ClaimOutcome
+{
+    /// <summary>The account made, or the registration confirmed, holds it now.</summary>
+    Made,
+
+    /// <summary>Another account held it confirmed already: that one is who the address names.</summary>
+    Held,
+
+    /// <summary>A guest's pending promotion holds it for itself.</summary>
+    Reserved,
+
+    /// <summary>Identity refused the account.</summary>
+    Refused,
+}
+
+/// <summary>What claiming an address came to, and the account it names (<see cref="ClaimOutcome.Made"/>, <see cref="ClaimOutcome.Held"/>).</summary>
+internal sealed record Claimed(ClaimOutcome Outcome, IdentityUser? User = null);
 
 /// <summary>What a sign-in came to.</summary>
 internal enum SignedIn
@@ -55,7 +76,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     public async Task<IdentityUser?> GuestAsync(HttpContext http, CancellationToken ct)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { } row)
+        // A web's server-made guest is that web's cookie's alone: never one a browser signed in here carries in.
+        if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { Web: null } row)
         {
             return null;
         }
@@ -69,13 +91,24 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>The account that holds <paramref name="address"/>, confirmed; null when none does.</summary>
-    public Task<IdentityUser?> HolderAsync(CodeChannel channel, string address, CancellationToken ct)
+    public Task<IdentityUser?> HolderAsync(CodeChannel channel, string address, CancellationToken ct) => HolderAsync(users, channel, address, ct);
+
+    /// <summary>The account that holds <paramref name="address"/>, confirmed, as <paramref name="users"/> finds it; null when none does.</summary>
+    public static Task<IdentityUser?> HolderAsync(UserManager<IdentityUser> users, CodeChannel channel, string address, CancellationToken ct)
     {
         var normalized = users.NormalizeEmail(address);
         return channel == CodeChannel.Email
             ? users.Users.Where(u => u.EmailConfirmed && u.NormalizedEmail == normalized).FirstOrDefaultAsync(ct)
             : users.Users.Where(u => u.PhoneNumberConfirmed && u.PhoneNumber == address).FirstOrDefaultAsync(ct);
     }
+
+    /// <summary>
+    /// Whether <paramref name="holder"/> holds <paramref name="address"/> as it's written: Identity finds a holder by its normalized
+    /// form, under which two mailboxes a mail server delivers apart (<c>ς</c> and <c>σ</c>) are one, so an email is compared again in
+    /// the form sign-in keeps it. A phone number's one form is the one its holder is found by.
+    /// </summary>
+    public static bool HeldAs(IdentityUser holder, CodeChannel channel, string address) =>
+        channel != CodeChannel.Email || Levee.Addresses.Email(holder.Email) == address;
 
     /// <summary>
     /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>; a <paramref name="guest"/> on this browser that
@@ -161,28 +194,55 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         return SignedIn.Yes;
     }
 
-    /// <summary>A new account, of nothing but what verified it; false when Identity refused it.</summary>
-    public async Task<IdentityUser?> CreateAsync(CodeChannel? channel, string? address, CancellationToken ct)
+    /// <summary>A new account of nothing yet (a login attaches to it); null when Identity refused it.</summary>
+    public async Task<IdentityUser?> CreateAsync()
     {
         var user = new IdentityUser();
         user.UserName = user.Id;
-        if (channel == CodeChannel.Email)
+        return (await users.CreateAsync(user)).Succeeded ? user : null;
+    }
+
+    /// <summary>
+    /// <paramref name="address"/> made an account's, confirmed, under its claim (<see cref="AddressClaim"/>): a new account of
+    /// nothing but the address, or <paramref name="registering"/>'s, the registration its code confirms. Another account that
+    /// holds it confirmed is answered instead (<see cref="ClaimOutcome.Held"/>), and a guest's pending promotion keeps it from both.
+    /// </summary>
+    public async Task<Claimed> ClaimAsync(CodeChannel channel, string address, IdentityUser? registering, CancellationToken ct)
+    {
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        var claim = await AddressClaim.TakeAsync((NpgsqlConnection)db.Database.GetDbConnection(), (NpgsqlTransaction)transaction.GetDbTransaction(),
+            users.KeyNormalizer, channel, address, ct);
+        var (holder, reserved) = await claim.StateAsync(registering?.Id, ct);
+        if (holder is not null)
         {
-            (user.Email, user.EmailConfirmed) = (address, true);
+            return await users.FindByIdAsync(holder) is { } held ? new(ClaimOutcome.Held, held) : new(ClaimOutcome.Refused);
         }
-        else if (channel == CodeChannel.Sms)
+        if (reserved)
         {
-            (user.PhoneNumber, user.PhoneNumberConfirmed) = (address, true);
+            return new(ClaimOutcome.Reserved);
         }
+        var user = registering;
+        if (user is null)
+        {
+            user = new IdentityUser();
+            user.UserName = user.Id;
+        }
+        Hold(user, channel, address);
         try
         {
-            return (await users.CreateAsync(user)).Succeeded ? user : null;
+            if (!(registering is null ? await users.CreateAsync(user) : await users.UpdateAsync(user)).Succeeded)
+            {
+                return new(ClaimOutcome.Refused);
+            }
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException e) when (AddressClaim.Conflicted(e))
         {
-            // Another account confirmed the address first.
-            return null;
+            await transaction.RollbackAsync(ct);
+            db.Entry(user).State = EntityState.Detached;
+            return await HolderAsync(channel, address, ct) is { } winner ? new(ClaimOutcome.Held, winner) : new(ClaimOutcome.Refused);
         }
+        await transaction.CommitAsync(ct);
+        return new(ClaimOutcome.Made, user);
     }
 
     /// <summary>A promotion decided and not finished (a stop between its steps), finished: the sweep's.</summary>
@@ -342,11 +402,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     public static string Login(string provider, string key) => $"login:{provider}:{key}";
 
-    /// <summary><paramref name="user"/> holding <paramref name="address"/>, confirmed; null when another account holds it first.</summary>
-    public async Task<IdentityUser?> ConfirmedAsync(IdentityUser user, CodeChannel channel, string address) =>
-        await ConfirmAsync(user, channel, address) ? user : null;
-
     private async Task<bool> ConfirmAsync(IdentityUser user, CodeChannel channel, string address)
+    {
+        Hold(user, channel, address);
+        try
+        {
+            return (await users.UpdateAsync(user)).Succeeded;
+        }
+        catch (DbUpdateException)
+        {
+            return false;
+        }
+    }
+
+    private void Hold(IdentityUser user, CodeChannel channel, string address)
     {
         if (channel == CodeChannel.Email)
         {
@@ -355,14 +424,6 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         else
         {
             (user.PhoneNumber, user.PhoneNumberConfirmed) = (address, true);
-        }
-        try
-        {
-            return (await users.UpdateAsync(user)).Succeeded;
-        }
-        catch (DbUpdateException)
-        {
-            return false;
         }
     }
 

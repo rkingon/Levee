@@ -30,6 +30,9 @@ public sealed class PipelineFixture : IAsyncLifetime
     /// <summary>The owner's connection: what the database holds, past row-level security.</summary>
     public string Owner => _postgres!.Owner;
 
+    /// <summary>The app's role, as the Host connects: held to the scope each transaction sets.</summary>
+    public string App => _postgres!.App;
+
     /// <summary>The billed vendor sends recorded in <paramref name="scope"/>, read as the app's role, held to that scope.</summary>
     public Task<IReadOnlyList<BilledSend>> BilledSendsAsync(string scope) => _postgres!.BilledSendsAsync(scope, TestContext.Current.CancellationToken);
 

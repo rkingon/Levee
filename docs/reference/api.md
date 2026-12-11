@@ -17,6 +17,12 @@ there to write it with.
 - `Principal { get; init; } -> Levee.Principal!`
 - `Scope { get; init; } -> Levee.WorkScope!`
 
+**`Levee.AccessWordAttribute`**: What an access word lets a caller do, in the one line a person reads before letting an app act for them: the consent page shows it, and `catalog.json` and OpenAPI publish it. Declared once in the app (LEVEE154), in a project whose own operations declare the word (Contracts, or Application for an internal one); a word a third-party resource offers needs one, or the Host doesn't start.
+
+- `AccessWordAttribute(string! word, string! description) -> void`
+- `Description { get; } -> string!`
+- `Word { get; } -> string!`
+
 **`Levee.AdapterAttribute`**: Names an adapter of a port that is `PortAttribute.SelectedBy` a setting, or sets its lifetime. An unnamed, scoped adapter needs no attribute.
 
 - `AdapterAttribute(string? name = null) -> void`
@@ -39,6 +45,16 @@ there to write it with.
 - `Adapters(System.IServiceProvider! services, System.Collections.Generic.IReadOnlyCollection<string!>! names) -> void`
 - `Get(string! name) -> TPort!`
 - `Names { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`
+
+**`Levee.AddressKind`**: What an address is: an email, or a phone number.
+
+- `Email = 0 -> Levee.AddressKind`
+- `Phone = 1 -> Levee.AddressKind`
+
+**`Levee.AddressVerification`**: How a verified address is held.
+
+- `Confirmed = 0 -> Levee.AddressVerification`: Confirmed on the person's account, which alone holds it so: by a code sent to it, or made so by the Tool (`LeveeIdentitySetup.PersonAsync`).
+- `Vouched = 1 -> Levee.AddressVerification`: The word of a provider the app trusts (an external login's `EmailVouchedBy`, another provider's token): two people's logins may vouch for the same one.
 
 **`Levee.AggregateChange`**: One committed write of an aggregate: when, by whom (the principal's subject), and through which operation.
 
@@ -259,16 +275,17 @@ there to write it with.
 - `Beginning = 0 -> Levee.EventsFrom`: Every record the audit holds, the oldest first: a warehouse's backfill.
 - `Now = 1 -> Levee.EventsFrom`: Only what commits from its first start: a receiver that acts on what it's sent must never be sent history.
 
-**`Levee.FeedCursor`**: Where a reader of a feed is: past every row it was handed. Opaque: a client keeps the text it was handed and sends it back, and never reads it. `FeedCursor.Start` (the default) is before every row.
+**`Levee.FeedCursor`**: Where a reader of a feed is: past every row it was handed, or past exactly what was committed as the set's `NowAsync` was asked. Opaque: a client keeps the text it was handed and sends it back, and never reads it. `FeedCursor.Start` (the default) is before every row.
 
 - `FeedCursor() -> void`
 - `static Start { get; } -> Levee.FeedCursor`: Before every row: a reader's first page.
 - `static TryParse(string? text, out Levee.FeedCursor cursor) -> bool`: The cursor `text` is, as `FeedCursor.ToString` wrote it; empty is `FeedCursor.Start`.
 
-**`Levee.FeedPage<T>`**: A page of a feed: its rows, in the feed's order, and the cursor after the last of them (the one handed in when there are none).
+**`Levee.FeedPage<T>`**: A page of a feed: its rows, in the feed's order; the cursor after the last of them (the one handed in when there are none); and whether rows the query keeps are committed past it but held back behind an older transaction still running, so a reader at the end asks again soon. A row a running transaction writes is unseen until it commits: false says only that nothing committed is waiting.
 
-- `FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next) -> void`
+- `FeedPage(System.Collections.Generic.IReadOnlyList<T>! Rows, Levee.FeedCursor Next, bool Pending) -> void`
 - `Next { get; init; } -> Levee.FeedCursor`
+- `Pending { get; init; } -> bool`
 - `Rows { get; init; } -> System.Collections.Generic.IReadOnlyList<T>!`
 
 **`Levee.HandedCredential<TCredential>`**: A sealed credential opened for the call it's handed to (`ICredentialHandover`): the members selected, read by name. It prints as its connection alone, isn't written as JSON, and reads nothing once its call has ended.
@@ -290,6 +307,10 @@ there to write it with.
 - `Get(string! name) -> TPort!`: The adapter named `name`; throws naming the others when there's none.
 - `Names { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`
 
+**`Levee.IAddressHolders`**: Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an address only vouched for. Registered by `AddLeveeIdentity` alone: on another provider, that provider's own directory is it.
+
+- `HolderAsync(string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string?>!`: The subject of the one account holding `address` confirmed (an email, or a phone number of `+` and digits, compared as sign-in keeps it); null where none does, it's only vouched for, or it's no address. From the handler of an internal platform operation (`Platform = true, Internal = true`) sent by the system, staff or the platform's client, never in a `[Cached]` read.
+
 **`Levee.IAdmission`**: An app's check that needs the operation's own transaction (a membership row, a lease), run after the unit of work opens and before the handler. Registered as scoped; every one is asked, in registration order.
 
 - `AdmitAsync(Levee.IOperation! operation, Levee.OperationContext! context, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Error?>!`
@@ -310,6 +331,10 @@ there to write it with.
 **`Levee.IBilledSends`**: Every send of a billed vendor action (`[ProviderAction(..., Billed = true)]`), as Levee.Http recorded it: each one committed before anything of it left, in a transaction of its own, so neither its operation's rollback nor a crash mid-send loses it. Read in the operation's own transaction and scope, so a tenant reads only its own sends.
 
 - `ListAsync(System.DateTimeOffset from, System.DateTimeOffset to, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!>!`: The billed sends recorded from `from` up to `to`, oldest first.
+
+**`Levee.ICallerAddresses`**: The calling person's verified addresses, typed, from what the Host signs people in with (Levee.Identity's accounts, another provider's token, a test's book): asked from a handler, for the person sending it, never anyone named.
+
+- `MineAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`: The verified addresses of the person sending the operation, each once (confirmed over vouched): from its handler, sent by a person (`IMemberPrincipal`), never in a `[Cached]` read or one sent from inside one, since what verifies an address commits in no partition a kept answer is dropped by.
 
 **`Levee.IChangeSignals`**: Change notifications, the store's own: raised inside an operation and delivered when it commits, never if it rolls back; watched by a subscription in the scope it was opened in. A subscription that pushes what changed reads it again through the signal, so a signal carries a kind and a key, never a row. The listening connection is Levee's: an app opens none of its own (LEVEE018).
 
@@ -483,9 +508,9 @@ there to write it with.
 
 **`Levee.ISubscription<TItem>`**: A stream of `TItem`: what changed, as it happens. Declared like an operation and authorized and scoped once, as it opens; it only reads, holds no transaction, and is projected as server-sent events.
 
-**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of the person an invitation is matched against: only ever those confirmed, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by `AddLeveeIdentity`; an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`). Levee alone asks, for the calling person.
+**`Levee.IVerifiedAddresses`**: The verified addresses (an email, a phone number) of a person: what an invitation is matched against and `ICallerAddresses` answers, only ever those confirmed on their account, or vouched for by a provider the app trusts to, never one given and not proved. Levee.Identity's, registered by `AddLeveeIdentity`; an app on another provider reads them from its caller (`AddLeveeVerifiedAddresses`), each vouched. Levee alone asks, for the calling person.
 
-- `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<string!>!>!`
+- `OfAsync(Levee.VerifiedAddressRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.VerifiedAddress!>!>!`
 
 **`Levee.IVersionedOperation`**: An edit made against the version of an aggregate its caller saw, its precondition: the root it names (`IVersionedOperation.RootId`) loaded at any other version refuses the edit as `LeveeErrors.Stale` before its handler acts on it, and is written only if it's still at that version. Implemented as `IVersionedOperation`, explicitly over positional parameters, as `IScopedOperation` is, on an operation that writes (LEVEE114).
 
@@ -833,6 +858,9 @@ there to write it with.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
 - `const EffectMayHaveActed = "effect.may_have_acted" -> string!`: May have acted, unseen: a discard or an operator settles it.
 - `const GuestElsewhere = "scope.guest" -> string!`: An `IGuestPrincipal`'s work beyond its own partition and what's in no one's: nothing was read, whatever the access policy grants.
+- `const GuestRefused = "guest.refused" -> string!`: The provider refused the visitor a guest: the app's sign-in decision, or its attestation, said no.
+- `const GuestUnavailable = "guest.unavailable" -> string!`: The provider couldn't make the visitor a guest just now (out of reach, failing, or its decision unanswered): try again.
+- `const GuestsTooMany = "guest.too_many" -> string!`: The visitor's address started its hour's guests already (the provider's `GuestsPerAddressPerHour`): try again after `Error.RetryAfter`. 429 over HTTP: the visitor's own rate, not the provider down.
 - `const IdempotencyMismatch = "idempotency.mismatch" -> string!`: The key was sent before with other input: a key names one request.
 - `const IdempotencyReplayed = "idempotency.replayed" -> string!`: The key's request was done already, its result not kept: it carries a secret, shown once.
 - `const InboundAttemptsSpent = "inbound.attempts_spent" -> string!`: A vendor's delivery whose attempts were spent on failures that may pass: kept, and replayable.
@@ -958,6 +986,7 @@ there to write it with.
 
 - `static AddLevee(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<Levee.LeveeOptions!>? configure = null) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: The pipeline over `catalog`. Called by the generated `AddLeveeOperations`, which also registers every handler; the app adds its `IAccessPolicy` and a unit of work (`AddLeveePostgres`).
 - `static AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: More operations in the catalog: a test's own, on top of the app's composition. The catalog is the sum of every part; a name in two parts fails when it's first resolved.
+- `static AddLeveePart(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>! words) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!`: More operations in the catalog, and the access words' lines their project declares (`AccessWordAttribute`), judged with every other part's: a word described in two parts fails when the catalog is first resolved.
 
 **`Levee.LeveeSettingsAttribute`**: Generated: one per settings record in the assembly, with the keys of its secrets, which no committed file may set (LEVEE037).
 
@@ -1016,7 +1045,8 @@ there to write it with.
 - `All { get; } -> System.Collections.Generic.IReadOnlyList<Levee.OperationDescriptor!>!`
 - `Find(System.Type! inputType) -> Levee.OperationDescriptor?`
 - `Find(string! name) -> Levee.OperationDescriptor?`
-- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null) -> void`
+- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals = null, System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<string!, string!>>? words = null) -> void`
+- `OperationCatalog(System.Collections.Generic.IEnumerable<Levee.OperationDescriptor!>! operations, System.Collections.Generic.IEnumerable<string!>? refusals) -> void`
 - `Refusals { get; } -> System.Collections.Generic.IReadOnlyList<string!>!`: What any operation may be refused with before it runs: the access policy's and admissions' declared codes.
 
 **`Levee.OperationCatalogPart`**: Operations a composition contributes to the catalog: the app's, then a test's own on top.
@@ -1443,6 +1473,13 @@ there to write it with.
 - `ValueObjectAttribute(System.Type! wire) -> void`
 - `Wire { get; } -> System.Type!`
 
+**`Levee.VerifiedAddress`**: One of a person's verified addresses: `VerifiedAddress.Address` in the form sign-in keeps it (an email lower-cased, a phone number its `+` and digits), and how it's held (`VerifiedAddress.Verification`). Its `VerifiedAddress.Kind` is its form's: an address with an `@` is an email, any other a phone number.
+
+- `Address { get; init; } -> string!`
+- `Kind { get; } -> Levee.AddressKind`: An email where the address has an `@`, a phone number where it doesn't.
+- `Verification { get; init; } -> Levee.AddressVerification`
+- `VerifiedAddress(string! Address, Levee.AddressVerification Verification) -> void`
+
 **`Levee.VerifiedAddressRequest`**: Whose verified addresses Levee asks for: the calling person's, made by Levee alone.
 
 - `Principal { get; } -> Levee.Principal!`: The person as the Host made them from their credential: what a provider's claims verified, carried on its record.
@@ -1530,6 +1567,7 @@ there to write it with.
 
 - `static AfterAsync<T>(this System.Linq.IQueryable<T!>! query, Levee.FeedCursor cursor, int take, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedPage<T!>!>!`
 - `static HasFeed<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!`
+- `static NowAsync<T>(this Microsoft.EntityFrameworkCore.DbSet<T!>! feed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedCursor>!`
 
 **`Levee.EntityFrameworkCore.LeveeInputsExtensions`**: The members of a root a value derived from it reads (its inputs), named in the model, and their fingerprint: what a write held to the root it read (`IReadVersionedOperation.ReadInputs`) is held to, rather than every write of the root.
 
@@ -1672,7 +1710,7 @@ there to write it with.
 - `ExternalSignIn(string! Provider, System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void`
 - `Provider { get; init; } -> string!`
 
-**`Levee.Identity.GuestAttempt`**: A guest grant to judge: the native client asking, the token request's `levee_attestation` as the app sent it (null when it sent none), and the client address the Host sees.
+**`Levee.Identity.GuestAttempt`**: A guest grant to judge: the client asking, the token request's `levee_attestation` as a native app sent it (null when it sent none, and always for a web's server, which checks its own evidence, a captcha, before it asks), and the address counted: the one the Host sees, or a web's visitor's, which the web names.
 
 - `Address { get; init; } -> System.Net.IPAddress?`
 - `ClientId { get; init; } -> string!`
@@ -1691,7 +1729,7 @@ there to write it with.
 - `Member { get; init; } -> string!`
 - `Partition { get; init; } -> string!`
 
-**`Levee.Identity.IGuestAttestation`**: An app's check that a native app's guest is started by its own app on a real device (Apple's App Attest, Google's Play Integrity), asked on every guest grant when one is registered (`services.AddScoped<IGuestAttestation, ...>()`). Its vendor, its keys and any challenge the app hands out first are the app's; Levee counts what it answers.
+**`Levee.Identity.IGuestAttestation`**: An app's check that a native app's guest is started by its own app on a real device (Apple's App Attest, Google's Play Integrity), asked on every guest grant when one is registered (`services.AddScoped<IGuestAttestation, ...>()`), a web's server's too. Its vendor, its keys and any challenge the app hands out first are the app's; Levee counts what it answers.
 
 - `AttestAsync(Levee.Identity.GuestAttempt! attempt, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Identity.GuestAttestation!>!`
 
@@ -1720,10 +1758,12 @@ there to write it with.
 - `static Grants(string! role, string! schema = "public") -> string!`: What the identity role may reach: the stores' tables and nothing else, never their migrations' history; reset to that list, so it's run every deploy, after `LeveeSchema.Roles` and the migrations. Refuses the app's role and the jobs role.
 - `static MigrateAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The tables Identity and OpenIddict keep, made or brought up to this release's, in the `identity` schema.
 - `static NativeClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! displayName, System.Uri! redirect, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A native app (a phone's, a desktop's) that signs a person in through the system browser: a public client, no secret, the authorization code flow with PKCE and refresh tokens, sent back to `redirect`, which the app owns: a claimed `https` link, or a private-use scheme named for a domain it holds (`com.example.app:/signed-in`, RFC 8252). With `guests`, it may start a guest at the token endpoint with no browser, and carry that guest into its sign-in. `displayName` is what the provider's pages name it. Made, or brought to these values.
+- `static PersonAsync(Npgsql.NpgsqlDataSource! owner, string! address, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<string!>!`: The subject of the person holding `address` confirmed, made with nothing but it where no one does: a seed's persona, who then signs in as any person does, by a code to that address, so long as the Host declares that code method (`EmailCodes` for an email, `SmsCodes` for a phone number). The address's form is its method: an `@` makes it an email, otherwise it's a phone number of `+`, digits and the punctuation people write one with. Kept as sign-in keeps it, so the same person answers however it's written, and safe to run again, beside live sign-in and other Tools: it's claimed as sign-in claims an address, and an address a guest's sign-in is confirming for itself is refused until it has.
 - `static PlatformClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: The platform's own server's client (a back-office service), limited to `access`: its token's caller is the app's `[SignedIn(Caller.Platform)]` principal, granted what the access policy grants it among those words. Made, or brought to these values.
 - `static ResourceServerAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A resource server that checks the tokens presented to it at the introspection endpoint (`connect/introspect`), any access token this Host issued; it gets no token of its own. Made, or brought to these values.
 - `static ScopedClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, string! scopeKey, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A server's client bound to `scopeKey` (a tenant's integration, one mode of it) and limited to `access` (operations' access words): its token's caller is the app's `[SignedIn(Caller.Client)]` principal in that scope alone, refused every operation whose access it wasn't given. Made, or brought to these values.
 - `static WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A web that signs people in through the provider: the authorization code flow with PKCE, refresh tokens, and signing out, redirected to `redirect` (its `/signin-oidc`) and `signedOut` (its `/signout-callback-oidc`), the paths `AddLeveeSignIn` answers at. Made, or brought to these values.
+- `static WebClientAsync(Npgsql.NpgsqlDataSource! owner, string! clientId, string! secret, System.Uri! redirect, System.Uri! signedOut, bool guests, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!`: A web that signs people in through the provider, as the overload without `guests` registers one; with `guests`, it may also start a visitor's guest server-to-server (`SignInAsGuestAsync`), counted by the visitor's address it asserts, and merge that guest into whoever signs in on its session. Made, or brought to these values.
 
 **`Levee.Identity.LeveeResourceExtensions`**: A resource a third-party client a member consents to may be issued a token for (an MCP server), marked where it's mapped: its metadata (RFC 9728) is served, a request without a credential it takes is answered 401 with where that metadata is, and a token issued for it is taken there and nowhere else.
 
@@ -1785,7 +1825,7 @@ there to write it with.
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
 - `Guests<TOperation>(System.Func<Levee.Identity.GuestPromotion!, TOperation>! promote) -> Levee.Identity.SignInMethods!`
-- `GuestsPerAddressPerHour { get; set; } -> int`: How many guests one client address may start in an hour.
+- `GuestsPerAddressPerHour { get; set; } -> int`: How many guests one client address may start in an hour: for a web's server, the visitor's address it names.
 - `GuestsPerDevicePerHour { get; set; } -> int`: How many guests one device a native app's attestation vouched for may start in an hour (`IGuestAttestation`), counted in place of its client address, which a carrier shares among many phones.
 - `Passkeys() -> Levee.Identity.SignInMethods!`: Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.
 - `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
@@ -2090,7 +2130,7 @@ there to write it with.
 - `static Enter(Levee.Effects effects = Levee.Effects.Write | Levee.Effects.External) -> System.IDisposable!`: Runs what follows, until disposed, as the handler of an operation declaring `effects`, sent by the system in no tenant's scope: a billed send is recorded under it by `AddLeveeBilledSendRecorder`'s recorder.
 - `const Name = "adapter.test" -> string!`: The operation the adapter's test runs as, by its name in a billed send's record.
 
-**`Levee.Testing.BilledSendRecorder`**: The billed vendor sends a test made, recorded in memory where the app records them in its database: what a test of an adapter alone, outside any operation, asserts instead of a database. A send from an operation's handler is recorded under that operation and its caller; one from outside any, under `(none)`.
+**`Levee.Testing.BilledSendRecorder`**: The billed vendor sends a test made, recorded in memory where the app records them in its database: what a test of an adapter alone, outside any operation, asserts instead of a database. A send from an operation's handler is recorded under that operation and its caller, one from a process's long step under the process and its caller; one from outside both, under `(none)`.
 
 - `Sends { get; } -> System.Collections.Generic.IReadOnlyList<Levee.BilledSend!>!`: Every send recorded, oldest first, each with its outcome once it ended.
 
@@ -2277,9 +2317,10 @@ there to write it with.
 
 - `static AddLeveeVendorWire(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! provider) -> Levee.Testing.VendorWire!`: Fakes `provider`'s wire, by its typed client's `[Provider("name")]`, and returns it to queue answers on and assert what it was sent: its primary handler alone, so every other client (another vendor's, a token endpoint's) keeps its own, and everything above it is what production runs.
 
-**`Levee.Testing.VerifiedAddressBook`**: The verified addresses a test gives each subject, in place of the provider's: what a pipeline test of an invitation's acceptance (`Joins = Join.Invited`) or of `IInvitations.MineAsync` sends through, with no provider and no request.
+**`Levee.Testing.VerifiedAddressBook`**: The verified addresses a test gives each subject, in place of the provider's: what a pipeline test of an invitation's acceptance (`Joins = Join.Invited`), of `IInvitations.MineAsync` or of `ICallerAddresses.MineAsync` sends through, with no provider and no request.
 
-- `Verify(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!`: `subject` holds `addresses` verified, in place of any given before.
+- `Verify(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!`: `subject` holds `addresses` confirmed on their account, as a code confirms one, in place of any confirmed before.
+- `Vouch(string! subject, params string![]! addresses) -> Levee.Testing.VerifiedAddressBook!`: A provider the app trusts vouches for `addresses` as `subject`'s, in place of any vouched for before: another person may be vouched for the same one.
 
 **`Levee.Testing.VerifiedAddressBookServiceCollectionExtensions`**
 
@@ -2455,9 +2496,11 @@ there to write it with.
 - `const GuestLinkPath = "/_levee/guest/link" -> string!`: Where a guest's page links for its way back (`?returnUrl=` a path of this web's): the provider's page that makes the guest a link it keeps, to come back to itself from another browser, short of verifying.
 - `const GuestPath = "/_levee/guest" -> string!`: Where a page links to start a guest (`?returnUrl=` a path of this web's): the provider makes one, with no page.
 - `static LeveeCaller(this System.Security.Claims.ClaimsPrincipal! user) -> Levee.Caller?`: Which kind of caller the session signed in (`Caller.Person`, `Caller.Staff` or `Caller.Guest`), as the provider's identity token named it (`levee_caller`); null for no one, or a sign-in that doesn't name it. A page renders a guest's or staff's view from it with no call to the platform, which still decides what the caller may do.
-- `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to `returnUrl` (a path of this web's, else its root). `GET /_levee/guest?returnUrl=` starts a guest (`LeveeSignIn.SignInAsGuest`).
+- `static MapLeveeSignIn(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints) -> Microsoft.AspNetCore.Routing.IEndpointRouteBuilder!`: `POST /_levee/sign-out`, its antiforgery token checked: the refresh token revoked at the provider (ending the session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to `returnUrl` (a path of this web's, else its root). `GET` at `LeveeSignInOptions.SignInPath` signs in, and back; `GET /_levee/guest?returnUrl=` starts a guest by a link (`LeveeSignIn.SignInAsGuest`).
 - `static SignInAsGuest(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: Starts a guest's session for whoever has none, as an endpoint's result: the provider makes a guest (no page), held to a partition of its own, which signing in later promotes, and the browser comes back to `returnUrl`. It's a challenge, which owns the response, so it's what the endpoint returns. A `returnUrl` that isn't a path of this web's is refused, 400. Someone already signed in stays who they are.
-- `const SignInPath = "/_levee/sign-in" -> string!`: Where a browser whose session ended is sent to sign in again (`?returnUrl=` a path of this web's, back to it once signed in): the provider's sign-in, or straight back for someone signed in already. Development's sign-in page has the same path.
+- `static SignInAsGuestAsync(this Microsoft.AspNetCore.Http.HttpContext! http, System.Threading.CancellationToken ct = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Levee.Result<Levee.Caller>>!`: Makes this request's visitor a guest, the first time it needs a caller (its first write, the funnel's first answer): the web asks the provider for one server-to-server, with no redirect and no page, and signs this browser in with the web's own cookie, as a sign-in would, so this same request's platform calls already carry the guest's token. Someone signed in already (a person, staff, a guest) stays who they are, and nothing is asked. Browsing creates nothing: call it from the one action that needs a caller, never from several at once, since two calls from a browser with no cookie yet are two visitors. Signing in later carries what the guest made to the person who signs in, merged server-to-server; the guest has no link back, held by this browser's cookie alone. The web's client is registered for guests (`LeveeIdentitySetup.WebClientAsync(..., guests: true, ct)`), and the visitor's address the provider counts by is `Connection.RemoteIpAddress`, so behind a proxy the web runs `UseForwardedHeaders` first.
+- `const SignInPath = "/_levee/sign-in" -> string!`: Where a browser whose session ended is sent to sign in again (`?returnUrl=` a path of this web's, back to it once signed in), unless the app names another (`LeveeSignInOptions.SignInPath`): the provider's sign-in, or straight back for a person signed in already. Development's sign-in page has the same path.
+- `static SignOut(string? returnUrl = null) -> Microsoft.AspNetCore.Http.IResult!`: Signs this browser's caller out, as an endpoint's result, and sends it to `returnUrl`: the session's refresh token revoked at the provider, the web's cookie cleared, and the provider's own session ended, so the next sign-in doesn't come straight back as the same person (a guest the web made server-to-server, which has none there, goes straight back, as does a browser with no one signed in). It's the app's decision on its own check, after the sign-in callback's landing page finds someone it doesn't sign in (a verified person with no household, say); it checks no antiforgery token, so the endpoint that returns it is the app's to protect: a GET a link reaches signs anyone out who follows the link. htmx is answered with `HX-Redirect`. A `returnUrl` that isn't a path of this web's is refused, 400. Under Development's sign-in, its cookie is cleared and the browser goes straight back.
 - `const SignOutPath = "/_levee/sign-out" -> string!`: Where a web's sign-out posts: the session's tokens revoked, its cookie cleared, the provider's session ended.
 
 **`Levee.Web.LeveeSignInOptions`**: What of a web's sign-in is the app's to choose; the rest is composed by `AddLeveeSignIn`.
@@ -2465,6 +2508,7 @@ there to write it with.
 - `LeveeSignInOptions() -> void`
 - `Recheck { get; set; } -> System.TimeSpan`: How often a session's access token is refreshed, however long the provider lets it live: the longest a session goes on after the provider ended it (a sign-out elsewhere, a revoked session). A token is refreshed sooner once it's near its expiry: the last quarter of its lifetime, at most its last minute. A live page's stream pushes with its opening token no longer than this either: it ends, to be opened again by a request that refreshes.
 - `SessionLifetime { get; set; } -> System.TimeSpan`: How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner.
+- `SignInPath { get; set; } -> string!`: Where Levee sends a browser to sign in (a session's end, a live page's, a sign-in that didn't finish), under the web's path base, and where `MapLeveeSignIn` answers it: a path of the web's own, `/_levee/sign-in` unless the app names one (`/login`).
 
 **`Levee.Web.LeveeTheme`**: A brand, as the roles every page's markup is styled by: set here, emitted by the server as CSS variables (`<ThemeVariables>`, `--theme-color-primary`), which Levee's theme.css maps onto Tailwind's (`bg-primary`). One stylesheet serves every brand; a brand is this object. Every role is required, so a brand that leaves one out doesn't compile. A role of the app's own goes in `LeveeTheme.Colors`, mapped in its main.css's `@theme` as theme.css maps these. A record, so a web's brand that differs in a role derives it: `Brand.Theme with { Primary = "#0f766e" }`.
 

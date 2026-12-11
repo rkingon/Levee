@@ -10,6 +10,14 @@
 else
 {
     <p><strong>@Model.ClientName</strong> (<code>@Model.ClientHost</code>) asks to act for you on <strong>@Model.ResourceName</strong>.</p>
+    @if (Model.Registered)
+    {
+        <p>It registered itself here, under the name it gave; who runs it hasn't been verified.</p>
+    }
+    else
+    {
+        <p>Its name is the one its own document at <code>@Model.ClientHost</code> gives; who runs it hasn't been verified.</p>
+    }
     <p>It sends you back to <code>@Model.RedirectHost</code>.</p>
     @if (Model.Loopback)
     {
@@ -24,9 +32,9 @@ else
         <input type="hidden" name="@ThirdParty.ConsentField" value="@Model.Id" />
         <p>It would be allowed to:</p>
         <ul>
-            @foreach (var (word, does) in Model.Words)
+            @foreach (var (word, line) in Model.Words)
             {
-                <li><code>@word</code>: @string.Join("; ", does)</li>
+                <li><code>@word</code>: @line</li>
             }
         </ul>
         <fieldset>

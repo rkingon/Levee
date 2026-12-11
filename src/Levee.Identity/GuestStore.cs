@@ -3,14 +3,18 @@ using System.Security.Cryptography;
 using System.Text;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Levee.Identity;
 
-/// <summary>A guest as <c>identity.levee_guests</c> keeps it: who it is, and the promotion decided for it, if one was.</summary>
+/// <summary>
+/// A guest as <c>identity.levee_guests</c> keeps it: who it is, the promotion decided for it, if one was, and the web that
+/// started it server-to-server (<see cref="Web"/>), if one did.
+/// </summary>
 internal sealed record GuestRow(string Subject, string? Member, string? Proof, DateTimeOffset? DecidedAt, DateTimeOffset? PromotedAt, DateTimeOffset? DeletedAt,
-    string? Keeps = null)
+    string? Keeps = null, string? Web = null)
 {
     /// <summary>Still a guest: not promoted, not removed.</summary>
     public bool Live => PromotedAt is null && DeletedAt is null;
@@ -21,22 +25,26 @@ internal sealed record GuestRow(string Subject, string? Member, string? Proof, D
 /// device, on every replica, and a promotion decided once, before the app's operation is sent, so a stop between the two
 /// resumes rather than loses what the guest made or grants it twice.
 /// </summary>
-internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time)
+internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time,
+    ILookupNormalizer normalizer)
 {
     private const string DevicePurpose = "guest_device";
 
     private readonly IDataProtector _keys = protection.CreateProtector("Levee.Identity.GuestDevices");
 
-    /// <summary>Records a new guest unless <paramref name="client"/> started its hour's guests already: false then.</summary>
-    public Task<bool> StartAsync(string subject, string? client, int perClient, CancellationToken ct) =>
-        StartAsync(subject, client is null ? null : ("client", client), perClient, ct);
+    /// <summary>
+    /// Records a new guest unless <paramref name="client"/> started its hour's guests already: false then. <paramref name="web"/>
+    /// is the web that started it server-to-server, if one did.
+    /// </summary>
+    public Task<bool> StartAsync(string subject, string? client, int perClient, CancellationToken ct, string? web = null) =>
+        StartAsync(subject, client is null ? null : ("client", client), perClient, web, ct);
 
-    /// <summary>Records a native app's guest, counted by its attested <paramref name="device"/> (<see cref="DeviceAsync"/>) alone.</summary>
-    public Task<bool> StartOnDeviceAsync(string subject, byte[] device, int perDevice, CancellationToken ct) =>
-        StartAsync(subject, ("device", device), perDevice, ct);
+    /// <summary>Records a guest counted by its attested <paramref name="device"/> (<see cref="DeviceAsync"/>) alone.</summary>
+    public Task<bool> StartOnDeviceAsync(string subject, byte[] device, int perDevice, CancellationToken ct, string? web = null) =>
+        StartAsync(subject, ("device", device), perDevice, web, ct);
 
     // Counted and recorded under one lock per counted key, so two at once can't both fit under the hour's count.
-    private async Task<bool> StartAsync(string subject, (string Column, object Key)? counted, int limit, CancellationToken ct)
+    private async Task<bool> StartAsync(string subject, (string Column, object Key)? counted, int limit, string? web, CancellationToken ct)
     {
         await using var connection = await identity.OpenConnectionAsync(ct);
         await using var transaction = await connection.BeginTransactionAsync(ct);
@@ -55,11 +63,13 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
                 return false;
             }
         }
-        await using var insert = new NpgsqlCommand("insert into identity.levee_guests (subject, client, device, created_at) values ($1, $2, $3, $4)", connection, transaction);
+        await using var insert = new NpgsqlCommand("insert into identity.levee_guests (subject, client, device, created_at, web_client) values ($1, $2, $3, $4, $5)",
+            connection, transaction);
         insert.Parameters.Add(new() { Value = subject });
         insert.Parameters.Add(new() { Value = counted is ("client", string c) ? c : DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
         insert.Parameters.Add(new() { Value = counted is ("device", byte[] d) ? d : DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Bytea });
         insert.Parameters.Add(new() { Value = now });
+        insert.Parameters.Add(new() { Value = (object?)web ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
         await insert.ExecuteNonQueryAsync(ct);
         await transaction.CommitAsync(ct);
         return true;
@@ -102,7 +112,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         var secret = RandomNumberGenerator.GetBytes(32);
         await using var command = identity.CreateCommand("""
             update identity.levee_guests set handoff_hash = $2, handoff_client = $3, handoff_authorization = $4, handoff_until = $5
-            where subject = $1 and member is null and promoted_at is null and deleted_at is null
+            where subject = $1 and member is null and promoted_at is null and deleted_at is null and web_client is null
             """);
         command.Parameters.Add(new() { Value = subject });
         command.Parameters.Add(new() { Value = SHA256.HashData(secret) });
@@ -126,7 +136,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
             update identity.levee_guests g set handoff_hash = null, handoff_client = null, handoff_authorization = null, handoff_until = null
             from (select subject, handoff_authorization from identity.levee_guests where subject = $1) kept
             where g.subject = kept.subject and g.handoff_hash = $2 and g.handoff_client = $3 and g.handoff_until > $4
-              and g.member is null and g.promoted_at is null and g.deleted_at is null
+              and g.member is null and g.promoted_at is null and g.deleted_at is null and g.web_client is null
             returning kept.handoff_authorization
             """);
         command.Parameters.Add(new() { Value = subject });
@@ -157,7 +167,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     public async Task<GuestRow?> FindAsync(string subject, CancellationToken ct)
     {
         await using var command = identity.CreateCommand(
-            "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps from identity.levee_guests where subject = $1");
+            "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests where subject = $1");
         command.Parameters.Add(new() { Value = subject });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct) ? Read(reader) : null;
@@ -173,16 +183,30 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     {
         try
         {
-            await using var command = identity.CreateCommand("""
-                update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
-                where subject = $1 and member is null and promoted_at is null and deleted_at is null
-                """);
-            command.Parameters.Add(new() { Value = subject });
-            command.Parameters.Add(new() { Value = member });
-            command.Parameters.Add(new() { Value = proof });
-            command.Parameters.Add(new() { Value = time.GetUtcNow() });
-            command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-            await command.ExecuteNonQueryAsync(ct);
+            await using var connection = await identity.OpenConnectionAsync(ct);
+            await using var transaction = await connection.BeginTransactionAsync(ct);
+            // A guest becoming the account its address names claims the address first: decided only while no other account
+            // holds it confirmed, so nothing confirms it apart from this promotion until it's finished.
+            var claimed = true;
+            if (member == subject && Accounts.Address(proof) is var (channel, address))
+            {
+                var claim = await AddressClaim.TakeAsync(connection, transaction, normalizer, channel, address, ct);
+                claimed = await claim.StateAsync(subject, ct) is { Holder: null, Reserved: false };
+            }
+            if (claimed)
+            {
+                await using var command = new NpgsqlCommand("""
+                    update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
+                    where subject = $1 and member is null and promoted_at is null and deleted_at is null
+                    """, connection, transaction);
+                command.Parameters.Add(new() { Value = subject });
+                command.Parameters.Add(new() { Value = member });
+                command.Parameters.Add(new() { Value = proof });
+                command.Parameters.Add(new() { Value = time.GetUtcNow() });
+                command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+                await command.ExecuteNonQueryAsync(ct);
+            }
+            await transaction.CommitAsync(ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -218,7 +242,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, GuestRow? after, int page, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
-            select subject, member, proof, decided_at, promoted_at, deleted_at, keeps from identity.levee_guests
+            select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests
             where member is not null and promoted_at is null and deleted_at is null and decided_at < $1
               and (decided_at, subject) > ($2, $3)
             order by decided_at, subject limit $4
@@ -243,5 +267,6 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         reader.IsDBNull(3) ? null : reader.GetFieldValue<DateTimeOffset>(3),
         reader.IsDBNull(4) ? null : reader.GetFieldValue<DateTimeOffset>(4),
         reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
-        reader.IsDBNull(6) ? null : reader.GetString(6));
+        reader.IsDBNull(6) ? null : reader.GetString(6),
+        reader.IsDBNull(7) ? null : reader.GetString(7));
 }

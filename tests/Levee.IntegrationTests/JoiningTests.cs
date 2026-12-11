@@ -420,6 +420,40 @@ public sealed class JoiningTests(OwnPostgresFixture postgres) : IClassFixture<Ow
     }
 
     [Fact]
+    public async Task A_pipeline_tests_book_answers_the_callers_addresses_typed_confirmed_or_vouched()
+    {
+        var db = await DatabaseAsync();
+        Levee.Testing.VerifiedAddressBook? book = null;
+        using var host = Build(db, services => book = Levee.Testing.VerifiedAddressBookServiceCollectionExtensions.AddLeveeVerifiedAddressBook(services));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var (hal, ivy) = (new Person(Unique("hal")), new Person(Unique("ivy")));
+        var (own, shared) = ($"{Unique("hal")}@example.test", $"{Unique("shared")}@example.test");
+        book!.Verify(hal.Subject, own, "+1 555 010 0100").Vouch(hal.Subject, shared, own.ToUpperInvariant()).Vouch(ivy.Subject, shared);
+
+        var hals = await dispatcher.SendAsync(new MyAddresses(), hal, Ct);
+        var ivys = await dispatcher.SendAsync(new MyAddresses(), ivy, Ct);
+
+        Assert.Equal([new(own, AddressKind.Email, AddressVerification.Confirmed), new("+15550100100", AddressKind.Phone, AddressVerification.Confirmed),
+            new(shared, AddressKind.Email, AddressVerification.Vouched)], hals.Value);
+        Assert.Equal([new HeldAddress(shared, AddressKind.Email, AddressVerification.Vouched)], ivys.Value);
+    }
+
+    [Fact]
+    public async Task Another_providers_addresses_are_its_word_read_from_the_caller()
+    {
+        var db = await DatabaseAsync();
+        using var host = Build(db, services => services.AddLeveeVerifiedAddresses<ProvidedPerson>(p => [p.VerifiedEmail, "not an address"]));
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = $"{Unique("jo")}@Example.test";
+
+        var read = await dispatcher.SendAsync(new MyAddresses(), new ProvidedPerson(Unique("jo"), address), Ct);
+        var none = await dispatcher.SendAsync(new MyAddresses(), new ProvidedPerson(Unique("kim"), null), Ct);
+
+        Assert.Equal([new HeldAddress(address.ToLowerInvariant(), AddressKind.Email, AddressVerification.Vouched)], read.Value);
+        Assert.Empty(none.Value);
+    }
+
+    [Fact]
     public async Task Another_providers_verified_address_is_read_from_the_caller_the_host_made_and_no_other_record()
     {
         var db = await DatabaseAsync();

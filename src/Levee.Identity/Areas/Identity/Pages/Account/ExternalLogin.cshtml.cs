@@ -122,7 +122,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             }
             return Done(promoted);
         }
-        if (await accounts.CreateAsync(channel: null, address: null, ct) is not { } made)
+        if (await accounts.CreateAsync() is not { } made)
         {
             return Done(SignedIn.NotAllowed);
         }

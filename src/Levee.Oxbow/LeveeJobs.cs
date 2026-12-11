@@ -933,7 +933,7 @@ internal static partial class Run
                     var run = new ProcessRun(current.Jobs, current.Job, Lock, current.Seal, ends: end.Ending is not null, attempted: current.AttemptedAt);
                     Dispatcher.HoldToAttempt(principal, run);
                     var context = new ProcessContext(principal, scope, attempt, dispatcher, current.Step, current.Seal is not null, run, current.Heartbeat,
-                        new LongSteps(services, held, current.HeartbeatInterval, log, ct));
+                        new LongSteps(type.Name, services, held, current.HeartbeatInterval, log, ct));
                     var value = input.Deserialize(type, LeveeJson.Options)
                         ?? throw new JobCancelException($"{type.Name}'s stored input is empty.");
                     try

@@ -16,6 +16,29 @@ public sealed class InvitationTests
     public void An_address_is_an_email_or_a_phone_number_in_one_form(string address, string? canonical) =>
         Assert.Equal(canonical, Levee.Addresses.Canonical(address));
 
+    [Theory]
+    [InlineData(" Ada@Example.test ", AddressKind.Email, "ada@example.test")]
+    [InlineData("+12345678@example.test", AddressKind.Email, "+12345678@example.test")]
+    [InlineData("+1 (555) 010-0199", AddressKind.Phone, "+15550100199")]
+    [InlineData("+call15550100199", null, null)]
+    [InlineData("(-+15550100199)", null, null)]
+    [InlineData("+1555+0100199", null, null)]
+    [InlineData("15550100199", null, null)]
+    [InlineData("ada@", null, null)]
+    public void An_address_is_typed_once_by_its_form_and_kept_as_sign_in_keeps_it(string typed, AddressKind? kind, string? kept) =>
+        Assert.Equal(kind is { } k ? (k, kept!) : null, Levee.Addresses.SignIn(typed));
+
+    [Fact]
+    public void A_providers_answers_are_each_address_once_confirmed_over_vouched()
+    {
+        var typed = Levee.Addresses.Typed([
+            new("Ada@Example.test", AddressVerification.Vouched), new("+1 555 010 0199", AddressVerification.Confirmed),
+            new("ada@example.test", AddressVerification.Confirmed), new("+15550100199", AddressVerification.Vouched), new("not one", AddressVerification.Confirmed),
+        ]);
+
+        Assert.Equal([new("ada@example.test", AddressVerification.Confirmed), new VerifiedAddress("+15550100199", AddressVerification.Confirmed)], typed);
+    }
+
     [Fact]
     public void An_email_past_its_length_is_none()
     {

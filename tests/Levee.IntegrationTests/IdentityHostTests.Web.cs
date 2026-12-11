@@ -26,7 +26,8 @@ public sealed partial class IdentityHostTests
     /// A web, at https://web.test, signing in against the Host at https://localhost through its test server; webs given the
     /// same <paramref name="keys"/> are replicas of one, reading each other's cookies and sharing nothing else.
     /// </summary>
-    private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null, string client = "web")
+    private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null, string client = "web",
+        Func<HttpMessageHandler, HttpMessageHandler>? backchannel = null, Action<IServiceCollection>? services = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ApplicationName = "Levee.IntegrationTests.Web" });
         builder.WebHost.UseTestServer();
@@ -42,10 +43,17 @@ public sealed partial class IdentityHostTests
         }
         builder.Services.AddAntiforgery();
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o => o.Recheck = recheck);
-        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o => o.BackchannelHttpHandler = host.GetTestServer().CreateHandler());
+        builder.Services.Configure<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme, o =>
+            o.BackchannelHttpHandler = (backchannel ?? (h => h))(host.GetTestServer().CreateHandler()));
+        services?.Invoke(builder.Services);
         builder.Services.AddAuthorization();
         var ran = new Counter();
         var web = builder.Build();
+        // The visitor's address as a proxy in front of the web names it.
+        var forwarded = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions { ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor };
+        forwarded.KnownIPNetworks.Clear();
+        forwarded.KnownProxies.Clear();
+        web.UseForwardedHeaders(forwarded);
         web.UseAuthentication();
         web.UseAuthorization();
         web.MapLeveeSignIn();
@@ -59,6 +67,21 @@ public sealed partial class IdentityHostTests
         web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "no one")).RequireAuthorization();
         web.MapGet("/cookie", (HttpContext http) => Results.Text(http.Request.Headers.Cookie.ToString()));
         web.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
+        // A funnel's first write: the visitor made a guest, and the token this same request forwards, as the scaffold's
+        // ForwardCredentials reads it.
+        web.MapPost("/start", async (HttpContext http, CancellationToken ct) =>
+        {
+            var started = await http.SignInAsGuestAsync(ct);
+            if (!started.IsSuccess)
+            {
+                return LeveeResults.Failure(started.Error!);
+            }
+            var token = http.User.Identity?.IsAuthenticated == true ? await http.GetTokenAsync("access_token") : null;
+            return Results.Text($"{started.Value}:{token}");
+        });
+        web.MapPost("/checked", async (HttpContext http, IAntiforgery antiforgery) =>
+            await antiforgery.IsRequestValidAsync(http) ? Results.Text("held") : Results.BadRequest());
+        web.MapPost("/leave", (string? returnUrl) => LeveeSignIn.SignOut(returnUrl));
         await web.StartAsync(Ct);
         return (web, ran);
     }
@@ -81,6 +104,21 @@ public sealed partial class IdentityHostTests
     /// <summary>A browser across the two sites: each request to the server its host names, one cookie jar, redirects followed.</summary>
     private sealed class TwoSites(WebApplication host, WebApplication web) : DelegatingHandler(new Cookies(new Router(host, web)))
     {
+        /// <summary>Every address a redirect sent the browser to, as a browser's history and every log between would keep it.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<Uri> Visited { get; } = new();
+
+        /// <summary>Run once before the browser follows a redirect to the address it's asked about: another tab's request, say.</summary>
+        public (Func<Uri, bool> At, Func<Task> Run)? Before { get; set; }
+
+        /// <summary>A redirect the browser answers with rather than follows: another client's code, its own to redeem.</summary>
+        public Func<Uri, bool>? Stop { get; set; }
+
+        /// <summary>The web's replica the browser's next requests land on, its cookies the same.</summary>
+        public WebApplication Web
+        {
+            set => ((Router)((Cookies)InnerHandler!).InnerHandler!).Web = new(value.GetTestServer().CreateHandler());
+        }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var response = await base.SendAsync(request, cancellationToken);
@@ -89,7 +127,17 @@ public sealed partial class IdentityHostTests
                 if (response.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Found or HttpStatusCode.SeeOther && response.Headers.Location is { } location)
                 {
                     var next = location.IsAbsoluteUri ? location : new Uri(response.RequestMessage?.RequestUri ?? request.RequestUri!, location);
+                    if (Stop?.Invoke(next) == true)
+                    {
+                        return response;
+                    }
+                    Visited.Enqueue(next);
                     response.Dispose();
+                    if (Before is { } before && before.At(next))
+                    {
+                        Before = null;
+                        await before.Run();
+                    }
                     response = await base.SendAsync(new HttpRequestMessage(HttpMethod.Get, next), cancellationToken);
                     continue;
                 }
@@ -110,10 +158,11 @@ public sealed partial class IdentityHostTests
         private sealed class Router(WebApplication host, WebApplication web) : HttpMessageHandler
         {
             private readonly HttpMessageInvoker _host = new(host.GetTestServer().CreateHandler());
-            private readonly HttpMessageInvoker _web = new(web.GetTestServer().CreateHandler());
+
+            public HttpMessageInvoker Web { get; set; } = new(web.GetTestServer().CreateHandler());
 
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-                (request.RequestUri!.Host == "web.test" ? _web : _host).SendAsync(request, cancellationToken);
+                (request.RequestUri!.Host == "web.test" ? Web : _host).SendAsync(request, cancellationToken);
         }
     }
 

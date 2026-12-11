@@ -29,11 +29,11 @@ public static class OwnerWork
         string[] args, CancellationToken ct)
     {
         // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
-        if (args is ["first-operator" or "first-member" or "backfill-claims" or "adopt-clients", ..]
-            and not (["first-operator", _] or ["first-member", _, _] or ["backfill-claims"] or ["adopt-clients", _]))
+        if (args is ["first-operator" or "first-member" or "persona" or "backfill-claims" or "adopt-clients", ..]
+            and not (["first-operator", _] or ["first-member", _, _] or ["persona", _, _] or ["backfill-claims"] or ["adopt-clients", _]))
         {
             throw new ArgumentException($"'{string.Join(' ', args)}' isn't a verb of the Tool's: first-operator <subject>, first-member <tenant> <subject>, "
-                + "backfill-claims, adopt-clients <file>.", nameof(args));
+                + "persona <address> <tenant>, backfill-claims, adopt-clients <file>.", nameof(args));
         }
         // The app's migrations first, as the owner, then every step after on one connection of the owner's.
         using (LeveeOwner.Run())
@@ -137,6 +137,19 @@ public static class OwnerWork
         }
         // end-snippet
 
+        // begin-snippet: tool-persona
+        // A persona a stage's people and tests sign in as: the person holding the address confirmed, made where no one does, the same
+        // subject every run however the address is written. They sign in by a code to it, so the Host declares that code method
+        // (SmsCodes for a phone number, EmailCodes for an email); a member of the tenant they'll use, granted as any seed is.
+        if (args is ["persona", { } address, { } workspace])
+        {
+            var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
+            await using var seed = await connection.BeginTransactionAsync(ct);
+            await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+            await seed.CommitAsync(ct);
+        }
+        // end-snippet
+
         // begin-snippet: tool-claims-backfill
         // Before routing reads the claims: every text written before they were, its delivery's claim and its conversation's
         // route, once live writes already claim both. A claim made live since is kept, so a conversation begun during the
@@ -188,6 +201,11 @@ public static class NativeApp
 {
     public static async Task RegisterAsync(NpgsqlDataSource owner, CancellationToken ct)
     {
+        // begin-snippet: tool-web-guests
+        // A web whose visitors become guests server-to-server: its client registered for the guest grant, the rest as any web's.
+        await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
+            new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, ct);
+        // end-snippet
         // begin-snippet: tool-native-client
         // A native app: a public client, no secret, sent back to an address it owns; with guests, it starts one at the token endpoint.
         await LeveeIdentitySetup.NativeClientAsync(owner, "notes-app", "Notes", new Uri("com.example.notes:/signed-in"), guests: true, ct);

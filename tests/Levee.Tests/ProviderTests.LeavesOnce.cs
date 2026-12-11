@@ -196,9 +196,16 @@ public sealed partial class ProviderTests
         _transport.Then(async (_, ct) =>
         {
             entered.SetResult();
-            await using (ct.Register(() => cancelled.TrySetResult()))
+            // Told by the wait ending under its token, not by a registration on it: one disposed as the wait ends is dropped
+            // unrun while the cancelling thread is still running the token's callbacks.
+            try
             {
                 await Task.Delay(Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                cancelled.SetResult();
+                throw;
             }
             throw new InvalidOperationException("unreachable");
         });
@@ -416,13 +423,13 @@ public sealed partial class ProviderTests
     {
         public bool RecordsOutsideOperations => ledger.RecordsOutsideOperations;
 
-        public async Task<Error?> SendingAsync(BilledSendStart send, ICallContext? call, CancellationToken ct)
+        public async Task<Error?> SendingAsync(BilledSendStart send, BilledFor? call, CancellationToken ct)
         {
             await gate;
             return await ledger.SendingAsync(send, call, ct);
         }
 
-        public Task SentAsync(Guid id, BilledSendEnd end, ICallContext? call) => ledger.SentAsync(id, end, call);
+        public Task SentAsync(Guid id, BilledSendEnd end, BilledFor? call) => ledger.SentAsync(id, end, call);
     }
 }
 

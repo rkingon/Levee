@@ -262,8 +262,9 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page. A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
-  account, since only a code confirms one (below); a provider the app trusts to vouch for an email
-  (`EmailVouchedBy`) has it matched by an invitation alone ([below](#an-invitations-first-sign-in)).
+  account, since only a code (or the Tool, [below](#a-persona-the-tool-makes)) confirms one; a provider the app trusts to
+  vouch for an email (`EmailVouchedBy`) has it matched by an invitation ([below](#an-invitations-first-sign-in)) and read as
+  vouched by the person's own read ([Security](security.md#a-callers-own-addresses)), never by who holds an address.
 - **`Guests(...)`:** below.
 
 An undeclared method has no page, no handler and nothing written: the store is the same in every app, and what isn't
@@ -282,10 +283,45 @@ so it says nothing of who's signed up, and it says the hourly cap to everyone; a
 and a send the cap refused is logged at Warning, naming which cap and never the address.
 
 A code is redeemed only in the browser that asked for it (its challenge kept in a short-lived cookie of the provider's), and
-a second factor's code only for the password it follows. The operation that sends it is the app's: the code in a
+a second factor's code only for the password it follows. It signs into the account holding the address as it was
+written: Identity finds an account by an email's normalized form, under which two mailboxes a mail server delivers apart
+(`ς` and `σ`) are one, so a code to one spelling never signs into the account holding the other, nor merges a guest into
+it. Until the code proves the mailbox, that address answers as one with no account; once it has, the page says the address
+can't sign in here and links back to signing in. A case is no spelling: sign-in keeps an email lower-cased, and compares the
+one an account holds so too. The operation that sends it is the app's: the code in a
 `[property: Secret]` member and in no other (Levee checks, at start and on each send, that two codes make the same audit),
 internal, in no one's scope. It's sent inline, since a person is waiting at the page; an app that wants retries enqueues a
 job from it instead, its input sealed (`AddLeveeJobs(sealSecrets: true)`), checking `Expires` before it sends.
+
+## A persona the Tool makes
+
+A stage's people and tests sign in as personas, who hold an address the way anyone does: the Tool asks for the person
+holding it, made where no one does ([the decision](decisions/a-person-made-by-the-tool.md)).
+
+<!-- snippet: tool-persona -->
+```csharp
+// A persona a stage's people and tests sign in as: the person holding the address confirmed, made where no one does, the same
+// subject every run however the address is written. They sign in by a code to it, so the Host declares that code method
+// (SmsCodes for a phone number, EmailCodes for an email); a member of the tenant they'll use, granted as any seed is.
+if (args is ["persona", { } address, { } workspace])
+{
+    var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
+    await using var seed = await connection.BeginTransactionAsync(ct);
+    await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
+    await seed.CommitAsync(ct);
+}
+```
+<!-- end-snippet -->
+
+`LeveeIdentitySetup.PersonAsync` answers the same subject however the address is written (`+1 (555) 010-0100` and
+`+15550100100` are one person), however many Tools run at once, and beside live sign-in: whatever confirms an address takes
+one claim on it, so a code's sign-in racing the Tool signs into the persona, and an address a guest is confirming for itself
+just now is refused the Tool until it's the guest's, when the Tool answers the guest. An email another account holds spelled
+otherwise (two spellings Identity normalizes alike) is refused, not answered as that account, as a code to it signs into no
+one ([One-time codes](#one-time-codes)), and a Host that replaces Identity's normalizer doesn't start, so the Tool and sign-in compare alike. The address's form is its method, and
+the persona signs in by a code to it, so the Host declares that method (`SmsCodes` for a phone number, `EmailCodes` for an
+email): one seeded for a method the Host doesn't declare has no way in. Seed once every Host runs this release, since an
+earlier one decides a guest's promotion without the claim.
 
 ## An external login added to an account
 
@@ -300,35 +336,83 @@ declared, a scheme still added). A guest manages neither: its credentials come f
 
 ## Guests
 
-A visitor builds something before signing in. A web starts a guest with no page, from a link to
-`/_levee/guest?returnUrl=/<your-path>` ([Webs](web.md#signing-in)):
-the provider makes an account of nothing, signs this browser in as it, and issues a token whose caller is the app's
-`[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its own, its subject. The dispatcher refuses
-a guest any other partition and every scope at once (`scope.guest`), whatever the access policy grants it, and so for the
-jobs and processes a guest starts, which run as the guest that started them.
+A visitor builds something before signing in. A web makes its visitor a guest on its own server, the first time the visitor
+does something that needs a caller (the funnel's first answer), with no redirect and no page: `await
+HttpContext.SignInAsGuestAsync(ct)` ([Webs](web.md#signing-in)) asks the provider for one at its token endpoint with the
+web's own client credentials, and signs the browser in with the web's cookie. The provider makes an account of nothing and
+issues a token whose caller is the app's `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` held to a partition of its
+own, its subject. The dispatcher refuses a guest any other partition and every scope at once (`scope.guest`), whatever the
+access policy grants it, and so for the jobs and processes a guest starts, which run as the guest that started them. The
+Tool registers the web for it:
 
-Verifying makes it a member, through the provider: a code to an address no account holds, or a passkey or a password made
-for it, and the guest becomes that account, keeping its subject; a code to an address an account already holds, or a
-sign-in to one, and the guest is merged into it. Either way the app's operation `Guests(...)` names is sent once, in the
-guest's partition, as the system, with the member's subject, and the member's cookie is issued only once it commits, so
-what the guest made never goes unkept. Its usual body is `IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the
-partition the guest built becomes the member's. Whatever the guest held ends (its tokens, its cookie on another browser).
+<!-- snippet: tool-web-guests -->
+```csharp
+// A web whose visitors become guests server-to-server: its client registered for the guest grant, the rest as any web's.
+await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deployment's secrets>", new Uri("https://notes.example.com/signin-oidc"),
+    new Uri("https://notes.example.com/signout-callback-oidc"), guests: true, ct);
+```
+<!-- end-snippet -->
+
+**Signing in keeps what it made.** The person signs in at the provider as anyone does, asked afresh (`prompt=login`, so a
+person the provider already had signed in on a shared computer never takes a visitor's work). Before the web writes their
+cookie, it asks the provider, server-to-server (`connect/guest/merge`), to merge the guest into them, proving both: the
+guest's token it alone holds, and the person's, issued to it for a sign-in made after its challenge began. The app's
+operation `Guests(...)` names is sent once, in the guest's partition, as the system, with the member's subject, and the
+member's cookie is written only once it commits, so what the guest made never goes unkept. Its usual body is
+`IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's. A web's
+guest is always merged, never promoted in place: a person who verifies for the first time is a new account, and the
+guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
+
+A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one
+decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
+sent twice. The challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from
+any replica carries it, for an hour from the first try. A guest gone or merged by another sign-in lets the person sign in
+without it, logged; so does one whose merge was decided longer ago than the dispatcher keeps its answer, which is logged at
+Error and left for an operator to finish;
+a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
+So does a sign-in begun with no guest that comes back to one the web made meanwhile, or to a merge still to finish whose
+guest's session lapsed: its failure page's try is a sign-in that carries the guest (the app's own start where it began one,
+the sign-in path where a page's own request did), and the provider's session the person already had goes on for its other
+clients. A guest's link taken again over the guest it began on still replaces it, as asked.
+
+**What it takes.** The Host runs this release before the web makes guests: the web keeps only a guest whose identity token
+names it as the web that made it, so against an earlier Host it answers `guest.unavailable` and holds nothing no merge could
+take. So does every replica of the web that answers the sign-in's callback: an earlier one writes the person's cookie with
+no merge, over the guest and its work. The web admits a person who signs in for the first time: the provider asks the
+app's sign-in decision (`Decides`) at the authorization and at the code exchange, before any merge could grant a membership, so a web whose
+decision admits only members refuses a first-time person carrying a guest (its work kept, the guest still usable). A rule
+like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
+out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#signing-in)). A web's guest has no way back: it's held by that
+browser's cookie alone, so no link is made for it, `/_levee/guest/link` answers 409, and it never reaches the provider's
+cookie or a native app's proof. Its sign-out is the web's alone: its tokens revoked and its cookie cleared, no provider
+session to end. The provider counts the visitor's address the web names (`GuestsPerAddressPerHour`, ten an hour), which
+only a confidential web registered for guests may name: the web's `Connection.RemoteIpAddress`, so behind a proxy it runs
+`ForwardedHeaders` first; a web that names none is counted by its own address. Past the count the web is answered
+`guest.too_many` (429, with its wait), which the app shows; an unanswered decision is `guest.unavailable`, never 429. An
+`IGuestAttestation` is asked for a web's guest too, its `ClientId` the web's and no evidence (the web checks its own, a
+captcha, before it asks). Two first writes at once from a browser with no cookie yet are two visitors to the provider: two
+guests, the browser keeping the last; the other, one request's work, is swept with its tokens after `GuestLifetime`, and
+its partition is the app's to keep or sweep. So the app makes the guest on one action, never on several at once.
+
+**Or a link, made in the browser.** A web may still start a guest from a link to `/_levee/guest?returnUrl=/<your-path>`:
+the provider makes it on its own page, signs the provider's cookie in as it, and the browser comes back; verifying through
+the provider's pages promotes or merges it there. Such a guest isn't held to one browser: a web links it to
+`/_levee/guest/link?returnUrl=/<your-path>`, and the provider's page makes a link back to it, on request. Opened on another
+device, or here after the cookie is cleared, the link signs that browser in as the same guest and returns it to the web,
+which takes that guest (`/_levee/guest?resume=1`) and never starts another. Its key rides after the `#`, which no server,
+proxy, log or referrer sees: the page's script posts it and takes it out of the address and the history. A new link ends
+the last, and the link ends with the guest. Using it is using the guest, so it lasts another `GuestLifetime`. A browser a
+person is signed into is refused the link. Anyone holding it is that guest, just as anyone holding its cookie is, so the
+page tells the guest to keep it to themselves. A credential one browser's attempt attached to the guest (a password set
+before its code) ends when the guest becomes a person by another.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
 decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
-after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A
-client address starts ten guests an hour (`GuestsPerAddressPerHour`; the address is what the Host sees, so behind a proxy
-it's `ForwardedHeaders`'); a guest unused for `GuestLifetime` (30 days) is removed with its tokens. What it made in its partition is the app's to keep or sweep.
-
-A guest isn't held to one browser. A web links its guest to `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's
-page makes a link back to it, on request. Opened on another device, or here after the cookie is cleared, the link signs
-that browser in as the same guest and returns it to the web, which takes that guest (`/_levee/guest?resume=1`) and never
-starts another. Its key rides after the `#`, which no server, proxy, log or referrer sees: the page's script posts it and
-takes it out of the address and the history. A new link ends the last, and the link ends with the guest. Using it is using
-the guest, so it lasts another `GuestLifetime`. A browser a person is signed into is refused the link. Anyone holding it
-is that guest, just as anyone holding its cookie is, so the page tells the guest to keep it to themselves. A credential one
-browser's attempt attached to the guest (a password set before its code) ends when the guest becomes a person by another.
+after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A guest
+unused for `GuestLifetime` (30 days) is removed with its tokens, and an account a merge marked removed and didn't delete is
+deleted by the next sweep. What it made in its partition is the app's to keep or sweep
+([the decision](decisions/a-webs-guest-made-server-to-server.md)).
 
 ## Staff, and who signs into which web
 
@@ -566,6 +650,11 @@ back to its client (an unknown client id, a redirect not registered): the error,
 id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it
 ([the decision](decisions/a-provider-error-with-no-client-to-return-to.md)). A request that doesn't take `text/html`
 is answered OpenIddict's plain text, and an error that can go back to the client still does.
+
+A client that knows who's arriving says so with the authorization's `login_hint` (an email, or a phone number its `+`
+encoded as `%2B`): the Login page prefills the code field of its kind, for a code method the Host declares, and does
+nothing else with it. No code is sent, no account looked up, no one signed in, and a hint that's no address, of a method
+not declared, or given twice is ignored ([the decision](decisions/a-sign-in-hinted-by-its-client.md)).
 
 An app restyles them by a layout of its own at the layout's path, which restyles every page at once. A page of its own at
 a page's path in the Host (`Areas/Identity/Pages/Account/Login.cshtml`) takes the default's place, held to the same
@@ -1034,8 +1123,9 @@ come from the code.
 shares one address among many phones. An app that attests its devices (App Attest, Play Integrity) registers an
 `IGuestAttestation`, `services.AddScoped<IGuestAttestation, <YourAttestation>>()`, asked on every grant with what the app
 sent as `levee_attestation`: refused starts no guest (`invalid_grant`), a device it vouches for is counted on its own
-(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429. Any
-challenge the attestation signs is the app's own endpoint's.
+(`GuestsPerDevicePerHour`, its key kept as a keyed HMAC), and unattested is counted by its address. Past either, 429 with
+`Retry-After`; a sign-in decision that couldn't be answered is 400 `temporarily_unavailable`, tried again soon with backoff.
+Any challenge the attestation signs is the app's own endpoint's.
 
 <!-- snippet: guest-attestation -->
 ```csharp
@@ -1056,7 +1146,8 @@ internal sealed class DeviceAttestation(IDeviceVerifier verifier) : IGuestAttest
 <!-- end-snippet -->
 
 A web's guest link (`levee_guest`) is a web's alone: a public client starts its guest by the grant, where its attestation
-is asked.
+is asked. A native app's proof and handoff are a native app's alone: a web registered for guests is a confidential client,
+and its guest is never carried into a browser.
 
 ## Third-party clients
 
@@ -1169,7 +1260,8 @@ public sealed record NameTenant(string Tenant) : IOperation<string>, IScopedOper
   names the client, its host and where it returns, the access words it asks for (the resource's own when it asks none:
   `openid`, `profile` and `offline_access` are never words, so a connector asking only those is asked for the resource's
   own; [the decision](decisions/a-connector-asking-openid-and-profile.md)),
-  each as its operations' summaries say, and the member's partitions to choose from, each by the name
+  each by its line ([below](#an-access-words-line)), how the client became known (its metadata document at its host, or
+  registering itself) and that who runs it hasn't been verified, and the member's partitions to choose from, each by the name
   `t.PartitionNames(...)` gives it, asked only of partitions the member belongs to as the page shows them, its key where
   the app names none. It grants only words the member's role there grants (`access.beyond_issuer` otherwise, as
   `invalid_scope`), and is answered once.
@@ -1195,6 +1287,24 @@ origin. A connector developed beside the Host serves its metadata document from 
 `ThirdPartyClients(..., localhost: builder.Environment.IsDevelopment())`: Development's alone, with the issuer and every
 address the Host listens on loopback, refused at start anywhere else. A client with no document registers itself where
 `t.DynamicRegistration()` allows it.
+
+### An access word's line
+
+Each word a resource offers is described once, in the line the consent page shows the member, beside the operations that
+declare it in Contracts:
+
+<!-- snippet: access-word -->
+```csharp
+// What a member lets a connected app do with each word a resource offers: the one line the consent page shows them.
+[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, its notes, bills, keys and connected services included.")]
+```
+<!-- end-snippet -->
+
+A Host whose resource offers a word no line describes doesn't start. The same line is `catalog.json`'s `access` and
+OpenAPI's `x-levee-access-description` ([Clients](clients.md)). MCP's `tools/list` describes tools, each by its
+operation's summary: a delegate's call of a tool its token lacks is answered 403 with the word as the scope it needs, and
+a client that asks for it, where the resource offers it, reaches the consent page, where its line is
+([the decision](decisions/an-access-word-described-once.md)).
 
 ## Resource servers
 
@@ -1299,6 +1409,10 @@ web's `AddLeveeSignIn` takes in Development alone: `dev` sets it as each web's `
 whose people sign in with an external provider. So does `dotnet levee token`, whose token only `AddLeveeDevelopment`
 reads: a command line signs a person in to a Host on Levee.Identity as a device does ([A device](#a-device), its client
 registered by the Tool), and the platform's own work calls as its client, by client credentials ([Clients](#clients)).
+A sign-in code is delivered by the app's own operation in development too: Levee sends no mail, so the app binds its mail
+port to an adapter of its own that shows the code (a console, a local mail catcher), chosen by its setting in
+`appsettings.Development.json` ([Providers](providers.md#you-write),
+[why Levee has no stand-in](decisions/a-development-mailer-for-sign-in-codes.md)).
 
 ## From the scaffold
 
@@ -1318,7 +1432,8 @@ steps, in this order, each building:
 4. **The policy:** grants to the records the app adds, beside the scaffold's grants to `Member`, and their tests beside
    its own ([Security](security.md#you-write)).
 5. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
-   (`WebClientAsync`, its id and secret in the Tool's settings) ([You write](#you-write), [Clients](#clients)). The
+   (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
+   server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)). The
    scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
    the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
    `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),
@@ -1331,6 +1446,9 @@ steps, in this order, each building:
    web already exists"). With `AddLeveeDevelopment` gone the Host honors no Development token, so a web left on the
    stand-in signs no one in to it. A web `generate web` writes once the Host references Levee.Identity is written this way.
 7. **The tests:** the fixture's identity role and store, as the Tool makes them ([Testing](testing.md#you-write)).
+
+A Host that takes third-party clients also serves https with an https `Identity:Issuer`, in development too
+([Third-party clients](#third-party-clients)).
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
 
@@ -1445,10 +1563,12 @@ first token, as any client is, and read only by this release's Hosts.
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape (staff that are members, or
   not recorded as operators, included), two of a kind, or outside where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); a principal made
-  anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012).
+  anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012); an access
+  word's line anywhere but beside an operation of its word, twice, or not one line
+  ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
 - **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
-  declares, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
+  declares or no line describes, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
   outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
   code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
@@ -1466,9 +1586,10 @@ first token, as any client is, and read only by this release's Hosts.
   that doesn't verify, a guest's no longer one, a registered client's revoked, a sign-in ended, a staff grant revoked) is
   401 on every route, refused at introspection and ends a stream at its recheck, one rule for all of them; a registered client
   is issued a token only while its row is live, bound to what its activation answers; a guest and its jobs reach no
-  partition but its own (`scope.guest`); a password set where none is declared, keys or clients asked for outside a
+  partition but its own (`scope.guest`); a web's guest never reaches a browser (no link, no proof, no provider cookie) and is
+  merged only by the web that made it, for a person signed in after its sign-in began; a password set where none is declared, keys or clients asked for outside a
   scope's write, and staff granted outside the platform's write or undeclared, throw ([run-time checks](reference/run-time-checks.md#security)).
-- **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a code spent once; a confirmed address held by one
+- **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
   its login's row, attached with it in one transaction and removed with it, never older than the one it replaces.
@@ -1499,7 +1620,10 @@ first token, as any client is, and read only by this release's Hosts.
   lifetime (`LeveeThirdPartyClients`).
 - **The quotas and lifetimes:** `CodesPerAddressPerHour`, `CodesPerClientPerHour`, `GuestsPerAddressPerHour`,
   `GuestsPerDevicePerHour`, `GuestLifetime`.
-- **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none.
+- **A native app's attestation:** an `IGuestAttestation` of the app's, its vendor its own, or none; asked for a web's guest
+  too, by the address it names.
+- **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or by a link in the
+  browser; when the app makes one is its own, on one action that needs a caller.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).

@@ -104,12 +104,33 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     {
         var sender = SenderOf(principal);
         var sentBy = AmbientOperation.Current as OperationContext;
+        var readFrom = (AmbientOperation.Current as SubscriptionContext)?.Reader;
         var caller = AmbientOperation.Caller;
+        var inCall = AmbientOperation.InCall;
+        var admitting = AmbientOperation.CheckedFor;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
             enqueuedBy);
         observed.SentBy = sentBy;
+        observed.ReadFrom = readFrom;
         observed.Caller = caller;
+        observed.InCall = inCall;
+        observed.AdmittedFor = admitting;
         return observed;
+    }
+
+    /// <summary>
+    /// A call in <paramref name="scope"/> is part of <paramref name="above"/> and every read that one is part of, however many sends,
+    /// admissions or streams up: each whose key holds no generation of that scope keeps nothing.
+    /// </summary>
+    private static void ReadsIn(OperationContext? above, WorkScope scope)
+    {
+        for (; above is not null; above = above.PartOf)
+        {
+            if (!ReadCacheKeys.Covers(above.Scope, scope))
+            {
+                above.ReadsBeyondItsPartition = true;
+            }
+        }
     }
 
     // How each job's or process's run was established: its enqueuer's, kept with it, whoever the run is restored as.
@@ -374,7 +395,12 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// As <see cref="InUnitAsync{T}"/>, answering the unit's refusal as it opens (a member no longer one there) where it would
     /// throw it: what Levee records of a job's end is then recorded as refused, never retried as if it might still open.
     /// </summary>
-    internal async Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IServiceProvider, CancellationToken, Task<T>> run,
+    internal Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IServiceProvider, CancellationToken, Task<T>> run,
+        CancellationToken ct) =>
+        InUnitOrRefusedAsync(scope, principal, what, (_, services, t) => run(services, t), ct);
+
+    /// <summary>As the other, handing <paramref name="run"/> the unit too: for a write of Levee's own beside it (a long step's billed send's record) that must commit in the transaction the run's hold is taken in.</summary>
+    internal async Task<Result<T>> InUnitOrRefusedAsync<T>(WorkScope scope, Principal principal, string what, Func<IUnitOfWork, IServiceProvider, CancellationToken, Task<T>> run,
         CancellationToken ct)
     {
         await using var services = OwnedScope.Of(scopes, log, what);
@@ -390,7 +416,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         }
         await using (unit)
         {
-            var value = await run(services.ServiceProvider, ct);
+            var value = await run(unit, services.ServiceProvider, ct);
             await unit.CommitAsync(ct);
             return Result<T>.Success(value);
         }
@@ -430,22 +456,22 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 refused = snapshot.Error;
             }
         }
-        var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
-        // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
-        if (scoped.IsSuccess && job?.Target is { } target
-            && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped))
+        Result<WorkScope> Scope()
         {
-            scoped = Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
-                ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
-                : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.");
+            var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
+            // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
+            return scoped.IsSuccess && job?.Target is { } target
+                && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped)
+                ? Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
+                    ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
+                    : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.")
+                : scoped;
         }
+        var scoped = Scope();
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
-            if (observed.SentBy is { } sender && !ReadCacheKeys.Covers(sender.Scope, scoped.Value))
-            {
-                sender.ReadsBeyondItsPartition = true;
-            }
+            ReadsIn(observed.PartOf, scoped.Value);
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -502,7 +528,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 ? parent.ChildOf(descriptor, principal, DeclaresSecret(descriptor))
                 : null;
             result = refused ?? (scoped.IsSuccess
-                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct, job, child)
+                ? await RunCoreAsync(descriptor, operation, input, principal, scoped.Value, Scope, wire ?? (answerWire ? sent : null), sent, key, step, run?.Enlist, observed, ct,
+                    job, child)
                 : scoped.Error);
         }
         catch (Exception e) when (e is AttemptSuperseded or DiscardSettled)
@@ -585,9 +612,48 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     private static bool IsKey(string key) => key.Length is > 0 and <= 255 && !key.Any(char.IsControl);
 
+    /// <summary>
+    /// The call in a unit of work of its own; or, a kept read's miss while another caller in this process fills the same key,
+    /// that fill waited for once this call's own unit and scope are let go, holding no connection or transaction meanwhile. What
+    /// the fill kept answers it as a hit would; a fill that kept nothing (refused, cancelled, failed, or not to be kept) leaves
+    /// it to run itself, checked again from its scope on and counted against its quota once in all.
+    /// </summary>
     private async Task<Result<object?>> RunCoreAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
-        JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
+        Func<Result<WorkScope>> rescope, JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
         CancellationToken ct, JobRun? job = null, ChildKey? child = null)
+    {
+        // Nothing under a fill waits on one, a check's sends and what's detached from them included: so no fill waits on itself.
+        var turn = new Turn { MayWait = !observed.InCall && !Filling.Value };
+        try
+        {
+            var result = await RunTurnAsync(descriptor, operation, input, principal, scope, wire, sent, key, step, enlist, observed, turn, ct, job, child);
+            if (turn.Waits is not { } fill)
+            {
+                return result;
+            }
+            if (await fill.WaitAsync(ct) is { } kept
+                && Answer(descriptor, kept, wire is not null, observed, new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential)) is { } answered)
+            {
+                return answered;
+            }
+            // The same call: refused, not moved, where its caller is now scoped elsewhere.
+            var again = rescope();
+            if (!again.IsSuccess || again.Value != scope)
+            {
+                return again.IsSuccess ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}'s caller is now scoped elsewhere than when it was asked for.") : again.Error;
+            }
+            turn = new Turn { Charged = turn.Charged, CountedAt = turn.CountedAt };
+            return await RunTurnAsync(descriptor, operation, input, principal, scope, wire, sent, key, step, enlist, observed, turn, ct, job, child);
+        }
+        finally
+        {
+            turn.Leads?.End();
+        }
+    }
+
+    private async Task<Result<object?>> RunTurnAsync(OperationDescriptor descriptor, IOperation operation, string? input, Principal principal, WorkScope scope,
+        JsonElement? wire, JsonElement sent, string? key, StepKey? step, Func<IServiceProvider, CancellationToken, Task>? enlist, Observation observed,
+        Turn turn, CancellationToken ct, JobRun? job = null, ChildKey? child = null)
     {
         if (await AuthorizeAsync(descriptor, operation, principal, scope, observed, ct) is { } denied)
         {
@@ -630,16 +696,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Role = unit.MemberRole ?? unit.MemberParentRole,
                 ParentRole = unit.MemberParentRole,
                 SentBy = sender,
+                ReadFrom = observed.ReadFrom,
                 Unit = unit,
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
+                AdmittedFor = observed.AdmittedFor,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
             var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
+            // Where it's counted, whether or not what it reads may be kept.
+            var target = keeping?.Target;
             var caller = new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
@@ -649,16 +719,53 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
-            // A read's call counts once its admissions let it through, a kept answer's too.
-            if (scope.ReadOnly && descriptor.Quota is { } readQuota && await QuotaAsync(descriptor, readQuota, operation, principal, unit, ct) is { } spent)
+            // What its admissions read beyond its partition, its handler may answer from: nothing kept under its key, nor another's
+            // fill, is its answer.
+            if (context.ReadsBeyondItsPartition)
             {
-                return spent;
+                keeping = null;
             }
-            // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
-            if (keeping is { } held && await AnsweredAsync(descriptor, held, wire is not null, observed, caller, ct) is { } answered)
+            // A read's call counts once its admissions let it through, a kept answer's and a waiter's too, and once whichever runs it.
+            if (scope.ReadOnly && !turn.Charged && descriptor.Quota is { } readQuota)
             {
-                await unit.CommitAsync(ct);
-                return answered;
+                (turn.Charged, turn.CountedAt) = (true, target);
+                if (await QuotaAsync(descriptor, readQuota, operation, principal, unit, ct) is { } spent)
+                {
+                    return spent;
+                }
+            }
+            // Counted in one database, so run there: one chosen anew for its own run, or one it can't tell, would hold an uncounted call.
+            if (turn.CountedAt is { } countedAt && target != countedAt)
+            {
+                return Error.Unavailable(LeveeErrors.StoreUnavailable, $"{descriptor.Name} was counted in one database and would run in another; try again.");
+            }
+            if (keeping is { } held)
+            {
+                // Before the store is asked, so concurrent misses meet here whatever it answers. A read counted under its parent
+                // doesn't wait: its count is the parent its own transaction pins, which a later one may not.
+                var fill = _fills.GetOrAdd(held.Key, static (key, fills) => new Fill(key, fills), _fills);
+                if (fill.Lead())
+                {
+                    turn.Leads = fill;
+                    Filling.Value = true;
+                }
+                else if (turn.MayWait && descriptor.Quota?.By != QuotaBy.Parent)
+                {
+                    // Ended as a hit's is, before it waits: what it holds, it lets go.
+                    await unit.CommitAsync(ct);
+                    turn.Waits = fill;
+                    return Error.Uninitialized;
+                }
+                // After the policy and admissions allowed this call, so a kept result is answered only to whom the read would be.
+                if (await held.Store.GetAsync(held.Key, ct) is { } hit && Answer(descriptor, hit, wire is not null, observed, caller) is { } answered)
+                {
+                    // Found now, kept its seconds from whenever it was filled: none who comes after is handed it past them.
+                    turn.Leads?.Close();
+                    await unit.CommitAsync(ct);
+                    turn.Leads?.Keep(hit);
+                    return answered;
+                }
+                observed.ReadCache(hit: false);
             }
             var seal = step?.Step.Run.Seal ?? child?.Seal;
             // A step's write is answered again to its rerun, so a secret it answers is kept only as its steps' results are: sealed.
@@ -802,7 +909,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             // A read it sent elsewhere (another partition, every scope) is under a generation its key doesn't hold.
             if (keeping is { } keeper && keep is { } keptResult && !context.ReadsBeyondItsPartition)
             {
-                await KeepAsync(descriptor, keeper, keptResult, context.BilledSends);
+                var kept = new KeptRead(keptResult, context.BilledSends).Write();
+                turn.Leads?.Keep(kept);
+                await KeepAsync(descriptor, keeper, kept);
             }
             return result;
         }

@@ -157,6 +157,86 @@ public sealed partial class ProviderTests
         Assert.Equal(BilledOutcome.Answered, Assert.Single(ledger.Ended).End.Outcome);
     }
 
+    private static LongStep Stepping(string process = "Repricing") =>
+        LongStep.Enter(new LongStep(new SystemPrincipal("cron"), null, typeof(object), new object(), "price",
+            new ProcessRun("jobs", 1, (_, _) => Task.CompletedTask, null), Ct) { Process = process });
+
+    /// <summary>Recorded by the database's ledger, a long step's send is let through as its process's; a check's, a detached task's or an ended step's isn't.</summary>
+    [Fact]
+    public async Task A_billed_send_from_a_long_step_is_recorded_for_its_process_and_from_nowhere_else_in_it()
+    {
+        var ledger = new Ledger(_transport, outside: false);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
+        var step = Stepping();
+        Result<Quote> quote;
+        InvalidOperationException inCheck, detached;
+        try
+        {
+            quote = await vendor.PriceAsync("p", Ct);
+            using (AmbientOperation.Check())
+            {
+                inCheck = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PriceAsync("p", Ct));
+            }
+            detached = await Assert.ThrowsAsync<InvalidOperationException>(() => LongStep.Without(() => vendor.PriceAsync("p", Ct)));
+        }
+        finally
+        {
+            step.End();
+        }
+        var ended = await Assert.ThrowsAsync<InvalidOperationException>(() => vendor.PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal(("Repricing", (string?)null), Assert.Single(ledger.Started) is var (_, operation, scope, _) ? (operation, scope) : default);
+        Assert.All([inCheck, detached, ended], e => Assert.StartsWith("vendor price is billed, and is sent outside any operation's handler or long step", e.Message,
+            StringComparison.Ordinal));
+        Assert.Single(_transport.Sent);
+    }
+
+    [Fact]
+    public async Task A_billed_send_from_a_long_step_with_nothing_to_record_it_is_refused_naming_the_step()
+    {
+        var step = Stepping();
+        InvalidOperationException refused;
+        try
+        {
+            refused = await Assert.ThrowsAsync<InvalidOperationException>(() => Vendor(ledger: false).PriceAsync("p", Ct));
+        }
+        finally
+        {
+            step.End();
+        }
+
+        Assert.StartsWith("vendor price is billed, and was sent from Repricing's long step price where nothing records it", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(_transport.Sent);
+    }
+
+    /// <summary>The step ending mid-send ends the send, whatever token its adapter passed, and its record is still closed.</summary>
+    [Fact]
+    public async Task A_long_steps_billed_send_ends_with_the_step_and_its_record_is_closed()
+    {
+        var ledger = new Ledger(_transport, outside: false);
+        _transport.Hangs();
+        var vendor = Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger));
+        var step = Stepping();
+        Task<Result<Quote>> sending;
+        try
+        {
+            sending = vendor.PriceAsync("p", CancellationToken.None);
+            while (_transport.Sent.IsEmpty)
+            {
+                await Task.Delay(5, Ct);
+            }
+        }
+        finally
+        {
+            step.End();
+        }
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => sending);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Failed, null, LeveeErrors.Cancelled, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+    }
+
     [Fact]
     public async Task A_billed_send_from_a_handler_with_nothing_to_record_it_is_refused_before_anything_leaves()
     {

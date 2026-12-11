@@ -633,6 +633,45 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task The_consent_page_says_each_word_by_its_line_and_how_the_client_became_known()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await ThirdPartyHostAsync(db, registration: true);
+        using var http = Connector(app);
+        var gus = await UserAsync(app, "gus@example.test", "Correct-horse-30");
+        await MemberAsync(db, "acme", gus, "owner");
+        async Task<string> PageAsync(HttpResponseMessage asked) =>
+            WebUtility.HtmlDecode(await http.GetStringAsync(asked.Headers.Location!.ToString().TrimStart('/'), Ct));
+
+        // A client known by its metadata document: its host, and that no one vouches for who runs it.
+        var asked = await SignedInAsync(http, Start(scope: "integration keys").Authorize, "gus@example.test", "Correct-horse-30");
+        var page = await PageAsync(asked);
+        Assert.Contains("<li><code>integration</code>: Read and touch the tenant's integration probes.</li>", page, StringComparison.Ordinal);
+        Assert.Contains("<li><code>keys</code>: Issue the tenant's keys and hand its clients over.</li>", page, StringComparison.Ordinal);
+        Assert.Contains("Its name is the one its own document at <code>client.example</code> gives; who runs it hasn't been verified.", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("It registered itself", page, StringComparison.Ordinal);
+
+        // One that registered itself.
+        using var registration = await http.PostAsync("connect/register", JsonContent.Create(new { client_name = "Registered", redirect_uris = new[] { Callback } }), Ct);
+        var registered = (await registration.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("client_id").GetString()!;
+        var registeredPage = await PageAsync(await http.GetAsync(Start(registered).Authorize, Ct));
+        Assert.Contains("It registered itself here, under the name it gave; who runs it hasn't been verified.", registeredPage, StringComparison.Ordinal);
+        Assert.DoesNotContain("Its name is the one its own document", registeredPage, StringComparison.Ordinal);
+
+        // A request asked before a deploy took a word off the resource (member.read, still described): asked again, never shown with it.
+        await using (var owner = new NpgsqlConnection(db.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var stale = new NpgsqlCommand("update identity.levee_consent_requests set request = jsonb_set(request, '{levee_words}', '\"integration member.read\"') where id = $1", owner);
+            stale.Parameters.Add(new() { Value = Guid.Parse(System.Web.HttpUtility.ParseQueryString(new Uri(new Uri(Origin), asked.Headers.Location!).Query)["id"]!) });
+            Assert.Equal(1, await stale.ExecuteNonQueryAsync(Ct));
+        }
+        var refused = await PageAsync(asked);
+        Assert.Contains("That request isn't one waiting for your answer. Start again from the app.", refused, StringComparison.Ordinal);
+        Assert.DoesNotContain("<code>member.read</code>", refused, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_host_that_takes_third_party_clients_starts_only_with_an_issuer_and_words_its_operations_declare()
     {
         var db = await DatabaseAsync();
@@ -641,6 +680,12 @@ public sealed partial class IdentityHostTests
         var unknown = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
             map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "nothing.declares")));
         Assert.StartsWith("The resource Elsewhere is marked for 'nothing.declares'", unknown.Message, StringComparison.Ordinal);
+        // signed-in is declared (identity.whoami) and no line describes it: the Host starts with it until a resource offers it.
+        var undescribed = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
+            map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+        Assert.Equal("The resource Elsewhere offers 'signed-in', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the "
+            + "word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord(\"signed-in\", "
+            + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
         Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
     }

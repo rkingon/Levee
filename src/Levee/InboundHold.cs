@@ -227,7 +227,7 @@ internal sealed partial class InboundSocketHolder
         }
         var fenced = new ProcessRun(run?.Jobs ?? "levee_inbound_socket", run?.Job ?? 0, (unit, t) => FenceAsync(unit, hold, t), seal: null);
         var context = new ProcessContext(caller, scope?.Key, attempt: 1, dispatcher, (_, step, t) => step(t), sealedResults: false, fenced, run?.Heartbeat,
-            new LongSteps(root, scope, run?.HeartbeatEvery ?? lease, log, ending.Token) { Holds = (source.Options.Root!.Type, connection) });
+            new LongSteps(source.Name, root, scope, run?.HeartbeatEvery ?? lease, log, ending.Token) { Holds = (source.Options.Root!.Type, connection) });
         LogHeld(log, source.Name, term);
         var end = HoldEnd.Ended;
         try
@@ -337,7 +337,7 @@ internal sealed partial class InboundSocketHolder
         var holding = source.Options.Socket ?? throw new ArgumentException($"The inbound source {source.Name} holds no socket.", nameof(source));
         var jobs = root.GetService<IInboundQueue>()?.Table ?? throw new InvalidOperationException(InboundChecks.Unsealed.Format(source.Name));
         // The roots and the claims in one snapshot: a claim this sees no root name is swept only as it was then.
-        var (listed, rows) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true) { Snapshot = true }, Inbox, "a vendor's held sockets", async (unit, token) =>
+        var (listed, rows) = await dispatcher.InUnitAsync(new WorkScope(null, ReadOnly: true), Inbox, "a vendor's held sockets", async (unit, token) =>
         {
             var roots = await InboundPoller.Roots(unit, source, source.Options.Root!).ListAsync(source.Name, source.Options.Root!, token);
             var inbox = unit.GetRequiredService<IInbox>();

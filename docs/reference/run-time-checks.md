@@ -925,6 +925,12 @@ Work in … runs as …, a member (IMemberPrincipal), and …'s Levee schema can
 "…" isn't a Postgres identifier Levee writes unquoted, as the …. Fix: name it in lowercase letters, digits and underscores, starting with a letter or an underscore, at most 63 characters (app_role, billing).
 ```
 
+### Now on standby
+
+```text wrap
+A feed's cursor at now was asked of a standby, whose snapshot doesn't say which transactions are still running, so one open as it was made could be passed for good. Fix: ask <yourSet>.NowAsync(ct) on a connection to the primary, as the operation's own unit of work has.
+```
+
 ### Outside an operation
 
 ```text wrap
@@ -1007,6 +1013,18 @@ The drain … filters by type, and … is neither an operation in the catalog no
 
 ## Security
 
+### Address held as
+
+```text wrap
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an email another account holds spelled otherwise, which Identity compares as the same and a mail server may deliver to someone else. Fix: seed the persona as the address that account holds, or a mailbox of its own, "<your-persona>@example.test".
+```
+
+### Address reserved
+
+```text wrap
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address a guest's sign-in is confirming for itself just now, so that guest is about to be its person. Fix: run the Tool again in a minute; the address is the guest's then, and PersonAsync answers its subject.
+```
+
 ### At parent write
 
 ```text wrap
@@ -1017,6 +1035,12 @@ The drain … filters by type, and … is neither an operation in the catalog no
 
 ```text wrap
 A principal was made with the subject …, so the audit would record what it wrote as no one's, and every caller without one as the same caller. Fix: resolve a non-blank subject where the Host authenticates the caller, an opaque id that names no one (the token's sub, an API key's id), never an email or a name; a caller with none is answered as no one (return null: 401).
+```
+
+### Cached
+
+```text wrap
+… called … in a [Cached] read (…), and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. Fix: take [Cached] off …, or read the address in an operation of its own that isn't kept.
 ```
 
 ### Cached
@@ -1157,6 +1181,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 … asked IMemberships for its caller's own memberships as …, which isn't a member (IMemberPrincipal): only a person signed in has partitions of their own. Fix: send the read as the member the Host made from the token (LeveeSignIn.Principal), and grant other callers what they reach by the access policy.
 ```
 
+### No address
+
+```text wrap
+The Tool asked LeveeIdentitySetup.PersonAsync for the person holding an address that's neither an email nor a phone number (+ and 8 to 15 digits), which no code signs anyone in by. Fix: seed an address sign-in sends a code to, "<your-persona>@example.test" or "+<YourNumber>", the Host declaring that code method (o.SignIn.EmailCodes(...) or SmsCodes(...)).
+```
+
 ### No verified addresses
 
 ```text wrap
@@ -1166,7 +1196,25 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 ### Not a person
 
 ```text wrap
+… asked ICallerAddresses for its caller's addresses as …, which isn't a person: only a person has verified addresses of their own. Fix: send it as the member the Host made from the token (LeveeSignIn.Principal); for another subject's, the platform asks IAddressHolders from a platform operation.
+```
+
+### Not a person
+
+```text wrap
 … asked IConsents to … as …, which isn't a person signed in: a delegate, a key or a client manages no consents. Fix: send it as the member the Host made from a person's own token, [Operation(..., Unscoped = true)].
+```
+
+### Not the platform
+
+```text wrap
+… asked IAddressHolders who holds an address …: who holds an address is the platform's own to ask, never a person's or a tenant's client's, whatever the access policy grants. Fix: ask it from an operation declared [Operation(..., Platform = true, Internal = true)] that the system, staff ([SignedIn(Caller.Staff)]) or the platform's client ([SignedIn(Caller.Platform)]) sends.
+```
+
+### Outside handler
+
+```text wrap
+… was called outside an operation's handler (an access policy, an admission, a task left running), where no caller is the operation's. Fix: call it in the handler of the operation that needs the address, awaited before it returns.
 ```
 
 ### Outside handler
@@ -1468,13 +1516,13 @@ A … written to the wire is default(…), never made by its own parse, and its 
 ### Billed outside operation
 
 ```text wrap
-… … is billed, and is sent outside any operation's handler (an access policy, an admission, a hosted loop, a Tool's own work): there's no operation for its record to be held to, so it's refused before anything is sent. Fix: send it from the handler of the operation that needs it, through its port; scheduled work is an operation a periodic job sends. A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.
+… … is billed, and is sent outside any operation's handler or long step (an access policy, an admission, a hosted loop, a Tool's own work, work a step left running or that ended with it): there's no operation or process for its record to be held to, so it's refused before anything is sent. Fix: send it from the handler of the operation that needs it, through its port, or from a process's long step's adapter (context.LongStepAsync) where the call runs for minutes; scheduled work is an operation a periodic job sends. A test of the adapter alone registers Levee.Testing's recorder, services.AddLeveeBilledSendRecorder(), and asserts what it recorded.
 ```
 
 ### Billed unrecordable
 
 ```text wrap
-… … is billed, and was sent from …'s handler where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
+… … is billed, and was sent from … where nothing records it: Levee.EntityFrameworkCore isn't composed. Fix: compose the app's database with AddLeveePostgres<TContext>(), which records each billed send.
 ```
 
 ### Call entered twice

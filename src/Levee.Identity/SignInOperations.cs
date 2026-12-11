@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -128,6 +129,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
         }
+        using (var scope = services.CreateScope())
+        {
+            if (scope.ServiceProvider.GetService<ILookupNormalizer>() is { } normalizer && normalizer.GetType() != typeof(UpperInvariantLookupNormalizer))
+            {
+                throw new InvalidOperationException(SignInChecks.NormalizerReplaced.Format(normalizer.GetType().Name));
+            }
+        }
         foreach (var scheme in methods.Vouches.Keys)
         {
             if (!methods.ExternalDeclared || await schemes.GetSchemeAsync(scheme) is not { DisplayName.Length: > 0 })
@@ -232,6 +240,10 @@ internal static class SignInChecks
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
         + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.");
+
+    public static readonly StartupCheck NormalizerReplaced = new(Area,
+        "The Host replaces Identity's ILookupNormalizer with {0}, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. "
+        + "Fix: take out the registration of {0}; Identity's UpperInvariantLookupNormalizer is the one sign-in compares by.");
 
     public static readonly StartupCheck VouchUnoffered = new(Area,
         "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "

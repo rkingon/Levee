@@ -24,22 +24,16 @@ public sealed partial class Dispatcher
             LogCallerUnkeyed(log, descriptor.Name, principal.GetType().Name);
             return null;
         }
-        return new Keeping(store, cached, key);
+        return new Keeping(store, cached, key, generation.Target);
     }
 
     /// <summary>
-    /// The result kept under the read's key, as its caller is answered: the wire it was kept as, or read back typed. One its
-    /// contract can't read (a store holding another build's under a key that collided) is a miss, logged. Each billed send
-    /// its fill made is told saved, under <paramref name="caller"/>: what the call didn't pay for, never written anywhere.
+    /// A kept result, as its caller is answered: the wire it was kept as, or read back typed. One its contract can't read (a
+    /// store holding another build's under a key that collided) is a miss, logged. Each billed send its fill made is told
+    /// saved, under <paramref name="caller"/>: what the call didn't pay for, never written anywhere.
     /// </summary>
-    private async Task<Result<object?>?> AnsweredAsync(OperationDescriptor descriptor, Keeping keeping, bool asWire, Observation observed, ProviderCaller caller,
-        CancellationToken ct)
+    private Result<object?>? Answer(OperationDescriptor descriptor, string hit, bool asWire, Observation observed, ProviderCaller caller)
     {
-        if (await keeping.Store.GetAsync(keeping.Key, ct) is not { } hit)
-        {
-            observed.ReadCache(hit: false);
-            return null;
-        }
         object? typed;
         JsonElement kept;
         IReadOnlyList<SavedSend> saved;
@@ -78,12 +72,12 @@ public sealed partial class Dispatcher
     }
 
     /// <summary>Keeps a read's result once its transaction ended: a store that refuses it is logged, and the read stands.</summary>
-    private async Task KeepAsync(OperationDescriptor descriptor, Keeping keeping, JsonElement result, IReadOnlyList<SavedSend> saved)
+    private async Task KeepAsync(OperationDescriptor descriptor, Keeping keeping, string kept)
     {
         try
         {
-            await keeping.Store.SetAsync(keeping.Key, new KeptRead(result, saved).Write(), TimeSpan.FromSeconds(keeping.Cached.Seconds),
-                ReadCacheKeys.HoldsPersonal(descriptor.ResultType), CancellationToken.None);
+            await keeping.Store.SetAsync(keeping.Key, kept, TimeSpan.FromSeconds(keeping.Cached.Seconds), ReadCacheKeys.HoldsPersonal(descriptor.ResultType),
+                CancellationToken.None);
         }
         catch (Exception e)
         {
@@ -91,7 +85,77 @@ public sealed partial class Dispatcher
         }
     }
 
-    private sealed record Keeping(IReadCache Store, CachedAttribute Cached, string Key);
+    // The kept reads being filled in this process, by key: a miss of one waits for it rather than running the read again.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Fill> _fills = new(StringComparer.Ordinal);
+
+    /// <summary>How many callers wait on a fill in this process now.</summary>
+    internal int Waiting => _fills.Values.Sum(f => f.Waiting);
+
+    /// <summary>
+    /// One run of a kept read's handler, which every concurrent miss of its key in this process waits for: what it kept, once its
+    /// transaction committed, or null where it kept nothing, so each waiter runs the read itself. Found under its key until the
+    /// store holds what it kept (or it's closed sooner, a hit's that may be about to expire): a miss after that asks the store.
+    /// </summary>
+    private sealed class Fill(string key, System.Collections.Concurrent.ConcurrentDictionary<string, Fill> fills)
+    {
+        private readonly TaskCompletionSource<string?> _kept = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _led;
+        private int _waiting;
+
+        public int Waiting => Volatile.Read(ref _waiting);
+
+        /// <summary>Whether this caller is the one that runs it: the first to ask.</summary>
+        public bool Lead() => Interlocked.Exchange(ref _led, 1) == 0;
+
+        /// <summary>What its waiters are answered: a result its leader's transaction committed.</summary>
+        public void Keep(string kept) => _kept.TrySetResult(kept);
+
+        /// <summary>No longer found by a later miss, whoever already waits on it.</summary>
+        public void Close() => fills.TryRemove(KeyValuePair.Create(key, this));
+
+        /// <summary>Ended however its leader's call ended: nothing for its waiters, unless it kept something already.</summary>
+        public void End()
+        {
+            _kept.TrySetResult(null);
+            Close();
+        }
+
+        /// <summary>What it kept; its caller's cancellation ends the wait alone, never the fill.</summary>
+        public async Task<string?> WaitAsync(CancellationToken ct)
+        {
+            Interlocked.Increment(ref _waiting);
+            try
+            {
+                return await _kept.Task.WaitAsync(ct);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _waiting);
+            }
+        }
+    }
+
+    // Set in a fill's leader's flow, from its handler on: whatever runs under it, a check's send or work detached from one, never waits.
+    private static readonly AsyncLocal<bool> Filling = new();
+
+    /// <summary>
+    /// One call's turns at a kept read: whether its quota is counted yet, and in which database; whether it may wait on another's
+    /// fill; and the fill it leads or waits on.
+    /// </summary>
+    private sealed class Turn
+    {
+        public bool Charged { get; set; }
+
+        public string? CountedAt { get; set; }
+
+        public bool MayWait { get; init; }
+
+        public Fill? Leads { get; set; }
+
+        public Fill? Waits { get; set; }
+    }
+
+    private sealed record Keeping(IReadCache Store, CachedAttribute Cached, string Key, string Target);
 
     private static JsonElement Parse(string wire)
     {

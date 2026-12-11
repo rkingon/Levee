@@ -319,6 +319,24 @@ An aggregate's tables aren't held by Levee's triggers as the model maps them (�
 … is a value object written as the enum …, whose names the catalog doesn't show through it. Fix: make the member's type … itself, or write the value object as a string, [ValueObject(typeof(string))] (LEVEE104).
 ```
 
+### Word described twice
+
+```text wrap
+The access word '…' is described … times, and a person consenting reads one line for it. Fix: keep one [assembly: AccessWord("…", "<YourLine>")], in the project whose own operations declare it (LEVEE154).
+```
+
+### Word undeclared
+
+```text wrap
+The access word '…' is described, and no operation of the catalog declares it, so its line describes nothing a caller can be granted. Fix: remove the [assembly: AccessWord] describing '…', or name the word its operations declare (LEVEE154).
+```
+
+### Word unfit
+
+```text wrap
+The access word '…' is described by an [assembly: AccessWord] that can't be shown to a person consenting: …. Fix: one line, written to them, [assembly: AccessWord("…", "<YourLine>")] (LEVEE154).
+```
+
 ## Connections
 
 ### Endpoint twice
@@ -915,6 +933,12 @@ AddLeveeIdentity fetches third-party clients' metadata documents from this machi
 AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.
 ```
 
+### Normalizer replaced
+
+```text wrap
+The Host replaces Identity's ILookupNormalizer with …, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. Fix: take out the registration of …; Identity's UpperInvariantLookupNormalizer is the one sign-in compares by.
+```
+
 ### Operation misdeclared
 
 ```text wrap
@@ -937,6 +961,12 @@ AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Calle
 
 ```text wrap
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
+```
+
+### Undescribed word
+
+```text wrap
+The resource … offers '…', and no [assembly: AccessWord] describes it, so a member asked to let a client do it would be shown the word and nothing a person reads. Fix: describe it once, in the project whose own operations declare it, [assembly: AccessWord("…", "<YourLine>")], a line saying what they let an app do (LEVEE154).
 ```
 
 ### Unknown word
@@ -1184,6 +1214,12 @@ The web's Vite manifest (…) links …, which isn't in …: a page would ask fo
 
 ```text wrap
 The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every page. Fix: keep the web's entries where levee() builds them, ui/src/main.ts and ui/src/main.css, and publish again.
+```
+
+### Fragment field unbound
+
+```text wrap
+… is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one): [Parameter] public string? … { get; set; }; what isn't the form's (child content, a setting of the page) goes on the component that renders the form. LEVEE158 refuses this in the build.
 ```
 
 ### Fragment unbound

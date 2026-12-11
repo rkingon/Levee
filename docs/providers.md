@@ -433,10 +433,11 @@ answers told the sends it saved ([Caching](caching.md#kept-for-every-tenant)).
 The cost is two commits per billed send, on a connection apart from the operation's, made from its connection string
 in a pool of its own, and the send waits for the first. That connection must reach what the operation's does (its
 server, database, role and search path), or the send is refused: name them in the connection string, not a physical
-connection initializer or a list of hosts. A billed send outside any operation's handler (an access policy, an
-admission, a hosted loop, a Tool's own work) has no operation or scope to be held to, so it's refused before anything is
-sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the operation that
-needs it. A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts
+connection initializer or a list of hosts. A billed send outside any operation's handler or long step (an access
+policy, an admission, a hosted loop, a Tool's own work) has no operation, process or scope to be held to, so it's refused
+before anything is sent ([run-time checks](reference/run-time-checks.md#vendor-calls)): send it from the handler of the
+operation that needs it, or from a process's long step where the call runs for minutes
+([A billed send from a long step](jobs.md#a-billed-send-from-a-long-step)). A test of the adapter alone, outside any operation, registers `Levee.Testing`'s in-memory recorder and asserts
 what it recorded ([below](#testing-an-adapter)); a pipeline test reads its tenant's with `LeveePostgres.BilledSendsAsync`
 ([Testing](testing.md#what-the-database-holds)). A Host that registers a billed action doesn't start against an
 installation from before 0.10.0, or a runtime role not granted the record's writers, until its owner upgrades

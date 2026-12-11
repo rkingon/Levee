@@ -12,13 +12,20 @@ namespace Levee.Identity.Pages.Account;
 internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, SignInCodeStore codes,
     CodeDeliveries deliveries, Registrations registrations) : PageModel
 {
+    private const string Kept = "This address is being kept for another sign-in just now. Try again in a minute.";
+
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
+
+    private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
 
     public CodeFlow? Flow { get; private set; }
 
     public int PerHour => methods.CodesPerAddressPerHour;
 
     public string? Error { get; private set; }
+
+    /// <summary>The address proved can't sign in here at all: the page offers the way back to sign-in, not another code to it.</summary>
+    public bool Refused { get; private set; }
 
     [BindProperty]
     public string? Via { get; set; }
@@ -88,6 +95,13 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         var holder = flow.Purpose == CodePurpose.SecondFactor
             ? await users.FindByIdAsync(flow.Pending!) is { } proved && await users.GetSecurityStampAsync(proved) == flow.Stamp ? proved : null
             : await accounts.HolderAsync(flow.Channel, flow.Address, ct);
+        // Held spelled otherwise, the account isn't this mailbox's: until the code proves the mailbox, the address answers as one
+        // with no account; once it has, it signs into no one.
+        var otherwise = flow.Purpose == CodePurpose.SignIn && holder is not null && !Accounts.HeldAs(holder, flow.Channel, flow.Address);
+        if (otherwise)
+        {
+            holder = null;
+        }
         if (flow.Purpose == CodePurpose.SecondFactor && holder is null)
         {
             CodeFlow.End(HttpContext);
@@ -114,6 +128,10 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 return Page();
         }
         CodeFlow.End(HttpContext);
+        if (otherwise)
+        {
+            return await NotHereAsync(flow, guest, ct);
+        }
         var proof = Accounts.Proof(flow.Channel, flow.Address);
         if (holder is not null)
         {
@@ -127,7 +145,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         if (await guests.ReservedAsync(proof, guest?.Id, ct))
         {
-            Error = "This address is being kept for another sign-in just now. Try again in a minute.";
+            Error = Kept;
             return Page();
         }
         if (guest is not null && (flow.Pending is null || flow.Pending == guest.Id))
@@ -136,23 +154,46 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Done(await accounts.PromoteAsync(HttpContext, guest, "otp", proof, ct, keeps: flow.Pending is null ? null : "password"), flow);
         }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
-        IdentityUser? user;
-        if (flow.Pending is { } pending)
+        var registered = flow.Pending is { } pending && await registrations.PendingAsync(pending, ct) ? await users.FindByIdAsync(pending) : null;
+        if (flow.Pending is not null && registered is null)
         {
-            user = await registrations.PendingAsync(pending, ct) && await users.FindByIdAsync(pending) is { } registered
-                ? await accounts.ConfirmedAsync(registered, flow.Channel, flow.Address) : null;
-            if (user is not null)
-            {
-                await registrations.EndAsync(user.Id, ct);
-            }
+            return Done(SignedIn.NotAllowed, flow);
         }
-        else
+        var claimed = await accounts.ClaimAsync(flow.Channel, flow.Address, registered, ct);
+        switch (claimed)
         {
-            user = await accounts.CreateAsync(flow.Channel, flow.Address, ct) ?? await accounts.HolderAsync(flow.Channel, flow.Address, ct);
+            case { Outcome: ClaimOutcome.Made, User: { } made }:
+                if (registered is not null)
+                {
+                    await registrations.EndAsync(made.Id, ct);
+                }
+                return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "otp", proof, ct), flow);
+            case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
+                return await NotHereAsync(flow, guest, ct);
+            case { Outcome: ClaimOutcome.Held, User: { } held }:
+                // Confirmed by another account since this page first looked (the Tool's person, another browser's code).
+                if (flow.Pending is { } losing)
+                {
+                    await DiscardAsync(losing, guest, ct);
+                }
+                return Done(await accounts.SignInAsync(HttpContext, held, guest, "otp", proof, ct, existing: true), flow);
+            case { Outcome: ClaimOutcome.Reserved }:
+                Error = Kept;
+                return Page();
+            default:
+                return Done(SignedIn.NotAllowed, flow);
         }
-        return user is null
-            ? Done(SignedIn.NotAllowed, flow)
-            : Done(await accounts.SignInAsync(HttpContext, user, guest: null, "otp", proof, ct), flow);
+    }
+
+    private async Task<IActionResult> NotHereAsync(CodeFlow flow, IdentityUser? guest, CancellationToken ct)
+    {
+        // No account will ever hold this spelling while the other does, so a registration waiting on it has nothing to confirm.
+        if (flow.Pending is { } registering)
+        {
+            await DiscardAsync(registering, guest, ct);
+        }
+        (Error, Refused) = (NotHere, true);
+        return Page();
     }
 
     private async Task DiscardAsync(string registering, IdentityUser? guest, CancellationToken ct)

@@ -748,6 +748,22 @@ internal sealed class CliBuilds : IBuilds
   to the process ([Handed to what isn't HTTP](connections.md#handed-to-what-isnt-http)), and a result that carries it is
   refused before it's recorded.
 
+#### A billed send from a long step
+
+A vendor call that runs for minutes and bills (a model's loop, a render) is what a long step is for, and its adapter
+sends a billed read as a handler's does ([A send the vendor bills for](providers.md#a-send-the-vendor-bills-for)). Its
+record names the process (its input's type) and the process's caller, in the scope the run is held to, and the job where
+the process's end is recorded, so a discard says it may have reached its vendor. It's written in a short transaction of
+its own, opened as the process's caller, which first takes the run's hold (its attempt's lock, a held socket's claim)
+as every write of the run does: a run a rescuer has taken records nothing and sends nothing. The connection its outcome
+is written through is reached first, so a send whose outcome couldn't be closed never leaves; the outcome is closed
+however the send ends, the step's end and a cancellation included. The send ends with the step, whatever token the adapter passed.
+
+Only the step's own adapter, while the step runs, sends one: a task it left running, work detached from it, and an access
+policy's or an admission's code are refused as any send outside an operation is. `Billed` is apart from what an action
+does: an action that changes the vendor's state is still sent only from an operation that declares `Effects.External`,
+so from a long step it's a billed read alone ([decision](decisions/a-billed-send-from-a-long-step.md)).
+
 ## Scheduled work
 
 A nightly run is an Oxbow periodic job, never a `BackgroundService` loop: a loop runs on every node, and Oxbow's elected

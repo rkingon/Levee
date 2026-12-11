@@ -353,11 +353,11 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
     string[] args, CancellationToken ct)
 {
     // A verb short of an argument would run every deploy step, then nothing of its own: refused before any runs.
-    if (args is ["first-operator" or "first-member" or "backfill-claims" or "adopt-clients", ..]
-        and not (["first-operator", _] or ["first-member", _, _] or ["backfill-claims"] or ["adopt-clients", _]))
+    if (args is ["first-operator" or "first-member" or "persona" or "backfill-claims" or "adopt-clients", ..]
+        and not (["first-operator", _] or ["first-member", _, _] or ["persona", _, _] or ["backfill-claims"] or ["adopt-clients", _]))
     {
         throw new ArgumentException($"'{string.Join(' ', args)}' isn't a verb of the Tool's: first-operator <subject>, first-member <tenant> <subject>, "
-            + "backfill-claims, adopt-clients <file>.", nameof(args));
+            + "persona <address> <tenant>, backfill-claims, adopt-clients <file>.", nameof(args));
     }
     // The app's migrations first, as the owner, then every step after on one connection of the owner's.
     using (LeveeOwner.Run())
@@ -446,6 +446,17 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
                 throw new InvalidOperationException($"{tenant} has a member already, or its parent's: its next is granted through an operation.");
             }
         }
+        await seed.CommitAsync(ct);
+    }
+
+    // A persona a stage's people and tests sign in as: the person holding the address confirmed, made where no one does, the same
+    // subject every run however the address is written. They sign in by a code to it, so the Host declares that code method
+    // (SmsCodes for a phone number, EmailCodes for an email); a member of the tenant they'll use, granted as any seed is.
+    if (args is ["persona", { } address, { } workspace])
+    {
+        var persona = await LeveeIdentitySetup.PersonAsync(owner, address, ct);
+        await using var seed = await connection.BeginTransactionAsync(ct);
+        await LeveeOwner.GrantMembershipAsync(seed, workspace, persona, "member", ct);
         await seed.CommitAsync(ct);
     }
 
@@ -884,7 +895,11 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 
 `AddLeveePostgres<TContext>()` makes each operation's unit of work the scoped context and one transaction on it:
 
-1. `begin`; `set transaction read only` when the operation declares only reads.
+1. `begin`; for an operation that declares only reads, at repeatable read and `set transaction read only`, so every
+   statement it makes reads the one snapshot its first took: a root and its rows read in two statements agree, whatever
+   commits between ([its decision](decisions/a-read-on-one-snapshot.md)). Read only, it takes no row lock, so it's never
+   refused as a serialization failure. A write runs at read committed, holding what it checked until it commits, and so
+   does a read filling a cache kept across scopes, which proves a sealed table's policy after locking the table.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
    `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held
@@ -1072,7 +1087,10 @@ migrationBuilder.EnableFeed("notes", "Id"); // each insert's transaction its own
 ```
 <!-- end-snippet -->
 
-The rows already there get the migration's transaction. `EnableFeed` adds two triggers: each insert's `levee_txid` is set to
+Where `notes` is an aggregate's table, the migration that adds it ends as any such migration does, with
+`migrationBuilder.HoldAggregates<AppDbContext>()` (after `UpgradeLeveeSchema()` on an installation from an earlier
+release): a Host refuses to start while an aggregate's tables aren't held. The rows already there get the migration's
+transaction. `EnableFeed` adds two triggers: each insert's `levee_txid` is set to
 its own transaction, whatever the insert says, and an update of `levee_txid` or the key is refused, so no row is ever
 placed behind a cursor already handed out. The key is one column of a uuid, an integer or text, or a typed id converted
 to one.
@@ -1087,13 +1105,22 @@ internal sealed class EfNoteFeed(AppDbContext db) : INoteFeed
     public async Task<FeedPage<NoteView>> AfterAsync(FeedCursor after, int take, CancellationToken ct)
     {
         var page = await db.Notes.AfterAsync(after, take, ct);
-        return new FeedPage<NoteView>([.. page.Rows.Select(n => new NoteView(n.Id, n.Text, n.CreatedAt))], page.Next);
+        return new FeedPage<NoteView>([.. page.Rows.Select(n => new NoteView(n.Id, n.Text, n.CreatedAt))], page.Next, page.Pending);
     }
+
+    // Past every note committed in this read's snapshot, none of them read.
+    public Task<FeedCursor> NowAsync(CancellationToken ct) => db.Notes.NowAsync(ct);
 }
 ```
 <!-- end-snippet -->
 
-The cursor is a contract value, opaque text on the wire: the client keeps `Next` and sends it back.
+The cursor is a contract value, opaque text on the wire: the client keeps `Next` and sends it back. `Pending` says rows
+the query keeps are committed past the page but held back behind an older transaction still running, so a reader at the
+end asks again soon rather than on a fixed interval ([its decision](decisions/a-feeds-page-says-rows-are-still-to-come.md)).
+It's read in the page's own statement, so of one snapshot with it; a row a running transaction writes is unseen until it
+commits, so false says only that nothing committed is waiting. A `[Cached]` read whose page says rows are held back keeps
+nothing, nor does any read it's part of ([Caching](caching.md#when-its-dropped)): what's held back shows once the older
+transaction ends, and one that rolls back moves no generation.
 
 <!-- snippet: feed-contract -->
 ```csharp
@@ -1104,9 +1131,34 @@ public sealed record NotesSince(string Tenant, FeedCursor After) : IOperation<No
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next);
+// Pending: rows are committed past Next but held back behind an older transaction still running, so ask again soon.
+public sealed record NotesPage(IReadOnlyList<NoteView> Notes, FeedCursor Next, bool Pending);
 ```
 <!-- end-snippet -->
+
+A reader that wants only what comes next (a live view opening on a long feed) starts at `NowAsync`, rather than paging
+every row before it ([its decision](decisions/a-feed-read-from-now.md)):
+
+<!-- snippet: feed-now-contract -->
+```csharp
+// A live view that wants only what comes next: it starts at the cursor this answers, past every note committed now.
+[Operation("notes.now", "member", Summary = "The cursor past the tenant's notes committed now.")]
+public sealed record NotesNow(string Tenant) : IOperation<FeedCursor>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+`db.Notes.NowAsync(ct)` is the cursor after exactly what's committed in the reader's snapshot, the operation's own in a
+read: a page past it hands every row committed after, a transaction running then included however long it runs, and none
+committed before. It carries that snapshot's end and the transactions running below it until the reader has passed them,
+each written as its distance from the next, so a cursor made while a dozen writes are in flight is a few dozen
+characters longer, under 3 KB with 100 mid-write however far apart, and longer again on a server running more at once.
+
+Both are new on the wire. A page contract's positional `bool Pending` is required, so the Hosts that answer pages go out
+before the clients built against it; and a cursor at now has no key, or carries its snapshot, which 0.12.2's parser
+refuses, so `NowAsync` answers a client only once every Host and typed client that parses the feed's cursors runs 0.13.0.
 
 What's covered: every row present when a page is read is handed out once, past the cursor, in `(levee_txid, key)` order.
 A deleted row isn't. A filter is the app's, and covers a row that matches it from its insert through every page read

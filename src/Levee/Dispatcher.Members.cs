@@ -47,9 +47,8 @@ public sealed partial class Dispatcher
     /// <summary>The access words some operation of the catalog declares.</summary>
     internal bool Declares(string access) => catalog.All.Any(o => o.Access == access);
 
-    /// <summary>The operations' summaries for an access word, for a page that asks a person to consent to it.</summary>
-    internal IReadOnlyList<string> Summaries(string access) =>
-        [.. catalog.All.Where(o => o.Access == access && !o.Internal).Select(o => string.IsNullOrWhiteSpace(o.Summary) ? o.Name : o.Summary)];
+    /// <summary>An access word's line (<see cref="AccessWordAttribute"/>), for a page that asks a person to consent to it; null where none describes it.</summary>
+    internal string? Line(string access) => catalog.AccessWords.GetValueOrDefault(access);
 }
 
 /// <summary>A person's own partitions, read in their unscoped unit (Levee's functions alone): the store's.</summary>

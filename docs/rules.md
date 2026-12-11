@@ -3477,3 +3477,158 @@ internal sealed class AcmeCliDeploys(ICredentialHandover handover) : IAcmeDeploy
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE154: An access word is described once, where it's declared
+
+A person letting an app act for them reads each access word it asks for, and an operation's summary says what the code
+does, not what they're allowing. So a word is described once, in the one line the consent page shows them,
+`[assembly: AccessWord("member", "...")]`, beside the operations that declare it; `catalog.json` and OpenAPI
+(`x-levee-access-description`) publish the same line.
+
+- **Beside an operation of its word:** in a project at least one of whose own operations declares the word, internal
+  ones included. A word several Contracts projects share is described in one of them. A line anywhere else would be
+  read by a catalog that doesn't hold its operations, and missed by one that does.
+- **Once:** a word described twice, in one project or in two a composition holds, would show a person one of two lines.
+  The build refuses both where it sees them, and the catalog again as it's made, for an assembly the build didn't judge.
+- **One line:** not blank, with no line break, written to the person consenting.
+
+A word no line describes is built as before: most words never reach a consent page. One a third-party resource offers
+(`.LeveeResource(...)`) does, so the Host doesn't start until it's described. A line changed is a description changed:
+`levee diff` lists it, never as breaking.
+
+Wrong: a line for a word no operation of the project declares.
+
+<!-- snippet: levee154-wrong -->
+```csharp
+// Wrong: a line for a word no operation here declares; the notes' operations declare member.
+[assembly: AccessWord("notes", "Read and change your notes.")]
+```
+<!-- end-snippet -->
+
+Right: the word described beside the operations that declare it.
+
+<!-- snippet: access-word -->
+```csharp
+// What a member lets a connected app do with each word a resource offers: the one line the consent page shows them.
+[assembly: AccessWord("member", "Act as you in your tenant: anything a member can do there, its notes, bills, keys and connected services included.")]
+```
+<!-- end-snippet -->
+
+## LEVEE158: A post fragment's [Parameter]s are its form's fields
+
+A fragment marked `Method = FragmentMethod.Post` is rendered from its route's values and the fields its form posts: each
+`[Parameter]` the route doesn't name, its own or a base's, is set from the field of its name. A form posts text, so a
+field binds only what reads from text: text, a type that parses (`IParsable<T>`: a number, a `Guid`, a date, a value
+object), a `Nullable<T>` of one (an empty field is null), or a `T[]`, `IReadOnlyList<T>`, `IReadOnlyCollection<T>` or
+`IEnumerable<T>` of one (a field repeated, in order). A parameter of any other type (child content, a dictionary, an
+object, a `List<T>`) is never set, whatever the form posts, and nothing says so: the fragment renders as if the field
+were left empty. The build refuses it, and so does the web's start ([startup checks](reference/startup-checks.md#webs)),
+for a fragment the build didn't see. What isn't the form's (child content, a setting of the page) goes on the component
+that renders the form, which renders the post fragment's answer in its place.
+
+Wrong: a footer the page passed in, which the post never sets.
+
+<!-- snippet: levee158-wrong -->
+```csharp
+// Wrong: the form posts its fields, and no field is ever a RenderFragment, so Footer is never set when it's posted to.
+[Fragment("/{tenant}/notes/rename", Method = FragmentMethod.Post)]
+public sealed partial class RenameNote : ComponentBase
+{
+    [Parameter] public string Tenant { get; set; } = "";
+
+    [Parameter] public string? Text { get; set; }
+
+    [Parameter] public RenderFragment? Footer { get; set; }
+}
+```
+<!-- end-snippet -->
+
+Right: the post's parameters are its route's values and its form's fields.
+
+<!-- snippet: web-form -->
+```razor
+@attribute [Fragment("/{tenant}/notes", Method = FragmentMethod.Post)]
+@inherits Fragment<NoteView>
+@inject LeveeClient Platform
+
+@if (Refused is not null)
+{
+    <NoteForm Tenant="@Tenant" Id="@Id" Text="@Text" Refused="@Refused" />
+}
+else
+{
+    <NoteForm Tenant="@Tenant" />
+}
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+
+    // A post's other parameters are its form's fields, by name.
+    [Parameter] public Guid Id { get; set; }
+
+    [Parameter] public string? Text { get; set; }
+
+    // Refused by the web or by the platform (a validation failure), the form comes back as it was sent, 422, each error by
+    // its field; any other failure fails the render, as OrFail does.
+    protected override async Task<Result<NoteView>> LoadAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(Text))
+        {
+            return Refuse("text", "Write something first.");
+        }
+        var created = await Platform.SendAsync(new CreateNote(Id, Tenant, Text), ct);
+        if (created.IsSuccess)
+        {
+            Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
+                .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+        }
+        return created;
+    }
+}
+```
+<!-- end-snippet -->
+
+## LEVEE162: A cached read reads no verified address
+
+`[Cached]` keeps a read's result until a write in its partition commits. What verifies an address commits in no
+partition: a code redeemed on the sign-in page, a provider's latest word on a login, the Tool's persona, an account's
+address confirmed elsewhere. A kept answer built from `ICallerAddresses.MineAsync` would go on saying a phone number the
+person has changed, and a shared one (`Shared = true`) would say the first caller's to every caller; one built from
+`IAddressHolders.HolderAsync` would name who held an address when it was filled. So the build refuses either read in the
+method that handles a `[Cached]` read, its lambdas and local functions included, or in a helper of a class that handles
+nothing else; a class that also handles an uncached read may read addresses in that read's method. What the handler hands
+its services to, or sends, is out of the build's sight, and refused as it runs: an address read in a `[Cached]` read, or
+in one its handler or admissions send, a stream's admissions send as it opens it, or a stream's handler sends as it reads
+it, throws, naming the kept read.
+
+Fix it by taking `[Cached]` off the read, or by reading the address in an operation of its own that isn't kept, beside the
+cached one.
+
+Wrong: a tenant's summary, kept for every caller, that reads the caller's addresses.
+
+<!-- snippet: levee162-wrong -->
+```csharp
+internal sealed class NoteSummaryHandler(ICallerAddresses addresses) : IOperationHandler<NoteSummary, NoteSummaryView>
+{
+    public async Task<Result<NoteSummaryView>> HandleAsync(NoteSummary operation, OperationContext context, CancellationToken ct) =>
+        new NoteSummaryView((await addresses.MineAsync(ct)).Count);
+}
+```
+<!-- end-snippet -->
+
+Right: the caller's own addresses in a read of its own, never kept.
+
+<!-- snippet: caller-addresses-handler -->
+```csharp
+internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOperationHandler<ProfileContact, ProfileContactView>
+{
+    public async Task<Result<ProfileContactView>> HandleAsync(ProfileContact operation, OperationContext context, CancellationToken ct)
+    {
+        var mine = await addresses.MineAsync(ct);
+        var email = mine.FirstOrDefault(a => a.Kind == AddressKind.Email);
+        return new ProfileContactView(mine.FirstOrDefault(a => a.Kind == AddressKind.Phone)?.Address, email?.Address,
+            email?.Verification == AddressVerification.Confirmed);
+    }
+}
+```
+<!-- end-snippet -->

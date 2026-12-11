@@ -838,6 +838,82 @@ A caller of any other record has no verified address. A job that accepts an invi
 `IJobPrincipals` restores, so the address goes on that record too. A pipeline test gives each person theirs with
 Levee.Testing's book, in place of the provider's ([Testing](testing.md#through-the-dispatcher-as-a-principal)).
 
+A provider answers each address as a `VerifiedAddress` saying how it's held: `Confirmed` on the person's account (a code
+to it, or the Tool's [persona](sign-in.md#a-persona-the-tool-makes)), which one account alone holds, or `Vouched` for by
+a provider the app trusts, which two people may share. Levee.Identity answers both; another provider's, read from the
+caller, is its word, vouched.
+
+### A caller's own addresses
+
+A profile's phone row, a vendor's check of a number the person already proved: an operation reads the addresses of the
+person sending it, typed, never anyone it names ([the decision](decisions/verified-addresses-read-by-kind.md)).
+
+<!-- snippet: caller-addresses-contract -->
+```csharp
+// The caller's own phone and email, for their profile: in no one's scope, and never [Cached] (LEVEE162).
+[Operation("profile.contact", "person", Summary = "The caller's verified phone number and email, for their profile.", Unscoped = true)]
+public sealed record ProfileContact : IOperation<ProfileContactView>;
+
+public sealed record ProfileContactView([property: Personal] string? Phone, [property: Personal] string? Email, bool EmailConfirmed);
+```
+<!-- end-snippet -->
+
+<!-- snippet: caller-addresses-handler -->
+```csharp
+internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOperationHandler<ProfileContact, ProfileContactView>
+{
+    public async Task<Result<ProfileContactView>> HandleAsync(ProfileContact operation, OperationContext context, CancellationToken ct)
+    {
+        var mine = await addresses.MineAsync(ct);
+        var email = mine.FirstOrDefault(a => a.Kind == AddressKind.Email);
+        return new ProfileContactView(mine.FirstOrDefault(a => a.Kind == AddressKind.Phone)?.Address, email?.Address,
+            email?.Verification == AddressVerification.Confirmed);
+    }
+}
+```
+<!-- end-snippet -->
+
+`ICallerAddresses.MineAsync` answers each address once, in the form sign-in keeps it (an email lower-cased, a phone number
+its `+` and digits), its `Kind` an email where it has an `@`, and `Confirmed` over `Vouched` where it's both. It's a
+person's (`IMemberPrincipal`) to send, and read in its handler. It's never kept: what verifies an address commits in no
+partition, so a `[Cached]` read is refused it ([LEVEE162](rules.md#levee162-a-cached-read-reads-no-verified-address)),
+and so, as it runs, is one sent from inside a cached read: by its handler or admissions, by the admissions of a stream it
+opens, or by the handler of a stream it reads.
+
+### Who holds an address
+
+Suppressing an address, or support finding a person by the number they give, is the platform's own work: it asks who
+holds an address confirmed, from an operation of the platform's that no generated client sends.
+
+<!-- snippet: address-holder-contract -->
+```csharp
+// Who holds an address confirmed, for the platform's own suppression: internal, and the platform's caller's alone.
+[Operation("suppressions.holder", "platform-admin", Summary = "Who holds an email or phone number, for the platform's suppression list.",
+    Platform = true, Internal = true)]
+public sealed record AddressHolder([property: Personal] string Address) : IOperation<AddressHolderView>;
+
+public sealed record AddressHolderView(string? Subject);
+```
+<!-- end-snippet -->
+
+<!-- snippet: address-holder-handler -->
+```csharp
+internal sealed class AddressHolderHandler(IAddressHolders holders) : IOperationHandler<AddressHolder, AddressHolderView>
+{
+    public async Task<Result<AddressHolderView>> HandleAsync(AddressHolder operation, OperationContext context, CancellationToken ct) =>
+        new AddressHolderView(await holders.HolderAsync(operation.Address, ct));
+}
+```
+<!-- end-snippet -->
+
+`IAddressHolders.HolderAsync` answers the subject of the one account holding the address confirmed, compared as sign-in
+finds the account a code signs into; null where none does, where it's only vouched for, where it's no address, or where an
+account holds an email spelled otherwise that Identity normalizes alike (`ς` and `σ`), which no code to this one signs
+into. The lookup holds its own caller whatever the access policy grants: an operation declared `Platform = true, Internal = true`,
+sent by the system, staff (`[SignedIn(Caller.Staff)]`) or the platform's client (`[SignedIn(Caller.Platform)]`); any
+other caller, or an operation declared otherwise, throws. It's Levee.Identity's (`AddLeveeIdentity` registers it): an app
+on another provider asks that provider's directory instead.
+
 ### Who the caller is
 
 No operation is needed to learn who's signed in. A web reads its cookie's user: `sub`, the subject, and
@@ -1031,7 +1107,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   LEVEE013, LEVEE018, LEVEE021), or, in a Host, sending a secret's operation other than a sign-in as a principal made there
   (LEVEE045). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
   declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
-  secret isn't cached (LEVEE121); a parent's level only reads (LEVEE124); a partition is joined in its own write (LEVEE129). Turning the rules
+  secret isn't cached (LEVEE121), nor one that reads a verified address (LEVEE162); a parent's level only reads (LEVEE124); a partition is joined in its own write (LEVEE129). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
 - **The Host's start** refuses a second context, a context the guard can't reach, a separate context connecting as the
@@ -1041,7 +1117,8 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   is checked by its first operation, answered `internal` until it holds.
 - **At run time** the app's context refuses any command outside an operation's transaction: a seeder, a hosted loop, a
   context resolved by hand ([run-time checks](reference/run-time-checks.md#postgres)); a principal made with a blank
-  subject is refused as it's made, and a projection answers it `internal`
+  subject is refused as it's made, and a projection answers it `internal`; a caller's addresses read by anyone but the
+  person, who holds an address asked by anyone but the platform's caller, and either read under a kept one, throw
   ([run-time checks](reference/run-time-checks.md#security)).
 - **The database** refuses an undeclared write (a read-only transaction), a row outside the scope (row-level security),
   any change to an audit record (no grant of it), and a caller held to a parent in a partition that isn't under it as its

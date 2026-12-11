@@ -162,7 +162,31 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         {
             await tokens.RevokeBySubjectAsync(subject, ct);
         }
-        await using var forget = new NpgsqlCommand("delete from identity.levee_guests where (deleted_at < $1 or promoted_at < $1)", connection);
+        // An account a removal marked and didn't delete (a stop between the two, a delete that failed): deleted now, its row kept
+        // until it is, so the merge it finished is still reported done and nothing is sent again.
+        var undeleted = new List<string>();
+        await using (var find = new NpgsqlCommand("""
+            select g.subject from identity.levee_guests g join identity."AspNetUsers" u on u."Id" = g.subject where g.deleted_at is not null limit 500
+            """, connection))
+        {
+            await using var reader = await find.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                undeleted.Add(reader.GetString(0));
+            }
+        }
+        foreach (var subject in undeleted)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (await users.FindByIdAsync(subject) is { } user)
+            {
+                await users.DeleteAsync(user);
+            }
+        }
+        await using var forget = new NpgsqlCommand("""
+            delete from identity.levee_guests g where (g.deleted_at < $1 or g.promoted_at < $1)
+              and not (g.deleted_at is not null and exists (select 1 from identity."AspNetUsers" u where u."Id" = g.subject))
+            """, connection);
         forget.Parameters.Add(new() { Value = now.AddHours(-1) });
         await forget.ExecuteNonQueryAsync(ct);
     }

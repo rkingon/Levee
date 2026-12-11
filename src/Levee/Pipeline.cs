@@ -139,6 +139,25 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal OperationContext? SentBy { get; init; }
 
     /// <summary>
+    /// The call whose admission sent this one, or, a stream's admission, what opened the stream: what that call's kept result
+    /// depends on, holding no authority of it.
+    /// </summary>
+    internal OperationContext? AdmittedFor { get; init; }
+
+    /// <summary>
+    /// The operation reading the subscription whose handler sent this one, as it pulled: what that reader is part of (a kept read),
+    /// this is too.
+    /// </summary>
+    internal OperationContext? ReadFrom { get; init; }
+
+    /// <summary>
+    /// The call its result is part of: the handler that sent it, the reader of the stream whose handler did, or the call whose
+    /// admission did. One link is all of them: a send comes from a handler or a stream's, never both, and an admission's call
+    /// flows down all it sends, so it's reached through the first link too.
+    /// </summary>
+    internal OperationContext? PartOf => SentBy ?? ReadFrom ?? AdmittedFor;
+
+    /// <summary>
     /// Whether its transaction took a parent's turn by naming the parent (<c>IMemberships.GrantAsync(parent, ...)</c> and its
     /// kin), held with the rows it changed until it commits: a write sent from inside it could wait on them forever.
     /// </summary>
@@ -149,11 +168,11 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
 
     /// <summary>
     /// What it reads no partition's generation covers (a member's own partitions, across all of them): no read it's part of,
-    /// however many sends up, keeps its result.
+    /// however many sends, admissions or streams up, keeps its result.
     /// </summary>
     internal void ReadsBeyondEveryPartition()
     {
-        for (var context = this; context is not null; context = context.SentBy)
+        for (var context = this; context is not null; context = context.PartOf)
         {
             context.ReadsBeyondItsPartition = true;
         }
@@ -261,6 +280,9 @@ public sealed class SubscriptionContext(Principal principal, OperationDescriptor
     public Principal Principal { get; } = principal;
     public OperationDescriptor Descriptor { get; } = descriptor;
     public WorkScope Scope { get; } = scope;
+
+    /// <summary>The operation whose handler is reading it, as of its latest pull; null when it's read from outside one.</summary>
+    internal OperationContext? Reader { get; set; }
 }
 
 /// <summary>
@@ -363,12 +385,6 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     /// or its input names (<see cref="IParentScopedOperation"/>), whose own rows it reads, with no partition's; null at every other level.
     /// </summary>
     public string? Parent { get; init; }
-
-    /// <summary>
-    /// A read-only transaction that reads one snapshot throughout, so two of its statements read the same rows: Levee's own
-    /// read of a connection's root.
-    /// </summary>
-    internal bool Snapshot { get; init; }
 
     /// <summary>Across every scope: an operator's, never what anyone may call.</summary>
     public bool Platform => Key is null && !Unscoped && Parent is null;

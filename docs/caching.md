@@ -75,8 +75,12 @@ row; every sixteenth transaction folds the rows no other holds into one, so a re
 
 A billed send's record and its outcome count in no generation: they commit apart from any write, so a kept read that
 bills a vendor isn't dropped by its own send, nor drops another. A read of them (`IBilledSends`) keeps nothing, nor does
-any read it's part of, however many sends up. A read that sends another read beyond its own partition (another tenant's,
-every scope's) keeps nothing, since its key holds no generation of what that one read.
+any read it's part of, however many sends, admissions or streams up. A read beyond a partition (another tenant's, every
+scope's), sent from a handler, an admission, a stream's handler or the access policy checking a call sent from inside
+one, or a stream there opened or read, keeps nothing of each read above it whose key holds no generation of that
+partition. What an outcome recorder sends is no read's: it's detached from the call it records. A feed's page that says
+rows are held back ([`Pending`](postgres.md#a-feed)) keeps nothing of any read it's part of: they show once the older
+transaction ends, and one that rolls back moves no generation.
 
 A write of no tenant's (a platform operation's, an unscoped one's) and the owner's work across scopes
 (`LeveeOwner.AcrossScopesAsync`) move the generation every scope shares, which every kept result holds too. A result is
@@ -105,6 +109,19 @@ Every kept result holds the billed sends its fill made, and a call it answers is
 `outcome: saved`, `saved_from` that send's id, under the call it answered: the cost a hit didn't pay shows beside the
 sends that were made ([Product events](events.md#a-vendors-sends)). Nothing is written for it. A key holds the format its
 value is kept in, so a store holding an earlier release's never answers this one.
+
+## When many ask at once
+
+A read that's popular the moment its result expires is asked by many callers before any has kept it. In one process,
+those misses under one key wait on one run of its handler: the first runs it; the rest, each past its own policy,
+admissions and quota, let go of their transaction and connection and wait, then are answered what it kept as a hit is,
+each told the billed sends it saved, whether or not the store then keeps it. A fill that keeps nothing (its handler
+refused or failed, its caller cancelled, a read beyond its partition) leaves each waiter to run the read itself, checked
+again from its scope on and counted once in all. A caller whose own admissions read beyond its partition neither waits
+nor is answered from what's kept. A caller holds what it's in while it waits, so a read sent from another call (a
+handler, an admission, what a fill's handler sends) never waits: it runs, as does a read counted under its parent's
+quota. Across processes, each may fill once
+([decision](decisions/one-fill-per-kept-read.md), [held](decisions/one-fill-across-replicas.md)).
 
 ## What it costs
 
