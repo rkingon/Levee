@@ -1295,3 +1295,4 @@ logged, and how a client-credentials token is had, kept and had again, is Levee'
   on each member a record sends.
 - [`generate adapter` for a port that both sends and reads, or takes a sealed credential](decisions/generate-adapter-acts-per-method-and-a-sealed-port.md):
   held; generate it for a port of one kind, or write the adapter by hand.
+- [A vendor's answer read as bytes](decisions/a-vendors-body-read-as-bytes.md): one of its records.
