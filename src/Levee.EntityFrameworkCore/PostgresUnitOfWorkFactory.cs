@@ -798,6 +798,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 }
                 problems.AddRange(await ReadHeldUnwritableAsync(ct));
                 problems.AddRange(await InboundRootsUnheldAsync(ct));
+                problems.AddRange(await DeclaredIsolationUnheldAsync(ct));
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
                 if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent
@@ -857,6 +858,26 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
     /// its own key to its own root.
     /// </summary>
+    /// <summary>
+    /// Each table the model declares one scope's (HasScopeIsolation, a module's mapping among them) held by exactly that policy
+    /// on that column: another policy beside it, or one the app wrote of its own, would read the module's rows as the module didn't say.
+    /// </summary>
+    private async Task<List<string>> DeclaredIsolationUnheldAsync(CancellationToken ct)
+    {
+        var problems = new List<string>();
+        foreach (var (declared, table, column, _) in DeclaredIsolation.Of(db.Model))
+        {
+            var type = (Microsoft.EntityFrameworkCore.Metadata.IEntityType)declared;
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, AuditedAggregate.RelationOf(type), ct);
+            if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column)
+            {
+                problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(type.ClrType.Name, table, column,
+                    isolation is null ? problem : $"its policy isn't scope isolation on {column}"));
+            }
+        }
+        return problems;
+    }
+
     private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
     {
         var problems = new List<string>();

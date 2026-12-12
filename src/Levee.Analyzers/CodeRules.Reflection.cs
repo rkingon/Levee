@@ -36,7 +36,8 @@ public sealed partial class CodeRules
     private static readonly ImmutableHashSet<string> GeneratedAttributes = ImmutableHashSet.Create(Known.RoleAttribute, Known.RegistrationAttribute,
         Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
         "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute", "Levee.LeveeProcessAttribute", "Levee.LeveeSettingsAttribute", "Levee.LeveeCredentialAttribute",
-        "Levee.LeveeMapsAttribute", "Levee.LeveeSentAttribute", "Levee.LeveeAssertedAttribute", "Levee.LeveeAnsweredAttribute");
+        "Levee.LeveeMapsAttribute", "Levee.LeveeSentAttribute", "Levee.LeveeAssertedAttribute", "Levee.LeveeAnsweredAttribute",
+        ModuleModels.ModelAttribute, ModuleModels.MapsAttribute);
 
     /// <summary>
     /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts, refuses or serves, or

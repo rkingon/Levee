@@ -39,6 +39,10 @@
     <Project Path="docs/Examples/Examples.Projection/Examples.Projection.csproj" />
     <Project Path="docs/Examples/Examples.Web/Examples.Web.csproj" />
     <Project Path="docs/Examples/Examples.Tests/Examples.Tests.csproj" />
+    <Project Path="docs/Examples/Examples.Onboarding.Contracts/Examples.Onboarding.Contracts.csproj" />
+    <Project Path="docs/Examples/Examples.Onboarding.Domain/Examples.Onboarding.Domain.csproj" />
+    <Project Path="docs/Examples/Examples.Onboarding.Application/Examples.Onboarding.Application.csproj" />
+    <Project Path="docs/Examples/Examples.Onboarding.Adapters/Examples.Onboarding.Adapters.csproj" />
   </Folder>
   <Folder Name="/tests/Fixtures/">
     <Project Path="tests/Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />

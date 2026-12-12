@@ -12,6 +12,9 @@ public sealed class Note
 public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
 {
     public DbSet<Note> Notes => Set<Note>();
+
+    // The docs' Adapter project references a module (Onboarding), whose model its context maps.
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.MapModules();
 }
 
 internal sealed class EfNotes(AppDbContext db)

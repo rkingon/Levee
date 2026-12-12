@@ -20,15 +20,17 @@ module's is asked beside the app's, in registration order until one refuses; acc
 What's missing, and this decision opens. A trial built a module of its own app (a tenant's single sign-on, four
 projects composed by the app's Composition) and hit each of these; where the workaround is named, it's what an app
 writes today:
-- **Its tables:** the product's data is one context (`AddLeveePostgres<TContext>`; another beside it is refused, a
-  library's own store apart, [Postgres](../postgres.md)), and the app's Adapters may not reference the module's
-  (LEVEE002), so the app's context can't map the module's records, and the module's repositories can't take the app's
-  context as a `DbContext` (the start refuses a second context's registration). `HoldAggregates` builds its model from
-  a design-time factory in the context's own assembly, else the bare context, so it missed a model customized from
-  elsewhere. The trial replaced EF's model customizer (one per app, so a second module can't add its own), gave the
-  module a holder for the app's context, ran `LeveeSchema.HoldAggregates` from the Tool and the fixture by hand, and
-  wrote the module's isolation into the app's migration. A module's model and isolation declared in its Adapters,
-  applied by the app's context, its design-time model, `HoldAggregates` and its migrations in one conventional step.
+- **Its tables:** built. The module's Adapters declare its model, `[ModuleModel] internal static void Map(ModelBuilder
+  modelBuilder)`, each table's isolation on its mapping (`HasScopeIsolation`). The Adapters project that declares the
+  app's context references the module's (LEVEE002 admits it, the app's code naming nothing of it) and its
+  `OnModelCreating` calls the generated `modelBuilder.MapModules()`: the context's own code is the one place every model
+  of it is built from, so the Host's, the Tool's, `dotnet ef`'s and `HoldAggregates<T>()`'s have the module alike, and
+  the model arrives through that reference, not the call that composes the module. Its repositories take `DbContext`,
+  which `AddLeveePostgres<T>` registers as the operation's own context and the one-context check accepts as it. A
+  migration `dotnet ef` writes has its tables, and two lines install the rest: `EnableDeclaredIsolation(TargetModel)`,
+  from the model written beside that migration, and `HoldAggregates<T>()`; the Host's start holds each declaring table
+  to that policy alone. LEVEE185 holds the mapping's shape; LEVEE186 its being mapped by the app's context and by the
+  unit of work the app composes ([Postgres](../postgres.md#a-modules-tables)).
 - **A web sending its operations:** `AddLeveeClient` takes one catalog, the app's or the module's, and a catalog merged
   by hand is refused (LEVEE020), so a web can't send both the app's operations and a module's; the trial seeded its
   tenants' settings as the owner. A web's client over the public operations of every Contracts catalog it references.

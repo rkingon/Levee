@@ -16,6 +16,7 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
     {
         // By its options (AddDbContext, AddDbContextFactory), as itself or behind an interface (configured in OnConfiguring).
         var registered = services
+            .Where(d => !Aliased(d))
             .SelectMany(d => Contexts(d).Select(t => (Context: t, Descriptor: d)))
             .Where(r => r.Context != context)
             .ToList();
@@ -100,6 +101,14 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
 
     /// <summary>The role a context connects as, from its connection's settings: nothing is sent to find out.</summary>
     private static string? Role(DbContext db) => (db.Database.GetDbConnection() as Npgsql.NpgsqlConnection)?.UserName;
+
+    /// <summary>AddLeveePostgres' own DbContext for the context, unkeyed and scoped: the context itself, as a module's repository takes it.</summary>
+    private bool Aliased(ServiceDescriptor d)
+    {
+        var alias = (Func<IServiceProvider, object>?)typeof(ContextAlias<>).MakeGenericType(context)
+            .GetField(nameof(ContextAlias<DbContext>.Resolve))!.GetValue(null);
+        return d is { IsKeyedService: false, Lifetime: ServiceLifetime.Scoped } && d.ServiceType == typeof(DbContext) && ReferenceEquals(d.ImplementationFactory, alias);
+    }
 
     /// <summary>A registration AddDbContext makes for the context itself.</summary>
     private static bool Own(ServiceDescriptor d, Type context) =>

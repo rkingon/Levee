@@ -24,8 +24,10 @@ public sealed partial class SnippetTests
         var (start, end) = Region(file, source);
 
         // As the project's ImplicitUsings has them, on a line of their own before the file's.
-        // As the solution builds its projects: nullable on, every warning an error.
-        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
+        // As the solution builds its projects: nullable on, every warning an error, but the SDK's own NoWarn (a reference built
+        // on another version of a package the project resolves, which the runtime unifies).
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true, NoWarn: ["CS1701", "CS1702"]), ImplicitUsings + "\n" + source,
+            "Wrong", ReferencesOf(role));
 
         // A shape no rule can judge (where an invariant lives) compiles clean, so the page shows code that runs, wrong for the reason it gives.
         if (rule == Nothing)
@@ -73,7 +75,9 @@ public sealed partial class SnippetTests
     private static MetadataReference[] ReferencesOf(string role)
     {
         var examples = Path.Combine(Repo(), "docs", "Examples");
+        // The app's own project of the role (Examples.Adapters), not a module's beside it (Examples.Onboarding.Adapters).
         var project = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
+            .Where(p => Path.GetFileNameWithoutExtension(p).Count(c => c == '.') == 1)
             .SingleOrDefault(p => File.ReadAllText(p).Contains($"<LeveeRole>{role}</LeveeRole>", StringComparison.Ordinal))
             ?? throw new InvalidOperationException($"No project in docs/Examples is a {role}: a wrong shape's role is one an example has.");
         var written = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(project)!, "obj"), "references.*.txt").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()

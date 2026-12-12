@@ -1146,6 +1146,28 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_modules_model_and_its_mapping_name_their_conventional_shapes()
+    {
+        Assert.Contains("[ModuleModel] internal static void {2}(ModelBuilder modelBuilder)", Fix("LEVEE185"), StringComparison.Ordinal);
+        Assert.Contains("in {2}'s OnModelCreating, modelBuilder.MapModules() on the ModelBuilder it's given", Fix("LEVEE186", "doesn't map its model"), StringComparison.Ordinal);
+        Assert.Contains("call modelBuilder.MapModules() in {0}'s OnModelCreating", Fix("LEVEE186", "AddLeveePostgres<{0}>"), StringComparison.Ordinal);
+        Assert.Contains("map the module with modelBuilder.MapModules() and name nothing else of it", Fix("LEVEE002", "another Adapter project"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_contexts_unmapped_module_is_mapped_by_the_line_its_fix_shows()
+    {
+        var module = await ModuleModelTests.Module();
+        const string Context = "namespace Shop.Adapters;\npublic sealed class ShopDb : DbContext\n{\n    protected override void OnModelCreating(ModelBuilder modelBuilder) { {0} }\n}";
+        var refused = await ModuleModelTests.Compile("Adapter", "Shop.Adapters", Context.Replace("{0}", "", StringComparison.Ordinal), module);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE186")), @"^Fix: in ShopDb's OnModelCreating, (?<code>modelBuilder\.MapModules\(\)) on the ModelBuilder");
+        var output = await ModuleModelTests.Compile("Adapter", "Shop.Adapters", Context.Replace("{0}", line + ";", StringComparison.Ordinal), module);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public void Every_rule_is_one_LEVEE006_holds_the_build_configuration_to()
     {
         var held = (string[])typeof(OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors")!.GetField("Ids")!.GetValue(null)!;

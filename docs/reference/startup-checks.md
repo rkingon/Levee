@@ -617,6 +617,12 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
 ```
 
+### Declared isolation missing
+
+```text wrap
+… declares its table … one scope's by … (HasScopeIsolation), but …. Fix: in a migration (dotnet ef migrations add, then in its Up), migrationBuilder.EnableDeclaredIsolation(TargetModel), which installs the policy its mapping declares, replacing the one it has.
+```
+
 ### Feed unheld
 
 ```text wrap

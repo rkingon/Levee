@@ -59,6 +59,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
+        modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
@@ -760,6 +761,67 @@ server's settings and the owner's password, which runs `MigrateAsync`; in develo
 `dotnet levee dev tool`, [in development](#in-development)), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
 again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
 
+## A module's tables
+
+A module of the app's own (billing, onboarding, a tenant's settings, as four projects of its own composed by the app)
+keeps its records in the app's database and the app's one context: its writes are the operation's transaction, held by
+row-level security and audited as the app's are. It declares its part of the model in its Adapters, a method marked
+`[ModuleModel]`, each table's isolation on its mapping (`HasScopeIsolation`, the property its scope is in, a string or a
+Guid):
+
+<!-- snippet: module-model -->
+```csharp
+internal static class OnboardingModel
+{
+    [ModuleModel]
+    internal static void Map(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Checklist>(e =>
+        {
+            e.ToTable("onboarding_checklists");
+            e.HasKey(c => c.Id);
+            e.HasScopeIsolation(c => c.Tenant); // installed by the app's migration, held to at the Host's start
+        });
+}
+```
+<!-- end-snippet -->
+
+Its repositories take `DbContext`: the module can't name the app's context, and `AddLeveePostgres<AppDbContext>()`
+registers `DbContext` as the operation's own instance of it, nothing besides.
+
+<!-- snippet: module-repository -->
+```csharp
+// The app's context, which the module can't name: DbContext is the operation's own instance of it.
+internal sealed class EfChecklists(DbContext db) : IChecklists
+{
+    public void Add(Checklist checklist) => db.Set<Checklist>().Add(checklist);
+
+    public Task<Checklist?> FindAsync(Guid id, CancellationToken ct) => db.Set<Checklist>().SingleOrDefaultAsync(c => c.Id == id, ct);
+}
+```
+<!-- end-snippet -->
+
+The app's context maps it. The Adapters project that declares the context references the module's Adapters (LEVEE002
+admits that reference, and holds the app's code to naming nothing of them), and its `OnModelCreating` calls
+`modelBuilder.MapModules()`, generated there, which applies every module the project references ([the context
+above](#you-write)). So every model of the context has the module: the Host's, the Tool's owner context, `dotnet ef`'s as
+it writes a migration, and `HoldAggregates<AppDbContext>()`'s, built by the same design-time factory. Then a migration is
+written as any is, `dotnet ef migrations add Onboarding` (with `--context AppDbContext` where the project has a library's
+store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`:
+
+<!-- snippet: module-migration -->
+```csharp
+migrationBuilder.EnableDeclaredIsolation(TargetModel); // each table's isolation, as its mapping declared it when this was written
+migrationBuilder.HoldAggregates<AppDbContext>(); // the module's aggregate held, as the app's are
+```
+<!-- end-snippet -->
+
+`EnableDeclaredIsolation(TargetModel)` reads the model `dotnet ef` wrote beside the migration (its Designer), so a
+migration replayed later installs what was declared when it was written: on each table declaring its scope, the scope's
+policy on that column, in place of any isolation of Levee's it had (a policy of the app's own beside it fails the
+migration), and cached reads move on. A string column is compared whole, as text, whatever its length. A migration
+written by hand has no Designer, and is told to name each table instead (`EnableScopeIsolation`). The Host's start holds
+each declaring table to exactly that policy, on that column.
+
 ## The runtime role
 
 The app connects as a role that is no superuser, owns nothing and doesn't bypass row-level security, granted only what
@@ -1176,10 +1238,13 @@ a join or `SelectMany` can repeat a row, a projection loses its key, and an orde
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
   locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
   Tool, and no separate context held (LEVEE018); no data source from a connection string, only `LeveeDataSource.Create`
-  (LEVEE040). [The rules](rules.md) have each one's why and shape.
+  (LEVEE040); a module's model declared in its Adapters, internal to them (LEVEE185), mapped by the app's context and by
+  the unit of work the app composes (LEVEE186), its Adapters named by nothing of the app's (LEVEE002). [The rules](rules.md)
+  have each one's why and shape.
 - **The Host's start:** outside Development, every data source over verified TLS
   ([TLS to Postgres](#tls-to-postgres)); one data source of each login with a ceiling ([A login's connections](#a-logins-connections)); the contexts registered and how each is configured, and the role and every
-  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them; an
+  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them, and
+  each table a mapping declares one scope's held to that policy alone; an
   aggregate's mapping too ([Aggregates](reference/startup-checks.md#aggregates)).
 - **At run time:** a command outside an operation, a name Levee can't write into SQL, a page of a query that isn't a
   feed's set filtered ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first

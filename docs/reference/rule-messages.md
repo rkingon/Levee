@@ -33,6 +33,10 @@ A Web project may not reference …, which projects the catalog through an in-pr
 … is …'s, a … project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call only the Composition's registration on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>()) or a Projection's, even where the Composition maps one; a process serving routes is a Host, one calling the app over the wire a Client
 ```
 
+```text wrap
+… is …'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes
+```
+
 ## LEVEE003: Time comes from TimeProvider
 
 ```text wrap
@@ -989,4 +993,24 @@ AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPri
 
 ```text wrap
 … is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). Fix: give it no content, <HxRegion Get="…" Rendered="true" />; or drop Rendered, and the content is its first paint
+```
+
+## LEVEE185: A module's model is its Adapters' to declare
+
+```text wrap
+… is marked [ModuleModel], but …: the app's context applies it through the module's generated mapping, nothing else. Fix: declare it in the module's Adapter project, [ModuleModel] internal static void …(ModelBuilder modelBuilder), in an internal or public static class
+```
+
+## LEVEE186: A module's model is mapped by the app's context
+
+```text wrap
+… references …, a module's Adapters, and … doesn't map its model: the module's tables would be in no model of the context, its repositories failing as they run and no migration making them. Fix: in …'s OnModelCreating, modelBuilder.MapModules() on the ModelBuilder it's given, which applies every module's model the project references
+```
+
+```text wrap
+AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters this project composes, has a model … doesn't map: its tables would be in no model of the unit of work, its repositories failing as they run. Fix: reference … from …, the project that declares …, and call modelBuilder.MapModules() in …'s OnModelCreating
+```
+
+```text wrap
+… composes …, a module's Adapters, and no context it composes maps …'s model: its tables would be in no model of the unit of work, its repositories failing as they run. Fix: reference … from the Adapter project that declares the app's context, and call modelBuilder.MapModules() in its OnModelCreating
 ```

@@ -17,7 +17,11 @@ public sealed class Seat
     public void StepDown() => Lead = false;
 }
 
-public sealed class SeatsDb(DbContextOptions<SeatsDb> options) : DbContext(options);
+public sealed class SeatsDb(DbContextOptions<SeatsDb> options) : DbContext(options)
+{
+    // The docs' Adapter project references a module (Onboarding), whose model its context maps.
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.MapModules();
+}
 
 internal sealed class EfSeats(SeatsDb db)
 {
