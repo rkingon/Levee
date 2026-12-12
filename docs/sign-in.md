@@ -734,13 +734,14 @@ internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperat
 
 <!-- snippet: supplied-vouched-email -->
 ```csharp
-// One trust for every tenant's provider: the address its answer says is verified, at a domain its own tenant has
-// verified, judged each time an invitation or a staff grant is matched. It never finds or confirms an account.
+// One trust for every tenant's provider: the address its answer says is verified (the flag and the email of one
+// identity), at a domain its own tenant has verified, judged each time an invitation or a staff grant is matched.
+// It never finds or confirms an account.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
-    .EmailVouchedBy((scheme, login) => login.FindFirstValue("email_verified") == "true" ? login.FindFirstValue(ClaimTypes.Email) : null,
+    .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
         (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
 ```
 <!-- end-snippet -->
@@ -751,14 +752,15 @@ with no tenant, a read that fails, an address outside the tenant's domains, or a
 provider its login was made with (withdrawn, or answered by another issuer) vouches for nothing. What's vouched is
 `Vouched`, never `Confirmed`, matched as any vouched address is and by nothing else. The read is internal, a read and
 never `[Cached]`, of no one's scope or in the scope its scheme says, granted to `levee.identity`; it answers whether, never
-the address, so nothing that records it keeps a mailbox. A write at a parent's level can't send it, so a person's
+the address, and one that takes the whole address rather than its domain marks it `[property: Personal]`. A write at a parent's level can't send it, so a person's
 addresses read there, where a supplied login would be judged, are refused, with the fix in the log.
 
 Vouching refuses no sign-in. Refusing one whose answer is outside its tenant's domains is the app's admission: its
 `Decides` ([above](#staff-and-who-signs-into-which-web)) reads the login's scheme and claims (`attempt.Login`) against that
 tenant's domains and answers `SignInAs.Refused`, so the person reaches no client and is issued no token, and the web
-answers its page for `access_denied`. A refusal in the provider's own handler events (`context.Fail`, configured on every
-OpenID Connect handler) is a page as well: the sign-in didn't finish, and no one is signed in.
+answers its page for `access_denied`. A refusal of the provider's answer in its token's validation (`context.Fail` in the
+`OnTokenValidated` of every OpenID Connect handler's `Events`) is a page as well: the sign-in didn't finish, and no one is
+signed in.
 
 An app on [an external provider](#an-external-provider) reads them from its own caller instead
 ([Security](security.md#verified-addresses)).

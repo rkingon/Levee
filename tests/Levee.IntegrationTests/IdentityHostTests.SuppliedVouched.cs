@@ -29,6 +29,8 @@ public sealed partial class IdentityHostTests
     private static void SuppliedVouching(SignInMethods m) =>
         Supplied(m.EmailVouchedBy(SaidVerified, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address))));
 
+    private static TrustSuppliedDomain ThrowingTrust(string scheme, string address) => throw new InvalidOperationException("The trust couldn't be made.");
+
     private static string Domain() => $"d{Guid.NewGuid():N}.test";
 
     private static string Mailbox(string domain) => $"p{Guid.NewGuid():N}@{domain}";
@@ -211,17 +213,50 @@ public sealed partial class IdentityHostTests
                 return Task.CompletedTask;
             });
         });
-        using var http = Client(app);
+        var linked = Guid.NewGuid().ToString("N");
+        var account = await SignedUpAsync(app, provider, name, linked, Mailbox(domain));
 
-        using var challenged = await ChallengeAsync(http, name);
-        using var page = await CalledBackAsync(http, provider.Approve(challenged, subject, Mailbox(Domain())));
-        using var logins = await http.GetAsync("Identity/Account/Logins", Ct);
+        // Each browser comes back with an answer outside the tenant's domains: one no account holds, one an account's login.
+        async Task<(HttpResponseMessage Page, HttpResponseMessage Logins)> RefusedAsync(string key)
+        {
+            using var http = Client(app);
+            using var challenged = await ChallengeAsync(http, name);
+            var page = await CalledBackAsync(http, provider.Approve(challenged, key, Mailbox(Domain())));
+            return (page, await http.GetAsync("Identity/Account/Logins", Ct));
+        }
 
-        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
-        Assert.Contains("didn't finish", await TextAsync(page), StringComparison.Ordinal);
-        Assert.Contains("/Identity/Account/ExternalLogin", page.RequestMessage!.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+        var (newcomer, newcomers) = await RefusedAsync(subject);
+        var (returning, returnings) = await RefusedAsync(linked);
+
+        foreach (var (page, logins) in new[] { (newcomer, newcomers), (returning, returnings) })
+        {
+            Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+            Assert.Contains("didn't finish", await TextAsync(page), StringComparison.Ordinal);
+            Assert.Contains("/Identity/Account/ExternalLogin", page.RequestMessage!.RequestUri!.AbsolutePath, StringComparison.Ordinal);
+            Assert.Equal("/Identity/Account/Login", logins.Headers.Location?.AbsolutePath);
+            page.Dispose();
+            logins.Dispose();
+        }
         Assert.Null(await HolderOfAsync(app, name, subject));
-        Assert.Equal("/Identity/Account/Login", logins.Headers.Location?.AbsolutePath);
+        Assert.Equal(account, await HolderOfAsync(app, name, linked));
+    }
+
+    [Fact]
+    public async Task A_trust_that_throws_as_its_read_is_made_vouches_for_nothing_and_keeps_the_persons_other_addresses()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, keys, domain) = (Provider(), SchemeName(), Keys(), Domain());
+        Supply(name, provider);
+        SuppliedTrust.Domains[name] = [domain];
+        await using var app = await HostAsync(db, m => Supplied(m.EmailVouchedBy(SaidVerified, ThrowingTrust)),
+            services: Reaching(keys, provider));
+        var account = await SignedUpAsync(app, provider, name, Guid.NewGuid().ToString("N"), Mailbox(domain));
+        var confirmed = Address();
+        await ConfirmAsync(app, account, email: confirmed);
+
+        var only = Assert.Single(await MineAsync(app, account));
+
+        Assert.Equal((confirmed, AddressVerification.Confirmed), (only.Address, only.Verification));
     }
 
     [Fact]

@@ -28,7 +28,8 @@ vouches for addresses at the domains its tenant has verified" is one read, not o
 read that fails, an address outside its tenant's domains, or a name no longer resolving to the provider its login was
 made with vouches for nothing. A vouched address is `Vouched`, never `Confirmed`: it finds no account, earns no code and
 links no login. Refusing the sign-in itself, for an answer outside a tenant's domains, is the app's admission (`Decides`,
-so the person reaches no client), and a refusal in the provider's own handler events is a page, not an error
+so the person reaches no client), and a refusal of the provider's answer as its token is validated is a page, not an
+error
 ([An invitation's first sign-in](../sign-in.md#an-invitations-first-sign-in)).
 
 A scheme's client secret is handed to its handler by Levee.Identity, opened from where the app sealed it, bound to that

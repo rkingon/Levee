@@ -225,23 +225,24 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         {
             throw new InvalidOperationException(SignInRunTime.VouchedInParentWrite.Format(writing.Name, supplied.Operation.Name));
         }
-        if (await schemes.SuppliedNowAsync(row.Provider, ct) is null)
-        {
-            return null;
-        }
-        var operation = supplied.Make(row.Provider, email);
-        if (operation.GetType() != supplied.Operation)
-        {
-            LogTrustMisplaced(log, operation.GetType().Name, supplied.Operation.Name);
-            return null;
-        }
         Result<bool> answered;
         try
         {
+            if (await schemes.SuppliedNowAsync(row.Provider, ct) is null)
+            {
+                return null;
+            }
+            var operation = supplied.Make(row.Provider, email);
+            if (operation?.GetType() != supplied.Operation)
+            {
+                LogTrustMisplaced(log, operation?.GetType().Name ?? "null", supplied.Operation.Name);
+                return null;
+            }
             answered = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
+            // One login's read failing is that login vouching for nothing, never the person's other addresses unread.
             LogTrustThrew(log, e, supplied.Operation.Name, row.Provider);
             return null;
         }
