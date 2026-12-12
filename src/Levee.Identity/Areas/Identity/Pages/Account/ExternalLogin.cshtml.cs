@@ -46,10 +46,6 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
 
-    /// <summary>The authority the provider's sign-in was sent to, as the protected state carried it back; null for a scheme added at start.</summary>
-    private static string? SentTo(ExternalLoginInfo info) =>
-        info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.AuthorityItem, out var authority) == true ? authority : null;
-
     public async Task<IActionResult> OnGetCallbackAsync()
     {
         ReturnUrl = Addresses.Local(ReturnUrl);
@@ -61,7 +57,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
-        var authority = SentTo(info);
+        var authority = ExternalSchemes.SentTo(info);
         if (await schemes.ProvedAsync(info.LoginProvider, authority, ct) is not { } scheme)
         {
             Error = Withdrawn;

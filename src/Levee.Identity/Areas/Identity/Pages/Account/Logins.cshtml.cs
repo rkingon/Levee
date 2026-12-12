@@ -59,8 +59,7 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return await ShowAsync("That login wasn't added. Sign in again, then add it.");
         }
-        var authority = info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.AuthorityItem, out var sent) == true ? sent : null;
-        if (await schemes.ProvedAsync(info.LoginProvider, authority, HttpContext.RequestAborted) is not { } scheme)
+        if (await schemes.ProvedAsync(info.LoginProvider, ExternalSchemes.SentTo(info), HttpContext.RequestAborted) is not { } scheme)
         {
             return await ShowAsync("That provider isn't offered here now, so the login wasn't added.");
         }

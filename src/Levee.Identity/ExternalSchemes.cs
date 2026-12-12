@@ -1,16 +1,10 @@
-using System.Collections.Concurrent;
-using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authentication;
-using Microsoft.AspNetCore.Authentication.OpenIdConnect;
-using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 
 namespace Levee.Identity;
 
@@ -31,7 +25,7 @@ internal sealed record OfferedScheme(string Name, string DisplayName, ExternalSc
 /// provider signs no one into the first's accounts and counts as no way in. A name whose logins a scheme added at start
 /// made is never the source's, and a bound one never again a scheme added at start's.
 /// </summary>
-internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<AuthenticationOptions> authentication, IServiceProvider services,
+internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<AuthenticationOptions> authentication, Dispatcher dispatcher,
     LeveeUsersDb db, IHostEnvironment environment, TimeProvider time, ILogger<ExternalSchemes> log)
 {
     /// <summary>The ticket's property holding the authority a challenge was issued under, carried through the provider and the external cookie.</summary>
@@ -42,13 +36,13 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     [GeneratedRegex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant)]
     private static partial Regex NameShape();
 
-    public static bool Named(string? name) => name is not null && NameShape().IsMatch(name);
+    private static bool Named(string? name) => name is not null && NameShape().IsMatch(name);
 
     /// <summary>Those added at start, as the composition declared them: the registry may change later, this never does.</summary>
-    public IEnumerable<AuthenticationSchemeBuilder> AtStart => authentication.Value.Schemes;
+    private IEnumerable<AuthenticationSchemeBuilder> AtStart => authentication.Value.Schemes;
 
     /// <summary>The external scheme added at start under <paramref name="name"/> (Identity's mark: a display name), or null.</summary>
-    public AuthenticationSchemeBuilder? StaticExternal(string name) =>
+    private AuthenticationSchemeBuilder? StaticExternal(string name) =>
         AtStart.FirstOrDefault(s => s.Name == name && !string.IsNullOrEmpty(s.DisplayName));
 
     /// <summary>The scheme <paramref name="name"/> offers now: added at start, or the source's; null when neither is.</summary>
@@ -76,6 +70,10 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         return resolved;
     }
 
+    /// <summary>The authority a proof's challenge was sent under, as the protected state carried it back; null for a scheme added at start.</summary>
+    public static string? SentTo(ExternalLoginInfo info) =>
+        info.AuthenticationProperties?.Items.TryGetValue(AuthorityItem, out var authority) == true ? authority : null;
+
     /// <summary>The source's answer for <paramref name="name"/> as this request resolved it, for its handler's options.</summary>
     public ExternalScheme? Resolved(string name) => _resolved.TryGetValue(name, out var offered) ? offered?.Supplied : null;
 
@@ -95,7 +93,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             return listed;
         }
         var operation = list();
-        var answered = await Dispatcher().SendAsync(operation, SignInCaller.Principal, ct);
+        var answered = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
         if (operation.GetType() != source.Listed || !answered.IsSuccess)
         {
             LogUnlisted(log, source.Listed!.Name, answered.IsSuccess ? $"is made as {operation.GetType().Name}" : $"answered {answered.Error.Code}: {answered.Error.Message}");
@@ -176,7 +174,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         Result<ExternalScheme?> answered;
         try
         {
-            answered = await read.SendAsync(Dispatcher(), SignInCaller.Principal, ct);
+            answered = await read.SendAsync(dispatcher, SignInCaller.Principal, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -230,11 +228,8 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         address is { IsAbsoluteUri: true } && string.IsNullOrEmpty(address.Query) && string.IsNullOrEmpty(address.Fragment) && string.IsNullOrEmpty(address.UserInfo)
         && (address.Scheme == Uri.UriSchemeHttps || environment.IsDevelopment() && address.Scheme == Uri.UriSchemeHttp && address.IsLoopback);
 
-    // Resolved as it's sent: the dispatcher is scoped to this request, the resolver kept by the registry is not.
-    private Dispatcher Dispatcher() => services.GetRequiredService<Dispatcher>();
-
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Why}. "
-        + "Fix: answer it from the declared read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name)), granted to the system principal \"levee.identity\".")]
+        + "Fix: answer it from the declared read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), granted to the system principal \"levee.identity\".")]
     private static partial void LogUnresolved(ILogger logger, string name, string why);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Operation}, or making the scheme from its answer, threw.")]

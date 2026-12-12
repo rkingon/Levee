@@ -111,7 +111,7 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 /// </summary>
 internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IOptions<AuthenticationOptions> authentication) : IHostedService
 {
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartAsync(CancellationToken cancellationToken)
     {
         if (methods.SecondFactor && !methods.Codes)
         {
@@ -200,6 +200,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, parents.Operation, "AdmitsParentClients", "an internal read at the parent's level, an IParentScopedOperation with Level = ScopeLevel.Parent, never [Cached]",
                 d => d.Level == ScopeLevel.Parent && d.ReadOnly && d.Cached is null, typeof(bool));
         }
+        return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -254,7 +255,7 @@ internal static class SignInChecks
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
         + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); "
-        + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name)); or take ExternalLogins() out.");
+        + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.");
 
     public static readonly StartupCheck NormalizerReplaced = new(Area,
         "The Host replaces Identity's ILookupNormalizer with {0}, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. "

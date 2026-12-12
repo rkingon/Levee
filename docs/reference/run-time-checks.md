@@ -1310,7 +1310,7 @@ A password was set, and AddLeveeIdentity declares no passwords, so none is hashe
 ### Scheme added as it runs
 
 ```text wrap
-The sign-in scheme … was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. Fix: answer it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name)), its handler answering new ExternalScheme(name, <YourDisplayName>, <YourIssuer>, <YourClientId>), or add it at start on what AddLeveeIdentity answers.
+The sign-in scheme … was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start on what AddLeveeIdentity answers.
 ```
 
 ### Scoped
