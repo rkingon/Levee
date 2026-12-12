@@ -8,7 +8,7 @@ namespace Levee.Oxbow;
 /// secret only as the first unique sealed job is inserted, long after the start, and every process is sealed under
 /// <c>sealSecrets</c>, so the first process started with <c>Unique</c> would be the first to find it missing.
 /// </summary>
-internal sealed class SealedAtStart : IStartCheck
+internal sealed class SealedAtStart : ILeveeStartCheck
 {
     public static readonly SealedAtStart Instance = new();
 

@@ -10,7 +10,8 @@ namespace Levee.Cli;
 /// <summary>
 /// <c>dotnet levee brief</c>: what an agent reads before it designs anything, read from the code it describes, never
 /// written beside it. Each shape from the <c>[Brief]</c> on its type, in the package assemblies the tool ships, and each
-/// rule from its descriptor, so the brief is the pinned version's own.
+/// rule from its descriptor, so the brief is the pinned version's own; in an app, beside them, each <c>[Brief]</c> in the
+/// app's own assemblies (its projects, a module's), so an agent reads the app's shapes where it reads Levee's.
 /// </summary>
 internal static partial class Brief
 {
@@ -49,7 +50,99 @@ internal static partial class Brief
         what's still missing as Levee's gap.
         """;
 
-    public static void Run(TextWriter output) => output.Write(Render(Shapes(Types()), Rules(), Model()));
+    public static async Task RunAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    {
+        var (own, unread) = await AppAsync(args, directory, ct);
+        await output.WriteAsync(Render([.. Shapes(Types()), .. own], Rules(), Model(), unread));
+    }
+
+    /// <summary>
+    /// The app's own shapes: each <c>[Brief]</c> on a type, public or not, in the roled assemblies a Host builds with (the
+    /// app's projects it references, a module's, a roled package), read as <c>catalog</c> reads the Host, from every Host the
+    /// app's solution lists, or the one named. Outside an app, none. A Host that can't be read is said, not fatal: the brief
+    /// is what an agent reads first, a broken build included.
+    /// </summary>
+    internal static async Task<(IReadOnlyList<Shape> Shapes, IReadOnlyList<string> Unread)> AppAsync(Args args, string directory, CancellationToken ct)
+    {
+        string root;
+        IReadOnlyList<string> hosts;
+        var unread = new List<string>();
+        if (args.Count > 0)
+        {
+            var named = Path.GetFullPath(args.Positional(0, "the host"), directory);
+            hosts = [named.EndsWith(".csproj", StringComparison.Ordinal) ? named
+                : Directory.Exists(named) && Directory.GetFiles(named, "*.csproj") is [var only] ? only
+                : throw new CliException($"{named} isn't a project. Fix: name the Host's .csproj: dotnet levee brief <YourHost>.csproj")];
+            root = directory;
+        }
+        else
+        {
+            try
+            {
+                root = Files.AppRoot(directory);
+            }
+            catch (CliException)
+            {
+                return ([], []);
+            }
+            try
+            {
+                hosts = Files.ProjectsOf(root, "Host");
+            }
+            catch (CliException e)
+            {
+                hosts = [];
+                unread.Add($"The app's own shapes aren't listed: {e.Message}");
+            }
+            catch (Exception e) when (e is System.Xml.XmlException or IOException)
+            {
+                hosts = [];
+                unread.Add($"The app's own shapes aren't listed: {Path.GetRelativePath(directory, Files.Solution(root))} can't be read ({e.Message}). "
+                    + "Fix: repair it (a merge's conflict markers, a truncated file), and read the brief again.");
+            }
+        }
+        var shapes = new List<Shape>();
+        foreach (var host in hosts)
+        {
+            // Said from where the command ran, so its fix runs as written there.
+            var name = Path.GetRelativePath(directory, host);
+            CatalogCommand.Build build;
+            try
+            {
+                build = await CatalogCommand.BuildAsync(host, args.Flag("no-build"), ct);
+            }
+            catch (CliException)
+            {
+                unread.Add($"{name} didn't build, so the app's own shapes it builds with aren't listed. Fix: dotnet build \"{name}\", and read the brief again.");
+                continue;
+            }
+            try
+            {
+                shapes.AddRange(Own(build));
+            }
+            catch (CliException e)
+            {
+                unread.Add($"The app's own shapes {name} builds with aren't listed: {e.Message}");
+            }
+            catch (Exception e) when (e is FileNotFoundException or FileLoadException or BadImageFormatException)
+            {
+                unread.Add($"The app's own shapes {name} builds with aren't listed: its build is missing what it references ({e.Message}). Fix: dotnet build \"{name}\", and read the brief again.");
+            }
+        }
+        // Two Hosts building with the same module read its shapes twice; each declaration is listed once.
+        return ([.. shapes.Distinct()], unread);
+    }
+
+    private static IEnumerable<Shape> Own(CatalogCommand.Build build)
+    {
+        var graph = CatalogCommand.Graph(build.Target, build.Packages);
+        using var context = new MetadataLoadContext(new PathAssemblyResolver([.. CatalogCommand.Frameworks(), .. graph]));
+        return [.. graph.Where(CatalogCommand.Roled).Order(StringComparer.Ordinal).SelectMany(path =>
+        {
+            var assembly = context.LoadFromAssemblyPath(path);
+            return CatalogCommand.Types(assembly).SelectMany(t => Briefs(t, assembly.GetName().Name));
+        })];
+    }
 
     /// <summary>
     /// What every need sits in, inlined from the docs rather than linked: an agent that reads only the brief still knows
@@ -71,7 +164,8 @@ internal static partial class Brief
     /// <summary>A public type of one of Levee's packages, named as its <c>PublicAPI.*.txt</c> names it.</summary>
     internal sealed record PublicType(string Name, string Display, bool IsInterface, bool IsAttribute, IReadOnlyList<Shape> Briefs);
 
-    internal sealed record Shape(string Need, string Type, string Text, string Doc, string Index);
+    /// <param name="From">The app's assembly it's declared in; null for Levee's own.</param>
+    internal sealed record Shape(string Need, string Type, string Text, string Doc, string Index, string? From = null);
 
     internal sealed record Rule(string Id, string Title);
 
@@ -113,22 +207,25 @@ internal static partial class Brief
             .Select(g => new Rule(g.Key, g.First().Title.ToString(CultureInfo.InvariantCulture))),
     ];
 
-    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules, string model)
+    /// <param name="unread">Each Host whose own shapes couldn't be read, and its fix.</param>
+    public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<Rule> rules, string model, IReadOnlyList<string>? unread = null)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"# Levee {Cli.Version}: an agent's brief\n\n");
         text.Append(OneLine($"""
-            Read this before designing anything: every need with Levee's shape for it, how an app holds together, each need's
-            entry and its section, then every rule the build holds, as of this version.
+            Read this before designing anything: every need with Levee's shape for it, and the app's own (each marked with the
+            project it's in), how an app holds together, each need's entry and its section, then every rule the build holds, as
+            of this version. Before writing a need, read what each of its shapes points to: Levee's section, `<page>#<heading>`,
+            with `dotnet levee docs <page>#<heading>`, and a page's link (`jobs.md#steps`) the same way; the app's, a file in the
+            app from its root, read there; a rule, `LEVEEnnn`, with `dotnet levee explain LEVEEnnn`. `dotnet levee docs` lists
+            every page and section.
 
-            Before writing a need, read what each of its shapes points to, as this version has it: a section, `<page>#<heading>`,
-            with `dotnet levee docs <page>#<heading>`, and a page's link (`jobs.md#steps`) the same way; a rule, `LEVEEnnn`, with
-            `dotnet levee explain LEVEEnnn`. `dotnet levee docs` lists every page and section.
-
-            {Unlisted}
-
-            {Idiomatic("`dotnet levee docs api`")}
+            {Unlisted} {Idiomatic("`dotnet levee docs api`")}
             """));
+        if (unread is { Count: > 0 })
+        {
+            text.Append("\n\n").AppendJoin('\n', unread);
+        }
         text.Append("\n\n## Index\n");
         var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
         // One line each, so an agent reading only the brief's head (`head -100`) still sees every need.
@@ -144,7 +241,8 @@ internal static partial class Brief
             text.Append(CultureInfo.InvariantCulture, $"\n### {need.Key}\n\n");
             foreach (var shape in need.OrderBy(s => s.Type, StringComparer.Ordinal))
             {
-                text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`: {shape.Text} ({Pointer(shape.Doc)})\n");
+                var from = shape.From is null ? "" : $" ({shape.From})";
+                text.Append(CultureInfo.InvariantCulture, $"- `{shape.Type}`{from}: {shape.Text} ({Pointer(shape)})\n");
             }
         }
         // One line a rule: its fix is read where the build refuses the code, in its message and `explain`.
@@ -177,8 +275,8 @@ internal static partial class Brief
     /// A shape's <c>Doc</c> as its entry names it: the command to read it is said once, in the brief's opening, not on
     /// every entry.
     /// </summary>
-    private static string Pointer(string doc) =>
-        IsRule(doc) ? $"`{doc}`" : Where(doc).Replace("`dotnet levee docs ", "`", StringComparison.Ordinal);
+    private static string Pointer(Shape shape) =>
+        IsRule(shape.Doc) || shape.From is not null ? $"`{shape.Doc}`" : Where(shape.Doc).Replace("`dotnet levee docs ", "`", StringComparison.Ordinal);
 
     /// <summary>
     /// Where a brief's <c>Doc</c> is read: a rule by <c>explain</c>, which is the pinned version's; a page and heading on the
@@ -218,7 +316,7 @@ internal static partial class Brief
         return false;
     }
 
-    private static List<Shape> Briefs(Type type) =>
+    private static List<Shape> Briefs(Type type, string? from = null) =>
     [
         .. type.GetCustomAttributesData()
             .Where(a => a.AttributeType.FullName == "Levee.BriefAttribute")
@@ -227,7 +325,8 @@ internal static partial class Brief
                 Display(type),
                 Named(a, "Shape"),
                 Named(a, "Doc"),
-                Optional(a, "Index") ?? $"`{Display(type)}`")),
+                Optional(a, "Index") ?? $"`{Display(type)}`",
+                from)),
     ];
 
     private static string Named(CustomAttributeData attribute, string name) =>
