@@ -405,7 +405,8 @@ configures it. Its scheme is named by the tenant's partition and the row's id, `
 (`<partition>.<provider>`), and the read above is scoped by the partition that name says (`SchemeName.PartitionOf`, an
 `IScopedOperation`), its handler finding the row by the id it says (`SchemeName.ProviderOf`). Levee sends the read held to
 that partition: one the app makes for any other scope (no one's, every one's, a parent's, another key) is refused before
-its handler runs, and the scheme isn't offered. A name saying another tenant's partition beside this row's id is read in
+its handler runs, and the scheme isn't offered; a read its handler sends runs in that partition or in no one's scope, and
+any other is refused before it runs. A name saying another tenant's partition beside this row's id is read in
 that tenant's scope, where the row isn't. A name of no partition (`acme-sso`, a Guid) is read as the app's operation says,
 in no one's scope for a provider every scope shares. The partition is lower-case letters, digits, `-` and `_`, at most 64
 (`SchemeName.Of` throws for any other key, before the tenant's write keeps anything); a scheme answered
@@ -570,7 +571,7 @@ the tenant registers its redirect URI under:
 // is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
 // what the tenant registers its redirect URI under, /signin-external/<scheme>.
 [Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
-    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.issuer_changed", "sign_on.tenant_unnamed"])]
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
 public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
     : IOperation<SignOnConfigured>, IScopedOperation
 {
@@ -598,6 +599,11 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
         catch (ArgumentException)
         {
             return Error.Validation("sign_on.tenant_unnamed", "Single sign-on needs a tenant key of lower-case letters, digits, - and _, at most 64.");
+        }
+        // Checked before it's kept: the issuer is the row's for good, so one sign-in can't reach would strand it.
+        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
+        {
+            return Error.Validation("sign_on.issuer_invalid", "The issuer is the provider's https address, exactly as its tokens name it.");
         }
         if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
         {

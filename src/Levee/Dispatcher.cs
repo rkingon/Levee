@@ -567,6 +567,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent for {within} alone, would run in {scoped.Value.Key ?? "no partition"}.");
             }
+            // What its handler sends reads that partition's rows, or what no tenant owns, and nothing of another's.
+            else if (observed.Within is null && observed.PartOf?.HeldTo is { } heldTo && !(scoped.Value.Key == heldTo && scoped.Value.Parent is null || scoped.Value.Unscoped))
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent from a read held to {heldTo}, would run in {scoped.Value.Key ?? "every scope"}.");
+            }
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -805,6 +810,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
+                HeldTo = observed.Within ?? observed.PartOf?.HeldTo,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would

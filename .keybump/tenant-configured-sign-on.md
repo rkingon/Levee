@@ -11,6 +11,6 @@ bump: minor
 - **A tenant configures its own confidential provider:** a supplied scheme named `SchemeName.Of(tenant, id)` is read, its
   trust read and its sealed secret opened, in that tenant's partition alone, so the provider's row is the tenant's, in a
   table isolated by it, written by its owner. A scheme read or trust read the app makes for any other scope is refused
-  before its handler runs; the secret opens only in a table isolated by scope, from the row whose owner is that partition
+  before its handler runs, and so is any read its handler sends to another partition or across every scope; the secret opens only in a table isolated by scope, from the row whose owner is that partition
   byte for byte; a scheme answered `ProvisionedIn` another partition than its name's isn't offered. A name of no partition
   (a row's Guid) is read as before.

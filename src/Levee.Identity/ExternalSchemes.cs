@@ -192,8 +192,8 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
                 LogUnresolved(log, name, $"{source.Operation.Name} is made as {read.Operation.GetType().Name}");
                 return null;
             }
-            // A forged partition is read in the forger's own scope, where a table isolated by it shows no other tenant's row; a
-            // read the app makes for any other scope is refused before it runs.
+            // Read in the partition the name says, so a name forged with another tenant's row id finds no row where a table
+            // is isolated by it; a read the app makes for any other scope, or sends from its handler, is refused before it runs.
             answered = await read.SendAsync(dispatcher, SignInCaller.Principal, SchemeName.PartitionOf(name), ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)

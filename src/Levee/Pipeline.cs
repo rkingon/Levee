@@ -139,6 +139,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal OperationContext? SentBy { get; init; }
 
     /// <summary>
+    /// The partition a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is
+    /// every read its handler sends: none of them reads another partition's rows, or every one's.
+    /// </summary>
+    internal string? HeldTo { get; init; }
+
+    /// <summary>
     /// The call whose admission sent this one, or, a stream's admission, what opened the stream: what that call's kept result
     /// depends on, holding no authority of it.
     /// </summary>

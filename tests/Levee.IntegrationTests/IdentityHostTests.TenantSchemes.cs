@@ -85,6 +85,36 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task What_a_tenant_named_reads_handler_sends_reads_its_partition_alone()
+    {
+        var db = await DatabaseAsync();
+        var (provider, keys, tenant, other) = (Provider(), Keys(), TenantKey(), TenantKey());
+        var (name, strayed) = (Levee.SchemeName.Of(tenant, Guid.NewGuid()), Levee.SchemeName.Of(tenant, Guid.NewGuid()));
+        var (own, elsewhere) = (Levee.SchemeName.Of(tenant, Guid.NewGuid()), Levee.SchemeName.Of(other, Guid.NewGuid()));
+        Supply(name, provider);
+        Supply(strayed, provider);
+        Supply(own, provider);
+        Supply(elsewhere, provider);
+        // Each answers what its handler reads through another read: one in its own partition, one in another's.
+        TenantSchemes.Delegated[name] = own;
+        TenantSchemes.Delegated[strayed] = elsewhere;
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins(n => new ReadDelegatingScheme(n), (SuppliedProvider p) => Scheme(p))),
+            services: Reaching(keys, provider));
+
+        OfferedScheme? kept, refused;
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var schemes = scope.ServiceProvider.GetRequiredService<ExternalSchemes>();
+            (kept, refused) = (await schemes.FindAsync(name, Ct), await schemes.FindAsync(strayed, Ct));
+        }
+
+        Assert.NotNull(kept);
+        Assert.Null(refused);
+        Assert.Contains(TenantSchemes.Ran, r => r == (own, tenant));
+        Assert.DoesNotContain(TenantSchemes.Ran, r => r.Name == elsewhere);
+    }
+
+    [Fact]
     public async Task A_tenants_provider_provisioned_in_another_partition_than_its_names_is_offered_nowhere()
     {
         var db = await DatabaseAsync();
@@ -249,6 +279,9 @@ public static class TenantSchemes
 {
     public static readonly ConcurrentQueue<(string Name, string? Scope)> Ran = new();
 
+    /// <summary>The scheme a delegating read reads through, by the name it was asked.</summary>
+    public static readonly ConcurrentDictionary<string, string> Delegated = new();
+
     /// <summary>Schemes whose trust read is made for another scope than the partition their name says.</summary>
     public static readonly ConcurrentDictionary<string, bool> Misread = new();
 }
@@ -266,6 +299,22 @@ internal sealed class ReadTenantSchemeHandler : IOperationHandler<ReadTenantSche
     {
         TenantSchemes.Ran.Enqueue((operation.Name, context.Scope.Key));
         return Task.FromResult<Result<SuppliedProvider?>>(SuppliedSchemes.Answers.GetValueOrDefault(operation.Name));
+    }
+}
+
+/// <summary>A tenant's provider read through another read its handler sends, as a handler reaching another module's would.</summary>
+[Operation("identity.delegating_scheme", "sign-in", Internal = true)]
+public sealed record ReadDelegatingScheme(string Name) : IOperation<SuppliedProvider?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Name) ?? "";
+}
+
+internal sealed class ReadDelegatingSchemeHandler(Dispatcher dispatcher) : IOperationHandler<ReadDelegatingScheme, SuppliedProvider?>
+{
+    public async Task<Result<SuppliedProvider?>> HandleAsync(ReadDelegatingScheme operation, OperationContext context, CancellationToken ct)
+    {
+        var through = await dispatcher.SendAsync(new ReadTenantScheme(TenantSchemes.Delegated[operation.Name]), context.Principal, ct);
+        return through.IsSuccess ? SuppliedSchemes.Answers.GetValueOrDefault(operation.Name) : through.Error;
     }
 }
 

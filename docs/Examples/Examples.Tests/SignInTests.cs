@@ -71,6 +71,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
         // Another tenant's owner, naming acme's row in their own tenant: it isn't there to rotate.
         var rotatedByAnother = await Dispatcher.SendAsync(new ConfigureSignOn(globex, provider, "https://login.acme.example/", "levee-app", "eves"), eve, Ct);
         var reissued = await Dispatcher.SendAsync(new ConfigureSignOn(acme, provider, "https://login.elsewhere.example/", "levee-app"), ada, Ct);
+        var unreachable = await Dispatcher.SendAsync(new ConfigureSignOn(acme, Guid.NewGuid(), "http://login.acme.example/", "levee-app"), ada, Ct);
         var found = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(acme, provider)), SignIn, Ct);
         // Another tenant's name for this row's id: read in that tenant's scope, where the row isn't.
         var forged = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(globex, provider)), SignIn, Ct);
@@ -82,6 +83,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.Equal((ErrorKind.Forbidden, "scope.member"), (intoAnother.Error!.Kind, intoAnother.Error.Code));
         Assert.Equal((ErrorKind.Conflict, LeveeErrors.Conflict), (rotatedByAnother.Error!.Kind, rotatedByAnother.Error.Code));
         Outcomes.Failed(reissued, ErrorKind.Conflict, "sign_on.issuer_changed");
+        Outcomes.Failed(unreachable, ErrorKind.Validation, "sign_on.issuer_invalid");
         Assert.Equal(before, stored);
         Assert.Equal(new SignOnProvider(SchemeName.Of(acme, provider), acme, "https://login.acme.example/", "levee-app", Confidential: true), found.Value);
         Assert.True(forged.IsSuccess, forged.Error?.Message);
