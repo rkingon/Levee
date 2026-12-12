@@ -1097,6 +1097,18 @@ The Tool registered the client …, whose id leads '…', which is Levee's own (
 The Tool registered the client …, and a registered client's row holds it (IRegisteredClients, or LeveeOwner.AdoptClientAsync), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
 ```
 
+### Column not sealed
+
+```text wrap
+AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one of …'s own Sealed<…> properties: Levee reads it from the row's own column, never a value computed from it. Fix: name the property itself, r => r.<YourSecretColumn>.
+```
+
+### Declared twice
+
+```text wrap
+AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).
+```
+
 ### Found outside parent level
 
 ```text wrap
@@ -1155,6 +1167,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 
 ```text wrap
 … invited until …, which isn't after the operation's time, so no one could accept it. Fix: invite until a time ahead, context.Now.AddDays(<YourDays>).
+```
+
+### Issuer not a member
+
+```text wrap
+AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members, or is a [Secret]: the issuer the secret was entered for is read from the opened record by name and compared with the scheme's. Fix: name the member itself, c => c.<YourIssuer>, a positional parameter of … that isn't [Secret].
 ```
 
 ### List cached
@@ -1329,6 +1347,18 @@ The sign-in scheme … was added to (or taken from) the Host's schemes as it run
 
 ```text wrap
 … asked IConsents to … from a scope: a person's consents are theirs across every partition. Fix: declare the operation [Operation(..., Unscoped = true)], with no scope key.
+```
+
+### Secret not a member
+
+```text wrap
+AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members: it's read from the opened record by name, never computed. Fix: name the member itself, c => c.<YourSecret>, one of …'s positional parameters.
+```
+
+### Secret not secret
+
+```text wrap
+AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
 ```
 
 ### Undeclared

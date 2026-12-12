@@ -954,7 +954,25 @@ IdempotencyKeyLifetime is …, and … sends the app's operation under a key tha
 ### Localhost outside development
 
 ```text wrap
+AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is …: a tenant's provider reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).
+```
+
+### Localhost outside development
+
+```text wrap
 AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
+```
+
+### No source
+
+```text wrap
+AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and AddLeveeIdentity supplies no scheme as it runs, so none is ever sent. Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) { Confidential = <YourHasSecret> }); or take AddLeveeSchemeSecrets out.
+```
+
+### No store
+
+```text wrap
+AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no store of Levee's that reads a sealed column. Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping ….
 ```
 
 ### Normalizer replaced
@@ -1009,6 +1027,12 @@ The resource … offers '…', and no [assembly: AccessWord] describes it, so a 
 
 ```text wrap
 The resource … is marked for '…', which no operation declares, so a client consented to it could do nothing it names. Fix: mark it for the access words its operations declare, .LeveeResource("…", "<your.access>").
+```
+
+### Unmapped
+
+```text wrap
+AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the scheme's name), … its Sealed<<YourClientCredential>>? column.
 ```
 
 ### Untaken

@@ -20,6 +20,14 @@ namespace Levee.Identity;
 /// <param name="ClientId">The app's client id at the provider.</param>
 public sealed record ExternalScheme(string Name, string DisplayName, Uri Authority, string ClientId)
 {
+    /// <summary>
+    /// Whether the app is a confidential client there: its client secret, sealed on the provider's row
+    /// (<see cref="LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets{TRoot, TCredential}"/>), is sent with the code's
+    /// redemption, and nowhere else. Its <see cref="Name"/> is then that row's key, a <see cref="Guid"/> as <c>"D"</c> writes it.
+    /// False, the default: a public client, PKCE alone.
+    /// </summary>
+    public bool Confidential { get; init; }
+
     /// <summary>The partition a login of this scheme is provisioned in (<see cref="SignInMethods.Provisions{TOperation}"/>); null for none.</summary>
     internal string? Partition { get; private init; }
 

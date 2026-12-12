@@ -16,6 +16,9 @@ internal sealed record OfferedScheme(string Name, string DisplayName, ExternalSc
 {
     /// <summary>The issuer a supplied scheme's tokens name, exactly as its authority was answered; null for one added at start.</summary>
     public string? Authority => Supplied?.Authority.OriginalString;
+
+    /// <summary>The scope a confidential scheme's read ran in, which its secret's row is read in too; null for every other.</summary>
+    public WorkScope? Scope { get; init; }
 }
 
 /// <summary>
@@ -26,7 +29,7 @@ internal sealed record OfferedScheme(string Name, string DisplayName, ExternalSc
 /// made is never the source's, and a bound one never again a scheme added at start's.
 /// </summary>
 internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<AuthenticationOptions> authentication, IAuthenticationSchemeProvider registry, Dispatcher dispatcher,
-    LeveeUsersDb db, IHostEnvironment environment, TimeProvider time, ILogger<ExternalSchemes> log)
+    LeveeUsersDb db, IHostEnvironment environment, TimeProvider time, ILogger<ExternalSchemes> log, SchemeSecretsKept? secrets = null)
 {
     /// <summary>The ticket's property holding the authority a challenge was issued under, carried through the provider and the external cookie.</summary>
     public const string AuthorityItem = "levee.authority";
@@ -86,6 +89,9 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
 
     /// <summary>The source's answer for <paramref name="name"/> as this request resolved it, for its handler's options.</summary>
     public ExternalScheme? Resolved(string name) => _resolved.TryGetValue(name, out var offered) ? offered?.Supplied : null;
+
+    /// <summary>The scheme <paramref name="name"/> resolved to for this request, its read's scope with it; null where it resolved to none.</summary>
+    public OfferedScheme? Offered(string name) => _resolved.GetValueOrDefault(name);
 
     /// <summary>Those the Login and Logins pages list: added at start, then the source's listed names that resolve; no other.</summary>
     public async Task<IReadOnlyList<OfferedScheme>> ListedAsync(CancellationToken ct)
@@ -206,6 +212,18 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             LogMisshapen(log, name, source.Operation.Name, why);
             return null;
         }
+        WorkScope? scope = null;
+        if (scheme.Confidential)
+        {
+            // As the send just took it: the secret's row is read where the scheme's own was, never across every scope.
+            var taken = dispatcher.ScopeOf((IOperation)read.Operation, SignInCaller.Principal);
+            if (!taken.IsSuccess || taken.Value.Platform)
+            {
+                LogMisshapen(log, name, source.Operation.Name, "its read's scope couldn't be taken again for its secret");
+                return null;
+            }
+            scope = taken.Value with { ReadOnly = true };
+        }
         var held = await db.Database.SqlQuery<Holding>($"""
             select (select issuer from identity.levee_external_schemes where name = {name}) as "Bound",
               exists (select 1 from identity."AspNetUserLogins" where "LoginProvider" = {name}) as "Used"
@@ -216,7 +234,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             LogRebound(log, name, held.Bound ?? "another scheme's logins", authority);
             return null;
         }
-        return new(name, scheme.DisplayName, scheme);
+        return new(name, scheme.DisplayName, scheme) { Scope = scope };
     }
 
     private sealed record Holding(string? Bound, bool Used);
@@ -230,6 +248,14 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         if (string.IsNullOrWhiteSpace(scheme.DisplayName) || string.IsNullOrWhiteSpace(scheme.ClientId))
         {
             return "its display name or client id is empty";
+        }
+        if (scheme.Confidential && secrets is null)
+        {
+            return "it's Confidential, and no AddLeveeSchemeSecrets<TRoot, TCredential>(...) says where its secret is sealed";
+        }
+        if (scheme.Confidential && SchemeSecretsKept.Key(name) is null)
+        {
+            return "it's Confidential, and its name isn't its row's key, a Guid as \"D\" writes it";
         }
         if (scheme.Partition is not null && methods.Provisioning is null)
         {
@@ -251,7 +277,8 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     private static partial void LogUnread(ILogger logger, Exception e, string name, string operation);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Operation}'s answer isn't a scheme, as {Why}. "
-        + "Fix: make new ExternalScheme(name, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) for the name asked, a lower-case name of letters, digits, - and _, its issuer https; or answer null for none.")]
+        + "Fix: make new ExternalScheme(name, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) for the name asked, a lower-case name of letters, digits, - and _, its issuer https; "
+        + "a confidential one {{ Confidential = true }} named by its row's own Guid key, its secret sealed where services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>) names; or answer null for none.")]
     private static partial void LogMisshapen(ILogger logger, string name, string operation, string why);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: its logins are {Bound}'s, and the source answered {Authority}, so its people would sign into another provider's accounts. "
