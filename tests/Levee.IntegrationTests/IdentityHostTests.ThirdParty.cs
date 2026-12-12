@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -7,11 +9,14 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Identity;
 using Levee.Mcp;
+using Levee.Oxbow;
 using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using Oxbow;
 
 namespace Levee.IntegrationTests;
 
@@ -688,6 +693,113 @@ public sealed partial class IdentityHostTests
             + "\"<YourLine>\")], a line saying what they let an app do (LEVEE154).", undescribed.Message);
         var untaken = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration")));
         Assert.StartsWith("The resource Elsewhere is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients", untaken.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_refused_once_it_listens_never_sweeps_and_one_that_starts_does()
+    {
+        var db = await DatabaseAsync();
+        using var sweeps = new SweepsHeard();
+
+        Task refused;
+        using (var root = Traced.Root())
+        {
+            refused = sweeps.Begun(root.TraceId);
+            var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
+                map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+            Assert.StartsWith("The resource Elsewhere offers 'signed-in'", refusal.Message, StringComparison.Ordinal);
+        }
+        using (var root = Traced.Root())
+        {
+            var swept = sweeps.Begun(root.TraceId);
+            await using var started = await HostAsync(db);
+            await swept.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await started.StopAsync(Ct);
+        }
+
+        // Begun before the refusal, a sweep would meet a container being disposed, logged beside it as a database's failure.
+        Assert.False(refused.IsCompleted);
+    }
+
+    [Fact]
+    public async Task A_host_refused_once_it_listens_begins_no_job_and_logs_no_connections_failure()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"{OxbowSql.Sql}\n{LeveeSchema.ProcessJobTable()}\n{PostgresFixture.Grants}");
+        // Due as the Host starts: Levee's own upkeep, which a node that had begun work would fetch at once.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "insert into oxbow_job (kind, args) values ('levee_job_ends', '{}')");
+        var jobs = new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = db.Name }.ConnectionString;
+        // Oxbow logs that it started (its event 1) as it launches its loops, before any of them runs: heard whatever the
+        // disposal that follows a refusal cancels before it's written.
+        static bool Started((string Category, LogLevel Level, int EventId, string Message) e) => e.Category == "Oxbow" && e.EventId == 1;
+        Action<IServiceCollection> Jobs(EventLogs logs) => s =>
+        {
+            s.AddLogging(l => l.AddFilter("Oxbow", LogLevel.Information));
+            s.AddSingleton<ILoggerProvider>(logs);
+            s.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions()).AddLeveeJobs();
+        };
+
+        var refused = new EventLogs();
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
+            services: Jobs(refused), map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+        Assert.StartsWith("The resource Elsewhere offers 'signed-in'", refusal.Message, StringComparison.Ordinal);
+
+        // Oxbow works once the Host has started: refused before then, it never started, took no job, joined no queue and never
+        // led, and nothing met the Host being disposed to be logged beside the refusal as the database's failure.
+        Assert.DoesNotContain(refused.Entries, Started);
+        Assert.Equal("available 0", await OwnerScalarAsync(db, "select state::text || ' ' || attempt from oxbow_job"));
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select (select count(*) from oxbow_queue) + (select count(*) from oxbow_leader) + (select count(*) from oxbow_periodic_job)"));
+        Assert.DoesNotContain(refused.Entries, e => e.Category == "Microsoft.EntityFrameworkCore.Database.Connection");
+
+        // The same Host, started: Oxbow says so, and takes the job.
+        var started = new EventLogs();
+        await using (await HostAsync(db, services: Jobs(started)))
+        {
+            Assert.Contains(started.Entries, Started);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (await OwnerScalarAsync(db, "select attempt from oxbow_job") is (short)0 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100, Ct);
+            }
+            Assert.NotEqual((short)0, await OwnerScalarAsync(db, "select attempt from oxbow_job"));
+        }
+    }
+
+    /// <summary>A sweep begun in a trace the test asked after: its advisory lock taken, as Npgsql traces the command.</summary>
+    private sealed class SweepsHeard : IDisposable
+    {
+        private readonly ActivityListener _listener;
+        private readonly ConcurrentQueue<(ActivityTraceId Trace, TaskCompletionSource Sweep)> _asked = new();
+
+        public SweepsHeard()
+        {
+            _listener = new()
+            {
+                ShouldListenTo = source => source.Name == "Npgsql",
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+                ActivityStopped = a =>
+                {
+                    foreach (var (trace, sweep) in _asked)
+                    {
+                        if (trace == a.TraceId && a.TagObjects.Any(t => $"{t.Value}".Contains("pg_try_advisory_lock", StringComparison.Ordinal)))
+                        {
+                            sweep.TrySetResult();
+                        }
+                    }
+                },
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        /// <summary>Completed once a sweep begins in <paramref name="trace"/>, asked before anything in it runs.</summary>
+        public Task Begun(ActivityTraceId trace)
+        {
+            var sweep = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _asked.Enqueue((trace, sweep));
+            return sweep.Task;
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     [Fact]

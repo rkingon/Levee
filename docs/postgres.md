@@ -11,7 +11,8 @@ audit as a role of its own ([The drains' role](#the-drains-role)).
 
 ## You write
 
-A migration, run by the owner, that makes Levee's schema and gives each table its policy:
+A migration, run by the owner, that makes Levee's schema and gives each table its policy, `AddLeveeSchema` and
+`EnableScopeIsolation` from `using Levee.EntityFrameworkCore;`:
 
 <!-- snippet: postgres-migration -->
 ```csharp
@@ -288,7 +289,8 @@ may make it ([why the answers stay Postgres's](decisions/a-read-only-partitions-
 
 ### The Tool, whole
 
-The docs' Tool is every step above, in its order, compiled with the rest. Its host and the owner's login:
+The docs' Tool is every step above, in its order, compiled with the rest; on Levee.Identity it opens
+`using Levee.Identity;` too, for `LeveeIdentitySetup`. Its host and the owner's login:
 
 <!-- snippet: tool-owner -->
 ```csharp
@@ -571,7 +573,7 @@ database up one way:
   passwords), so a Tool that makes or grants the roles names the ones the Hosts connect as, as the docs' own reads them.
   It runs in Development from its own directory, so its own settings are read as a Host's are: what it alone needs in
   development (the web client it registers for sign-in, [Clients](sign-in.md#clients)) is
-  `src/Acme.Billing.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
+  `src/<App>.Tool/appsettings.Development.json`. Each line it writes is shown, prefixed with its name, and a Tool that
   fails stops the run. `dotnet levee dev tool -- <args>` runs it the same way, with what follows `--`, for a verb of its
   own (registering a client, a seed), against the database dev made, which it refuses until dev has set it up.
   A Tool whose own sources call `LeveeSchema.Grants` is the one that grants:
@@ -899,7 +901,9 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
    statement it makes reads the one snapshot its first took: a root and its rows read in two statements agree, whatever
    commits between ([its decision](decisions/a-read-on-one-snapshot.md)). Read only, it takes no row lock, so it's never
    refused as a serialization failure. A write runs at read committed, holding what it checked until it commits, and so
-   does a read filling a cache kept across scopes, which proves a sealed table's policy after locking the table.
+   does a read filling a cache kept across scopes, which proves a sealed table's policy after locking the table; a
+   member's or a parent's read the fill sends keeps its snapshot, its proof counting only under a lock a read it was sent
+   under (the fill, or one between) held on that database since before it began.
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
    `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held

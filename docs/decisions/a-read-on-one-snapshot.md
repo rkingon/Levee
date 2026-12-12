@@ -1,6 +1,6 @@
 ---
 status: built
-release: 0.13.0
+release: 0.13.1
 from: a consumer
 ---
 
@@ -11,7 +11,9 @@ first took, whoever the caller (a guest, a member, the platform, a client): a ro
 agree. Read only, it takes no row lock, so it's never refused as a serialization failure. A write keeps read committed, as
 do the transactions Levee opens apart from an operation (the start's checks, a grant's own writes, the Tool's adoption of
 a client), and a read filling a cache kept across scopes, which proves a sealed table's policy after locking the table:
-a snapshot taken before the lock would see the policy as it was. And a live stream's push whose render is refused `store.stale` is rendered again while the push is in hand,
+a snapshot taken before the lock would see the policy as it was. A member's or a parent's read the fill sends keeps its
+one snapshot, so it proves the table only under a lock a unit it was sent under took before that snapshot, on the same
+database: the fill's own, which holds it until the fill ends; elsewhere its proof is withheld. And a live stream's push whose render is refused `store.stale` is rendered again while the push is in hand,
 three renders in all, since a push made from one subscription item has no catch-up to make it later; stale every time, the
 stream ends for the browser to open again, which `LiveRetry` paces, rather than for good. Only a render's refusal: a
 subscription that fails `store.stale` ends with `levee:closed` as before.

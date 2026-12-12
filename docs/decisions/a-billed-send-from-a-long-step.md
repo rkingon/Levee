@@ -1,6 +1,6 @@
 ---
 status: built
-release: 0.13.0
+release: 0.13.1
 from: a consumer
 ---
 
@@ -24,6 +24,8 @@ send was refused there; a vendor call that runs for minutes and bills is exactly
 
 Not taken: holding a held socket's step to its job's attempt as well as its claim. The attempt's hold
 (`levee_oxbow_hold_attempt`) holds only a transaction running as its job's own caller, and a socket's holder writes as
-its connection's; held so, every write of the socket was refused as superseded. The claim is the socket's fence for its
-writes and its credential handovers alike, exclusive while it's renewed, so it fences its billed sends too; a fence on
-the job's attempt as well is a change to the schema's hold, of its own.
+its connection's; held so, every write of the socket was refused as superseded. And the claim leaves no send to fence: the
+send's record is written in a transaction whose first act holds the claim's row for share and refuses it unless it's
+still this holder's and unexpired, so a holder whose claim lapsed with no successor yet, or was taken over, records
+nothing and sends nothing, and no takeover commits while a record under the claim is being written. A test holds each
+case: a live claim's send recorded and sent once, a lapsed one's and a replaced one's neither.

@@ -86,6 +86,54 @@ public sealed class FragmentRulesTests
         Assert.All(Messages(output), m => Assert.Contains(fix, m, StringComparison.Ordinal));
     }
 
+    // --- a rendered region (LEVEE179) ---
+
+    [Theory]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\"><p>Loading</p></HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=\"@true\" Get=\"@(NoteList.For(Tenant))\">\n    <NoteList Tenant=\"@Tenant\" />\n</HxRegion>", "@(NoteList.For(Tenant))")]
+    [InlineData("<Levee.Web.HxRegion Rendered=\"@(true)\" Get=\"@NoteList.For(Tenant)\"><HxRegion Get=\"@Tally.For(Tenant)\"><p>Counting</p></HxRegion></Levee.Web.HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=\"true\">@Tenant</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">@(Tenant)</HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=@(true)>@(Tenant)</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
+    [InlineData("@(\"@code {\")<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">Loading</HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=@(true) Get=@(NoteList.For(Tenant))>@(Tenant)</HxRegion>", "@(NoteList.For(Tenant))")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(\"acme\")\" Rendered=\"true\"><p>Loading</p></HxRegion>", "@NoteList.For(\"acme\")")]
+    public async Task A_rendered_region_given_content_is_refused_where_its_rendered(string markup, string get)
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n<p>Notes</p>\n" + markup)));
+
+        var error = Assert.Single(output.Errors, d => d.Id == "LEVEE179");
+        var message = error.GetMessage(CultureInfo.InvariantCulture);
+        Assert.StartsWith("Home.razor's <HxRegion> is given Rendered and content", message, StringComparison.Ordinal);
+        Assert.Contains($"Fix: give it no content, <HxRegion Get=\"{get}\" Rendered=\"true\" />", message, StringComparison.Ordinal);
+        Assert.Equal(2, error.Location.GetLineSpan().StartLinePosition.Line);
+        Assert.StartsWith("Rendered", markup[(error.Location.SourceSpan.Start - "@page \"/\"\n<p>Notes</p>\n".Length)..], StringComparison.Ordinal);
+    }
+
+    /// <summary>What the markup doesn't prove is content beside a rendered fragment is the region's to refuse as it renders.</summary>
+    [Theory]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\" />")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">\n@code { private const string Example = \"(\"; }\n</HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\"></HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">\n    @* The list, rendered with the page. *@\n</HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"false\"><p>Loading</p></HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"@(false)\"><p>Loading</p></HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"@painted\"><p>Loading</p></HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\"><p>Loading</p></HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\" ChildContent=\"@body\" />")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\"><HxRegion Get=\"@Tally.For(Tenant)\" Rendered=\"true\" /><p>Loading</p></HxRegion>")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\"></HxRegion><HxRegion Get=\"@Tally.For(Tenant)\"><p>Counting</p></HxRegion>")]
+    [InlineData("@(\"<HxRegion Rendered=\\\"true\\\">An example</HxRegion>\")")]
+    [InlineData("@code { private const string Example = \"<HxRegion Rendered=\\\"true\\\">An example</HxRegion>\"; }")]
+    [InlineData("@code {\n    // Ends nothing: }\n    private const string Example = \"<HxRegion Rendered=\\\"true\\\">An example</HxRegion>\";\n}")]
+    [InlineData("@{ var example = \"<HxRegion Rendered='true'>An example</HxRegion>\"; }\n<pre>@example</pre>")]
+    public async Task A_rendered_region_the_markup_doesnt_prove_was_given_content_builds_clean(string markup)
+    {
+        var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n" + markup)));
+
+        Assert.DoesNotContain(output.Errors, d => d.Id == "LEVEE179");
+    }
+
     [Fact]
     public async Task Every_attribute_of_an_element_is_read_through_razors_expressions()
     {

@@ -5,11 +5,9 @@
     <h1 class="font-heading text-2xl font-semibold">Notes</h1>
     <NoteForm Tenant="@Tenant" />
     <x-saved class="text-sm text-muted-foreground"><output></output></x-saved>
-    @* One stream per page. The list is in the first paint, and the stream pushes it again each time notes change. *@
+    @* One stream per page. The list is the first paint, rendered with the page, and the stream pushes it again each time notes change. *@
     <HxLive Stream="@($"/{Tenant}/notes/live")">
-        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">
-            <NoteList Tenant="@Tenant" />
-        </HxRegion>
+        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" Rendered="true" />
     </HxLive>
 </main>
 

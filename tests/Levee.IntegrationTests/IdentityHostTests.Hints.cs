@@ -50,6 +50,35 @@ public sealed partial class IdentityHostTests
         Assert.False(Outbox.Codes.ContainsKey(email.ToLowerInvariant()) || Outbox.Codes.ContainsKey(phone), "A hint sent a code.");
     }
 
+    [GeneratedRegex("<input id=\"(?:email|passkey-address|name)\"[^>]*>")]
+    private static partial Regex AddressField();
+
+    // type="email" would have the browser refuse a mailbox not in ASCII before the server, which takes it, ever saw it.
+    [Fact]
+    public async Task An_email_field_is_text_with_the_email_keyboard_and_a_mailbox_not_in_ascii_signs_in()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.Passkeys().Passwords()));
+        using var http = Client(app);
+        var address = $"ασ.{Guid.NewGuid():N}@example.test";
+
+        var login = AddressField().Matches(await http.GetStringAsync("Identity/Account/Login", Ct)).Select(m => m.Value).Where(f => f.StartsWith("<input id=\"email\"", StringComparison.Ordinal));
+        var register = AddressField().Matches(await http.GetStringAsync("Identity/Account/Register", Ct)).Select(m => m.Value);
+        var prefilled = await PrefilledAsync(http, Hinted(address));
+        var tokens = await CodeSignInAsync(http, address);
+
+        var fields = login.Concat(register).ToList();
+        Assert.Equal(3, fields.Count);
+        Assert.All(fields, field =>
+        {
+            Assert.Contains(" type=\"text\" inputmode=\"email\" autocomplete=\"email\" autocapitalize=\"off\" spellcheck=\"false\"", field, StringComparison.Ordinal);
+            Assert.DoesNotContain("type=\"email\"", field, StringComparison.Ordinal);
+        });
+        Assert.Equal((address, null), prefilled);
+        var who = await SendAsync(http, "identity.whoami", new { }, tokens.GetProperty("access_token").GetString());
+        Assert.Equal(address, (await FindAsync(app, who.Body.GetProperty("subject").GetString()!))!.Email);
+    }
+
     [Theory]
     [InlineData("+call12345678")]
     [InlineData("(-+12345678)")]

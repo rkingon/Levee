@@ -970,3 +970,23 @@ The access word '…' is described in …, and no operation of … declares it: 
 ```text wrap
 … answers …, which is [Cached], but it reads …, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. Fix: take [Cached] off …; or read the address in an operation of its own that isn't [Cached]
 ```
+
+## LEVEE178: Guests sign in as a record the app marks
+
+```text wrap
+AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: mark the guest's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] … sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+```
+
+```text wrap
+AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: …
+```
+
+```text wrap
+AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```
+
+## LEVEE179: A rendered region is its fragment alone
+
+```text wrap
+… is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). Fix: give it no content, <HxRegion Get="…" Rendered="true" />; or drop Rendered, and the content is its first paint
+```

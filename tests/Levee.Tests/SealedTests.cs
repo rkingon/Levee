@@ -33,7 +33,7 @@ public sealed class SealedTests
     {
         static Sealed<PrintedKey> Loaded(bool platform) =>
             (Sealed<PrintedKey>)((ISealed)Sealed<PrintedKey>.Read([1])).Bind([1], new SealedSlot("app", "public", "keys", "key", Guid.CreateVersion7()), null,
-                typeof(object), null, platform);
+                typeof(object), null, platform, withheld: false);
 
         Assert.True(Http.ProviderCredential.Bearer(Loaded(platform: true), k => k.Key).Platform);
         Assert.True(Http.ProviderCredential.Signed([Loaded(platform: true), Loaded(platform: true)], k => k.Key).Platform);

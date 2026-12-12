@@ -1,5 +1,101 @@
 # Changelog
 
+## 0.13.1 (2026-12-11)
+
+What 0.13.0's two trials and its workers found, answered. Moving the scaffold to Levee.Identity is steps that each build and pass their tests, its MCP line compiles, and a sign-in code in development is shown by a compiled outbox of the app's own; a Host refused as it starts does no work and logs nothing beside its refusal, now that sign-in's sweep and Oxbow 1.0.1's queues wait for it to have started. Guests declared with no record to sign in as, or one that lost its mark, are refused in the build; an email field takes any mailbox; the owner's transaction is spared its TLS check only by the source that made it, and a pinned read under a fill kept across scopes proves its credential under a held lock. A region's first paint can be its fragment, rendered with the page (`HxRegion Rendered`), so it isn't fetched again on load.
+
+**Upgrading:**
+
+- **A Host or test that declares guests (`o.SignIn.Guests`) and maps tokens by the generated `LeveeSignIn.Principal` marks
+  its guest's record, refused otherwise (LEVEE178):** add `[SignedIn(Caller.Guest)]` to its `IGuestPrincipal`, or declare
+  one marked so, beside its other `[SignedIn]` records. Its guests' calls were answered 401 before.
+- **An app that pins Oxbow's packages itself moves them to 1.0.1:** `Oxbow`, `Oxbow.EntityFrameworkCore` and
+  `Oxbow.DataProtection`, the version `Levee.Oxbow` and `Levee.Testing` now take.
+- **A test that starts a Host's hosted services by hand, not through the Host, says the Host has started for its jobs to
+  run and sign-in's sweep to begin:** Oxbow 1.0.1 works its queues, and sign-in's sweep starts, once
+  `IHostApplicationLifetime.ApplicationStarted` fires, which only the Host's own start does. Start the Host, or call
+  `NotifyStarted()` on its lifetime (`Microsoft.Extensions.Hosting.Internal.ApplicationLifetime`) once the services have
+  started.
+- **A region adopting `Rendered="true"` loses its content, refused otherwise (LEVEE179):** remove the placeholder or the
+  child component between its tags, `<HxRegion Get="@NoteList.For(Tenant)" Rendered="true" />`. A region keeping its placeholder omits
+  `Rendered`.
+
+### Levee.EntityFrameworkCore
+- **A member's or a parent's read sent under a read kept across scopes proves a credential the platform's only under a
+  lock taken before its snapshot:** its repeatable-read snapshot predates its own lock on the credential's table, so its
+  proof counts where the fill (or a read between) holds that table on the same database and connection settings; on
+  another database (a connection chosen per call) the platform's credential is refused before it opens, where a policy
+  changed in between could have been read as it was. See
+  [the decision](docs/decisions/a-platforms-connection-sent-under-a-read-kept-for-everyone.md).
+- **The owner's transaction across scopes is judged by the data source that opened it:** `LeveeOwner.AcrossScopesAsync`
+  exempts an unverified connection only where `LeveeDataSource.Create` made its data source and let it connect unverified
+  (in Development, or `VerifiedElsewhere`). A connection opened by hand with the same settings as such a source, or from
+  one made unverified outside Development with no reason, is refused, where its settings alone had exempted it.
+
+### Levee.Oxbow
+- **Oxbow 1.0.1: a Host refused as it starts begins no job:** `Levee.Oxbow` and `Levee.Testing` depend on Oxbow 1.0.1,
+  where they depended on 1.0.0. Oxbow checks its schema as the Host starts and works its queues once it has started, so
+  a check that refuses once the Host listens leaves a due job (Levee's `levee_process_keys` and `levee_job_ends` among
+  them) untaken, and nothing is logged beside the refusal as the database's failure
+  ([the decision](docs/decisions/a-refused-start-logging-the-databases-failure.md)).
+
+### Levee.Identity
+- **A mailbox not in ASCII (`ασ@example.test`) can be sent a code:** the sign-in and account pages' email fields are text
+  with the email keyboard and autofill (`inputmode="email" autocomplete="email"`), where `type="email"` had the browser
+  refuse the address before the server, which takes it, saw it.
+- **A Host refused as it starts never sweeps:** sign-in's sweep waits for the Host to have started, so a check that refuses once it listens is no longer logged beside a database connection's failure from a sweep meeting the Host being disposed ([the decision](docs/decisions/a-refused-start-logging-the-databases-failure.md)).
+
+### Levee.Web
+- **[A region whose first paint is its fragment, rendered with the page](docs/web.md#what-a-region-shows-first):**
+  `<HxRegion Get="@NoteList.For(Tenant)" Rendered="true" />` renders `Get`'s component itself, with the values its `For`
+  was given, inside the page's request and as its caller, and never fetches it as it's shown: no `load` trigger, and on a
+  plain region no `hx-get` (an `HxButton` inside still morphs it). With `Push` or `Live` it's that live region's first
+  paint, the fragment no longer written twice. Given content too, it refuses to render. Regions written as before are
+  unchanged. See [the decision](docs/decisions/a-region-rendered-with-its-page.md).
+
+### Levee.Http
+- **The refusal says why:** a credential refused that way is named as the platform's, read where nothing held its table,
+  with what to read it through instead.
+
+### Levee.Cli
+- **`dotnet levee generate form` writes an email field (`Format = "email"`) as text with the email keyboard and
+  autofill** (`inputmode="email" autocomplete="email"`), where `type="email"` had the browser refuse a mailbox not in
+  ASCII before the app saw it, so a form takes the same mailboxes sign-in does. A form already generated keeps its field.
+- **`dotnet levee generate live` writes its page's region rendered with the page:** `<HxRegion ... Push="..." Rendered="true" />`,
+  in place of the list component written again as its content.
+
+### Levee.Analyzers
+- **[LEVEE178](docs/rules.md#levee178-guests-sign-in-as-a-record-the-app-marks): guests declared where the app's records
+  mark none for them are refused at build.** A Host (or a test composing one) calling `o.SignIn.Guests(...)` whose
+  `[SignedIn]` records, its own or its Composition's, hold no `[SignedIn(Caller.Guest)]` built and started, and every call
+  a guest made was 401. So is one whose guest's record (an `IGuestPrincipal`) is unmarked, named in the message, while
+  every mapping the Host writes is the generated `LeveeSignIn.Principal`. Only an app already broken that way is refused:
+  one that makes its guests' principal itself, maps by a mapping of its own, or marks no record at all, isn't judged. See
+  [the decision](docs/decisions/guests-declared-with-no-record-to-sign-in-as.md).
+- **[LEVEE179](docs/rules.md#levee179-a-rendered-region-is-its-fragment-alone): a rendered region given content is
+  refused at build.** `<HxRegion ... Rendered="true">` with content between its tags, which it would never show.
+
+### Docs
+- **A held socket's billed send is fenced by its claim alone, and why that's enough:** the decision on a billed send from
+  a long step says why no fence on the job's attempt is needed beside it (the claim is held and checked in the send's own
+  record transaction), and a test holds a lapsed and a replaced claim to recording and sending nothing.
+- **[Antiforgery](docs/web.md#antiforgery):** a refused request is answered by its kind: htmx gets the problem, `antiforgery.invalid`; a plain form's post the 400 alone, its body the app's status page's.
+- **[Third-party clients](docs/clients.md#third-party-clients) in Clients, catalog & MCP:** a client's metadata document,
+  dynamic registration and the marked resource, pointing to Sign-in where they're whole.
+- **[Sign-in in development](docs/sign-in.md#in-development): a sign-in code read from a development outbox:** the mail port chosen by `Providers:Mail`, the vendor's adapter in production and an outbox adapter in Development, its directory a settings record and its time the `TimeProvider`'s, each send written once and whole before it's there, its file its owner's alone.
+- **[Sign-in, from the scaffold](docs/sign-in.md#from-the-scaffold): each step builds and its tests pass:** what sign-in sends (its operations, handlers, mail port and the policy's grant to `levee.identity`) comes with the tests LEVEE127 asks for, before the Host names it, and the tests' store and the Host's identity login come before the Host reads them; the web step says what its tests take.
+- **The guides name the namespace a snippet's types come from where the scaffold doesn't import it:** `using
+  Levee.Identity;` for `AddLeveeIdentity` and `LeveeIdentitySetup` (the Host, the Tool, the test fixture) and `using
+  Levee.EntityFrameworkCore;` for a migration's `AddLeveeSchema`.
+- **[Sign-in, from the scaffold](docs/sign-in.md#from-the-scaffold), the Host:** its MCP takes `request.User is { } user ? LeveeSignIn.Principal(user) : null`, where the step's unguarded call didn't compile on a nullable user.
+- **[`LeveeSignIn.SignOut`](docs/web.md#signing-in) and antiforgery:** the result checks no token itself, but the web
+  checks the page's on the app's endpoint as on any post, so a form posting to it carries one; a GET that signs out
+  whoever asks is still logout CSRF.
+- **[Clients](docs/sign-in.md#clients) and [in development](docs/postgres.md#in-development):** the Tool's development settings are `src/<App>.Tool/appsettings.Development.json`, not another app's path.
+
+### Repository
+- **An installation of 0.13.0 is upgraded from in the tests:** its schema, grants and drain as its own CLI prints them.
+
 ## 0.13.0 (2026-12-11)
 
 What a person signs in as, beyond the code, and what a consumer's stage found its reads and its funnel missing, each shaped for every app. An operation reads its caller's verified addresses by kind, each confirmed or vouched for, and the platform finds who holds one; a Tool seeds a person by an address in the form sign-in compares, so a seed signs in by a code as anyone does; a client's `login_hint` prefills the sign-in page. An access word is described once, and the consent page reads that line and says how the client became known and that no one verified it. A web makes its guest on its own server the moment a visitor first needs one, with no redirect and no page, merges it into the person who signs in, and every sign-in hop is a redirect; the app names its sign-in path, an endpoint signs someone out, and a sign-in that didn't finish is tried again from where the app began it. A feed's page says rows are still to come, and a cursor starts at now; a read sees one snapshot, and a live page outlasts a read that raced a write; concurrent misses of a kept read in a process share one fill, and a long step's adapter makes a billed send. A post fragment's parameter the form can't bind is refused in the build.
@@ -184,97 +280,3 @@ What a person signs in as, beyond the code, and what a consumer's stage found it
 - **What 0.13.0's trial found unsaid:** how a sign-in code is seen in development (the app's own adapter; Levee sends no
   mail), `guests: true` among the scaffold's steps to Levee.Identity, the https a Host taking third-party clients serves,
   and a feed's migration ending with `HoldAggregates` where its table is an aggregate's.
-
-## 0.12.2 (2026-12-10)
-
-What a consumer's stage and connectors found wrong in 0.12, fixed. Levee's scope functions are no longer anyone's to run but the roles Levee grants them to, so a login an app grants `SELECT` on its tables (a reporting or CDC reader) can't read across partitions by setting Levee's settings; and `Postgres:Logins:<login>:MaxConnections` holds a login's connections within a Host to one ceiling, across the pools Levee makes for it. A connector asking `openid`/`profile` is taken as OpenID Connect defines them, a bearer token is read from the header alone so a signed form callback keeps its bytes, and the provider answers an error it can't send back, a sign-out with nowhere to return and a web's failed callback with pages of its own. A post fragment's nullable field binds, a web's start checks its own images, a live page whose subscription is done stops reopening it, and an open dialog survives a morph. 0.13.0's roadmap, from the same consumer's list, is on the roadmap.
-
-**Upgrading:**
-
-- **A bearer token goes in the `Authorization` header:** a client of a Host on Levee.Identity that sent its access token as
-  a form field or in the query (`access_token=`), which Levee never documented, sends it as `Authorization: Bearer`; it's
-  otherwise unauthenticated.
-- **A login of the database's own that read an isolated table is refused once the owner's grants run:** `levee_scope()`
-  and `levee_platform()` are revoked from PUBLIC, so such a login (a reporting or CDC reader that set `levee.scope` or
-  `levee.platform`) read every tenant's rows, and its read is now denied; it reads through an operation, or, for what
-  the app did, a drain's product events. A role that owns a writer of Levee's apart from the functions' owner is granted
-  them first (`grant execute on function levee_scope(), levee_platform() to <role>`), or its next write in a scope is
-  refused. The grants, and `UpgradeLeveeSchema()`, refuse while another role's grant still lets PUBLIC run either, naming the fix
-  ([why](docs/decisions/a-login-not-levees-reads-no-isolated-row.md)).
-
-### Levee.EntityFrameworkCore
-- **PUBLIC loses its default execute on Levee's scope functions:** the schema, its upgrade and the grants each revoke it,
-  so a role runs them only where it's granted them (the runtime role, by the grants) or owns them; a shared table stays
-  readable by a login granted it ([Footholds](docs/security.md#footholds)).
-- **`Postgres:Logins:<login>:MaxConnections` holds a Host's process to that many of a login's connections:** split
-  between the operations' pool and one connection kept for Levee's writes beside an operation, at least 3; the start
-  refuses two data sources of one login, and `LeveeDataSource.Create` refuses a ceiling over an unpooled data source or
-  a host list. Unset, nothing changes ([A login's connections](docs/postgres.md#a-logins-connections)).
-- **A context's connection is judged and held as the data source that made it, never by its settings:** one
-  `SetDbConnection` puts in place, from a pool of identical settings, takes neither its provider's `VerifiedElsewhere`
-  nor its place under the ceiling; a separate context's, the signal listener's and the start's isolation check's are
-  judged for TLS before they open, as an operation's is.
-- **The connection Levee writes beside an operation's is its data source's twin wherever the provider took the data
-  source from:** a context configured with `UseNpgsql()` and a registered data source took a clone instead.
-
-### Levee.AspNetCore
-- **A subscription's stream ends with `completed`** when its handler ended it on its own: never for a failure, nor while
-  the host stops ([Subscriptions](docs/subscriptions.md#over-http)).
-
-### Levee.Identity
-- **A connector asking `openid` and `profile` connects:** they're never access words, so one asking only those is asked
-  for the resource's every word, as one asking none is; `openid` granted gives it an ID token naming the member by `sub`
-  alone, with `auth_time`, its `sid` the consent's, so it signs no browser out unasked; `profile` adds nothing. A client already registered or kept from its
-  metadata document asks for them as it is ([why](docs/decisions/a-connector-asking-openid-and-profile.md)).
-- **A bearer token is read from the `Authorization` header alone:** never from a form body or the address, so a vendor's
-  form-encoded callback keeps the bytes its signature is over; a token sent in a form or the address authenticates no
-  one ([why](docs/decisions/a-bearer-token-read-from-its-header-alone.md)).
-- **An error at `connect/authorize` or `connect/endsession` that can't go back to its client is a page to a browser:** the
-  error, its description and the trace id on the sign-in layout, with OpenIddict's status, where it was bare text
-  ([why](docs/decisions/a-provider-error-with-no-client-to-return-to.md)).
-- **A sign-out that names nowhere to return lands on the provider's signed-out page** (`/Identity/Account/SignedOut`),
-  where it landed on `/`, a 404 on a Host; its confirmation page is reached under the Host's path base
-  ([why](docs/decisions/signing-out-with-nowhere-to-return.md)).
-- **With third-party clients, the identity login's least is 4:** sign-in's sweep holds a connection for its run while it
-  takes another, as a consent does for its turn, so a Host whose identity login has a ceiling and pools fewer than three
-  for sign-in is refused as it starts ([A login's connections](docs/postgres.md#a-logins-connections)).
-
-### Levee.Client
-- **`LeveeClient` reads `completed` as a subscription's end**, telling a subscription that's done from a stream that
-  closed.
-
-### Levee.Web
-- **A sign-in that doesn't finish at `/signin-oidc` is a page to start again from:** the provider's refusal, or a
-  callback without its state, is a page of the web's with a link back to where it began (a guest's as a guest's) and the
-  trace id, 400, or 502 where the provider was out of reach or failed, where it was a 500 ([why](docs/decisions/a-provider-error-at-a-webs-callback.md)).
-- **A post fragment's nullable field (`int?`, `DateOnly?`) binds:** sent, it's read as its type; sent empty, it's null;
-  not sent, the parameter is left as it was. A repeated field's empty values are null in place, and fields a base
-  component declares bind too ([the decision](docs/decisions/a-post-fragments-nullable-field.md)).
-- **A web's start is held to its own images:** its project's, its root component's and those of the Web projects they
-  reference, not the process's entry assembly's (unless its application is named for no assembly), so a test project
-  that references two webs starts each ([the decision](docs/decisions/a-webs-start-held-to-its-own-images.md)).
-- **A live page whose subscription is done stops for good:** what changed before is sent, then `levee/completed`, which
-  the runtime closes the stream on with nothing shown, rather than open it again after every retry
-  ([the decision](docs/decisions/a-live-page-whose-subscription-is-done.md)). A browser that says it's someone else
-  as the last push renders is sent none of it, and its stream closes as any caller changed does.
-- **An open modal `<dialog>` stays open across a morph:** its `open` is the browser's, so a push into the region it's in
-  no longer hides it while it's still modal, leaving the page inert; a nonmodal dialog's `open` is still the server's
-  ([the decision](docs/decisions/a-dialog-open-across-a-morph.md)).
-
-### Docs
-- **[Roadmap](docs/roadmap.md):** 0.13.0 takes a caller's verified addresses read by kind and who holds one found, a person
-  made by the Tool, an access word described once, and `login_hint`; a feed's pending rows and a cursor at now, one fill per
-  kept read, a billed send from a long step and a read on one snapshot if there's room. Each is an open decision; what a
-  consumer asked that Levee already gives a way to, or that one app alone needs, is held, each linked from its guide.
-- **[Sign-in](docs/sign-in.md):** a sign-in page an app replaces at its path is its own, handlers and all: a Login of the
-  app's posts its code forms to Levee's Code page and has no password or passkey handler; the layout restyles every page.
-- **[Roadmap](docs/roadmap.md):** 0.13.0 takes a fragment's post parameter it can't bind, refused as the web starts, an
-  open decision.
-- **Deploying says what 0.12.2 asks of an upgrade:** no migration; the Tool's grants close the scope functions.
-- **[`dotnet levee dev` failing with many worktrees on macOS](docs/decisions/dev-with-many-worktrees-on-macos.md):**
-  held as the SDK's: macOS's file-system event streams, shared by every process, run out, and `dotnet watch` retries
-  without end; `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs.
-
-### Repository
-- **The development-CA stand-in example's test holds its certificate within its authority's validity,** so it no longer
-  fails when the clock crosses a second between the two.

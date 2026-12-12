@@ -3632,3 +3632,66 @@ internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOpera
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE178: Guests sign in as a record the app marks
+
+A guest's token names its caller a guest (`levee_caller` = `guest`), and the generated mapping (`LeveeSignIn.Principal`)
+makes it the app's `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` the dispatcher holds to the guest's own
+partition. An app that declares guests (`o.SignIn.Guests(...)` on `AddLeveeIdentity`) and marks no guest's record still
+builds and starts, and its provider still issues guests their tokens; the mapping, having no record of that kind, makes
+each token no one, so every call a guest makes is answered 401. So in a Host, or a test that composes one, a `Guests(...)`
+call is refused where the app maps its tokens by its `[SignedIn]` records (its own, or its Composition's) and none is a
+guest's. An `IGuestPrincipal` record left unmarked is no guest's either: the message names it, and its Fix is the mark,
+where the others are (moved there if it isn't), with the guest's shape where the record hasn't it.
+
+It's judged where the build sees the mapping and the records together. A guest's principal the Host makes in a mapping of
+its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest) isn't judged. Neither is an
+unmarked one in its Composition unless the Host's mappings (each delegate it writes that answers a principal: `/ops`'s,
+MCP's, followed into the Host's own methods) reach nothing but `LeveeSignIn.Principal`: a mapping of the Composition's, a
+principal read from anywhere else, or no mapping in the Host at all, may make it in code the build can't see. A test's
+fixtures in TestSupport are the app's own as its Composition is: a mapping taken from them may make a guest's record
+there. An app that marks no record at all, mapping by hand, isn't judged; nor is `Guests(...)` called from a Composition,
+which sees neither its Host's records nor its mapping. A guest's record with guests not declared is the app
+having turned them off: a token issued before still maps until it lapses, and the provider makes no more.
+
+```csharp
+// Wrong: guests declared in the Host, and its Composition marks a person, never a guest
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .Passkeys()
+    .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)));
+
+// Right: the guest's record, in Composition beside the others, marked
+[SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
+internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+```
+
+The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
+what a guest is, [Guests](sign-in.md#guests).
+
+## LEVEE179: A rendered region is its fragment alone
+
+`<HxRegion Get="..." Rendered="true">` renders its fragment with the page, as its first paint: `Get`'s component, given
+the values its `For` was given, loading as the page's caller. Content written between its tags would never show, and the
+region refuses it as it renders; so in a web's markup a region written `Rendered="true"` with content between its tags is
+refused where it says `Rendered`.
+
+Only what the markup proves is judged: a `Rendered` that isn't a literal `true` (`@painted`), content given as an
+expression (`ChildContent="@body"`, which may be null), and markup a C# string makes are the region's to refuse as it
+renders.
+
+```razor
+@* Wrong: rendered with the page, and a placeholder it would never show *@
+<HxRegion Get="@NoteList.For(Tenant)" Rendered="true">
+    <p>Loading</p>
+</HxRegion>
+
+@* Right: its first paint is the list itself *@
+<HxRegion Get="@NoteList.For(Tenant)" Rendered="true" />
+
+@* Right: a placeholder until the list it fetches once it's shown arrives *@
+<HxRegion Get="@NoteList.For(Tenant)">
+    <p>Loading</p>
+</HxRegion>
+```
+
+What each kind of region shows first is in [Fragments](web.md#fragments).

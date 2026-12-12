@@ -1867,6 +1867,12 @@ A billed send's record would be written somewhere else than the operation's own 
 … reached …'s OAuth grant for a connection, but it's a platform operation, whose scope is every tenant's, and a grant is kept in one scope. Fix: send it from an operation in the connection's own scope (an IScopedOperation whose ScopeKey is the connection's tenant), or Unscoped = true for a connection no tenant owns.
 ```
 
+### Platforms unheld across scopes
+
+```text wrap
+… … carries …'s credential, from a table whose policy …'s snapshot showed only the platform writes, but … read it held to a member or a parent, in a snapshot taken before its own lock on that table, and no read it was sent under held the table there since before then: …, the read kept AcrossScopes it's sent under, holds it only through its own connection settings and database, and … read elsewhere, so the policy may have changed in between, and it's refused before anything is sent. Fix: read the credential through the same connection settings as …, or in … itself or a Platform = true read it sends, which hold the table as they prove it.
+```
+
 ### Primary propagates
 
 ```text wrap
@@ -2005,4 +2011,10 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 
 ```text wrap
 <Picture> is given …, which isn't in the web's built images (…), so it has no file to show. Fix: publish the web again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it references, and deploy wwwroot/dist whole; an image is named only by its component's generated member (<YourComponent>.Images.<YourImage>), never made by hand.
+```
+
+### Region rendered with content
+
+```text wrap
+<HxRegion> showing … is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show. Fix: give it no content, <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Rendered="true" />; or drop Rendered, and the content is its first paint; LEVEE179 refuses this in the build.
 ```

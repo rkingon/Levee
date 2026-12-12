@@ -121,6 +121,13 @@ public sealed class ProviderCredential
     internal bool Platform => (Place == CredentialPlace.Signed ? Sources : Source is null ? [] : [Source]) is { Count: > 0 } opened
         && opened.All(s => s.Platform);
 
+    /// <summary>
+    /// Whether it would be the platform's but for a table its unit couldn't hold as it read it (<see cref="ISealed.Withheld"/>):
+    /// every credential it opens the platform's or so withheld, and one withheld.
+    /// </summary>
+    internal bool Withheld => (Place == CredentialPlace.Signed ? Sources : Source is null ? [] : [Source]) is { Count: > 0 } opened
+        && opened.All(s => s.Platform || s.Withheld) && opened.Any(s => s.Withheld);
+
     internal IReadOnlyList<SealedPart> Selected { get; } = [];
 
     internal CredentialPlace Place { get; }

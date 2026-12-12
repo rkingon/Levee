@@ -77,7 +77,7 @@ internal enum LiveEventKind
 
 /// <summary>A page that follows a subscription, as the page's caller, over one stream of server-sent events.</summary>
 [Brief("A live screen",
-    Shape = "Start from dotnet levee generate live <Page> --from <Subscription>. One stream per page: LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))); <HxLive Stream=\"...\"> around <HxRegion Get=\"@NoteList.For(Tenant)\" Push=\"@NoteEvents.Changed\">.",
+    Shape = "Start from dotnet levee generate live <Page> --from <Subscription>. One stream per page: LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))); <HxLive Stream=\"...\"> around <HxRegion Get=\"@NoteList.For(Tenant)\" Push=\"@NoteEvents.Changed\" Rendered=\"true\" />, its first paint the list rendered with the page.",
     Index = "in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`",
     Doc = "docs/web.md#Live pages")]
 public static class LeveeLive

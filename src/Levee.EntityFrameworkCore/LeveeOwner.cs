@@ -35,10 +35,10 @@ public static class LeveeOwner
         }
         var connection = transaction.Connection
             ?? throw new InvalidOperationException("The transaction has ended: hold an open one across scopes, before its first write.");
-        // The owner's is the most privileged connection there is; the Tool's environment was judged where its data source was made.
-        if (!DatabaseTls.Relaxed.ContainsKey(DatabaseTls.Key(connection.ConnectionString)) && DatabaseTls.Weakness(connection.ConnectionString) is { } weak)
+        // The owner's is the most privileged connection there is, and a Tool has no start to judge it at.
+        if (DatabaseTls.OwnerProblem(connection) is { } unverified)
         {
-            throw new InvalidOperationException(DataSourceChecks.OwnerUnverified.Format(weak));
+            throw new InvalidOperationException(unverified);
         }
         await using var platform = connection.CreateCommand();
         platform.Transaction = transaction;

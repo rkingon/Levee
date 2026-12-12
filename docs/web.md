@@ -98,11 +98,9 @@ A page, its route a template the app's events group by:
     <h1 class="font-heading text-2xl font-semibold">Notes</h1>
     <NoteForm Tenant="@Tenant" />
     <x-saved class="text-sm text-muted-foreground"><output></output></x-saved>
-    @* One stream per page. The list is in the first paint, and the stream pushes it again each time notes change. *@
+    @* One stream per page. The list is the first paint, rendered with the page, and the stream pushes it again each time notes change. *@
     <HxLive Stream="@($"/{Tenant}/notes/live")">
-        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">
-            <NoteList Tenant="@Tenant" />
-        </HxRegion>
+        <HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" Rendered="true" />
     </HxLive>
 </main>
 
@@ -196,7 +194,8 @@ once never sees. `Fragment<TData>` renders only once the load has ended, and the
   (`return Refuse("text", "Write something first.");`), answered 422 ([Failures and 422](#failures-and-422)).
 - **What a live page's stream pushes** renders through the same load, as the page's caller, with its session's token
   while it holds
-  ([Live pages](#live-pages)); so does a fragment a page renders inline, as its region's first paint.
+  ([Live pages](#live-pages)); so does a fragment a page renders inline, as its region's first paint
+  ([below](#what-a-region-shows-first)).
 - **A fragment that sends nothing** (a form the web refuses on its own, a post that only raises an event) stays a plain
   component, its work in `OnInitialized`, which nothing renders before. The `HttpContext` is a cascading parameter, as in
   any component rendered statically; `Fragment<TData>` has it as `Http`.
@@ -206,8 +205,9 @@ Levee.Web's components wire htmx to a fragment and to the page's stream, and own
 | Component | Writes | For |
 |---|---|---|
 | `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
-| `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its content is the first paint, pushed again as the stream opens only if it changed since, and without content its stream fills it as it opens |
-| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without content) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
+| `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its first paint (`Rendered="true"`, or its content) is pushed again as the stream opens only if it changed since, and without one its stream fills it as it opens |
+| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without a first paint) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
+| `<HxRegion ... Rendered="true" />` | `hx-swap="morph:innerHTML"`, its marker; no `hx-get` of its own | a region whose first paint is its fragment itself, rendered with the page, which it never fetches as it's shown; with `Push` or `Live`, that live region's first paint ([below](#what-a-region-shows-first)) |
 | `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows; its URL says what each pushed region's first paint loaded (`levee-seen`) |
 | `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
 | `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
@@ -217,6 +217,41 @@ Each is given what isn't htmx's (`class`, `id`); given `hx-get`, `hx-target`, `h
 to render, and the build refuses the attribute first
 ([LEVEE035](rules.md#levee035-htmx-is-wired-by-leveewebs-components-to-typed-fragments)). What stays the markup's own
 is `hx-target="this"` and `hx-target="closest x-tag"` naming an element of the web's.
+
+### What a region shows first
+
+One of three, which Levee can't tell apart, so the page says which:
+
+- **A placeholder,** its content, until the fragment it fetches once it's shown arrives: what a page shows that waits on
+  the platform ([A page that waits on the platform](#a-page-that-waits-on-the-platform)).
+- **What the page already has,** on a live region: its content, pushed again as the stream opens only if it changed since
+  (`Push`), or fetched again on the stream's signal (`Live`), once as it follows and on each change.
+- **The fragment itself,** rendered with the page: `Rendered="true"`, and no content.
+
+<!-- snippet: web-region-rendered -->
+```razor
+@page "/{tenant}/overview"
+
+<main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
+    <h1 class="font-heading text-2xl font-semibold">Overview</h1>
+    @* The chart is the first paint, rendered with the page; the region fetches nothing once it's shown. *@
+    <HxRegion Get="@NoteActivity.For(Tenant)" Rendered="true" class="rounded-card bg-card p-4 text-card-foreground" />
+</main>
+
+@code {
+    [Parameter] public string Tenant { get; set; } = "";
+}
+```
+<!-- end-snippet -->
+
+A rendered region renders `Get`'s component itself, given the values its `For` was given, so the page never writes the
+fragment twice. It loads inside the page's request, as the page's caller, before the page is sent: a failed load is the
+page's failure (the status alone to a navigation, the problem to htmx), the fragment sees the page's route and htmx
+headers, and a response header it sets is the page's. A plain one writes no `hx-get`, so it never asks for itself (htmx
+would fetch a `<div>` with no trigger on a click, which bubbles from every button inside); it stays the region an
+`<HxButton>` inside morphs. With `Push` or `Live` it's that live region's first paint, as a live page writes it
+([Live pages](#live-pages)). Content beside it would never show, so the region refuses it as it renders, and the build
+refuses it first ([LEVEE179](rules.md#levee179-a-rendered-region-is-its-fragment-alone)).
 
 ## Events a response raises
 
@@ -896,7 +931,8 @@ dotnet levee generate live Notes --from WatchNotes          # --web Site when th
   is an operation of its own rather than the subscription's opening read, which would open a stream per render.
 - **The stream,** `NotesLive` (its `SseEvent`, `Changed`, and `MapNotesLive()`, mapped in `Program.cs` before the
   pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
-- **The page,** `/notes/{tenant}`: the list its first paint, inside an `<HxRegion Push>` inside the page's `<HxLive>`.
+- **The page,** `/notes/{tenant}`: the list its first paint, rendered with the page by an `<HxRegion Push Rendered>`
+  inside the page's `<HxLive>`.
 - **A test** in the app's tests: the page renders the list; its stream, opened as the page wrote it, sends nothing when
   nothing changed, pushes the list again for a change the stubbed platform streams, and for a write between the page's
   render and the stream's opening.
@@ -919,8 +955,8 @@ app.MapGet("/{tenant}/notes/live", (string tenant, LeveeClient platform) =>
 <!-- end-snippet -->
 
 The page opens it once, `<HxLive Stream="...">`, and a region inside follows its event,
-`<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed">`, as [the page above](#you-write) does: its content
-is the first paint, and the stream pushes the list again when notes change.
+`<HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" Rendered="true" />`, as [the page above](#you-write)
+does: its first paint is the list, rendered with the page, and the stream pushes the list again when notes change.
 
 - **Current from the moment it opens.** What the subscription yields as it opens (its handler's read of what is, before
   it follows its signals) is skipped, up to where the platform says it follows
@@ -1311,10 +1347,12 @@ app.MapPost("/try", async (HttpContext http, LeveeClient platform, TimeProvider 
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`
   (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
   as the same person), then back to `returnUrl`, a path of the web's own (else 400); a guest the web made, or no one, goes
-  straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. It checks no antiforgery
-  token, so the endpoint is the app's to protect: never a GET a link reaches, which signs out whoever follows it. Its place
-  is the app's own rule where the sign-in lands, never the sign-in decision of a web whose guests sign in
-  ([the decision](decisions/a-web-endpoint-signs-someone-out.md)):
+  straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
+  antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a
+  form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
+  asks is never a GET, which a link elsewhere reaches, signing out whoever follows it (logout CSRF); the landing below
+  signs out only someone its own rule turns away. Its place is the app's own rule where the sign-in lands, never the
+  sign-in decision of a web whose guests sign in ([the decision](decisions/a-web-endpoint-signs-someone-out.md)):
 
 <!-- snippet: web-sign-out-landing -->
 ```csharp
@@ -1394,10 +1432,12 @@ curl -X POST -H "Authorization: Bearer $(dotnet levee token sub=ada)" http://loc
 
 ## Antiforgery
 
-Every request that isn't a GET carries the page's antiforgery token, whatever it binds: `<ViteAssets />` writes it into a
-meta tag, and the runtime sends it as a header on each request htmx makes. A plain form (no htmx) carries it as
-Blazor's `<AntiforgeryToken />`. Without it, or with one no longer valid, the request is refused 400,
-`antiforgery.invalid` ([error codes](reference/errors.md)), and nothing it would have sent reaches the platform.
+Every request that isn't a GET (or a HEAD, OPTIONS or TRACE) carries the page's antiforgery token, whatever it binds:
+`<ViteAssets />` writes it into a meta tag, and the runtime sends it as a header on each request htmx makes. A plain form
+(no htmx) carries it as Blazor's `<AntiforgeryToken />`. Without it, or with one no longer valid, the request is refused
+400, `antiforgery.invalid` ([error codes](reference/errors.md)), and nothing it would have sent reaches the platform. The
+refusal is answered as any failure is ([Failures and 422](#failures-and-422)): to htmx, the problem with its code; to a
+plain form's post, the status alone, its body the app's status page's.
 
 - **A sign-in mid-page** hands the page a token for its new caller: `HttpContext.RotateAntiforgery(user)` in the
   endpoint that signed in, so the next request isn't refused.

@@ -376,6 +376,42 @@ public sealed partial class SampleWebTests(BuiltSample built)
     }
 
     [Fact]
+    public async Task A_rendered_regions_page_holds_its_fragment_read_once_as_the_pages_caller_and_fetches_nothing_of_its_own()
+    {
+        var (factory, platform) = Web();
+        await using var _ = factory;
+        var client = factory.CreateClient();
+        await client.GetStringAsync("/sign-in/ada", Ct);
+
+        var page = await client.GetStringAsync("/rendered", Ct);
+
+        Assert.Contains("""<div id="rendered" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><ul id="notes" """, page, StringComparison.Ordinal);
+        Assert.Contains("Ship it", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("hx-get", page, StringComparison.Ordinal);
+        var read = Assert.Single(platform.Sent);
+        Assert.Equal("/ops/notes.list", read.RequestUri!.AbsolutePath);
+        Assert.Equal("ada", read.Headers.Authorization?.Parameter);
+    }
+
+    [Fact]
+    public async Task A_rendered_region_whose_read_fails_answers_its_page_as_the_failure_it_is()
+    {
+        await using var factory = Factory(new FakePlatform(_ => FakePlatform.Refused(Error.Forbidden("notes.hidden", "Not yours to see."))));
+        var client = factory.CreateClient();
+        using var boosted = new HttpRequestMessage(HttpMethod.Get, "/rendered");
+        boosted.Headers.Add("HX-Request", "true");
+
+        using var navigated = await client.GetAsync("/rendered", Ct);
+        using var swapped = await client.SendAsync(boosted, Ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, navigated.StatusCode);
+        Assert.DoesNotContain("<main", await navigated.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Forbidden, swapped.StatusCode);
+        Assert.Equal("application/problem+json", swapped.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("notes.hidden", JsonDocument.Parse(await swapped.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
     public async Task A_route_value_that_isnt_its_parameters_type_is_no_fragment()
     {
         var (factory, platform) = Web();
@@ -416,10 +452,14 @@ public sealed partial class SampleWebTests(BuiltSample built)
         var token = await TokenAsync(client);
 
         using var forged = await client.SendAsync(Post("hi", token: null), Ct);
+        using var plain = await client.SendAsync(Post("hi", token: null, htmx: false), Ct);
         using var sent = await client.SendAsync(Post("hi", token), Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, forged.StatusCode);
         Assert.Equal("antiforgery.invalid", JsonDocument.Parse(await forged.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        // A whole page's refusal is its status alone, for the app's status pages to render.
+        Assert.Equal(HttpStatusCode.BadRequest, plain.StatusCode);
+        Assert.Empty(await plain.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
         var triggers = JsonDocument.Parse(sent.Headers.GetValues("HX-Trigger").Single()).RootElement;
         Assert.Equal("Saved.", triggers.GetProperty("levee:toast").GetProperty("message").GetString());
@@ -457,10 +497,13 @@ public sealed partial class SampleWebTests(BuiltSample built)
     private static async Task<string> TokenAsync(HttpClient client) =>
         Regex.Match(await client.GetStringAsync("/later", Ct), @"name=""levee-antiforgery"" content=""([^""]+)""").Groups[1].Value;
 
-    private static HttpRequestMessage Post(string text, string? token)
+    private static HttpRequestMessage Post(string text, string? token, bool htmx = true)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, "/notes") { Content = new FormUrlEncodedContent([new("text", text)]) };
-        request.Headers.Add("HX-Request", "true");
+        if (htmx)
+        {
+            request.Headers.Add("HX-Request", "true");
+        }
         if (token is not null)
         {
             request.Headers.Add("RequestVerificationToken", token);

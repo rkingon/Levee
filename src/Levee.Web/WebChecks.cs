@@ -2,7 +2,7 @@ namespace Levee.Web;
 
 /// <summary>
 /// What a web refuses as it starts (Vite's build missing in production, or what running Vite needs in development), and as
-/// it renders (an image the build doesn't have).
+/// it renders (an image the build doesn't have, a region given content it would never show).
 /// </summary>
 internal static class WebChecks
 {
@@ -32,6 +32,11 @@ internal static class WebChecks
         + "again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it "
         + "references, and deploy wwwroot/dist whole; an image is named only by its component's generated member "
         + "(<YourComponent>.Images.<YourImage>), never made by hand.");
+
+    public static readonly RunTimeCheck RegionRenderedWithContent = new(Area,
+        "<HxRegion> showing {0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the "
+        + "content would never show. Fix: give it no content, <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Rendered=\"true\" />; "
+        + "or drop Rendered, and the content is its first paint; LEVEE179 refuses this in the build.");
 
     public static readonly StartupCheck UiMissing = new(Area,
         "This web runs in Development, where the host runs its Vite, but {0} has no package.json. Fix: the web's Vite project is "
