@@ -906,6 +906,12 @@ internal static class Descriptors
         "{0} answers {1}, which is [Cached], but it reads {2}, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. "
         + "Fix: take [Cached] off {1}; or read the address in an operation of its own that isn't [Cached]");
 
+    public static readonly DiagnosticDescriptor GuestsWithoutRecord = Rule(
+        "LEVEE178", "Guests sign in as a record the app marks",
+        "AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        + "Fix: mark the guest's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] {1} sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -924,5 +930,6 @@ internal static class Descriptors
         "LEVEE154",
         "LEVEE158",
         "LEVEE162",
+        "LEVEE178",
     ];
 }

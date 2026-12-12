@@ -3632,3 +3632,33 @@ internal sealed class ProfileContactHandler(ICallerAddresses addresses) : IOpera
 }
 ```
 <!-- end-snippet -->
+
+## LEVEE178: Guests sign in as a record the app marks
+
+A guest's token names its caller a guest (`levee_caller` = `guest`), and the generated mapping (`LeveeSignIn.Principal`)
+makes it the app's `[SignedIn(Caller.Guest)]` record, an `IGuestPrincipal` the dispatcher holds to the guest's own
+partition. An app that declares guests (`o.SignIn.Guests(...)` on `AddLeveeIdentity`) and marks no guest's record still
+builds and starts, and its provider still issues guests their tokens; the mapping, having no record of that kind, makes
+each token no one, so every call a guest makes is answered 401. So in a Host, or a test that composes one, a `Guests(...)`
+call is refused where the app maps its tokens by its `[SignedIn]` records (its own, or its Composition's) and none is a
+guest's.
+
+It's judged where the build sees the mapping and the records together. A guest's principal the Host makes in a mapping of
+its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest), one in its Composition, marked or
+not, and an app that marks no record at all, mapping by hand, aren't judged; nor is `Guests(...)` called from a
+Composition, which sees neither its Host's records nor its mapping. A guest's record with guests not declared is the app
+having turned them off: a token issued before still maps until it lapses, and the provider makes no more.
+
+```csharp
+// Wrong: guests declared in the Host, and its Composition marks a person, never a guest
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .Passkeys()
+    .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)));
+
+// Right: the guest's record, in Composition beside the others
+[SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
+internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+```
+
+The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
+what a guest is, [Guests](sign-in.md#guests).

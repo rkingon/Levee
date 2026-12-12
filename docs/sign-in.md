@@ -1657,7 +1657,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **The build:** Identity's and OpenIddict's managers and stores, wherever an operation runs
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape (staff that are members, or
   not recorded as operators, included), two of a kind, or outside where the app composes
-  ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); a principal made
+  ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); guests declared
+  where the app's records mark none for them ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)); a principal made
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012); an access
   word's line anywhere but beside an operation of its word, twice, or not one line
   ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
