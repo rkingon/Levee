@@ -798,6 +798,36 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
+    [Fact]
+    public async Task Third_party_clients_with_no_delegates_record_are_told_the_record_that_makes_their_Host_build_clean()
+    {
+        const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesClients;
+        var refused = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person, "App.Composition"));
+
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE180")),
+            @"in App\.Composition, beside the app's other \[SignedIn\] records, (?<code>\[SignedIn\(Caller\.Delegate\)\] internal sealed record <YourConnectedApp>"
+            + @"\(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access\) : Principal\(Subject\), IDelegatePrincipal;)",
+            ("<YourConnectedApp>", "ConnectedApp"));
+        var output = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person + "\n" + record, "App.Composition"));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task An_unmarked_delegates_record_is_told_the_mark_that_makes_its_Host_build_clean()
+    {
+        const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesClients;
+        var refused = await MappingRuleTests.ConsumerAsync("Host", Host,
+            await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person + "\n" + MappingRuleTests.UnmarkedConnected, "App.Composition"));
+
+        var mark = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE180")),
+            @"mark it where it is, as the app's other \[SignedIn\] records are, (?<code>\[SignedIn\(Caller\.Delegate\)\]) on ConnectedApp");
+        var output = await MappingRuleTests.ConsumerAsync("Host", Host,
+            await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person + "\n" + mark + " " + MappingRuleTests.UnmarkedConnected, "App.Composition"));
+
+        Assert.Empty(output.Errors);
+    }
+
     private const string Events = """
         namespace App;
         [Operation("orders.create", "member", Unscoped = true)] public sealed record CreateOrder : IOperation<int>;

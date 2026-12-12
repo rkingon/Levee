@@ -266,7 +266,7 @@ public sealed class GuestRecordTests
         return ReferenceAssembly(composition);
     }
 
-    private static PortableExecutableReference ReferenceAssembly(Probe.Output project)
+    internal static PortableExecutableReference ReferenceAssembly(Probe.Output project)
     {
         using var image = new MemoryStream();
         var emitted = project.Compilation.Emit(image, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true, includePrivateMembers: false));

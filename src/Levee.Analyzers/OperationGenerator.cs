@@ -113,6 +113,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             source.AppendLine($"[assembly: global::Levee.LeveeEvent(typeof({declared.ToDisplayString(Global)}), {Literal(ContractShape.OfEvent(declared))})]");
         }
         PublishProcesses(source, processes, own, compilation);
+        PublishDeclarers(source, compilation, role);
         // A process's discard, declared on its input as a job's is on its operation: what its run is.
         foreach (var input in processes.Select(p => p.Input).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
             .Where(i => SymbolEqualityComparer.Default.Equals(i.ContainingAssembly, compilation.Assembly)))

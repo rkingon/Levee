@@ -1258,7 +1258,8 @@ app.MapMcp("/mcp").LeveeResource("Examples", "member");
 
 The token's caller is the app's `[SignedIn(Caller.Delegate)]` record, beside its others ([You write](#you-write)), named for
 what it is (`ConnectedApp`): never `Delegate`, which `System`, in every file's implicit usings, already names. A Host that
-takes third-party clients and marks no such record doesn't start. A person's consents are theirs to list and revoke from
+takes third-party clients, and whose mapping can make no such record, doesn't build
+([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)). A person's consents are theirs to list and revoke from
 their own unscoped operations, and a partition is named on the consent page by the app's own read, sent as the system in
 that partition:
 
@@ -1729,11 +1730,12 @@ first token, as any client is, and read only by this release's Hosts.
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape (staff that are members, or
   not recorded as operators, included), two of a kind, or outside where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); guests declared
-  where the app's records mark none for them ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)); a principal made
+  where the app's mapping can make none ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)), and third-party
+  clients the same ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)); a principal made
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012); an access
   word's line anywhere but beside an operation of its word, twice, or not one line
   ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
-- **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
+- **At start:** third-party clients with no https issuer, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares or no line describes, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
