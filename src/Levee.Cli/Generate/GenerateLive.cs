@@ -378,11 +378,9 @@ internal static partial class GenerateLive
             @page "{{Route}}"
             <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
                 <h1 class="text-2xl font-semibold">{{Words(page)}}</h1>
-                @* One stream per page. The list is the first paint; each time {{subscription.Name}} says something changed, the stream renders it again as the page's caller and pushes it, and the region morphs it in. *@
+                @* One stream per page. The list is the first paint, rendered with the page; each time {{subscription.Name}} says something changed, the stream renders it again as the page's caller and pushes it, and the region morphs it in. *@
                 <HxLive Stream="{{(_route.Count == 0 ? Stream : $"@($\"{Stream}\")")}}">
-                    <HxRegion Get="@{{ListComponent}}.For({{string.Join(", ", _route.Select(m => m.Name))}})" Push="@{{LiveClass}}.Changed" id="{{Kebab(page)}}">
-                        <{{ListComponent}}{{string.Concat(_route.Select(m => $" {m.Name}=\"@{m.Name}\""))}} />
-                    </HxRegion>
+                    <HxRegion Get="@{{ListComponent}}.For({{string.Join(", ", _route.Select(m => m.Name))}})" Push="@{{LiveClass}}.Changed" Rendered="true" id="{{Kebab(page)}}" />
                 </HxLive>
             </main>
             {{(_route.Count == 0 ? "" : $"\n@code {{\n{Parameters("    ", required: false)}\n}}\n")}}

@@ -72,6 +72,44 @@ public sealed class FragmentTests
     }
 
     [Fact]
+    public async Task A_rendered_region_paints_its_fragment_with_the_values_its_url_was_given_and_fetches_nothing_of_its_own()
+    {
+        var id = Guid.Parse("5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10");
+        var url = FragmentUrl.FromRoute(typeof(Shown), "/{TENANT}/notes/{id:guid}", FragmentMethod.Get, "acme", id);
+
+        var html = await RenderAsync<HxRegion>(new() { ["Get"] = url, ["Rendered"] = true, ["class"] = "flex" });
+
+        // No hx-get: with no trigger htmx would fetch it on a click; a button inside still targets it by its marker and morphs it.
+        Assert.Equal($"""<div class="flex" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {id}</p></div>""", html);
+    }
+
+    [Fact]
+    public async Task A_rendered_live_region_follows_its_stream_as_one_whose_content_is_its_fragment()
+    {
+        var url = FragmentUrl.FromRoute(typeof(Shown), "/{tenant}/notes/{id:guid}", FragmentMethod.Get, "acme", Guid.Empty);
+
+        var live = await RenderAsync<HxRegion>(new() { ["Get"] = url, ["Rendered"] = true, ["Live"] = new SseEvent("notes") });
+        var pushed = await RenderAsync<HxRegion>(new() { ["Get"] = url, ["Rendered"] = true, ["Push"] = new SseEvent("notes") });
+
+        Assert.Equal($"""<div hx-get="{url}" hx-trigger="sse:notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {Guid.Empty}</p></div>""", live);
+        Assert.Equal($"""<div sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {Guid.Empty}</p></div>""", pushed);
+    }
+
+    [Fact]
+    public async Task A_rendered_region_given_content_it_would_never_show_is_refused()
+    {
+        RenderFragment content = b => b.AddMarkupContent(0, "<p>Loading</p>");
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            RenderAsync<HxRegion>(new() { ["Get"] = List, ["Rendered"] = true, ["ChildContent"] = content }));
+        var posted = await Assert.ThrowsAsync<InvalidOperationException>(() => RenderAsync<HxRegion>(new() { ["Get"] = Save, ["Rendered"] = true }));
+
+        Assert.StartsWith("<HxRegion> showing /acme/notes/list is given Rendered and content: its first paint is its fragment", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("Fix: give it no content, <HxRegion Get=\"@<YourFragment>.For(<YourRouteValues>)\" Rendered=\"true\" />", refused.Message, StringComparison.Ordinal);
+        Assert.StartsWith("<HxRegion> fetches /acme/notes, a fragment marked Method = FragmentMethod.Post", posted.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_region_follows_its_stream_one_way()
     {
         var both = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -237,6 +275,17 @@ public sealed class FragmentTests
         return await renderer.Dispatcher.InvokeAsync(async () =>
             (await renderer.RenderComponentAsync<TComponent>(ParameterView.FromDictionary(parameters))).ToHtmlString());
     }
+}
+
+/// <summary>A fragment a rendered region paints: the values it was given.</summary>
+public sealed class Shown : ComponentBase
+{
+    [Parameter] public string Tenant { get; set; } = "";
+
+    [Parameter] public Guid Id { get; set; }
+
+    protected override void BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder builder) =>
+        builder.AddMarkupContent(0, $"<p>{Tenant} {Id}</p>");
 }
 
 /// <summary>A component a URL can name, for a URL made here as the build makes one.</summary>
