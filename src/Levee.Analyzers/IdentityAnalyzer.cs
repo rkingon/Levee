@@ -148,23 +148,18 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         var there = unmarked.Where(t => SymbolEqualityComparer.Default.Equals(t.ContainingAssembly, home)).OrderBy(t => t.Name, StringComparer.Ordinal).ToList();
         if (there.Count > 0)
         {
-            var mark = GuestShaped(there[0])
+            var mark = OperationGenerator.FitsGuest(there[0], compilation)
                 ? $"mark it where it is, as the app's other [SignedIn] records are, [SignedIn(Caller.Guest)] on {there[0].Name}"
                 : $"mark it where it is, in the guest's shape, {Shape(there[0], visibility)}";
             return at => Diagnostic.Create(Descriptors.GuestRecordUnmarked, at, Names(there), homeName, mark);
         }
         var elsewhere = string.Join(" and ", unmarked.Select(t => t.ContainingAssembly.Name).Distinct());
         var first = unmarked.OrderBy(t => t.Name, StringComparer.Ordinal).First();
-        var moved = GuestShaped(first) ? $"{visibility}, and mark it [SignedIn(Caller.Guest)]" : $"marked, in the guest's shape, {Shape(first, visibility)}";
+        var moved = OperationGenerator.FitsGuest(first, compilation) ? $"{visibility}, and mark it [SignedIn(Caller.Guest)]" : $"marked, in the guest's shape, {Shape(first, visibility)}";
         return at => Diagnostic.Create(Descriptors.GuestRecordElsewhere, at, Names(unmarked), elsewhere, homeName, moved);
     }
 
-    // The shape LEVEE044 holds a guest's record to, so the mark alone is the Fix and keeps what the record has (a SessionId).
-    private static bool GuestShaped(INamedTypeSymbol type) => type is { IsRecord: true, IsSealed: true }
-        && type.InstanceConstructors.Any(c => c.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal
-            && c.Parameters.All(p => p.Type.SpecialType == SpecialType.System_String)
-            && c.Parameters.Select(p => p.Name).SequenceEqual(c.Parameters.Length == 3 ? ["Subject", "ScopeKey", "SessionId"] : ["Subject", "ScopeKey"]));
-
+    // Only for a record LEVEE044 would refuse once marked, so what one it takes has (a SessionId) stays.
     private static string Shape(INamedTypeSymbol type, string visibility) =>
         $"[SignedIn(Caller.Guest)] {visibility} sealed record {type.Name}(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;";
 
@@ -292,6 +287,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                         break;
                     // A principal read from what isn't one (an item, a feature), or held somewhere: anyone.
                     case IConversionOperation { Type: { } to, Operand.Type: { } from } when Principal(to) && !Principal(from):
+                    case IPatternOperation { NarrowedType: { } narrowed, InputType: { } input } when Principal(narrowed) && !Principal(input):
                     case IPropertyReferenceOperation { Type: { } type } when Principal(type):
                     case IFieldReferenceOperation { Type: { } held } when Principal(held):
                         return new(generated, true, calls.ToImmutable());

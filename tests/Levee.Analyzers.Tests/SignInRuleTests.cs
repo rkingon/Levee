@@ -334,6 +334,11 @@ public sealed class GuestRecordTests
     // The same, the guest read from what isn't a principal, set by the app's own code the build can't see.
     [InlineData(Person + "\n" + Unmarked, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
         + "user => System.AppContext.GetData(\"guest\") as Principal ?? global::Levee.Generated.LeveeSignIn.Principal(user); }")]
+    // The same, matched by a pattern.
+    [InlineData(Person + "\n" + Unmarked, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => System.AppContext.GetData(\"guest\") is Principal guest ? guest : global::Levee.Generated.LeveeSignIn.Principal(user); }")]
+    [InlineData(Person + "\n" + Unmarked, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => System.AppContext.GetData(\"guest\") switch { Principal guest => guest, _ => global::Levee.Generated.LeveeSignIn.Principal(user) }; }")]
     // The same, the mapping read from the Composition whole.
     [InlineData(Person + "\n" + Unmarked + "\n" + Helper, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
         + "App.Records.Callers.Mapping; }")]

@@ -731,11 +731,13 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
-    // What else the record has (a SessionId, read elsewhere) stays: the mark is the whole Fix.
-    [Fact]
-    public async Task An_unmarked_guests_record_is_told_the_mark_that_makes_its_Host_build_clean()
+    // What else the record has (a SessionId, read elsewhere) stays: the mark is the whole Fix, in whatever order LEVEE044 takes.
+    [Theory]
+    [InlineData("string Subject, string ScopeKey, string SessionId")]
+    [InlineData("string ScopeKey, string SessionId, string Subject")]
+    public async Task An_unmarked_guests_record_is_told_the_mark_that_makes_its_Host_build_clean(string parameters)
     {
-        const string visitor = "internal sealed record Visitor(string Subject, string ScopeKey, string SessionId) : Principal(Subject), IGuestPrincipal;\n"
+        var visitor = $"internal sealed record Visitor({parameters}) : Principal(Subject), IGuestPrincipal;\n"
             + "internal static class Sessions { public static string Of(Visitor visitor) => visitor.SessionId; }";
         var refused = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person + "\n" + visitor));
 
@@ -746,11 +748,14 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
-    [Fact]
-    public async Task An_unmarked_guests_record_of_another_shape_is_told_the_guests_shape_and_its_Host_builds_clean()
+    [Theory]
+    [InlineData("internal sealed record Visitor(string Subject) : Principal(Subject), IGuestPrincipal { public string ScopeKey => Subject; }")]
+    // No Principal at all.
+    [InlineData("internal sealed record Visitor(string Subject, string ScopeKey) : IGuestPrincipal;")]
+    public async Task An_unmarked_guests_record_of_another_shape_is_told_the_guests_shape_and_its_Host_builds_clean(string visitor)
     {
         var refused = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person
-            + "\ninternal sealed record Visitor(string Subject) : Principal(Subject), IGuestPrincipal { public string ScopeKey => Subject; }"));
+            + "\n" + visitor));
 
         var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE178")),
             @"mark it where it is, in the guest's shape, (?<code>\[SignedIn\(Caller\.Guest\)\] internal sealed record Visitor\(string Subject, string ScopeKey\) : Principal\(Subject\), IGuestPrincipal;)");
