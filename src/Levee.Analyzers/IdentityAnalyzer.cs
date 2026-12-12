@@ -42,7 +42,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                     {
                         Interlocked.Exchange(ref made, 1);
                     }
-                }), OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.With, OperationKind.TypeOf);
+                }), OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.With, OperationKind.TypeOf, OperationKind.MethodReference);
                 start.RegisterCompilationEndAction(end =>
                 {
                     if (!declared.IsEmpty && GuestlessFix(end.Compilation, Volatile.Read(ref made) == 1) is var (home, visibility))
@@ -127,12 +127,23 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         return (home.Name, Roles.Of(home) == Role.Composition ? "internal" : "public");
     }
 
-    /// <summary>A guest's principal made or named by the project's own code: <c>new</c>, <c>with</c>, a factory's call, a <c>typeof</c>.</summary>
+    /// <summary>
+    /// A guest's principal made or named by the project's own code: <c>new</c>, <c>with</c>, <c>typeof</c>, or a call or delegate
+    /// whose type, type arguments or containing type's name one (a factory, <c>Factory&lt;TGuest&gt;.Make()</c>).
+    /// </summary>
     private static bool NamesGuest(IOperation operation) => operation switch
     {
-        IInvocationOperation call => call.Type is INamedTypeSymbol made && Guest(made) || call.TargetMethod.TypeArguments.OfType<INamedTypeSymbol>().Any(Guest),
-        ITypeOfOperation named => named.TypeOperand is INamedTypeSymbol type && Guest(type),
-        _ => operation.Type is INamedTypeSymbol made && Guest(made),
+        IInvocationOperation call => Mentions(call.Type) || call.TargetMethod.TypeArguments.Any(Mentions) || Mentions(call.TargetMethod.ContainingType),
+        IMethodReferenceOperation reference => reference.Method.TypeArguments.Any(Mentions) || Mentions(reference.Method.ContainingType),
+        ITypeOfOperation named => Mentions(named.TypeOperand),
+        _ => Mentions(operation.Type),
+    };
+
+    private static bool Mentions(ITypeSymbol? type) => type switch
+    {
+        INamedTypeSymbol named => Guest(named) || named.TypeArguments.Any(Mentions) || Mentions(named.ContainingType),
+        IArrayTypeSymbol array => Mentions(array.ElementType),
+        _ => false,
     };
 
     private static bool Guest(INamedTypeSymbol type) => type.AllInterfaces.Any(i => i.ToDisplayString() == "Levee.IGuestPrincipal");

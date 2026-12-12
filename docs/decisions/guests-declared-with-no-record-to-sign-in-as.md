@@ -8,8 +8,8 @@ from: a trial
 
 Built: LEVEE178. A Host, or a test that composes one, that declares guests (`o.SignIn.Guests(...)`) is refused at build
 when the app maps its tokens by its `[SignedIn]` records, its own or its Composition's, and none is a guest's. Its Fix is
-the guest's record, in the Composition beside the others. A guest's principal the Host makes in a mapping of its own, and
-an app that marks no record at all, aren't judged.
+the guest's record, beside the others in the assembly that marks them. A guest's principal the Host makes in a mapping of
+its own, and an app that marks no record at all, aren't judged.
 
 The reverse isn't refused: a guest's record with guests not declared is an app that turned them off, a legitimate choice. A
 token issued before still maps through the record until it lapses, its refresh refused once the guest isn't live, and the

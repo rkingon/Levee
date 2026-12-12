@@ -247,8 +247,13 @@ public sealed class GuestRecordTests
         var composition = await Probe.CompileAsync("Composition", "using System.Collections.Generic;\nusing Levee;\nnamespace App.Records\n{\n" + code + "\n}", "App.Composition",
             GeneratorTests.Levee);
         Assert.DoesNotContain(composition.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id.StartsWith("LEVEE", StringComparison.Ordinal));
+        return ReferenceAssembly(composition);
+    }
+
+    private static PortableExecutableReference ReferenceAssembly(Probe.Output project)
+    {
         using var image = new MemoryStream();
-        var emitted = composition.Compilation.Emit(image, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true, includePrivateMembers: false));
+        var emitted = project.Compilation.Emit(image, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(metadataOnly: true, includePrivateMembers: false));
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         return MetadataReference.CreateFromImage(image.ToArray());
     }
@@ -291,6 +296,18 @@ public sealed class GuestRecordTests
     [InlineData(Person, "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
         + "public static class Callers { public static Principal? Of(System.IServiceProvider services, string subject) => Make<Visitor>(services, subject); "
         + "private static T Make<T>(System.IServiceProvider services, string subject) => (T)System.Activator.CreateInstance(typeof(T), subject, subject)!; }")]
+    // The same, by a closed generic factory whose method answers Principal.
+    [InlineData(Person, "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
+        + "public static class Factory<T> where T : Principal { public static Principal Make(string subject) => (T)System.Activator.CreateInstance(typeof(T), subject, subject)!; }\n"
+        + "public static class Callers { public static Principal Of(string subject) => Factory<Visitor>.Make(subject); }")]
+    // The same, by typeof.
+    [InlineData(Person, "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
+        + "public static class Callers { public static Principal Of(string subject) => (Principal)System.Activator.CreateInstance(typeof(Visitor), subject, subject)!; }")]
+    // The same, by with.
+    [InlineData(Person, "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
+        + "public static class Callers { public static Principal Of(Visitor seed, string subject) => seed with { ScopeKey = subject }; }")]
+    // An unmarked guest's principal in the Composition, whose code the Host can't see.
+    [InlineData(Person + "\ninternal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;", "")]
     public async Task Guests_declared_where_the_app_has_a_guests_principal_are_not(string? composition, string host)
     {
         var output = await Compile("Host", host, "App.Host", composition is null ? [] : [await CompositionAsync(composition)]);
@@ -321,7 +338,7 @@ public sealed class GuestRecordTests
         var host = await Probe.CompileAsync("Host", "using Levee;\nnamespace App.Host\n{\n" + Person + "\n}", "App.Host", GeneratorTests.Levee, composition);
         var output = role == marks
             ? await Compile(role, Person, "App.Host", composition)
-            : await Compile(role, "", "App.Tests", composition, host.Reference());
+            : await Compile(role, "", "App.Tests", composition, ReferenceAssembly(host));
 
         Assert.Contains(fix, Assert.Single(output.Errors, e => e.Id == "LEVEE178").GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
@@ -330,7 +347,7 @@ public sealed class GuestRecordTests
     public async Task A_test_composing_a_Host_whose_records_mark_a_guest_is_not_refused()
     {
         var host = await Probe.CompileAsync("Host", "using Levee;\nnamespace App.Host\n{\n" + Person + "\n" + Guest + "\n}", "App.Host", GeneratorTests.Levee);
-        var output = await Compile("Test", "", "App.Tests", host.Reference());
+        var output = await Compile("Test", "", "App.Tests", ReferenceAssembly(host));
 
         Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE178");
     }
