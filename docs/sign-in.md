@@ -1449,7 +1449,7 @@ internal sealed class OutboxMailer(OutboxSettings settings, TimeProvider time) :
         // Named by the key, as the vendor holds it: hashed, so no address is in a name and no key is too long for one.
         var name = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         var sent = Path.Combine(settings.Directory, name);
-        if (Directory.Exists(sent))
+        if (File.Exists(Path.Combine(sent, "message.eml")))
         {
             return Unit.Value;
         }
@@ -1472,7 +1472,7 @@ internal sealed class OutboxMailer(OutboxSettings settings, TimeProvider time) :
             }
             Directory.Move(draft, sent);
         }
-        catch (IOException) when (Directory.Exists(sent))
+        catch (IOException) when (File.Exists(Path.Combine(sent, "message.eml")))
         {
         }
         finally

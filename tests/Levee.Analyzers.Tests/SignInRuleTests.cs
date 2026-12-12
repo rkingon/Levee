@@ -409,7 +409,8 @@ public sealed class GuestRecordTests
     // A fixture of the tests' own, shared from TestSupport, that maps a guest's token by hand to a guest it makes.
     private const string Support = "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
         + "public static class SupportCallers { public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => user.FindFirst(\"levee_caller\")?.Value == \"guest\" "
-        + "? new Visitor(user.FindFirst(\"sub\")!.Value, user.FindFirst(\"sub\")!.Value) : null; }";
+        + "? new Visitor(user.FindFirst(\"sub\")!.Value, user.FindFirst(\"sub\")!.Value) : null; "
+        + "public static AnonymousPrincipal Anonymous() => new(); }";
 
     [Theory]
     // The fixture's mapper passed whole, as to MapLeveeOperations.
@@ -423,6 +424,9 @@ public sealed class GuestRecordTests
         + "App.Support.SupportCallers.Of; }", false)]
     // A test whose mapping is the generated one alone can't make the fixture's guest a caller.
     [InlineData(Maps, true)]
+    // The same, beside a fixture's delegate that answers only a principal no guest's could be.
+    [InlineData(Maps + "\npublic static class Fixture { public static readonly System.Func<AnonymousPrincipal> Anonymous = App.Support.SupportCallers.Anonymous; }", true)]
+    [InlineData(Maps + "\npublic static class Fixture { public static readonly System.Func<Principal> Anonymous = () => App.Support.SupportCallers.Anonymous(); }", true)]
     public async Task A_test_mapping_by_a_TestSupport_fixture_is_judged_by_it(string code, bool refused)
     {
         var composition = await CompositionAsync(Person);

@@ -94,6 +94,8 @@ public sealed class FragmentRulesTests
     [InlineData("<Levee.Web.HxRegion Rendered=\"@(true)\" Get=\"@NoteList.For(Tenant)\"><HxRegion Get=\"@Tally.For(Tenant)\"><p>Counting</p></HxRegion></Levee.Web.HxRegion>", "@NoteList.For(Tenant)")]
     [InlineData("<HxRegion Rendered=\"true\">@Tenant</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">@(Tenant)</HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=@(true)>@(Tenant)</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
+    [InlineData("<HxRegion Rendered=@(true) Get=@(NoteList.For(Tenant))>@(Tenant)</HxRegion>", "@(NoteList.For(Tenant))")]
     [InlineData("<HxRegion Get=\"@NoteList.For(\"acme\")\" Rendered=\"true\"><p>Loading</p></HxRegion>", "@NoteList.For(\"acme\")")]
     public async Task A_rendered_region_given_content_is_refused_where_its_rendered(string markup, string get)
     {

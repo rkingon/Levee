@@ -166,7 +166,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     private static string Names(IEnumerable<INamedTypeSymbol> types) => string.Join(" or ", types.Select(t => t.Name).OrderBy(n => n, StringComparer.Ordinal));
 
     /// <summary>
-    /// The project's mappings from a token to a caller: each delegate it makes that answers a principal, and whether it's the
+    /// The project's mappings from a token to a caller: each delegate it makes that answers a principal a guest's could be, and whether it's the
     /// generated one (<c>LeveeSignIn.Principal</c>) alone or may make anyone, by code of the app's whose body the build
     /// can't see or a principal from anywhere else. A delegate that reaches neither can't make the app's records, so it's no
     /// mapping. The project's own methods are followed into, since their bodies are here.
@@ -183,7 +183,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         {
             switch (operation)
             {
-                case IDelegateCreationOperation { Type: { } type, Target: var target } when AnswersPrincipal(type):
+                case IDelegateCreationOperation { Type: { } type, Target: var target } when AnswersGuest(type):
                     if (target is IAnonymousFunctionOperation lambda)
                     {
                         _lambdas.Add(Body.Of([lambda.Body], own));
@@ -205,7 +205,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                     }
                     break;
                 case IPropertyReferenceOperation or IFieldReferenceOperation or IInvocationOperation
-                    when operation.Type is { } type && AnswersPrincipal(type) && AppReferenced(Member(operation)?.ContainingAssembly):
+                    when operation.Type is { } type && AnswersGuest(type) && AppReferenced(Member(operation)?.ContainingAssembly):
                     Interlocked.Exchange(ref _byHand, 1);
                     break;
             }
@@ -273,7 +273,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                     case IInvocationOperation { TargetMethod: var method } when Generated(method):
                         generated = true;
                         break;
-                    case IInvocationOperation { TargetMethod: var method } when Answers(method):
+                    case IInvocationOperation { TargetMethod: var method } when AnswersGuest(method):
                         if (method.MethodKind != MethodKind.DelegateInvoke && SymbolEqualityComparer.Default.Equals(method.ContainingAssembly, own))
                         {
                             calls.Add(method.OriginalDefinition);
@@ -322,7 +322,14 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     // A test's shared fixtures may hold its mapping and the guest it makes, as a Composition or Host may.
     private static bool AppReferenced(IAssemblySymbol? assembly) => assembly is not null && Roles.Of(assembly) is Role.Composition or Role.Host or Role.TestSupport;
 
-    private static bool AnswersPrincipal(ITypeSymbol type) => type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke } && Principal(invoke.ReturnType);
+    private static bool AnswersGuest(ITypeSymbol type) => type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke } && MayBeGuest(invoke.ReturnType);
+
+    private static bool AnswersGuest(IMethodSymbol method) =>
+        MayBeGuest(method.ReturnType) || method.Parameters.Any(p => p.RefKind is RefKind.Out or RefKind.Ref && MayBeGuest(p.Type));
+
+    // A principal a guest's could be: a sealed other (AnonymousPrincipal) never is, so what answers only it maps no guest.
+    private static bool MayBeGuest(ITypeSymbol type) => type is INamedTypeSymbol named
+        && (Guest(named) || IsLevee(named, "IGuestPrincipal") || (Derives(named) && !named.IsSealed) || named.TypeArguments.Any(MayBeGuest));
 
     // A principal, or a task or anything else generic of one.
     private static bool Principal(ITypeSymbol type) => type is INamedTypeSymbol named
