@@ -19,6 +19,7 @@ what's still missing as Levee's gap.
 
 ## Index
 
+- [A Host set up wrong refusing to start, with the fix (a module composed without what it needs)](#a-host-set-up-wrong-refusing-to-start-with-the-fix-a-module-composed-without-what-it-needs) → an `IStartCheck` answering `StartProblem`s
 - [A brand's look (colors, fonts, corners), one web or several](#a-brands-look-colors-fonts-corners-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A browser event a response raises, for an element to hear](#a-browser-event-a-response-raises-for-an-element-to-hear) → `HxEvent<TDetail>` declared once, raised with `Response.Trigger(...)`
 - [A button on each row of a live list (archive, mark done)](#a-button-on-each-row-of-a-live-list-archive-mark-done) → `dotnet levee generate action`
@@ -42,6 +43,7 @@ what's still missing as Levee's gap.
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
+- [A part of the app other code uses one way (a module's entry point, its operations)](#a-part-of-the-app-other-code-uses-one-way-a-modules-entry-point-its-operations) → `[Brief(...)]` on the type it's written with
 - [A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)](#a-persons-own-verified-email-or-phone-a-profiles-row-a-vendors-check-of-a-number-they-proved) → `ICallerAddresses.MineAsync` in the handler
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`
 - [A rate limit (lookups per hour, invitations per day)](#a-rate-limit-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input, `QuotaBy.Parent` across an organization
@@ -109,6 +111,10 @@ what's still missing as Levee's gap.
 - [Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-a-report-a-search-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`; `new JobOptions(...) { Timeout = ... }`, `ProcessContext.HeartbeatAsync`
 
 ## Every need
+
+### A Host set up wrong refusing to start, with the fix (a module composed without what it needs)
+
+- `IStartCheck`: An IStartCheck registered where the part composes (services.AddScoped&lt;IStartCheck, &lt;YourCheck>>()), answering a new StartProblem("&lt;YourProblem>", "&lt;YourFix>") for each problem and none when the Host holds; Levee's start-check runner (AddLeveePostgres) runs it as the Host starts. ([Deploying: A start check of the app's own](../deploying.md#a-start-check-of-the-apps-own))
 
 ### A brand's look (colors, fonts, corners), one web or several
 
@@ -210,6 +216,10 @@ what's still missing as Levee's gap.
 
 - `Fragment<TData>`: A Razor component: @inherits Fragment&lt;IReadOnlyList&lt;NoteView>>, protected override Task&lt;Result&lt;IReadOnlyList&lt;NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data. Never an awaiting OnInitializedAsync (LEVEE036). ([Webs: Fragments](../web.md#fragments))
 - `[Fragment]`: A Razor component, @attribute [Fragment("/{tenant}/notes/list")] (Method = FragmentMethod.Post for a form's or button's), each {name} a [Parameter], wired by its URL: &lt;HxRegion Get="@NoteList.For(Tenant)">, &lt;HxForm Post="@...">, &lt;HxButton Post="@...">. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand. ([Webs: Fragments](../web.md#fragments))
+
+### A part of the app other code uses one way (a module's entry point, its operations)
+
+- `[Brief]`: [Brief("&lt;YourNeed>", Shape = "&lt;YourShape>", Doc = "&lt;your/page.md#Your heading>")] on the type it's written with, Doc a file in the app; dotnet levee brief, run in the app, lists it beside Levee's. ([Quickstart: The brief](../quickstart.md#the-brief))
 
 ### A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)
 

@@ -726,7 +726,7 @@ internal static class AuthorizationCodeChecks
 }
 
 /// <summary>Each provider's authorization-code client as a Host starts: read from the app's settings, its token endpoint held to https.</summary>
-internal sealed class AuthorizationCodeAtStart : IStartCheck
+internal sealed class AuthorizationCodeAtStart : ILeveeStartCheck
 {
     public static readonly AuthorizationCodeAtStart Instance = new();
 

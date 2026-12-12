@@ -9,7 +9,7 @@ namespace Levee.Identity;
 /// whole run while it takes another, as a consent does for its turn, so in a pool of two, the least another login's ceiling
 /// leaves, the two wait on each other until the pool's timeout.
 /// </summary>
-internal sealed class IdentityCeilingAtStart : IStartCheck
+internal sealed class IdentityCeilingAtStart : ILeveeStartCheck
 {
     public const int Least = 4;
 
