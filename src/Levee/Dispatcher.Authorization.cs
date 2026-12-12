@@ -28,20 +28,6 @@ public sealed partial class Dispatcher
         return scope.IsSuccess ? await AuthorizeAsync(descriptor, operation, principal, scope.Value, observed: null, ct) : scope.Error;
     }
 
-    /// <summary>
-    /// The scope a send of <paramref name="operation"/> by <paramref name="principal"/> runs in, taken as the send takes it, from
-    /// the operation as the wire reads it back: what a read of Levee's own beside it (a scheme's sealed secret) is held to.
-    /// </summary>
-    internal Result<WorkScope> ScopeOf(IOperation operation, Principal principal)
-    {
-        if (catalog.Find(operation.GetType()) is not { } descriptor)
-        {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
-        }
-        var snapshot = Snapshot(descriptor, operation);
-        return snapshot.IsSuccess ? Confine(ScopeOf(descriptor, snapshot.Value.Read, principal), descriptor, principal) : snapshot.Error;
-    }
-
     /// <summary>As <see cref="AuthorizeAsync(IOperation, Principal, CancellationToken)"/>, with the scope it authorized: what a job stores to run in.</summary>
     internal async Task<Result<WorkScope>> AuthorizeScopeAsync(IOperation operation, Principal principal, CancellationToken ct)
     {

@@ -13,6 +13,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -42,7 +44,9 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private sealed record Database(string Name, string Owner);
 
     /// <param name="upgradedFrom">A release whose installation (Upgrades/&lt;release&gt;) the owner upgrades and grants again first.</param>
-    private async Task<Database> DatabaseAsync(string? upgradedFrom = null)
+    /// <param name="identityFrom">The release's last migration of sign-in's store, which it's migrated to and granted at first.</param>
+    /// <param name="identityHeld">What that release's store held, written by the owner before this release's migrations.</param>
+    private async Task<Database> DatabaseAsync(string? upgradedFrom = null, string? identityFrom = null, string? identityHeld = null)
     {
         var name = $"identity_{Guid.CreateVersion7():N}";
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
@@ -75,6 +79,14 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             end $$;
             """);
         await using var source = NpgsqlDataSource.Create(owner);
+        if (identityFrom is not null)
+        {
+            await using (var users = LeveeIdentitySetup.Users(source))
+            {
+                await users.GetService<IMigrator>().MigrateAsync(identityFrom, cancellationToken: Ct);
+            }
+            await PostgresFixture.ExecuteOnAsync(owner, LeveeIdentitySetup.Grants("identity") + "\n" + (identityHeld ?? ""));
+        }
         await LeveeIdentitySetup.MigrateAsync(source, Ct);
         await using (var grants = source.CreateCommand(LeveeIdentitySetup.Grants("identity")))
         {

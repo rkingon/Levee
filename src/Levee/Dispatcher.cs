@@ -47,6 +47,29 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
+    /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, CancellationToken)"/>, answered with the scope it ran in:
+    /// what a read of Levee's own beside it (a scheme's sealed secret) is held to, never the operation's scope taken again.
+    /// </summary>
+    internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+        }
+        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key: null, observed, ct);
+        if (!result.IsSuccess)
+        {
+            return result.Error;
+        }
+        return observed.Scope is { } scope
+            ? ((TResult)result.Value!, scope)
+            : throw new InvalidOperationException($"{descriptor.Name} answered with no scope taken.");
+    }
+
+    /// <summary>
     /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone,
     /// whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
     /// and committed in the write's own transaction, so a send after one that committed (concurrent, retried, or of an

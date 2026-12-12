@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
@@ -637,6 +638,22 @@ public sealed partial class IdentityHostTests
 
         Assert.NotNull(account);
         Assert.Empty(provider.Secrets);
+    }
+
+    [Fact]
+    public async Task A_name_the_apps_factory_cant_make_a_read_of_goes_back_to_Login()
+    {
+        var db = await DatabaseAsync();
+        var (name, logs) = (SchemeName(), new Logs());
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins(n => new ReadSuppliedScheme(Guid.Parse(n).ToString("D")), (SuppliedProvider p) => Scheme(p))),
+            services: s => s.AddSingleton<ILoggerProvider>(logs));
+        using var http = Client(app);
+
+        using var challenged = await ChallengeAsync(http, name);
+
+        Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
+        Assert.StartsWith("/Identity/Account/Login", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Contains(logs.Entries, e => e.Message.StartsWith($"The external scheme {name} wasn't resolved: making", StringComparison.Ordinal) && e.Exception is FormatException);
     }
 
     [Fact]

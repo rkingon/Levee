@@ -317,22 +317,26 @@ public sealed class SignInMethods
 
     internal sealed record SchemeSource(Type Operation, Type Answer, Func<string, SchemeRead> Make, Type? Listed, Func<IOperation<IReadOnlyList<string>>>? List);
 
-    /// <summary>The app's read of one scheme, and how its answer, typed as the app declared it, is sent and made a scheme.</summary>
+    /// <summary>
+    /// The app's read of one scheme, and how its answer, typed as the app declared it, is sent and made a scheme: answered with
+    /// the scope the read ran in.
+    /// </summary>
     internal abstract record SchemeRead(object Operation)
     {
-        public abstract Task<Result<ExternalScheme?>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct);
+        public abstract Task<Result<(ExternalScheme? Scheme, WorkScope Scope)>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct);
     }
 
     private sealed record Asked<TAnswer>(IOperation<TAnswer?> Read, Func<TAnswer, ExternalScheme> Answer) : SchemeRead(Read) where TAnswer : class
     {
-        public override async Task<Result<ExternalScheme?>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct)
+        public override async Task<Result<(ExternalScheme? Scheme, WorkScope Scope)>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct)
         {
-            var answered = await dispatcher.SendAsync(Read, principal, ct);
+            var answered = await dispatcher.SendScopedAsync(Read, principal, ct);
             if (!answered.IsSuccess)
             {
                 return answered.Error;
             }
-            return answered.Value is { } value ? Answer(value) : null;
+            var (value, scope) = answered.Value;
+            return (value is null ? null : Answer(value), scope);
         }
     }
 
