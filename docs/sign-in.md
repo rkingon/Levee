@@ -418,6 +418,49 @@ reached with `ReachesLocalhost(builder.Environment.IsDevelopment())`, at its own
 start with it anywhere but Development. Whatever the app configures for every OpenID Connect handler (a backchannel, a
 metadata address, a configuration) reaches no supplied provider; its events do, wrapped in Levee's checks.
 
+### A scheme 0.13.1 added as the app ran
+
+Before 0.14 an app reached a tenant's provider by adding a scheme to ASP.NET's registry as it ran, which the pages no
+longer offer. Its logins are held under its name with no issuer bound to it, and a name a login holds with no binding is
+never the source's (whoever answers it now may be another provider), so supplying the old name signs no one in, logged.
+Its people keep their accounts in three steps:
+
+1. Add it at start, under the name its logins were made by, its tokens held to the issuer they were made at (checked to
+   be the provider that issued them) and its claims mapped as they were then, since a login is found by the key they
+   gave; called back where its provider has it registered, outside `/signin-external/`, which is Levee's once a source is
+   declared. The app's other sign-in methods stay as they were.
+2. Supply the tenant's provider under a new name, its row's own id, registering `/signin-external/<name>` at the provider
+   and, for a confidential client, sealing its secret first ([Its client secret](#its-client-secret)). A person signed in
+   by the old adds it on the Logins page, whose Add takes any name the source resolves posted as `Provider` (a form of the
+   app's own, or the page's button where the source lists it).
+3. Take the old out once each of its people has signed in by the new: a login added waits on its provisioning, where the
+   scheme is provisioned, before it signs anyone in. The old's logins stay, held by no scheme and counted as no way in; a
+   person who never signed in by the new signs in by another way their account has.
+
+<!-- snippet: supplied-scheme-retiring -->
+```csharp
+// The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its tokens held to the
+// issuer they were made at and its claims mapped as they were then (a login is found by the key they gave), called
+// back outside /signin-external/ as its provider has it registered. Its people sign in as before while each links
+// the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        .ExternalLogins(name => new ReadSignOnProvider(name),
+            (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+            {
+                Confidential = provider.Confidential,
+            }))
+    .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
+    {
+        oidc.Authority = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+        oidc.TokenValidationParameters.ValidIssuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+        oidc.ClientId = builder.Configuration["RetiringSignOn:Acme:ClientId"];
+        oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
+        oidc.CallbackPath = "/signin-acme-sso";
+        oidc.ResponseType = "code";
+    });
+```
+<!-- end-snippet -->
+
 ### Its client secret
 
 A provider that issues the app a client secret makes it a confidential client: the tenant enters the secret once, and it's

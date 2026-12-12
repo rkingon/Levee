@@ -5,7 +5,14 @@ bump: minor
 ## Upgrading
 - **The sign-in pages offer only the external schemes added at start, and those a source supplies:** one added to
   ASP.NET's `IAuthenticationSchemeProvider` as the app runs is no longer offered or challenged by Login, Logins or
-  ExternalLogin. Supply it instead, `o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> p) => new ExternalScheme(...))`.
+  ExternalLogin. Its people's logins are kept in three steps, never by supplying its old name, which the source is refused
+  (its logins hold it with no issuer bound): add it at start under that name and the issuer its logins were made at,
+  called back outside `/signin-external/`; supply the tenant's provider under a new name, which each person adds on the
+  Logins page while signed in by the old; take the old out once each has signed in by the new
+  ([A scheme 0.13.1 added as the app ran](docs/sign-in.md#a-scheme-0131-added-as-the-app-ran)).
+- **A migration of the Users store, `identity.levee_external_schemes`:** `LeveeIdentitySetup.MigrateAsync` adds it, and
+  `LeveeIdentitySetup.Grants(<identity-role>)`, run after it as the Tool runs every deploy, grants it to the identity role
+  alone.
 
 ## Levee.Identity
 - **External logins the app supplies as it runs:** `o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> p) => new ExternalScheme(...))`

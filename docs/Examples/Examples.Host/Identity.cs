@@ -78,6 +78,32 @@ internal static class Identity
         // end-snippet
     }
 
+    // An app upgrading from 0.13.1, whose tenant's provider was a scheme it added to ASP.NET's registry as it ran.
+    public static void AddTenantsSignOnRetiringItsRuntimeScheme(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: supplied-scheme-retiring
+        // The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its tokens held to the
+        // issuer they were made at and its claims mapped as they were then (a login is found by the key they gave), called
+        // back outside /signin-external/ as its provider has it registered. Its people sign in as before while each links
+        // the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+                .ExternalLogins(name => new ReadSignOnProvider(name),
+                    (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+                    {
+                        Confidential = provider.Confidential,
+                    }))
+            .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
+            {
+                oidc.Authority = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+                oidc.TokenValidationParameters.ValidIssuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+                oidc.ClientId = builder.Configuration["RetiringSignOn:Acme:ClientId"];
+                oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
+                oidc.CallbackPath = "/signin-acme-sso";
+                oidc.ResponseType = "code";
+            });
+        // end-snippet
+    }
+
     // An app whose tenants' providers vouch for the addresses at the domains each tenant has verified.
     public static void AddTenantsVouching(this WebApplicationBuilder builder)
     {
