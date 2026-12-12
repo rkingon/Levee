@@ -29,10 +29,10 @@ public sealed class OutboxTests : IDisposable
         var other = await mailer.SendAsync(new Mail("acme", "Welcome", "Hello", To: "ada@example.com"), "welcome:ada", Ct);
 
         Assert.True(first.IsSuccess && repeat.IsSuccess && other.IsSuccess);
-        var files = _outbox.GetFiles();
+        var files = Messages();
         Assert.Equal(2, files.Length);
         Assert.All(files, f => Assert.Equal(".eml", f.Extension));
-        Assert.DoesNotContain(files, f => f.Name.Contains("ada", StringComparison.Ordinal));
+        Assert.DoesNotContain(files, f => f.FullName.Contains("ada", StringComparison.Ordinal));
         var code = files.Select(f => File.ReadAllText(f.FullName)).Single(m => m.Contains("Subject: Your code", StringComparison.Ordinal));
         Assert.Equal("Date: Mon, 02 Mar 2026 09:00:00 GMT\nTo: ada@example.com\nSubject: Your code\n\n123456\n", code);
     }
@@ -47,7 +47,7 @@ public sealed class OutboxTests : IDisposable
             Task.Run(() => mailer.SendAsync(new Mail("acme", "Your code", $"code {i}", To: "ada@example.com"), "sign-in:ada", Ct), Ct)));
 
         Assert.All(sends, sent => Assert.True(sent.IsSuccess));
-        var file = Assert.Single(_outbox.GetFiles());
+        var file = Assert.Single(Messages());
         Assert.Matches(@"\n\ncode \d\n$", await File.ReadAllTextAsync(file.FullName, Ct));
         if (!OperatingSystem.IsWindows())
         {
@@ -67,7 +67,7 @@ public sealed class OutboxTests : IDisposable
         var again = await mailer.SendAsync(new Mail("acme", "Your code", "123456"), "sign-in:ada", Ct);
 
         Assert.True(again.IsSuccess);
-        Assert.EndsWith("\n\n123456\n", await File.ReadAllTextAsync(Assert.Single(_outbox.GetFiles()).FullName, Ct), StringComparison.Ordinal);
+        Assert.EndsWith("\n\n123456\n", await File.ReadAllTextAsync(Assert.Single(Messages()).FullName, Ct), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -81,18 +81,25 @@ public sealed class OutboxTests : IDisposable
         _clock.Next = () =>
         {
             writing.Set();
-            fail.Wait(Ct);
+            fail.Wait(TimeSpan.FromSeconds(30), Ct);
             throw new OperationCanceledException();
         };
 
         var first = Task.Run(() => mailer.SendAsync(new Mail("acme", "Your code", "first"), "sign-in:ada", Ct), Ct);
-        writing.Wait(Ct);
-        var second = await mailer.SendAsync(new Mail("acme", "Your code", "second"), "sign-in:ada", Ct);
-        fail.Set();
+        Result<Unit> second;
+        try
+        {
+            Assert.True(writing.Wait(TimeSpan.FromSeconds(30), Ct));
+            second = await mailer.SendAsync(new Mail("acme", "Your code", "second"), "sign-in:ada", Ct);
+        }
+        finally
+        {
+            fail.Set();
+        }
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
         Assert.True(second.IsSuccess);
-        Assert.EndsWith("\n\nsecond\n", await File.ReadAllTextAsync(Assert.Single(_outbox.GetFiles()).FullName, Ct), StringComparison.Ordinal);
+        Assert.EndsWith("\n\nsecond\n", await File.ReadAllTextAsync(Assert.Single(Messages()).FullName, Ct), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -111,6 +118,13 @@ public sealed class OutboxTests : IDisposable
         using var services = Services(("Providers:Mail", "acme"));
 
         Assert.IsNotType<OutboxMailer>(services.GetRequiredService<IMailer>());
+    }
+
+    // Every message the outbox holds, and nothing left half-written beside them.
+    private FileInfo[] Messages()
+    {
+        Assert.DoesNotContain(_outbox.GetDirectories(), d => d.Name.EndsWith(".tmp", StringComparison.Ordinal));
+        return _outbox.GetFiles("*", SearchOption.AllDirectories);
     }
 
     private ServiceProvider Services(params (string Key, string Value)[] settings)

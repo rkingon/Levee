@@ -418,6 +418,9 @@ public sealed class GuestRecordTests
     // The same, called from a mapping beside the generated one.
     [InlineData("public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
         + "user => App.Support.SupportCallers.Of(user) ?? global::Levee.Generated.LeveeSignIn.Principal(user); }", false)]
+    // The fixture's mapper passed whole beside a mapping that's the generated one: the fixture's may make its guest.
+    [InlineData(Maps + "\npublic static class Fixture { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
+        + "App.Support.SupportCallers.Of; }", false)]
     // A test whose mapping is the generated one alone can't make the fixture's guest a caller.
     [InlineData(Maps, true)]
     public async Task A_test_mapping_by_a_TestSupport_fixture_is_judged_by_it(string code, bool refused)
