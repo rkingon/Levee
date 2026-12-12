@@ -11,7 +11,7 @@ namespace Levee.Identity;
 /// confirmation by it adds the login. Kept in a cookie of the browser, protected and short-lived; any other sign-in ends it.
 /// <see cref="Answer"/> is the provider's answer at the callback, kept with the login once it's added; <see cref="Authority"/>
 /// the issuer a supplied scheme's sign-in was sent to, which the scheme must still answer when the login is added;
-/// <see cref="Address"/> the email a provisioned scheme's provider said, judged before its provisioning.
+/// <see cref="Address"/> the email a supplied scheme's provider said, judged before the login is provisioned.
 /// </summary>
 internal sealed record PendingLogin(string Provider, string Key, string Display, string? Account, Guid Nonce, string ReturnUrl,
     string? Subject = null, string? SignIn = null, string? Evidence = null, LoginAnswer? Answer = null, string? Authority = null, string? Address = null)
