@@ -731,6 +731,49 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
+    // What else the record has (a SessionId, read elsewhere) stays: the mark is the whole Fix.
+    [Fact]
+    public async Task An_unmarked_guests_record_is_told_the_mark_that_makes_its_Host_build_clean()
+    {
+        const string visitor = "internal sealed record Visitor(string Subject, string ScopeKey, string SessionId) : Principal(Subject), IGuestPrincipal;\n"
+            + "internal static class Sessions { public static string Of(Visitor visitor) => visitor.SessionId; }";
+        var refused = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person + "\n" + visitor));
+
+        var mark = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE178")), @"mark it where it is, as the app's other \[SignedIn\] records are, (?<code>\[SignedIn\(Caller\.Guest\)\]) on Visitor");
+        var output = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host",
+            await GuestRecordTests.CompositionAsync(GuestRecordTests.Person + "\n" + mark + " " + visitor));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task An_unmarked_guests_record_of_another_shape_is_told_the_guests_shape_and_its_Host_builds_clean()
+    {
+        var refused = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person
+            + "\ninternal sealed record Visitor(string Subject) : Principal(Subject), IGuestPrincipal { public string ScopeKey => Subject; }"));
+
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE178")),
+            @"mark it where it is, in the guest's shape, (?<code>\[SignedIn\(Caller\.Guest\)\] internal sealed record Visitor\(string Subject, string ScopeKey\) : Principal\(Subject\), IGuestPrincipal;)");
+        var output = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person + "\n" + record));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_guests_record_beside_none_of_the_others_is_told_where_it_goes_and_its_Host_builds_clean()
+    {
+        const string visitor = "sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;";
+        var refused = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps + "\npublic " + visitor, "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person));
+
+        var fix = Regex.Match(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE178")),
+            @"move it into App\.Composition, beside the app's other \[SignedIn\] records \(one assembly marks them all\), (?<visibility>internal), and mark it (?<mark>\[SignedIn\(Caller\.Guest\)\])");
+        Assert.True(fix.Success);
+        var output = await GuestRecordTests.Compile("Host", GuestRecordTests.Maps, "App.Host",
+            await GuestRecordTests.CompositionAsync(GuestRecordTests.Person + "\n" + fix.Groups["mark"].Value + " " + fix.Groups["visibility"].Value + " " + visitor));
+
+        Assert.Empty(output.Errors);
+    }
+
     private const string Events = """
         namespace App;
         [Operation("orders.create", "member", Unscoped = true)] public sealed record CreateOrder : IOperation<int>;

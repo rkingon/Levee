@@ -11,7 +11,8 @@ proves none of it.
 
 `dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.Tests/PipelineFixture.cs`: the Host's
 own composition (`WebApplicationFactory<Entry>`) on `LeveePostgres`, migrated as the owner, connected as the app's role.
-This is the scaffold's, with the owner's connection kept for assertions:
+This is the scaffold's, with the owner's connection kept for assertions and, for a Host on Levee.Identity, sign-in's store
+set up (`LeveeIdentitySetup`, from `using Levee.Identity;`):
 
 <!-- snippet: pipeline-fixture -->
 ```csharp

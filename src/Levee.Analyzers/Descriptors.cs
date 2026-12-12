@@ -912,6 +912,18 @@ internal static class Descriptors
         + "Fix: mark the guest's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] {1} sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor GuestRecordUnmarked = Rule(
+        "LEVEE178", "Guests sign in as a record the app marks",
+        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor GuestRecordElsewhere = Rule(
+        "LEVEE178", "Guests sign in as a record the app marks",
+        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [

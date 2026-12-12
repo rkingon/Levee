@@ -18,7 +18,12 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
 
     public string NameLabel => methods.Email is not null ? "Email" : methods.Sms is not null ? "Phone number, with its country code" : "Username";
 
-    public string NameType => methods.Email is not null ? "email" : methods.Sms is not null ? "tel" : "text";
+    // Never type="email": the browser's own check refuses a mailbox not in ASCII, which the server takes.
+    public string NameType => methods.Email is null && methods.Sms is not null ? "tel" : "text";
+
+    public string? NameInputMode => methods.Email is not null ? "email" : null;
+
+    public string NameAutocomplete => methods.Email is not null ? "email" : methods.Sms is not null ? "tel" : "username";
 
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }

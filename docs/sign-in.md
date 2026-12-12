@@ -53,8 +53,9 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller,
 ```
 <!-- end-snippet -->
 
-`LeveeSignIn` there is generated, in the namespace `Levee.Generated`, so the Host's `Program.cs` opens with
-`using Levee.Generated;`. It's the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
+`AddLeveeIdentity`, its options and its methods are Levee.Identity's, and `LeveeSignIn` there is generated, in the
+namespace `Levee.Generated`, so the Host's `Program.cs` opens with `using Levee.Identity;` and `using Levee.Generated;`.
+That `LeveeSignIn` is the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
 `MapLeveeSignIn`), which has no `Principal`.
 
 The app's principals, one record of each kind a token is issued to, where the app composes; `LeveeSignIn.Principal` is
@@ -152,7 +153,7 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
 
 The Tool sets the store up as the owner, every deploy, after Levee's grants
 ([Setup, as the owner](postgres.md#setup-as-the-owner)), its `owner`, `connection`, `identity`, `web` and `platform`
-each made as [the Tool, whole](postgres.md#the-tool-whole) shows:
+each made as [the Tool, whole](postgres.md#the-tool-whole) shows, `LeveeIdentitySetup` from `using Levee.Identity;`:
 
 <!-- snippet: tool-identity -->
 ```csharp

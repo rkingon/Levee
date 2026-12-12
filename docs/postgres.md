@@ -11,7 +11,8 @@ audit as a role of its own ([The drains' role](#the-drains-role)).
 
 ## You write
 
-A migration, run by the owner, that makes Levee's schema and gives each table its policy:
+A migration, run by the owner, that makes Levee's schema and gives each table its policy, `AddLeveeSchema` and
+`EnableScopeIsolation` from `using Levee.EntityFrameworkCore;`:
 
 <!-- snippet: postgres-migration -->
 ```csharp
@@ -288,7 +289,8 @@ may make it ([why the answers stay Postgres's](decisions/a-read-only-partitions-
 
 ### The Tool, whole
 
-The docs' Tool is every step above, in its order, compiled with the rest. Its host and the owner's login:
+The docs' Tool is every step above, in its order, compiled with the rest; on Levee.Identity it opens
+`using Levee.Identity;` too, for `LeveeIdentitySetup`. Its host and the owner's login:
 
 <!-- snippet: tool-owner -->
 ```csharp

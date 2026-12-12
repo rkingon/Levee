@@ -976,3 +976,11 @@ The access word '…' is described in …, and no operation of … declares it: 
 ```text wrap
 AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: mark the guest's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] … sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```
+
+```text wrap
+AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: …
+```
+
+```text wrap
+AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```

@@ -30,7 +30,8 @@ else if (Model.Guest)
         <input type="hidden" name="Via" value="email" />
         <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
         <label for="email">Email</label>
-        <input id="email" name="Address" type="email" autocomplete="email" value="@Model.EmailHint" required />
+        @* Never type="email": the browser's own check refuses a mailbox not in ASCII, which the server takes. *@
+        <input id="email" name="Address" type="text" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="@Model.EmailHint" required />
         <button type="submit">Email me a code</button>
     </form>
 }
