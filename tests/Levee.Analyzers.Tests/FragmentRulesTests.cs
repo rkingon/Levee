@@ -112,6 +112,7 @@ public sealed class FragmentRulesTests
     /// <summary>What the markup doesn't prove is content beside a rendered fragment is the region's to refuse as it renders.</summary>
     [Theory]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\" />")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">\n@code { private const string Example = \"(\"; }\n</HxRegion>")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\"></HxRegion>")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">\n    @* The list, rendered with the page. *@\n</HxRegion>")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"false\"><p>Loading</p></HxRegion>")]

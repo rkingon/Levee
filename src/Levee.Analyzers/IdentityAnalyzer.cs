@@ -198,7 +198,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                         {
                             _groups.Add(method.OriginalDefinition);
                         }
-                        else if (AppReferenced(method.ContainingAssembly))
+                        else if (AppReferenced(method.ContainingAssembly) && AnswersGuest(method))
                         {
                             Interlocked.Exchange(ref _byHand, 1);
                         }
@@ -286,10 +286,10 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                         }
                         break;
                     // A principal read from what isn't one (an item, a feature), or held somewhere: anyone.
-                    case IConversionOperation { Type: { } to, Operand.Type: { } from } when Principal(to) && !Principal(from):
-                    case IPatternOperation { NarrowedType: { } narrowed, InputType: { } input } when Principal(narrowed) && !Principal(input):
-                    case IPropertyReferenceOperation { Type: { } type } when Principal(type):
-                    case IFieldReferenceOperation { Type: { } held } when Principal(held):
+                    case IConversionOperation { Type: { } to, Operand.Type: { } from } when MayBeGuest(to) && !Principal(from):
+                    case IPatternOperation { NarrowedType: { } narrowed, InputType: { } input } when MayBeGuest(narrowed) && !Principal(input):
+                    case IPropertyReferenceOperation { Type: { } type } when MayBeGuest(type):
+                    case IFieldReferenceOperation { Type: { } held } when MayBeGuest(held):
                         return new(generated, true, calls.ToImmutable());
                 }
             }
