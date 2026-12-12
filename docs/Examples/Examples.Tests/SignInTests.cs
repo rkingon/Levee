@@ -3,6 +3,7 @@ using System.Text.Json;
 using Examples.Composition;
 using Examples.Contracts;
 using Levee;
+using Levee.EntityFrameworkCore;
 using Levee.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -20,7 +21,23 @@ public sealed class SignInTests(PipelineFixture pipeline)
 
     private static readonly SystemPrincipal SignIn = new("levee.identity");
 
+    private static readonly string Acme = SchemeName.Of("acme", Guid.Parse("0193a5c2-7b1e-7cc0-9d2e-4f1a2b3c4d5e"));
+
     private Dispatcher Dispatcher => pipeline.Host.Services.GetRequiredService<Dispatcher>();
+
+    /// <summary>What the app's role sees in <paramref name="tenant"/>'s scope, held to its row-level security.</summary>
+    private async Task<object?> AsAppAsync(string tenant, string sql)
+    {
+        await using var app = new NpgsqlConnection(pipeline.App);
+        await app.OpenAsync(Ct);
+        await using var transaction = await app.BeginTransactionAsync(Ct);
+        await using (var scope = new NpgsqlCommand("select set_config('levee.scope', $1, true)", app, transaction) { Parameters = { new() { Value = tenant } } })
+        {
+            await scope.ExecuteNonQueryAsync(Ct);
+        }
+        await using var command = new NpgsqlCommand(sql, app, transaction);
+        return await command.ExecuteScalarAsync(Ct);
+    }
 
     [Fact]
     public async Task A_code_is_emailed_and_its_send_is_refused_to_anyone_else()
@@ -40,27 +57,90 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task A_tenants_provider_is_read_by_its_schemes_name_as_sign_in_alone()
+    public async Task A_tenants_owner_configures_its_provider_which_sign_in_alone_reads_in_that_tenant_by_its_schemes_name()
     {
-        var found = await Dispatcher.SendAsync(new ReadSignOnProvider("sso-0193"), SignIn, Ct);
-        var none = await Dispatcher.SendAsync(new ReadSignOnProvider("sso-gone"), SignIn, Ct);
-        var byPerson = await Dispatcher.SendAsync(new ReadSignOnProvider("sso-0193"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+        var (ada, eve) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"eve-{Guid.NewGuid():N}"));
+        var (acme, globex, provider) = ($"acme-{Guid.NewGuid():N}", $"globex-{Guid.NewGuid():N}", Guid.NewGuid());
+        await Dispatcher.SendAsync(new FoundTenant(acme, "Core"), ada, Ct);
+        await Dispatcher.SendAsync(new FoundTenant(globex, "Core"), eve, Ct);
+        var secret = $"secret-{Guid.NewGuid():N}";
 
-        Assert.Equal(new SignOnProvider("sso-0193", "Acme", "https://login.acme.example/", "levee-app"), found.Value);
-        Assert.True(none.IsSuccess, none.Error?.Message);
-        Assert.Null(none.Value);
+        var configured = await Dispatcher.SendAsync(new ConfigureSignOn(acme, provider, "https://login.acme.example/", "levee-app", secret), ada, Ct);
+        var intoAnother = await Dispatcher.SendAsync(new ConfigureSignOn(globex, provider, "https://login.acme.example/", "levee-app"), ada, Ct);
+        var before = (byte[]?)await AsAppAsync(acme, $"select \"Client\" from sign_on_providers where \"Id\" = '{provider}'");
+        // Another tenant's owner, naming acme's row in their own tenant: it isn't there to rotate.
+        var rotatedByAnother = await Dispatcher.SendAsync(new ConfigureSignOn(globex, provider, "https://login.acme.example/", "levee-app", "eves"), eve, Ct);
+        var reissued = await Dispatcher.SendAsync(new ConfigureSignOn(acme, provider, "https://login.elsewhere.example/", "levee-app"), ada, Ct);
+        var unreachable = await Dispatcher.SendAsync(new ConfigureSignOn(acme, Guid.NewGuid(), "http://login.acme.example/", "levee-app"), ada, Ct);
+        var found = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(acme, provider)), SignIn, Ct);
+        // Another tenant's name for this row's id: read in that tenant's scope, where the row isn't.
+        var forged = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(globex, provider)), SignIn, Ct);
+        var bare = await Dispatcher.SendAsync(new ReadSignOnProvider(provider.ToString("D")), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(acme, provider)), ada, Ct);
+        var stored = (byte[]?)await AsAppAsync(acme, $"select \"Client\" from sign_on_providers where \"Id\" = '{provider}'");
+
+        Assert.Equal(new SignOnConfigured(SchemeName.Of(acme, provider)), configured.Value);
+        Assert.Equal((ErrorKind.Forbidden, "scope.member"), (intoAnother.Error!.Kind, intoAnother.Error.Code));
+        Assert.Equal((ErrorKind.Conflict, LeveeErrors.Conflict), (rotatedByAnother.Error!.Kind, rotatedByAnother.Error.Code));
+        Outcomes.Failed(reissued, ErrorKind.Conflict, "sign_on.issuer_changed");
+        Outcomes.Failed(unreachable, ErrorKind.Validation, "sign_on.issuer_invalid");
+        Assert.Equal(before, stored);
+        Assert.Equal(new SignOnProvider(SchemeName.Of(acme, provider), acme, "https://login.acme.example/", "levee-app", Confidential: true), found.Value);
+        Assert.True(forged.IsSuccess, forged.Error?.Message);
+        Assert.Null(forged.Value);
+        Assert.Equal((ErrorKind.Validation, LeveeErrors.ScopeMissing), (bare.Error!.Kind, bare.Error.Code));
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+        Assert.NotNull(stored);
+        Assert.DoesNotContain(secret, System.Text.Encoding.UTF8.GetString(stored), StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task An_address_at_a_verified_domain_is_routed_to_its_tenants_provider_as_sign_in_alone()
+    public async Task A_tenant_whose_key_no_schemes_name_carries_is_refused_and_keeps_no_provider()
     {
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        var (tenant, provider) = ($"Acme-{Guid.NewGuid():N}", Guid.NewGuid());
+        var founded = await Dispatcher.SendAsync(new FoundTenant(tenant, "Core"), ada, Ct);
+
+        var configured = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, provider, "https://login.acme.example/", "levee-app", "secret"), ada, Ct);
+        var rows = await AsAppAsync(tenant, $"select count(*) from sign_on_providers where \"Id\" = '{provider}'");
+
+        Assert.True(founded.IsSuccess, founded.Error?.Message);
+        Outcomes.Failed(configured, ErrorKind.Validation, "sign_on.tenant_unnamed");
+        Assert.Equal(0L, rows);
+    }
+
+    [Fact]
+    public async Task The_migration_isolated_the_providers_by_their_tenant_and_held_their_aggregate()
+    {
+        var policy = await AsAppAsync("acme", "select string_agg(polname, ',') from pg_policy where polrelid = 'sign_on_providers'::regclass");
+        var held = await AsAppAsync("acme", "select count(*) from pg_trigger where tgrelid = 'sign_on_providers'::regclass and tgname = 'levee_aggregate_root'");
+
+        Assert.Equal("levee_scope", policy);
+        Assert.Equal(1L, held);
+    }
+
+    [Fact]
+    public async Task An_address_at_a_verified_domain_is_routed_to_the_provider_its_tenants_owner_configured()
+    {
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        await using (var owner = new NpgsqlConnection(pipeline.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var transaction = await owner.BeginTransactionAsync(Ct);
+            await LeveeOwner.GrantMembershipAsync(transaction, "acme", ada.Subject, "owner", Ct);
+            await transaction.CommitAsync(Ct);
+        }
+        var configured = await Dispatcher.SendAsync(new ConfigureSignOn("acme", SchemeName.ProviderOf(Acme)!.Value, "https://login.acme.example/", "levee-app", "acme-secret"), ada, Ct);
+
         var routed = await Dispatcher.SendAsync(new RouteSignInAddress("kim@acme.example"), SignIn, Ct);
+        var provider = await Dispatcher.SendAsync(new ReadSignOnProvider(routed.Value!), SignIn, Ct);
         var open = await Dispatcher.SendAsync(new RouteSignInAddress("kim@elsewhere.example"), SignIn, Ct);
         var phone = await Dispatcher.SendAsync(new RouteSignInAddress("+15550100100"), SignIn, Ct);
         var byPerson = await Dispatcher.SendAsync(new RouteSignInAddress("kim@acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
 
-        Assert.Equal("sso-0193", routed.Value);
+        Assert.Equal(new SignOnConfigured(Acme), configured.Value);
+        Assert.Equal(Acme, routed.Value);
+        Assert.Equal(new SignOnProvider(Acme, "acme", "https://login.acme.example/", "levee-app", Confidential: true), provider.Value);
         Assert.True(open.IsSuccess, open.Error?.Message);
         Assert.Null(open.Value);
         Assert.Null(phone.Value);
@@ -71,14 +151,14 @@ public sealed class SignInTests(PipelineFixture pipeline)
     [Fact]
     public async Task A_tenants_provider_vouches_for_its_verified_domain_alone_asked_by_sign_in_alone()
     {
-        var verified = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "ACME.example"), SignIn, Ct);
-        var outside = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "evil.example"), SignIn, Ct);
+        var verified = await Dispatcher.SendAsync(new SignOnVouches(Acme, "ACME.example"), SignIn, Ct);
+        var outside = await Dispatcher.SendAsync(new SignOnVouches(Acme, "evil.example"), SignIn, Ct);
         var noTenant = await Dispatcher.SendAsync(new SignOnVouches("sso-gone", "acme.example"), SignIn, Ct);
-        var byPerson = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+        var byPerson = await Dispatcher.SendAsync(new SignOnVouches(Acme, "acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
 
         Assert.True(verified.Value);
         Assert.False(outside.Value);
-        Assert.False(noTenant.Value);
+        Assert.Equal((ErrorKind.Validation, LeveeErrors.ScopeMissing), (noTenant.Error!.Kind, noTenant.Error.Code));
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
     }
 

@@ -114,7 +114,10 @@ internal static class Identity
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
-                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+                {
+                    Confidential = provider.Confidential,
+                })
             .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
                 (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
         // end-snippet
@@ -131,7 +134,9 @@ internal static class Identity
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
                 (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
-                    .ProvisionedIn(provider.Organization, newWithoutAsking: true))
+                {
+                    Confidential = provider.Confidential,
+                }.ProvisionedIn(provider.Organization, newWithoutAsking: true))
             .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
                 (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))
             .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));

@@ -323,14 +323,14 @@ public sealed class SignInMethods
     /// </summary>
     internal abstract record SchemeRead(object Operation)
     {
-        public abstract Task<Result<(ExternalScheme? Scheme, WorkScope Scope)>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct);
+        public abstract Task<Result<(ExternalScheme? Scheme, WorkScope Scope)>> SendAsync(Dispatcher dispatcher, Principal principal, string? within, CancellationToken ct);
     }
 
     private sealed record Asked<TAnswer>(IOperation<TAnswer?> Read, Func<TAnswer, ExternalScheme> Answer) : SchemeRead(Read) where TAnswer : class
     {
-        public override async Task<Result<(ExternalScheme? Scheme, WorkScope Scope)>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct)
+        public override async Task<Result<(ExternalScheme? Scheme, WorkScope Scope)>> SendAsync(Dispatcher dispatcher, Principal principal, string? within, CancellationToken ct)
         {
-            var answered = await dispatcher.SendScopedAsync(Read, principal, ct);
+            var answered = await dispatcher.SendScopedAsync(Read, principal, ct, within);
             if (!answered.IsSuccess)
             {
                 return answered.Error;

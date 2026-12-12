@@ -195,8 +195,9 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
         switch (await answers.TrustsAsync(supplied, provider, address, ct))
         {
             case true:
-                // Read again after: the trust read names the scheme, not the partition, so the approval is the recorded
-                // partition's tenant's only while the scheme was that tenant's on both sides of it.
+                // Read again after: a scheme of no partition's name has its trust read name the scheme alone, so the approval
+                // is the recorded partition's tenant's only while the scheme was that tenant's on both sides of it. One named
+                // by its partition is held there throughout: its trust read runs in it, and it's provisioned nowhere else.
                 return await PlacedAsync(subject, provider, row, ct);
             case false:
                 LogUnjudged(log, subject, provider, "its tenant doesn't vouch for the email its provider said");

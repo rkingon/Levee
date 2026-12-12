@@ -4,7 +4,7 @@ bump: minor
 
 ## Levee.Identity
 - **A tenant's client secret, sealed and handed only to its provider's token request:** `ExternalScheme { Confidential = true }`
-  makes a supplied scheme a confidential client, its secret sealed on the provider's row (the scheme's name its key) in a
+  makes a supplied scheme a confidential client, its secret sealed on the provider's row (keyed by the id the scheme's name carries) in a
   `[Credential]` record beside the issuer it was entered for, where the Composition's
   `services.AddLeveeSchemeSecrets<TRoot, TCredential>(r => r.<YourColumn>, c => c.<YourIssuer>, c => c.<YourSecret>)` says.
   Levee reads it as the code is redeemed, in the scope the scheme's read ran in, and sends it to the token endpoint of that

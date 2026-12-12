@@ -1,4 +1,5 @@
 using Examples.Contracts;
+using Examples.Domain;
 using Levee;
 
 namespace Examples.Application;
@@ -68,12 +69,18 @@ internal sealed class SignedOutHandler : IOperationHandler<SignedOut, Unit>
     public Task<Result<Unit>> HandleAsync(SignedOut operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
 
-/// <summary>The tenants' single sign-on providers, each by its scheme's name.</summary>
+/// <summary>A tenant's own providers, each its row in the tenant's scope.</summary>
+public interface ITenantSignOns : IRepository<TenantSignOn>
+{
+    void Add(TenantSignOn provider);
+
+    Task<TenantSignOn?> FindAsync(Guid id, CancellationToken ct);
+}
+
+/// <summary>The domains the tenants verified, which route an address to a tenant's provider and which it vouches for.</summary>
 [Port]
 public interface ISignOnProviders
 {
-    Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct);
-
     /// <summary>The scheme of the provider whose tenant verified <paramref name="domain"/>, or null.</summary>
     Task<string?> RoutedAsync(string domain, CancellationToken ct);
 
@@ -82,10 +89,54 @@ public interface ISignOnProviders
 }
 
 // begin-snippet: supplied-scheme-handler
-internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
+internal sealed class ReadSignOnProviderHandler(ITenantSignOns providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
 {
+    // Read in the tenant's scope the name says, by the row's id it says: a row another tenant keeps isn't there to find.
     public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
-        Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
+        Result<SignOnProvider?>.Success(SchemeName.ProviderOf(operation.Scheme) is { } id && await providers.FindAsync(id, ct) is { } provider
+            ? new SignOnProvider(provider.Scheme, provider.Tenant, provider.Issuer, provider.ClientId, provider.Client is not null)
+            : null);
+}
+// end-snippet
+
+// begin-snippet: tenant-sign-on-configure-handler
+internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperationHandler<ConfigureSignOn, SignOnConfigured>
+{
+    // Its client id and secret change on its row, a secret entered again rotating it. Another issuer is another provider: a
+    // row, and a name, of its own, so the logins the first made are never the second's.
+    public async Task<Result<SignOnConfigured>> HandleAsync(ConfigureSignOn operation, OperationContext context, CancellationToken ct)
+    {
+        // Named first: a tenant key no scheme's name can carry is refused before anything's written.
+        string scheme;
+        try
+        {
+            scheme = SchemeName.Of(operation.Tenant, operation.Provider);
+        }
+        catch (ArgumentException)
+        {
+            return Error.Validation("sign_on.tenant_unnamed", "Single sign-on needs a tenant key of lower-case letters, digits, - and _, at most 64.");
+        }
+        // Checked before it's kept: the issuer is the row's for good, so one sign-in can't reach would strand it.
+        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
+        {
+            return Error.Validation("sign_on.issuer_invalid", "The issuer is the provider's https address, exactly as its tokens name it.");
+        }
+        if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
+        {
+            provider = TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
+            providers.Add(provider);
+        }
+        else if (provider.Issuer != operation.Issuer)
+        {
+            return Error.Conflict("sign_on.issuer_changed", "That provider signs in at another issuer: configure the new one as a provider of its own.");
+        }
+        provider.UseClient(operation.ClientId);
+        if (operation.ClientSecret is { } secret)
+        {
+            provider.EnterSecret(secret);
+        }
+        return new SignOnConfigured(scheme);
+    }
 }
 // end-snippet
 

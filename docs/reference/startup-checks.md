@@ -1032,7 +1032,7 @@ The resource … is marked for '…', which no operation declares, so a client c
 ### Unmapped
 
 ```text wrap
-AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the scheme's name), … its Sealed<<YourClientCredential>>? column.
+AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
 ```
 
 ### Untaken

@@ -32,7 +32,8 @@ error
 ([An invitation's first sign-in](../sign-in.md#an-invitations-first-sign-in)).
 
 A confidential scheme's client secret (`ExternalScheme { Confidential = true }`) is sealed on the provider's own row, its
-key the scheme's name, in a `[Credential]` record beside the issuer it was entered for, where the Composition's
+key the id the scheme's name carries ([the tenant's own row](a-tenant-configures-its-own-sign-on.md), or one every scope
+shares), in a `[Credential]` record beside the issuer it was entered for, where the Composition's
 `AddLeveeSchemeSecrets<TRoot, TCredential>(...)` says. Levee.Identity reads it as the code is redeemed, in the scope the
 scheme's read ran in, and adds it to that one token request, sent to the token endpoint of the scheme's own issuer's
 discovery: a secret entered for another issuer, copied from another row or out of the read's scope sends nothing, and the
