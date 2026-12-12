@@ -14,6 +14,7 @@ Levee.Identity.ExternalScheme.Equals(Levee.Identity.ExternalScheme? other) -> bo
 Levee.Identity.ExternalScheme.ExternalScheme(string! Name, string! DisplayName, System.Uri! Authority, string! ClientId) -> void
 Levee.Identity.ExternalScheme.Name.get -> string!
 Levee.Identity.ExternalScheme.Name.init -> void
+Levee.Identity.SignInMethods.EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ReachesLocalhost(bool localhost) -> Levee.Identity.SignInMethods!

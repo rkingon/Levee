@@ -15,7 +15,10 @@ public static class LeveeTelemetry
     /// <summary>The name of <see cref="Dispatcher.Source"/>: a span for every operation sent, subscription opened and stream rechecked.</summary>
     public const string ActivitySourceName = "Levee";
 
-    /// <summary>The name of Levee's meter: <c>levee.operation.duration</c>, in seconds, by operation and outcome.</summary>
+    /// <summary>
+    /// The name of Levee's meter: <c>levee.operation.duration</c>, in seconds, by operation, how it came and how it ended; a
+    /// quota's takes, a kept read's writes and billed sends, each counted by names the app declares.
+    /// </summary>
     public const string MeterName = "Levee";
 }
 
@@ -304,6 +307,7 @@ internal static partial class Telemetry
     {
         internal const string Operation = "levee.operation";
         internal const string Call = "levee.call";
+        internal const string Entry = "levee.entry";
         internal const string ScopeKind = "levee.scope.kind";
         internal const string RefusedBy = "levee.refused_by";
         internal const string AccessPolicy = "levee.access_policy";
@@ -374,7 +378,17 @@ internal static partial class Telemetry
         {
             { Tag.Operation, observed.Operation.Name },
             { Tag.Call, Name(observed.Call) },
+            { Tag.Entry, EventFacts.Name(observed.Entry) },
         };
+        // A miss whose handler ran is a fill: its result is what a later hit is answered.
+        if (observed.CacheHit is { } kept)
+        {
+            tags.Add(Tag.ReadCache, kept ? "hit" : "miss");
+            if (!kept)
+            {
+                tags.Add(Tag.HandlerRan, observed.HandlerRan);
+            }
+        }
         if (observed.Transaction is { } transaction)
         {
             tags.Add(Tag.Transaction, Name(transaction));
@@ -530,6 +544,63 @@ internal static partial class Telemetry
         catch (Exception e)
         {
             LogListenerFailed(log, e, "levee.inbound.deliveries");
+        }
+    }
+
+    private static Counter<long>? _quotaCalls;
+
+    /// <summary>
+    /// A call's take of its quota, by the quota's declared name and the operation that took it: <c>counted</c>, <c>exceeded</c>,
+    /// <c>uncounted</c> (a read let through as it declares) or <c>failed</c> (the store couldn't count it, and the call failed).
+    /// </summary>
+    internal static void Quota(string quota, string operation, string outcome, ILogger log) =>
+        Count(ref _quotaCalls, "levee.quota.calls", "{call}", "Calls taking a quota, by how each take was decided.", log,
+            new KeyValuePair<string, object?>("levee.quota", quota), new KeyValuePair<string, object?>(Tag.Operation, operation),
+            new KeyValuePair<string, object?>("levee.quota.outcome", outcome));
+
+    private static Counter<long>? _cacheWrites;
+
+    /// <summary>A kept read's result handed to the store: <c>stored</c> where it took it, <c>failed</c> where it threw.</summary>
+    internal static void CacheWrite(string operation, bool stored, ILogger log) =>
+        Count(ref _cacheWrites, "levee.read_cache.writes", "{write}", "A [Cached] read's results handed to the read cache, by what the store answered.", log,
+            new KeyValuePair<string, object?>(Tag.Operation, operation), new KeyValuePair<string, object?>("levee.read_cache.write", stored ? "stored" : "failed"));
+
+    private static Counter<long>? _billedSends;
+
+    /// <summary>
+    /// A billed send's end as it's handed to its record, by the names its provider and action declare, how it ended and whether
+    /// the vendor may have received it: never its connection, origin or caller.
+    /// </summary>
+    internal static void BilledSend(string provider, string action, BilledOutcome outcome, bool mayHaveReached, ILogger log) =>
+        Count(ref _billedSends, "levee.billed.sends", "{send}", "Billed vendor sends, by provider, action, how each ended and whether the vendor may have received it.", log,
+            new KeyValuePair<string, object?>("levee.provider", provider), new KeyValuePair<string, object?>("levee.provider.action", action),
+            new KeyValuePair<string, object?>("levee.billed.outcome", outcome switch
+            {
+                BilledOutcome.Answered => "answered",
+                BilledOutcome.Unsent => "unsent",
+                BilledOutcome.Failed => "failed",
+                _ => "unknown",
+            }),
+            new KeyValuePair<string, object?>("levee.billed.reached", mayHaveReached));
+
+    private static void Count(ref Counter<long>? counter, string name, string unit, string description, ILogger log, params ReadOnlySpan<KeyValuePair<string, object?>> tags)
+    {
+        try
+        {
+            var made = Volatile.Read(ref counter) ?? Interlocked.CompareExchange(ref counter, Meter.CreateCounter<long>(name, unit, description), null) ?? counter;
+            made!.Add(1, tags);
+        }
+        catch (Exception e)
+        {
+            // Told where a call's answer is already decided (a send the vendor answered, a quota's refusal): a logger that
+            // throws too mustn't replace it.
+            try
+            {
+                LogListenerFailed(log, e, name);
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 

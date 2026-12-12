@@ -603,8 +603,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         catch (Exception e) when (descriptor.ReadOnly && quota.WhenUncounted == Uncounted.Allow && e is not OperationCanceledException)
         {
             LogUncounted(log, e, descriptor.Name, quota.Name);
+            Telemetry.Quota(quota.Name, descriptor.Name, "uncounted", log);
             return null;
         }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Telemetry.Quota(quota.Name, descriptor.Name, "failed", log);
+            throw;
+        }
+        Telemetry.Quota(quota.Name, descriptor.Name, wait is null ? "counted" : "exceeded", log);
         return wait is { } until
             ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {quota.Limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
             : null;

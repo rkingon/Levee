@@ -46,6 +46,11 @@ public sealed class SignInMethods
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
     internal IReadOnlyDictionary<string, Func<ClaimsPrincipal, string?>> Vouches => _vouches;
 
+    /// <summary>How the schemes the app supplies vouch for an email, one for them all; null where none does.</summary>
+    internal SuppliedVouch? SuppliedVouches { get; private set; }
+
+    internal bool Vouching => _vouches.Count > 0 || SuppliedVouches is not null;
+
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
     /// made is the app's to keep or sweep.
@@ -163,6 +168,29 @@ public sealed class SignInMethods
     }
 
     /// <summary>
+    /// Trusts each scheme the app supplies (<see cref="ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>)
+    /// to vouch for an email as its tenant does, matched as <see cref="EmailVouchedBy(string, Func{ClaimsPrincipal, string?})"/>'s
+    /// is and never more. <paramref name="email"/> reads the provider's last answer for a login of the scheme it names (its
+    /// claims, as its handler made them) and answers the address it says, or null; <paramref name="trusts"/> makes the app's
+    /// internal read from the login's scheme and that address (as sign-in keeps it, lower case), which Levee sends as the
+    /// system and which answers whether that scheme vouches for it now ("its tenant has verified the domain"). Both are asked
+    /// each time the addresses are read, the read only while the scheme still resolves to the provider the login was made
+    /// with, so a domain's trust withdrawn holds at once, with no sign-in between.
+    /// </summary>
+    public SignInMethods EmailVouchedBy<TOperation>(Func<string, ClaimsPrincipal, string?> email, Func<string, string, TOperation> trusts)
+        where TOperation : IOperation<bool>
+    {
+        ArgumentNullException.ThrowIfNull(email);
+        ArgumentNullException.ThrowIfNull(trusts);
+        if (SuppliedVouches is not null)
+        {
+            throw new ArgumentException("The schemes the app supplies already vouch for an email: one delegate for them all.", nameof(trusts));
+        }
+        SuppliedVouches = new(typeof(TOperation), email, (scheme, address) => trusts(scheme, address));
+        return this;
+    }
+
+    /// <summary>
     /// A code sent by email, single use, short-lived and rate-limited, delivered by the app's own operation:
     /// <paramref name="send"/> makes it from the code (an internal, unscoped operation, its code a <c>[property: Secret]</c>),
     /// and Levee sends it as the system, so the app's port reaches its vendor.
@@ -272,6 +300,8 @@ public sealed class SignInMethods
             return answered.Value is { } value ? Answer(value) : null;
         }
     }
+
+    internal sealed record SuppliedVouch(Type Operation, Func<string, ClaimsPrincipal, string?> Email, Func<string, string, IOperation<bool>> Make);
 
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
 

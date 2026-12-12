@@ -1,13 +1,12 @@
 ---
-status: open
+status: built
 release: next
 from: a trial
 ---
 
 # External schemes an app supplies as it runs, and whom each vouches for
 
-Open, slotted into [0.14.0](../roadmap.md#0140); its source and a scheme's secret are built:
-`o.SignIn.ExternalLogins(name => ..., answer => ...)` names the app's internal
+Built: `o.SignIn.ExternalLogins(name => ..., answer => ...)` names the app's internal
 read of one scheme by name (the tenants' providers in its own table), which Levee sends as the system wherever it needs
 that scheme: a sign-in's challenge and callback, linking a login, the check that an account keeps a way in, on any
 replica and after a restart, never at start. The Host makes an OpenID Connect `ExternalScheme` from its answer, its
@@ -20,13 +19,17 @@ half: a supplied name's first login binds it to the issuer answered, for good, a
 a token naming another, signs no one in and counts as no way in
 ([External logins the app supplies](../sign-in.md#external-logins-the-app-supplies)).
 
-Vouching stays opt-in and stays what it is: judged each time a verified address is read, from the login's own scheme,
-the provider's last answer kept on its row and the app's trust as it is then, by the app's delegate, given the scheme's
-name and able to send a read. "This provider vouches for addresses at the domains its tenant has verified" is one
-delegate, not one per scheme. For that delegate, a scheme with no tenant, a read that fails or an address outside its tenant's
-domains vouches for nothing. A vouched address is `Vouched`, never `Confirmed`: it finds no account, earns no code and links no login.
-Refusing the sign-in itself, for an answer outside a tenant's domains, is the app's admission, refused as a page, not
-an error.
+Vouching stays opt-in and stays what it is: `EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)` is one
+trust for every scheme the source supplies, judged each time a verified address is read, from the login's own scheme, the
+provider's last answer kept on its row and the app's trust as it is then. The first reads the address the answer says;
+the second makes the app's read, sent as the system, answering whether that scheme vouches for it now, so "this provider
+vouches for addresses at the domains its tenant has verified" is one read, not one per scheme. A scheme with no tenant, a
+read that fails, an address outside its tenant's domains, or a name no longer resolving to the provider its login was
+made with vouches for nothing. A vouched address is `Vouched`, never `Confirmed`: it finds no account, earns no code and
+links no login. Refusing the sign-in itself, for an answer outside a tenant's domains, is the app's admission (`Decides`,
+so the person reaches no client), and a refusal of the provider's answer as its token is validated is a page, not an
+error
+([An invitation's first sign-in](../sign-in.md#an-invitations-first-sign-in)).
 
 A confidential scheme's client secret (`ExternalScheme { Confidential = true }`) is sealed on the provider's own row, its
 key the scheme's name, in a `[Credential]` record beside the issuer it was entered for, where the Composition's

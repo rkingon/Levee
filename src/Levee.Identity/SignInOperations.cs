@@ -146,6 +146,10 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
                 throw new InvalidOperationException(SignInChecks.VouchUnoffered.Format(scheme));
             }
         }
+        if (methods.SuppliedVouches is not null && methods.Source is null)
+        {
+            throw new InvalidOperationException(SignInChecks.VouchUnsupplied.Format());
+        }
         var catalog = services.GetService<OperationCatalog>();
         var known = services.GetService<IServiceProviderIsService>();
         foreach (var (channel, delivery) in new[] { ("EmailCodes", methods.Email), ("SmsCodes", methods.Sms) })
@@ -174,6 +178,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
                 Held(catalog, known, listed, "o.SignIn.ExternalLogins", "an internal read of no one's scope, Unscoped = true, never [Cached]",
                     d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(IReadOnlyList<string>));
             }
+        }
+        if (methods.SuppliedVouches is { } vouch)
+        {
+            // Asked each time an address is read, so a kept answer would outlive a domain's trust withdrawn; and sent by the
+            // system, which holds no parent's level.
+            Held(catalog, known, vouch.Operation, "o.SignIn.EmailVouchedBy", "an internal read, never [Cached]: of no one's scope, Unscoped = true, or an IScopedOperation in the scope its scheme says",
+                d => !d.Platform && !d.CallerScoped && d.Level == ScopeLevel.Partition && d.ReadOnly && d.Cached is null, typeof(bool));
         }
         if (methods.Guest is { } promoter)
         {
@@ -273,6 +284,11 @@ internal static class SignInChecks
         "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
         + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
         + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+
+    public static readonly StartupCheck VouchUnsupplied = new(Area,
+        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. "
+        + "Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); "
+        + "or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy(\"<YourScheme>\", <YourVouchedEmail>).");
 
     public static readonly StartupCheck LifetimeTooShort = new(Area,
         "IdempotencyKeyLifetime is {0}, and {1} sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, "

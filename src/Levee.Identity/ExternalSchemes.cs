@@ -66,13 +66,22 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             // a handler taken out of the registry since is no way in.
             resolved = await BoundAsync(name, ct) is null && await registry.GetSchemeAsync(name) is not null ? new(added.Name, added.DisplayName!, null) : null;
         }
-        else if (methods.Source is { } source && Named(name) && !AtStart.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)))
+        else
         {
-            resolved = await SuppliedAsync(source, name, ct);
+            resolved = await SuppliedNowAsync(name, ct);
         }
         _resolved[name] = resolved;
         return resolved;
     }
+
+    /// <summary>
+    /// The scheme the source answers for <paramref name="name"/> now, never this request's earlier answer, and kept for none
+    /// of its handlers: what judges a supplied login's vouch, so a provider withdrawn or replaced vouches for nothing from the next read.
+    /// </summary>
+    public Task<OfferedScheme?> SuppliedNowAsync(string name, CancellationToken ct) =>
+        methods.Source is { } source && Named(name) && !AtStart.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase))
+            ? SuppliedAsync(source, name, ct)
+            : Task.FromResult<OfferedScheme?>(null);
 
     /// <summary>The authority a proof's challenge was sent under, as the protected state carried it back; null for a scheme added at start.</summary>
     public static string? SentTo(ExternalLoginInfo info) =>
