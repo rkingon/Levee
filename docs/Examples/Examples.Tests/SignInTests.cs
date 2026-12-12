@@ -10,7 +10,8 @@ using Npgsql;
 namespace Examples.Tests;
 
 /// <summary>
-/// What sign-in sends as the system: a code's email, a guest's work kept for the member it became, and who signs into which web.
+/// What sign-in sends as the system: a code's email, a guest's work kept for the member it became, an organization's member
+/// provisioned at their first sign-in, and who signs into which web.
 /// </summary>
 [Collection(PipelineFixture.Name)]
 public sealed class SignInTests(PipelineFixture pipeline)
@@ -65,6 +66,23 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.True(kept.IsSuccess, kept.Error?.Message);
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byGuest.Error!.Kind, byGuest.Error.Code));
         Assert.Equal([new MyTenant(partition, "owner")], theirs.Value);
+    }
+
+    [Fact]
+    public async Task A_first_sign_in_by_an_organizations_provider_makes_its_member_as_sign_in_alone()
+    {
+        var organization = $"org-{Guid.NewGuid():N}";
+        var person = new Person($"kim-{Guid.NewGuid():N}");
+        var founded = await Dispatcher.SendAsync(new KeepGuestWork(organization, $"owner-{Guid.NewGuid():N}"), SignIn, Ct);
+
+        var provisioned = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, person.Subject), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, person.Subject), person, Ct);
+        var theirs = await Dispatcher.SendAsync(new MyTenants(), person, Ct);
+
+        Assert.True(founded.IsSuccess, founded.Error?.Message);
+        Assert.True(provisioned.IsSuccess, provisioned.Error?.Message);
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+        Assert.Equal([new MyTenant(organization, "member")], theirs.Value);
     }
 
     [Fact]
