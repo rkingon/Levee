@@ -238,12 +238,19 @@ public sealed partial class IdentityHostTests
     [InlineData(HttpStatusCode.BadRequest, """{"error":"invalid_client","error_description":"you sent {0}"}""")]
     [InlineData(HttpStatusCode.OK, """{"error":"invalid_grant","error_description":"you sent {0}"}""")]
     [InlineData(HttpStatusCode.OK, """you sent {0}""")]
+    [InlineData(HttpStatusCode.OK, """{"access_token":"a","token_type":"Bearer","id_token":"{jwt}"}""")]
     public async Task A_providers_refusal_echoing_the_secret_is_never_logged_or_shown(HttpStatusCode status, string answer)
     {
         var db = await DatabaseAsync();
         await SignOnTableAsync(db);
         var (provider, name, keys) = (Provider(), ConfidentialName(), Keys());
-        provider.TokenAnswer = (status, posted => answer.Replace("{0}", posted, StringComparison.Ordinal));
+        // A token whose key id is the secret it was sent: validating it would log that key id.
+        static string Token(string posted)
+        {
+            var header = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode($$"""{"alg":"RS256","kid":"{{System.Web.HttpUtility.ParseQueryString(posted)["client_secret"]}}"}""");
+            return $"{header}.{Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode("{}")}.c2ln";
+        }
+        provider.TokenAnswer = (status, posted => answer.Replace("{0}", posted, StringComparison.Ordinal).Replace("{jwt}", Token(posted), StringComparison.Ordinal));
         Supply(name, provider, confidential: true);
         var logs = new Logs();
         await using var app = await HostAsync(db, Supplied, context: SignOnContext, services: s =>

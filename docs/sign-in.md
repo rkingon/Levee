@@ -418,7 +418,8 @@ metadata address, a configuration) reaches no supplied provider; its events do, 
 
 A provider that issues the app a client secret makes it a confidential client: the tenant enters the secret once, and it's
 sealed on the provider's own row, beside the issuer it was entered for, as [a tenant's vendor credential](connections.md)
-is. The row's key is the scheme's name:
+is. The row's key is the scheme's name, and it's read where the scheme's read runs: a table every scope shares for a read of
+no one's scope, the tenant's own for a read in the scope its name says:
 
 <!-- snippet: scheme-secret-root -->
 ```csharp
@@ -427,7 +428,8 @@ is. The row's key is the scheme's name:
 [Credential]
 public sealed partial record SignOnClient(string Issuer, [property: Secret] string Secret);
 
-// A tenant's single sign-on provider, its key the scheme's name: a provider replaced is a row of its own.
+// A tenant's single sign-on provider, its key the scheme's name: a provider replaced is a row of its own. Its table is one
+// every scope shares (ShareAcrossScopes), as the scheme's read is of no one's scope; its tenant is a column the app's writes keep.
 public sealed class TenantSignOn : IAggregateRoot
 {
     private TenantSignOn(Guid id, string tenant, string issuer, string clientId)
@@ -476,7 +478,8 @@ above; the app's `ICredentialOpenings` is told of each opening, its provider the
 issuer than the one the scheme answers now, copied from another row, or not there in the read's scope sends nothing: the
 sign-in doesn't finish, and the log says the tenant enters it again. A secret rotated is the next sign-in's. A confidential
 scheme's name that isn't its row's key, or one with nowhere its secret is sealed, isn't offered. The provider's answer to a
-refused redemption is never logged or shown, since it could echo what it was sent.
+refused redemption is never logged or shown, and an answer carrying the secret back (in a token's key id, say) isn't read,
+since either could echo what it was sent.
 
 ## Guests
 

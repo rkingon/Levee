@@ -131,6 +131,7 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
             throw new AuthenticationFailureException("The provider's discovery names no token endpoint, so its code isn't redeemed.");
         }
         var parameters = tokenEndpointRequest.Parameters.Where(p => p.Key != OpenIdConnectParameterNames.ClientSecret).ToDictionary(p => p.Key, p => p.Value);
+        string? sent = null;
         if (held.Answer.Confidential)
         {
             if (Context.RequestServices.GetService<ExternalSchemes>()?.Offered(Scheme.Name) is not { } offered
@@ -139,7 +140,7 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
             {
                 throw new AuthenticationFailureException("The scheme's client secret couldn't be sent, so its code isn't redeemed.");
             }
-            parameters[OpenIdConnectParameterNames.ClientSecret] = secret.Value;
+            parameters[OpenIdConnectParameterNames.ClientSecret] = sent = secret.Value;
         }
         using var request = new HttpRequestMessage(HttpMethod.Post, to) { Content = new FormUrlEncodedContent(parameters) };
         using var response = await held.Client.SendAsync(request, ct);
@@ -148,8 +149,46 @@ internal sealed partial class SuppliedSchemeHandler(SuppliedSchemeOptions option
         {
             throw new AuthenticationFailureException($"The provider refused the code's redemption (HTTP {(int)response.StatusCode}).");
         }
-        return Answered(await response.Content.ReadAsStringAsync(ct))
-            ?? throw new AuthenticationFailureException("The provider's answer to the code's redemption isn't a token response.");
+        var body = await response.Content.ReadAsStringAsync(ct);
+        // Validating a token logs what it names (a key id), so one carrying the secret back is refused before it's read.
+        if (sent is not null && Echoes(body, sent))
+        {
+            throw new AuthenticationFailureException("The provider's answer to the code's redemption carries the client secret back, so it isn't read.");
+        }
+        return Answered(body) ?? throw new AuthenticationFailureException("The provider's answer to the code's redemption isn't a token response.");
+    }
+
+    /// <summary>Whether <paramref name="body"/>, or the header or claims of any token in it, holds <paramref name="secret"/>.</summary>
+    private static bool Echoes(string body, string secret)
+    {
+        if (body.Contains(secret, StringComparison.Ordinal))
+        {
+            return true;
+        }
+        try
+        {
+            using var json = JsonDocument.Parse(body);
+            return json.RootElement.ValueKind == JsonValueKind.Object && json.RootElement.EnumerateObject()
+                .Where(m => m.Value.ValueKind == JsonValueKind.String)
+                .SelectMany(m => m.Value.GetString()!.Split('.').Take(2))
+                .Any(part => Decoded(part)?.Contains(secret, StringComparison.Ordinal) == true);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string? Decoded(string part)
+    {
+        try
+        {
+            return System.Text.Encoding.UTF8.GetString(Microsoft.IdentityModel.Tokens.Base64UrlEncoder.DecodeBytes(part));
+        }
+        catch (FormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>A token response's members, or null where it's no JSON object, or an error.</summary>
@@ -362,8 +401,9 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
             validations).Create(answer.Name);
         var held = Hold(answer, options);
         options.Validate(answer.Name);
-        _built[answer.Name] = held;
+        // Held before it's published: a request that finds these options finds what they were built from.
         _held.AddOrUpdate(options, held);
+        _built[answer.Name] = held;
         return options;
     }
 
