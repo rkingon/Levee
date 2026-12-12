@@ -5,7 +5,8 @@ bump: patch
 ## Upgrading
 - **A test that starts a Host's hosted services by hand, not through the Host, says the Host has started for its jobs to
   run:** Oxbow 1.0.1 works its queues once `IHostApplicationLifetime.ApplicationStarted` fires, which only the Host's own
-  start does. Start the Host, or call `NotifyStarted()` on its `ApplicationLifetime` once the services have started.
+  start does. Start the Host, or call `NotifyStarted()` on its lifetime
+  (`Microsoft.Extensions.Hosting.Internal.ApplicationLifetime`) once the services have started.
 
 ## Levee.Oxbow
 - **Oxbow 1.0.1: a Host refused as it starts begins no job:** `Levee.Oxbow` and `Levee.Testing` depend on Oxbow 1.0.1,

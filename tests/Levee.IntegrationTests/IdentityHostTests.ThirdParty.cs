@@ -729,22 +729,40 @@ public sealed partial class IdentityHostTests
         // Due as the Host starts: Levee's own upkeep, which a node that had begun work would fetch at once.
         await PostgresFixture.ExecuteOnAsync(db.Owner, "insert into oxbow_job (kind, args) values ('levee_job_ends', '{}')");
         var jobs = new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = db.Name }.ConnectionString;
-        var logs = new EventLogs();
+        // Oxbow logs that it started (its event 1) as it launches its loops, before any of them runs: heard whatever the
+        // disposal that follows a refusal cancels before it's written.
+        static bool Started((string Category, LogLevel Level, int EventId, string Message) e) => e.Category == "Oxbow" && e.EventId == 1;
+        Action<IServiceCollection> Jobs(EventLogs logs) => s =>
+        {
+            s.AddLogging(l => l.AddFilter("Oxbow", LogLevel.Information));
+            s.AddSingleton<ILoggerProvider>(logs);
+            s.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions()).AddLeveeJobs();
+        };
 
+        var refused = new EventLogs();
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
-            services: s =>
-            {
-                s.AddSingleton<ILoggerProvider>(logs);
-                s.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions()).AddLeveeJobs();
-            },
-            map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+            services: Jobs(refused), map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
         Assert.StartsWith("The resource Elsewhere offers 'signed-in'", refusal.Message, StringComparison.Ordinal);
 
-        // Oxbow works once the Host has started: refused before then, it took no job, joined no queue and never led, and nothing
-        // met the Host being disposed to be logged beside the refusal as the database's failure.
+        // Oxbow works once the Host has started: refused before then, it never started, took no job, joined no queue and never
+        // led, and nothing met the Host being disposed to be logged beside the refusal as the database's failure.
+        Assert.DoesNotContain(refused.Entries, Started);
         Assert.Equal("available 0", await OwnerScalarAsync(db, "select state::text || ' ' || attempt from oxbow_job"));
         Assert.Equal(0L, await OwnerScalarAsync(db, "select (select count(*) from oxbow_queue) + (select count(*) from oxbow_leader) + (select count(*) from oxbow_periodic_job)"));
-        Assert.DoesNotContain(logs.Entries, e => e.Category == "Microsoft.EntityFrameworkCore.Database.Connection");
+        Assert.DoesNotContain(refused.Entries, e => e.Category == "Microsoft.EntityFrameworkCore.Database.Connection");
+
+        // The same Host, started: Oxbow says so, and takes the job.
+        var started = new EventLogs();
+        await using (await HostAsync(db, services: Jobs(started)))
+        {
+            Assert.Contains(started.Entries, Started);
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while (await OwnerScalarAsync(db, "select attempt from oxbow_job") is (short)0 && DateTime.UtcNow < deadline)
+            {
+                await Task.Delay(100, Ct);
+            }
+            Assert.NotEqual((short)0, await OwnerScalarAsync(db, "select attempt from oxbow_job"));
+        }
     }
 
     /// <summary>A sweep begun in a trace the test asked after: its advisory lock taken, as Npgsql traces the command.</summary>
