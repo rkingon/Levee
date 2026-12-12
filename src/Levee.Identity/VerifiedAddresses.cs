@@ -87,7 +87,8 @@ internal sealed record LoginAnswer(LoginAnswer.Identity[]? Identities, DateTimeO
 /// with the login row, so it ends with it, ordered by when the provider issued it, and judged by the app's delegate only
 /// when an address is asked for, so what's vouched is the app's current trust applied to the provider's latest word.
 /// </summary>
-internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods methods, TimeProvider time, ILogger<LoginEvidence> log)
+internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods methods, ExternalSchemes schemes, Dispatcher dispatcher, TimeProvider time,
+    ILogger<LoginEvidence> log)
 {
     /// <summary>
     /// The provider's answer for <paramref name="info"/>'s login: its claims where its scheme vouches and they fit, stamped
@@ -95,8 +96,12 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
     /// </summary>
     public LoginAnswer Answer(ExternalLoginInfo info) =>
         info.AuthenticationProperties?.IssuedUtc is { } issued
-            ? new(methods.Vouches.ContainsKey(info.LoginProvider) ? LoginAnswer.Of(info.Principal) : null, issued)
+            ? new(Vouches(info) ? LoginAnswer.Of(info.Principal) : null, issued)
             : new(null, time.GetUtcNow());
+
+    // A supplied scheme's proof carries the authority it was sent to; one added at start's carries none.
+    private bool Vouches(ExternalLoginInfo info) =>
+        methods.Vouches.ContainsKey(info.LoginProvider) || methods.SuppliedVouches is not null && ExternalSchemes.SentTo(info) is not null;
 
     /// <summary>
     /// <paramref name="login"/> just attached to <paramref name="subject"/>, in the caller's transaction: the answer it came with
@@ -129,7 +134,7 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         var claims = Json(answer);
         try
         {
-            if (methods.Vouches.Count > 0)
+            if (methods.Vouching)
             {
                 // A login attached before Levee kept attachments has no row: this answer makes one, and is its first.
                 var made = await db.Database.ExecuteSqlAsync($"""
@@ -164,15 +169,19 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
 
     private static string? Json(LoginAnswer answer) => answer.Identities is null ? null : JsonSerializer.Serialize(answer.Identities);
 
-    /// <summary>The emails <paramref name="subject"/>'s logins are vouched for, each judged now by its scheme's delegate.</summary>
+    /// <summary>
+    /// The emails <paramref name="subject"/>'s logins are vouched for, each judged now: a supplied scheme's (its name bound to
+    /// an issuer) by the app's read for them all, while the source still answers that issuer; one added at start's by its own delegate.
+    /// </summary>
     public async Task<IReadOnlyList<string>> VouchedAsync(string subject, CancellationToken ct)
     {
-        if (methods.Vouches.Count == 0)
+        if (!methods.Vouching)
         {
             return [];
         }
         var kept = await db.Database.SqlQuery<Kept>($"""
-            select e.login_provider as "Provider", e.claims::text as "Claims"
+            select e.login_provider as "Provider", e.claims::text as "Claims",
+              exists (select 1 from identity.levee_external_schemes s where s.name = e.login_provider) as "Supplied"
             from identity.levee_login_evidence e
             join identity."AspNetUserLogins" l on l."LoginProvider" = e.login_provider and l."ProviderKey" = e.provider_key
             where l."UserId" = {subject} and e.claims is not null
@@ -180,21 +189,10 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         List<string> vouched = [];
         foreach (var row in kept)
         {
-            if (!methods.Vouches.TryGetValue(row.Provider, out var vouch))
-            {
-                continue;
-            }
-            string? said;
-            try
-            {
-                said = vouch(LoginAnswer.Principal(JsonSerializer.Deserialize<LoginAnswer.Identity[]>(row.Claims) ?? []));
-            }
-            catch (Exception e) when (e is not OperationCanceledException)
-            {
-                LogVouchFailed(log, e, row.Provider);
-                continue;
-            }
-            if (Addresses.Normalize(CodeChannel.Email, said) is { } email)
+            var email = row.Supplied
+                ? methods.SuppliedVouches is { } supplied ? await SuppliedAsync(supplied, row, ct) : null
+                : methods.Vouches.TryGetValue(row.Provider, out var vouch) ? Said(answer => vouch(answer), row) : null;
+            if (email is not null)
             {
                 vouched.Add(email);
             }
@@ -202,13 +200,77 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         return vouched;
     }
 
+    private string? Said(Func<ClaimsPrincipal, string?> email, Kept row)
+    {
+        try
+        {
+            return Addresses.Normalize(CodeChannel.Email, email(LoginAnswer.Principal(JsonSerializer.Deserialize<LoginAnswer.Identity[]>(row.Claims) ?? [])));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogVouchFailed(log, e, row.Provider);
+            return null;
+        }
+    }
+
+    private async Task<string?> SuppliedAsync(SignInMethods.SuppliedVouch supplied, Kept row, CancellationToken ct)
+    {
+        if (Said(answer => supplied.Email(row.Provider, answer), row) is not { } email)
+        {
+            return null;
+        }
+        // The dispatcher refuses any send from a parent's write, the source's read as well: dropping the address there would
+        // read as the provider's silence.
+        if (AmbientOperation.Current is OperationContext { Scope.Parent: not null, Descriptor: { ReadOnly: false } writing })
+        {
+            throw new InvalidOperationException(SignInRunTime.VouchedInParentWrite.Format(writing.Name, supplied.Operation.Name));
+        }
+        if (await schemes.SuppliedNowAsync(row.Provider, ct) is null)
+        {
+            return null;
+        }
+        var operation = supplied.Make(row.Provider, email);
+        if (operation.GetType() != supplied.Operation)
+        {
+            LogTrustMisplaced(log, operation.GetType().Name, supplied.Operation.Name);
+            return null;
+        }
+        Result<bool> answered;
+        try
+        {
+            answered = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogTrustThrew(log, e, supplied.Operation.Name, row.Provider);
+            return null;
+        }
+        if (!answered.IsSuccess)
+        {
+            LogTrustFailed(log, supplied.Operation.Name, row.Provider, answered.Error.Code, answered.Error.Message);
+            return null;
+        }
+        return answered.Value ? email : null;
+    }
+
     private sealed class Kept
     {
         public required string Provider { get; init; }
 
         public required string Claims { get; init; }
+
+        public required bool Supplied { get; init; }
     }
 
-    [LoggerMessage(LogLevel.Error, "EmailVouchedBy(\"{Scheme}\")'s delegate threw, so that login vouches for nothing.")]
+    [LoggerMessage(LogLevel.Error, "EmailVouchedBy's delegate threw reading the {Scheme} login's answer, so that login vouches for nothing.")]
     private static partial void LogVouchFailed(ILogger logger, Exception exception, string scheme);
+
+    [LoggerMessage(LogLevel.Error, "o.SignIn.EmailVouchedBy made {Made}, not the declared {Declared}, so no supplied login vouches for an email.")]
+    private static partial void LogTrustMisplaced(ILogger logger, string made, string declared);
+
+    [LoggerMessage(LogLevel.Error, "{Operation} threw for the {Scheme} login, so it vouches for nothing.")]
+    private static partial void LogTrustThrew(ILogger logger, Exception exception, string operation, string scheme);
+
+    [LoggerMessage(LogLevel.Warning, "{Operation} answered {Code} for the {Scheme} login, so it vouches for nothing: {Message}")]
+    private static partial void LogTrustFailed(ILogger logger, string operation, string scheme, string code, string message);
 }

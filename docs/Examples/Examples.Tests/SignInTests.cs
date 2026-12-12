@@ -52,6 +52,20 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_tenants_provider_vouches_for_its_verified_domain_alone_asked_by_sign_in_alone()
+    {
+        var verified = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "ACME.example"), SignIn, Ct);
+        var outside = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "evil.example"), SignIn, Ct);
+        var noTenant = await Dispatcher.SendAsync(new SignOnVouches("sso-gone", "acme.example"), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+
+        Assert.True(verified.Value);
+        Assert.False(outside.Value);
+        Assert.False(noTenant.Value);
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+    }
+
+    [Fact]
     public async Task A_guests_work_becomes_its_members()
     {
         var guest = new Guest($"guest-{Guid.NewGuid():N}", "");

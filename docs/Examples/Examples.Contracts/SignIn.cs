@@ -56,3 +56,11 @@ public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvid
 
 public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId);
 // end-snippet
+
+// begin-snippet: supplied-vouch-read
+// Whether a tenant's provider vouches for addresses at a domain: its tenant has verified that domain. Asked by Levee as the
+// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read. The
+// domain alone, so nothing of the mailbox is kept.
+[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true, Unscoped = true)]
+public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>;
+// end-snippet
