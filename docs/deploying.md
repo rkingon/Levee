@@ -193,8 +193,8 @@ internal sealed class S3DrainAtStart(IServiceProviderIsService composed) : IStar
 
 It's registered as any service, where the part composes (`services.AddScoped<IStartCheck, S3DrainAtStart>()`), and taken
 by constructor. The start-check runner `AddLeveePostgres` installs runs it once, before any hosted service starts, after
-Levee's checks that gate the rest (the connection's TLS, the role's reach) and with the others, every problem in one
-refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
+Levee's checks that gate the rest (the connection's verified TLS) and beside its others (the role's reach among them,
+so a check that reads the database can't count on the role having passed), every problem in one refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
 that's built but never started (a test resolving the dispatcher).
 
 ## What holds it

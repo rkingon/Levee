@@ -94,11 +94,18 @@ internal static partial class Brief
                 hosts = [];
                 unread.Add($"The app's own shapes aren't listed: {e.Message}");
             }
+            catch (Exception e) when (e is System.Xml.XmlException or IOException)
+            {
+                hosts = [];
+                unread.Add($"The app's own shapes aren't listed: {Path.GetRelativePath(directory, Files.Solution(root))} can't be read ({e.Message}). "
+                    + "Fix: repair it (a merge's conflict markers, a truncated file), and read the brief again.");
+            }
         }
         var shapes = new List<Shape>();
         foreach (var host in hosts)
         {
-            var name = Path.GetRelativePath(root, host);
+            // Said from where the command ran, so its fix runs as written there.
+            var name = Path.GetRelativePath(directory, host);
             CatalogCommand.Build build;
             try
             {
@@ -106,7 +113,7 @@ internal static partial class Brief
             }
             catch (CliException)
             {
-                unread.Add($"{name} didn't build, so the app's own shapes it builds with aren't listed. Fix: dotnet build {name}, and read the brief again.");
+                unread.Add($"{name} didn't build, so the app's own shapes it builds with aren't listed. Fix: dotnet build \"{name}\", and read the brief again.");
                 continue;
             }
             try
@@ -116,6 +123,10 @@ internal static partial class Brief
             catch (CliException e)
             {
                 unread.Add($"The app's own shapes {name} builds with aren't listed: {e.Message}");
+            }
+            catch (Exception e) when (e is FileNotFoundException or FileLoadException or BadImageFormatException)
+            {
+                unread.Add($"The app's own shapes {name} builds with aren't listed: its build is missing what it references ({e.Message}). Fix: dotnet build \"{name}\", and read the brief again.");
             }
         }
         // Two Hosts building with the same module read its shapes twice; each declaration is listed once.
@@ -209,9 +220,7 @@ internal static partial class Brief
             app from its root, read there; a rule, `LEVEEnnn`, with `dotnet levee explain LEVEEnnn`. `dotnet levee docs` lists
             every page and section.
 
-            {Unlisted}
-
-            {Idiomatic("`dotnet levee docs api`")}
+            {Unlisted} {Idiomatic("`dotnet levee docs api`")}
             """));
         if (unread is { Count: > 0 })
         {
