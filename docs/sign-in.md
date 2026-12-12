@@ -260,7 +260,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
   correct password with a code to the account's own confirmed address, so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
-- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page. A login signs into the account it was
+- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page; with a read of the app's,
+  `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
   account, since only a code (or the Tool, [below](#a-persona-the-tool-makes)) confirms one; a provider the app trusts to
@@ -334,6 +335,71 @@ that confirmation: on a shared browser whoever signs in next is asked, and their
 it. Signed in within the last ten minutes, a person adds a login on the Logins page, the provider's answer bound to their
 account, and removes one there or a passkey on the Passkeys page, never the last way in that still works (a method still
 declared, a scheme still added). A guest manages neither: its credentials come from verifying.
+
+## External logins the app supplies
+
+A scheme added at start is the composition's: one Google, one Microsoft. A tenant's own provider is the app's data, added
+and withdrawn as it runs, so the app supplies it: `ExternalLogins(name => ..., answer => ...)` names its internal read of
+one scheme by name, which Levee sends as the system wherever it needs that scheme (a sign-in's challenge and its
+callback, a login added on the Logins page or by linking, the check that an account keeps a way in), on whichever replica
+the request lands and after any restart, and never at start. The read answers the app's own record, or null for none, and
+the Host makes the `ExternalScheme` from it: an OpenID Connect provider (the authorization code flow, PKCE, the browser
+sent back to `/signin-external/<name>` under the Host's address, the redirect URI the tenant registers at its provider).
+
+<!-- snippet: supplied-scheme-read -->
+```csharp
+// A tenant's single sign-on provider, read by its scheme's name (the provider row's own id, never the tenant's) wherever
+// Levee needs it: its challenge, its callback, a login added, a way in counted. Null when there's none, or it was withdrawn.
+[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true, Unscoped = true)]
+public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>;
+
+public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId);
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-scheme-handler -->
+```csharp
+internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
+{
+    public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
+        Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-schemes -->
+```csharp
+// Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
+// restart; listed on no page, so a person reaches theirs by its name. Its provider sends them back to
+// /signin-external/<name>, the redirect URI the tenant registers there.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .ExternalLogins(name => new ReadSignOnProvider(name),
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)));
+```
+<!-- end-snippet -->
+
+The Login and Logins pages list the schemes added at start, and beside them only the names a second read answers,
+`ExternalLogins(name => ..., answer => ..., () => new <YourListedSchemes>())`, each read again by name: a tenant's provider
+isn't offered to everyone. One that isn't listed is still reached by its name, a form posting it as `Provider` to the
+ExternalLogin page. A read can be scoped, its key the one the name says, as a module's table is read in its tenant's
+scope; either is internal, a read and never `[Cached]`, granted to the system principal `levee.identity` like the other
+reads sign-in sends.
+
+A scheme's name is one provider's for good: a login is found by its scheme's name and the provider's subject, so a name
+another provider answered for would sign that provider's people into the first's accounts. The name is the provider row's
+own id (lower-case letters, digits, `-` and `_`, at most 64), and a provider replaced, or one deleted and added again,
+takes a new one. Levee holds the dangerous half: the first login attached under a supplied name binds it to the issuer
+answered (`Authority`, exactly as its tokens name it), for good, in a table the identity role can add to and never change.
+A bound name the source answers with another issuer resolves to nothing: its challenge goes back to Login, its callback
+too, and its logins count as no way in. A token naming another issuer than the scheme's, or a callback for a challenge
+sent under another, signs no one in, and the page says the sign-in didn't finish. A name whose logins a scheme added at
+start made is never the source's, and a bound one is never again a scheme added at start's. A provider withdrawn between
+its callback and the person's choice (new here, or the account they confirm it on) attaches nothing.
+
+The prefix `/signin-external/` is Levee's: a name there that resolves to nothing goes back to Login, never to another
+handler. Where a source is declared, ASP.NET's scheme registry takes nothing as the app runs: a scheme added then would be
+one replica's until it restarts, so it's refused.
 
 ## Guests
 
@@ -1192,7 +1258,8 @@ app.MapMcp("/mcp").LeveeResource("Examples", "member");
 
 The token's caller is the app's `[SignedIn(Caller.Delegate)]` record, beside its others ([You write](#you-write)), named for
 what it is (`ConnectedApp`): never `Delegate`, which `System`, in every file's implicit usings, already names. A Host that
-takes third-party clients and marks no such record doesn't start. A person's consents are theirs to list and revoke from
+takes third-party clients, and whose mapping can make no such record, doesn't build
+([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)). A person's consents are theirs to list and revoke from
 their own unscoped operations, and a partition is named on the consent page by the app's own read, sent as the system in
 that partition:
 
@@ -1663,19 +1730,20 @@ first token, as any client is, and read only by this release's Hosts.
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape (staff that are members, or
   not recorded as operators, included), two of a kind, or outside where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); guests declared
-  where the app's records mark none for them ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)); a principal made
+  where the app's mapping can make none ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)), and third-party
+  clients the same ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)); a principal made
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012); an access
   word's line anywhere but beside an operation of its word, twice, or not one line
   ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
-- **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
+- **At start:** third-party clients with no https issuer, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares or no line describes, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
   outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
-  code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
+  code declared, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
-  scoped or is `[Cached]`; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
+  scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
   none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
@@ -1693,7 +1761,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
-  its login's row, attached with it in one transaction and removed with it, never older than the one it replaces.
+  its login's row, attached with it in one transaction and removed with it, never older than the one it replaces; a
+  supplied scheme's name bound to its issuer by its first login, under a lock per name, never moved or freed.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build where the operation says it signs in (`SignsIn = true`); any other operation carrying a secret, sent from the Host
   as a principal made there, is refused ([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)),
@@ -1726,6 +1795,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or by a link in the
   browser; when the app makes one is its own, on one action that needs a caller.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
+- **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
+  them the pages list, if any.
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).
 

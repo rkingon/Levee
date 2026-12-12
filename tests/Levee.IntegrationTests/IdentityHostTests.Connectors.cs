@@ -161,21 +161,43 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_host_that_takes_third_party_clients_starts_only_with_a_delegate_record_and_a_naming_read_as_declared()
+    public async Task A_host_that_takes_third_party_clients_starts_only_with_a_naming_read_as_declared()
     {
         var db = await DatabaseAsync();
 
-        // The Host's own assembly marks no delegate (the test's, which does, is merely loaded): refused, with the record to write.
-        var none = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, application: typeof(LeveePostgres).Assembly.GetName().Name));
-        Assert.Equal(ThirdPartyChecks.NoDelegate.Format(), none.Message);
-        Assert.Contains("Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, "
-            + "string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;", none.Message, StringComparison.Ordinal);
         // A naming read that isn't one: a write, or not the catalog's.
         var write = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, clients: t => t.PartitionNames(p => new NameByWrite(p))));
         Assert.StartsWith("NameByWrite, named by o.ThirdPartyClients(t => t.PartitionNames(...)), isn't declared as sign-in sends it. Fix: declare it an internal read",
             write.Message, StringComparison.Ordinal);
-        Assert.False(SignedInCallers.Of(typeof(LeveePostgres).Assembly.GetName().Name!).Declares(Caller.Delegate));
-        Assert.True(SignedInCallers.Of(typeof(IdentityHostTests).Assembly.GetName().Name!).Declares(Caller.Delegate));
+    }
+
+    [Fact]
+    public async Task A_host_that_makes_its_delegates_in_a_mapping_of_its_own_starts_and_its_client_acts()
+    {
+        var db = await DatabaseAsync();
+        // The Host's own assembly marks no delegate's record (LEVEE180 judges that at build), and its mapping makes the delegate itself.
+        var made = 0;
+        await using var app = await ThirdPartyHostAsync(db, application: typeof(LeveePostgres).Assembly.GetName().Name,
+            mapping: user =>
+            {
+                if (user.FindFirst(LeveeClaims.Caller)?.Value != "delegate")
+                {
+                    return Levee.Generated.LeveeSignIn.Principal(user);
+                }
+                Interlocked.Increment(ref made);
+                return new MappedConnector(user.FindFirst(LeveeClaims.Subject)!.Value, user.FindFirst(LeveeClaims.Scope)!.Value, user.FindFirst(LeveeClaims.Client)!.Value,
+                    user.FindAll(LeveeClaims.Access).Select(c => c.Value).ToHashSet(StringComparer.Ordinal));
+            });
+        using var http = Connector(app);
+        var eve = await UserAsync(app, "eve@example.test", "Correct-horse-31");
+        await MemberAsync(db, "acme", eve, "owner");
+
+        var tokens = await ConnectAsync(http, "eve@example.test", "Correct-horse-31");
+        var called = await McpAsync(http, "tools/call", Call("identity_touch", new { scope = "acme" }), tokens.GetProperty("access_token").GetString());
+
+        Assert.Equal(HttpStatusCode.OK, called.Status);
+        Assert.False(called.Body.GetProperty("result").TryGetProperty("isError", out var error) && error.GetBoolean(), called.Body.ToString());
+        Assert.True(Volatile.Read(ref made) > 0);
     }
 
     [Fact]

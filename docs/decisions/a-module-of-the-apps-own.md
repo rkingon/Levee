@@ -31,14 +31,27 @@ writes today:
   from the model written beside that migration, and `HoldAggregates<T>()`; the Host's start holds each declaring table
   to that policy alone. LEVEE185 holds the mapping's shape; LEVEE186 its being mapped by the app's context and by the
   unit of work the app composes ([Postgres](../postgres.md#a-modules-tables)).
-- **A web sending its operations:** `AddLeveeClient` takes one catalog, the app's or the module's, and a catalog merged
-  by hand is refused (LEVEE020), so a web can't send both the app's operations and a module's; the trial seeded its
-  tenants' settings as the owner. A web's client over the public operations of every Contracts catalog it references.
+- **A web sending its operations:** built. A web that runs is generated `LeveeWebCatalog.Catalog` (`using
+  Levee.Generated;`): the public operations of every Contracts project it references, the app's and each module's,
+  composed from the catalog each already publishes, so one `AddLeveeClient(LeveeWebCatalog.Catalog, ...)` sends both, and
+  an operation two of them name fails the web's build (LEVEE103). A client given one Contracts project's catalog where
+  the web references several is refused (LEVEE188); a shared Web project, which can't know its webs, has none, and takes
+  the catalog from each. `generate web` registers it ([Webs](../web.md#a-modules-operations)).
 - **Its Host-side part:** a module's sign-in pages, callbacks and middleware have no project role: a Host may not
   reference another Host, so they live in the app's Host and don't move with the module. A Host part a module ships and
   the Host maps, so neither Composition nor the Tool references what only a Host may.
-- **Its access policy's grants:** an app has one `IAccessPolicy`, so a module can't say what its operations need; the
-  app rewrites its policy for each module. A module's grants composed into the app's policy, the app still deciding.
+- **Its access policy's grants: built.** A module says who may run its operations in an `IAccessGrants` in its
+  Application, beside their handlers: the access words its own operations alone declare, and `GrantsAsync`, held to the
+  scope as a policy is (LEVEE113) and to deciding alone (LEVEE117). The dispatcher is refused as it's first resolved where
+  an operation declaring one of those words has no handler in the grant's assembly (the app's, another module's,
+  Levee's), two grants answer one word, or no operation declares it. It asks the grant for those words alone, before the
+  app's policy, which reads the answer as `request.ModuleGranted` and still decides every call: one arm accepts what a
+  module grants, `_ when request.ModuleGranted => null` (the scaffold's policy has it), below what the app refuses
+  whatever a module grants, and what a module doesn't grant the policy decides as any word. Scope, a credential's words,
+  a member's role and the admissions hold as before; a job is asked as it's enqueued and again as it runs, a stream as it
+  opens and at each recheck ([Security](../security.md#a-modules-grants)). Not taken: the module's grant standing unless
+  the app refused it, which let a module's call through a policy that refuses everyone (closed for maintenance); and a
+  grant answering listing, which would show what the app's `ListsAsync` hides.
 - **Its start checks: built.** A module's check, or the app's, is an `IStartCheck` answering a `StartProblem(wrong,
   fix)` for each problem, both required, so it's said as Levee's are, `<what's wrong> Fix: <what to write>`, and none
   goes out without its fix. It's registered as any service and run by the start-check runner `AddLeveePostgres`

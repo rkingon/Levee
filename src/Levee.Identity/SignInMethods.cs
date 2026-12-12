@@ -25,6 +25,8 @@ public sealed class SignInMethods
 
     internal bool ExternalDeclared { get; private set; }
 
+    internal SchemeSource? Source { get; private set; }
+
     internal CodeDelivery? Email { get; private set; }
 
     internal CodeDelivery? Sms { get; private set; }
@@ -92,6 +94,37 @@ public sealed class SignInMethods
     public SignInMethods ExternalLogins()
     {
         ExternalDeclared = true;
+        return this;
+    }
+
+    /// <summary>
+    /// The external logins added at start, and those the app supplies as it runs (a tenant's provider, from its own table):
+    /// <paramref name="scheme"/> makes the app's internal read from a scheme's name, which Levee sends as the system wherever
+    /// it needs that scheme (its challenge and callback, a login added, the check that an account keeps a way in), on any
+    /// replica and after a restart, and which answers the app's own record, or null for none; <paramref name="answer"/> makes
+    /// the <see cref="ExternalScheme"/> from it. None is listed on the sign-in pages: a person reaches one by its name.
+    /// </summary>
+    public SignInMethods ExternalLogins<TScheme, TAnswer>(Func<string, TScheme> scheme, Func<TAnswer, ExternalScheme> answer)
+        where TScheme : IOperation<TAnswer?> where TAnswer : class
+    {
+        ArgumentNullException.ThrowIfNull(scheme);
+        ArgumentNullException.ThrowIfNull(answer);
+        ExternalDeclared = true;
+        Source = new(typeof(TScheme), typeof(TAnswer), name => new Asked<TAnswer>(scheme(name), answer), null, null);
+        return this;
+    }
+
+    /// <summary>
+    /// As <see cref="ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>, and
+    /// <paramref name="listed"/> makes the app's internal, unscoped read of the names the Login and Logins pages list beside
+    /// those added at start, each then read by <paramref name="scheme"/>; a name it doesn't answer isn't listed.
+    /// </summary>
+    public SignInMethods ExternalLogins<TScheme, TAnswer, TListed>(Func<string, TScheme> scheme, Func<TAnswer, ExternalScheme> answer, Func<TListed> listed)
+        where TScheme : IOperation<TAnswer?> where TAnswer : class where TListed : IOperation<IReadOnlyList<string>>
+    {
+        ArgumentNullException.ThrowIfNull(listed);
+        ExternalLogins(scheme, answer);
+        Source = Source! with { Listed = typeof(TListed), List = () => listed() };
         return this;
     }
 
@@ -202,6 +235,27 @@ public sealed class SignInMethods
         ArgumentNullException.ThrowIfNull(admit);
         ParentClientAdmission = new(typeof(TOperation), attempt => admit(attempt));
         return this;
+    }
+
+    internal sealed record SchemeSource(Type Operation, Type Answer, Func<string, SchemeRead> Make, Type? Listed, Func<IOperation<IReadOnlyList<string>>>? List);
+
+    /// <summary>The app's read of one scheme, and how its answer, typed as the app declared it, is sent and made a scheme.</summary>
+    internal abstract record SchemeRead(object Operation)
+    {
+        public abstract Task<Result<ExternalScheme?>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct);
+    }
+
+    private sealed record Asked<TAnswer>(IOperation<TAnswer?> Read, Func<TAnswer, ExternalScheme> Answer) : SchemeRead(Read) where TAnswer : class
+    {
+        public override async Task<Result<ExternalScheme?>> SendAsync(Dispatcher dispatcher, Principal principal, CancellationToken ct)
+        {
+            var answered = await dispatcher.SendAsync(Read, principal, ct);
+            if (!answered.IsSuccess)
+            {
+                return answered.Error;
+            }
+            return answered.Value is { } value ? Answer(value) : null;
+        }
     }
 
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);

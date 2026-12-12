@@ -131,7 +131,8 @@
     },
     "reference/startup-checks": {
       "fragments": {
-        "billed-to-endpoint": "providers/#which-connection-it-was-made-with"
+        "billed-to-endpoint": "providers/#which-connection-it-was-made-with",
+        "no-delegate": "rules/levee180/"
       }
     },
     "reference/needs": {

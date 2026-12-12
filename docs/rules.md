@@ -394,13 +394,14 @@ public Task<PlayerView?> ShowAsync(Guid id, CancellationToken ct) =>
 ```
 <!-- end-snippet -->
 
-Right: it sends the operation through `Levee.Client`, registered with the Contracts project's catalog, the signed-in
-user's credentials forwarded by a handler, so the platform makes the caller:
+Right: it sends the operation through `Levee.Client`, registered with the web's catalog (every Contracts project it
+references, [LEVEE188](#levee188-a-webs-client-sends-every-contracts-catalog-it-references)), the signed-in user's
+credentials forwarded by a handler, so the platform makes the caller:
 
 <!-- snippet: web-client -->
 ```csharp
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```
@@ -2173,6 +2174,20 @@ never runs it across every scope ([Security](security.md#work-handed-from-a-pare
 ``` Reading it is the build's to see; comparing it rightly is the policy's, and the access
 tests'.
 
+A module's grant (`IAccessGrants`) is held the same way, by what its own `GrantsAsync` reads, or a method of its type
+that it calls: a policy beside it in the same class lends it nothing. Its refusal is `false`, and a grant true only for a
+caller held to a parent or a member (`request.Principal is IMemberPrincipal`) is credited as a policy's branch is. A
+policy's branch that holds only where a module granted (`_ when request.ModuleGranted => null`) is credited too: the
+grant was judged where it's written ([Security](security.md#a-modules-grants)).
+
+```csharp
+// Wrong: the module's system, in whatever tenant the input names
+ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "acme.sso" })
+
+// Right: the module's system, in no one's scope
+ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "acme.sso" } && request.Scope is { Unscoped: true, Key: null })
+```
+
 ## LEVEE114: A versioned operation writes
 
 An edit made against what its caller saw (`IVersionedOperation<TId>`) is held to the version of one aggregate: the root
@@ -2320,7 +2335,7 @@ The catalog holds the same where it's made, so one built from an assembly the bu
 
 ## LEVEE117: A check decides, it doesn't act
 
-An access policy or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
+An access policy, a module's grant (`IAccessGrants`) or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
 dispatcher, `IJobs` (a job or a process started, or one cancelled), Oxbow's client, or a vendor's typed provider client, in its
@@ -3586,6 +3601,8 @@ else
         {
             Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
                 .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+            // The overview's chart counts what was just written: its region, wherever the page shows it, fetches itself again.
+            Http.Response.RefreshRegion(NoteActivity.For(Tenant));
         }
         return created;
     }
@@ -3649,15 +3666,22 @@ call is refused where the app maps its tokens by its `[SignedIn]` records (its o
 guest's. An `IGuestPrincipal` record left unmarked is no guest's either: the message names it, and its Fix is the mark,
 where the others are (moved there if it isn't), with the guest's shape where the record hasn't it.
 
-It's judged where the build sees the mapping and the records together. A guest's principal the Host makes in a mapping of
-its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest) isn't judged. Neither is an
-unmarked one in its Composition unless the Host's mappings (each delegate it writes that answers a principal: `/ops`'s,
-MCP's, followed into the Host's own methods) reach nothing but `LeveeSignIn.Principal`: a mapping of the Composition's, a
-principal read from anywhere else, or no mapping in the Host at all, may make it in code the build can't see. A test's
-fixtures in TestSupport are the app's own as its Composition is: a mapping taken from them may make a guest's record
-there. An app that marks no record at all, mapping by hand, isn't judged; nor is `Guests(...)` called from a Composition,
-which sees neither its Host's records nor its mapping. A guest's record with guests not declared is the app
-having turned them off: a token issued before still maps until it lapses, and the provider makes no more.
+It's judged where the build sees the mapping and the records together, by what the mapping can hand back. A guest's
+principal the Host makes in a mapping of its own (a `new` of an `IGuestPrincipal`, a cast or a pattern to one, beside
+`LeveeSignIn.Principal` for the rest) isn't judged, and neither is a mapping that may make one in code the build can't
+see: a mapping of the Composition's or a TestSupport fixture's handed on as the Host's, a principal read from anywhere
+else, a user-defined conversion. A mapping that can hand back nothing a guest's could be is: one returning only
+`AnonymousPrincipal`, a person's record, or `LeveeSignIn.Principal(user) as Member`, judged as the generated mapping is
+wherever it's installed (`MapLeveeOperations`, MCP's `Principal`) or reaches `LeveeSignIn.Principal`. A fixture's mapping
+read and only discarded, asked about, or replaced before it's handed on maps nothing. With no mapping in the Host at all,
+an unmarked record in its Composition may be made where the build can't see, so that isn't judged either.
+
+`Guests(...)` called in a Composition or a TestSupport fixture is judged in the Host or test that calls it: the
+generator publishes each member there that declares guests (directly, through another of its own, or handing a setup on
+as a callback), and the refusal is at the Host's call; one that declares them only on a branch (a flag its caller passes) is
+left to its caller. An app that marks no record at all, mapping by hand, isn't judged.
+A guest's record with guests not declared is the app having turned them off: a token issued before still maps until it
+lapses, and the provider makes no more.
 
 ```csharp
 // Wrong: guests declared in the Host, and its Composition marks a person, never a guest
@@ -3700,6 +3724,36 @@ renders.
 ```
 
 What each kind of region shows first is in [Fragments](web.md#fragments).
+
+## LEVEE180: Third-party clients act as a record the app marks
+
+A token a member consents to a third-party client names its caller a delegate (`levee_caller` = `delegate`), and the
+generated mapping (`LeveeSignIn.Principal`) makes it the app's `[SignedIn(Caller.Delegate)]` record, an
+`IDelegatePrincipal` held to the partition and the access words the member chose. Without this rule, an app that takes
+third-party clients (`o.ThirdPartyClients()` on `AddLeveeIdentity`) and marks no delegate's record builds and starts,
+and a client still gets its consent and its token; the mapping, having no record of that kind, makes each token no one, so the client
+is listed tools and refused every call, which looks like a broken consent rather than a missing line. So in a Host, or a
+test that composes one, `ThirdPartyClients(...)` is refused where the app maps its tokens by its `[SignedIn]` records
+and none is a delegate's.
+
+It's judged as [LEVEE178](#levee178-guests-sign-in-as-a-record-the-app-marks) judges guests, by what the mapping can hand
+back: a delegate's principal the Host makes in a mapping of its own, or a mapping that may make one where the build
+can't see, isn't judged; an `IDelegatePrincipal` left unmarked is named, its Fix the mark where the others are; a
+Composition's setup that takes them is judged where the Host calls it. The Host's start doesn't judge it: it can't see
+the mapping, so it would refuse a Host that makes its delegates itself.
+
+```csharp
+// Wrong: third-party clients taken, and the Composition marks a person, never a delegate
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.ThirdPartyClients());
+
+// Right: the delegate's record, in Composition beside the others, marked
+[SignedIn(Caller.Delegate)] // a client a member consented to: their partition, the words they chose
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access)
+    : Principal(Subject), IDelegatePrincipal;
+```
+
+The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
+what a client may do, [Third-party clients](sign-in.md#third-party-clients).
 
 ## LEVEE185: A module's model is its Adapters' to declare
 
@@ -3759,3 +3813,39 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
     modelBuilder.MapModules();
 }
 ```
+
+## LEVEE188: A web's client sends every Contracts catalog it references
+
+A web's client finds each operation it sends in the catalog it was given, and one that isn't there is
+`operation.unknown`, refused as it's sent, never by the build. A web that references a module's Contracts beside the
+app's sends both, so a client typed by one of them (a Contracts project's `LeveeCatalog.Catalog`) compiles and then
+refuses every operation of the other. So in a Web project that references more than one Contracts catalog, one of them
+given to `AddLeveeClient` or a `LeveeClient` is refused. A web that runs is generated `LeveeWebCatalog.Catalog`
+(`using Levee.Generated;`), every public operation of every Contracts project it references, composed from the catalog
+each already publishes; a shared Web project has none, as it can't know which webs reference it, so one that registers
+the client takes the catalog as a parameter, each web passing its own.
+
+Wrong, in a web that references `Examples.Billing.Contracts` too:
+
+<!-- snippet: levee188-wrong -->
+```csharp
+// The web references Examples.Billing.Contracts too: its operations would be refused as they're sent.
+services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform);
+```
+<!-- end-snippet -->
+
+Right:
+
+<!-- snippet: web-client -->
+```csharp
+// The platform is reached only through its typed client, and the signed-in user's token goes with each call.
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+    .AddHttpMessageHandler<ForwardAccessToken>();
+builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+```
+<!-- end-snippet -->
+
+Only what's provably short is judged: a web referencing one catalog sends all of it, a catalog read for what it lists
+(`LeveeCatalog.Catalog.All`) types no client, and one passed through a method of the app's own (a shared project's
+`AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
+is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.

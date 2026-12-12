@@ -39,6 +39,19 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_tenants_provider_is_read_by_its_schemes_name_as_sign_in_alone()
+    {
+        var found = await Dispatcher.SendAsync(new ReadSignOnProvider("sso-0193"), SignIn, Ct);
+        var none = await Dispatcher.SendAsync(new ReadSignOnProvider("sso-gone"), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new ReadSignOnProvider("sso-0193"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+
+        Assert.Equal(new SignOnProvider("sso-0193", "Acme", "https://login.acme.example/", "levee-app"), found.Value);
+        Assert.True(none.IsSuccess, none.Error?.Message);
+        Assert.Null(none.Value);
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+    }
+
+    [Fact]
     public async Task A_guests_work_becomes_its_members()
     {
         var guest = new Guest($"guest-{Guid.NewGuid():N}", "");

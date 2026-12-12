@@ -10,11 +10,11 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>Sign-in, offering exactly the declared methods, a passkey first.</summary>
 internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, ExternalSchemes schemes) : PageModel
 {
     public SignInMethods Methods => methods;
 
-    public IReadOnlyList<AuthenticationScheme> External { get; private set; } = [];
+    public IReadOnlyList<OfferedScheme> External { get; private set; } = [];
 
     public bool Guest { get; private set; }
 
@@ -162,6 +162,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         };
         Guest = await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is not null;
         Linking = PendingLogin.Read(HttpContext) is { Subject: null } pending ? pending.Display : null;
-        External = methods.ExternalDeclared ? [.. await signIn.GetExternalAuthenticationSchemesAsync()] : [];
+        External = methods.ExternalDeclared ? await schemes.ListedAsync(HttpContext.RequestAborted) : [];
     }
 }

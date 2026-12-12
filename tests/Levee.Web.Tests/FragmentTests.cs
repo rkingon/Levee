@@ -37,7 +37,7 @@ public sealed class FragmentTests
     {
         var html = await RenderAsync<HxRegion>(new() { ["Get"] = List, ["class"] = "flex" });
 
-        Assert.Equal("""<div class="flex" hx-get="/acme/notes/list" hx-trigger="load" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region></div>""", html);
+        Assert.Equal("""<div class="flex" hx-get="/acme/notes/list" hx-trigger="load, levee:refresh consume" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region></div>""", html);
     }
 
     [Fact]
@@ -50,11 +50,11 @@ public sealed class FragmentTests
         var painted = await RenderAsync<HxRegion>(new() { ["Get"] = List, ["Live"] = live, ["ChildContent"] = content });
         var placeholder = await RenderAsync<HxRegion>(new() { ["Get"] = List, ["ChildContent"] = content });
 
-        Assert.Contains("""hx-trigger="load, sse:notes" """, empty, StringComparison.Ordinal);
-        Assert.Contains("""hx-trigger="sse:notes" """, painted, StringComparison.Ordinal);
+        Assert.Contains("""hx-trigger="load, sse:notes, levee:refresh consume" """, empty, StringComparison.Ordinal);
+        Assert.Contains("""hx-trigger="sse:notes, levee:refresh consume" """, painted, StringComparison.Ordinal);
         Assert.EndsWith("><ul></ul></div>", painted, StringComparison.Ordinal);
         // Without an event to follow, what it shows first is only until the fragment comes.
-        Assert.Contains("""hx-trigger="load" """, placeholder, StringComparison.Ordinal);
+        Assert.Contains("""hx-trigger="load, levee:refresh consume" """, placeholder, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -66,21 +66,21 @@ public sealed class FragmentTests
         var painted = await RenderAsync<HxRegion>(new() { ["Get"] = List, ["Push"] = notes, ["ChildContent"] = content });
         var empty = await RenderAsync<HxRegion>(new() { ["Get"] = List, ["Push"] = notes });
 
-        // No hx-get without a trigger: htmx would fetch a div on a click.
+        // No hx-get without a trigger: htmx would fetch a div on a click. Nor a refresh, which could land after a newer push.
         Assert.Equal("""<div sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><ul></ul></div>""", painted);
         Assert.Equal("""<div hx-get="/acme/notes/list" hx-trigger="load" sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region></div>""", empty);
     }
 
     [Fact]
-    public async Task A_rendered_region_paints_its_fragment_with_the_values_its_url_was_given_and_fetches_nothing_of_its_own()
+    public async Task A_rendered_region_paints_its_fragment_with_the_values_its_url_was_given_and_fetches_only_when_its_refreshed()
     {
         var id = Guid.Parse("5f0c3f4e-58b4-4e2c-9e8a-2f6f9c1b8a10");
         var url = FragmentUrl.FromRoute(typeof(Shown), "/{TENANT}/notes/{id:guid}", FragmentMethod.Get, "acme", id);
 
         var html = await RenderAsync<HxRegion>(new() { ["Get"] = url, ["Rendered"] = true, ["class"] = "flex" });
 
-        // No hx-get: with no trigger htmx would fetch it on a click; a button inside still targets it by its marker and morphs it.
-        Assert.Equal($"""<div class="flex" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {id}</p></div>""", html);
+        // Its one trigger is Levee's event, so a click inside fetches nothing; a button inside targets it by its marker and morphs it.
+        Assert.Equal($"""<div class="flex" hx-get="{url}" hx-trigger="levee:refresh consume" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {id}</p></div>""", html);
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class FragmentTests
         var live = await RenderAsync<HxRegion>(new() { ["Get"] = url, ["Rendered"] = true, ["Live"] = new SseEvent("notes") });
         var pushed = await RenderAsync<HxRegion>(new() { ["Get"] = url, ["Rendered"] = true, ["Push"] = new SseEvent("notes") });
 
-        Assert.Equal($"""<div hx-get="{url}" hx-trigger="sse:notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {Guid.Empty}</p></div>""", live);
+        Assert.Equal($"""<div hx-get="{url}" hx-trigger="sse:notes, levee:refresh consume" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {Guid.Empty}</p></div>""", live);
         Assert.Equal($"""<div sse-swap="notes" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><p>acme {Guid.Empty}</p></div>""", pushed);
     }
 

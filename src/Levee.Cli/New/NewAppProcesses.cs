@@ -16,10 +16,8 @@ internal static partial class NewApp
         {
             packages.Add("Levee.Oxbow");
         }
-        if (shape.Http)
-        {
-            packages.Add("Levee.AspNetCore");
-        }
+        // Every Host answers its orchestrator's probes, whatever surface it serves.
+        packages.Add("Levee.AspNetCore");
         if (shape.Mcp)
         {
             packages.AddRange(["Levee.Mcp", "ModelContextProtocol.AspNetCore"]);
@@ -33,7 +31,7 @@ internal static partial class NewApp
         string[] usings =
         [
             "Levee",
-            .. shape.Http ? ["Levee.AspNetCore"] : Array.Empty<string>(),
+            "Levee.AspNetCore",
             .. shape.Mcp ? ["Levee.Mcp"] : Array.Empty<string>(),
             .. shape.Composition ? [$"{name}.Composition"] : Registration(name, shape).Usings,
             "OpenTelemetry",
@@ -61,7 +59,9 @@ internal static partial class NewApp
 
             var app = builder.Build();
             {{string.Join("\n", (string[])[.. shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(http => Authentication.Principal(http.User));"] : Array.Empty<string>(),
-                .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>()])}}
+                .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>(),
+                "// /health/live and /health/ready, for the orchestrator's probes, which carry no credential: each answers its status alone.",
+                "app.MapLeveeHealth().AllowAnonymous();"])}}
             app.Run();
 
             """;
@@ -380,6 +380,8 @@ internal static partial class NewApp
                     // role there: never across every scope or in no one's, or a write that makes its caller a member, whose role is
                     // the one it joins as.
                     ("owner", Member) when (request.Scope.Key ?? request.Scope.Parent) is not null && request.Operation.Joins == Join.None => null,
+                    // A module's own words, as its grant (IAccessGrants) decided them: an arm above this one refuses what it grants.
+                    _ when request.ModuleGranted => null,
                     (var access, AnonymousPrincipal) => Error.Unauthenticated($"'{access}' needs a caller who's signed in: sign in first."),
                     {{(jobs ? JobArm + "\n            " : "")}}var (access, _) => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
                 });

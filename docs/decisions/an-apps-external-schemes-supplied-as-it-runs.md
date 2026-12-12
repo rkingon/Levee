@@ -6,14 +6,19 @@ from: a trial
 
 # External schemes an app supplies as it runs, and whom each vouches for
 
-Open, slotted into [0.14.0](../roadmap.md#0140): `ExternalLogins()` takes its schemes from a source the app supplies
-(the tenants' providers in its own table), not only those registered at start, and the start counts a source as a
-scheme offered even while it offers none. Levee resolves a scheme through the source wherever it needs one: a sign-in's
-challenge and callback, linking a login, the check that an account keeps a way in. It does so on any replica and after
-a restart. The Login and Logins pages list the schemes registered at start beside those the
-source offers, and no other. A scheme's name is one provider's for good, as
-[a vouched email's](a-providers-vouched-email-matches-an-invitation.md) is: an account is found by its login's scheme
-and the provider's subject, so a provider replaced, or one deleted and added again, takes a new name.
+Open, slotted into [0.14.0](../roadmap.md#0140); its source is built:
+`o.SignIn.ExternalLogins(name => ..., answer => ...)` names the app's internal
+read of one scheme by name (the tenants' providers in its own table), which Levee sends as the system wherever it needs
+that scheme: a sign-in's challenge and callback, linking a login, the check that an account keeps a way in, on any
+replica and after a restart, never at start. The Host makes an OpenID Connect `ExternalScheme` from its answer, its
+callback `/signin-external/<name>`. The start counts the source as a scheme offered even while it offers none. The Login
+and Logins pages list the schemes registered at start beside the names a second read lists, each read again, and no
+other; one unlisted is reached by its name. A scheme's name is one provider's for good, as [a vouched
+email's](a-providers-vouched-email-matches-an-invitation.md) is: an account is found by its login's scheme and the
+provider's subject, so a provider replaced, or one deleted and added again, takes a new name. Levee holds the dangerous
+half: a supplied name's first login binds it to the issuer answered, for good, and a name answered by another issuer, or
+a token naming another, signs no one in and counts as no way in
+([External logins the app supplies](../sign-in.md#external-logins-the-app-supplies)).
 
 Vouching stays opt-in and stays what it is: judged each time a verified address is read, from the login's own scheme,
 the provider's last answer kept on its row and the app's trust as it is then, by the app's delegate, given the scheme's

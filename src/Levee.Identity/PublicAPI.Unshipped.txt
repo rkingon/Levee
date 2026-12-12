@@ -1,1 +1,21 @@
 #nullable enable
+Levee.Identity.ExternalScheme
+Levee.Identity.ExternalScheme.<Clone>$() -> Levee.Identity.ExternalScheme!
+Levee.Identity.ExternalScheme.Authority.get -> System.Uri!
+Levee.Identity.ExternalScheme.Authority.init -> void
+Levee.Identity.ExternalScheme.ClientId.get -> string!
+Levee.Identity.ExternalScheme.ClientId.init -> void
+Levee.Identity.ExternalScheme.Deconstruct(out string! Name, out string! DisplayName, out System.Uri! Authority, out string! ClientId) -> void
+Levee.Identity.ExternalScheme.DisplayName.get -> string!
+Levee.Identity.ExternalScheme.DisplayName.init -> void
+Levee.Identity.ExternalScheme.Equals(Levee.Identity.ExternalScheme? other) -> bool
+Levee.Identity.ExternalScheme.ExternalScheme(string! Name, string! DisplayName, System.Uri! Authority, string! ClientId) -> void
+Levee.Identity.ExternalScheme.Name.get -> string!
+Levee.Identity.ExternalScheme.Name.init -> void
+Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!
+override Levee.Identity.ExternalScheme.Equals(object? obj) -> bool
+override Levee.Identity.ExternalScheme.GetHashCode() -> int
+override Levee.Identity.ExternalScheme.ToString() -> string!
+static Levee.Identity.ExternalScheme.operator !=(Levee.Identity.ExternalScheme? left, Levee.Identity.ExternalScheme? right) -> bool
+static Levee.Identity.ExternalScheme.operator ==(Levee.Identity.ExternalScheme? left, Levee.Identity.ExternalScheme? right) -> bool

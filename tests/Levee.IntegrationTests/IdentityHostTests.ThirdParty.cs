@@ -86,7 +86,8 @@ public sealed partial class IdentityHostTests
     /// <summary>A Host that takes third-party clients, its MCP server a resource marked for the tenant's reads and its keys.</summary>
     private Task<WebApplication> ThirdPartyHostAsync(Database db, bool registration = false, bool thirdParty = true, Action<SignInMethods>? methods = null,
         Action<LeveeThirdPartyClients>? clients = null, bool localhost = false, string issuer = Origin, string environment = "Production", string? application = null,
-        IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null) =>
+        IReadOnlyDictionary<string, string?>? settings = null, Action<IServiceCollection>? services = null,
+        Func<System.Security.Claims.ClaimsPrincipal, Principal?>? mapping = null) =>
         HostAsync(db, methods, identity: o =>
             {
                 o.Issuer = new Uri(issuer);
@@ -107,7 +108,7 @@ public sealed partial class IdentityHostTests
                 s.AddLeveeEndpointResolver().Resolves("client.example", "93.184.216.34").Resolves("inside.example", "10.0.0.7").Resolves("localhost", "127.0.0.1");
                 s.AddSingleton(p => new ClientMetadataWire(() => new Documents(p.GetRequiredService<EndpointGuard>(), Clients, localhost)));
                 s.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-                    .WithLeveeOperations(o => o.Principal = request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
+                    .WithLeveeOperations(o => o.Principal = request => ValueTask.FromResult(request.User is { } user ? (mapping ?? LeveeSignIn.Principal)(user) : null));
                 services?.Invoke(s);
             },
             map: app =>

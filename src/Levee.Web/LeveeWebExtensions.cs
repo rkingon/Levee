@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.Web;
 
 [Brief("Pages a browser shows (a marketing site, the app, an admin)",
-    Shape = "A Web project (<LeveeRole>Web</LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb<App>(); <Picture>, never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
+    Shape = "A Web project (<LeveeRole>Web</LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb<App>(); <Picture>, never <img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own.",
     Index = "a Web project: `AddLeveeWeb()`, `MapLeveeWeb<App>()`, sending through `LeveeClient`",
     Doc = "docs/web.md#You write")]
 public static class LeveeWebServiceCollectionExtensions

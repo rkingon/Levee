@@ -924,7 +924,10 @@ read's transaction begins, and that of anything it sends, Levee proves the table
 and marks each credential loaded from it, in the column its entity maps there, the platform's. Any other connection's
 credential under such a read is refused before it opens. The proof costs the fill's transaction, and each it sends, a share
 lock and a catalog query per such table; a migration that moves the table off `ShareAcrossScopes` waits for the
-transactions that proved it, and the next one sees it.
+transactions that proved it, and the next one sees it. A read the fill sends that queues behind that migration is
+answered `store.contention`, transient, once its bound passes; the fill returning it ends its transaction, so the
+migration commits and the read tried again reads past it ([Per operation](postgres.md#per-operation)). Sent again
+inside the same fill, it queues behind the migration again.
 
 ## What holds it
 

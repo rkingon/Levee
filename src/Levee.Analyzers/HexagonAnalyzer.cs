@@ -120,7 +120,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                     if (method.GetDllImportData() is not null
                         || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.LibraryImportAttribute"))
                     {
-                        c.ReportDiagnostic(IoIn(role, method.Locations.FirstOrDefault(), $"{method.Name} (native code)"));
+                        c.ReportDiagnostic(IoIn(role, c.Compilation, method.Locations.FirstOrDefault(), $"{method.Name} (native code)"));
                     }
                 }, SymbolKind.Method);
             }
@@ -247,7 +247,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         {
             if (!(role == Role.Web && KeyRing(symbol as INamedTypeSymbol ?? symbol.ContainingType, context.Node, context.SemanticModel, context.CancellationToken)))
             {
-                context.ReportDiagnostic(IoIn(role, context.Node.GetLocation(), io));
+                context.ReportDiagnostic(IoIn(role, context.SemanticModel.Compilation, context.Node.GetLocation(), io));
             }
         }
         // A web can't run the dispatcher or the queue: their unit of work is Levee.EntityFrameworkCore's, which it may not reference.
@@ -475,8 +475,8 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static Diagnostic IoIn(Role role, Location? location, string io) =>
-        role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, io) : Diagnostic.Create(Descriptors.CoreIo, location, io, role);
+    private static Diagnostic IoIn(Role role, Compilation compilation, Location? location, string io) =>
+        role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, io, Descriptors.WebClientRegistration(compilation)) : Diagnostic.Create(Descriptors.CoreIo, location, io, role);
 
     /// <summary>
     /// The I/O a name reaches: a type that does it, or one of Environment's process-level members. A web is a process, so its
@@ -535,7 +535,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                 && arguments.FirstOrDefault()?.Parameter?.Type.SpecialType == SpecialType.System_String);
         if (io && !(role == Role.Web && KeyRing(owner, context.Operation.Syntax, context.Operation.SemanticModel!, context.CancellationToken)))
         {
-            context.ReportDiagnostic(IoIn(role, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}"));
+            context.ReportDiagnostic(IoIn(role, context.Compilation, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}"));
         }
     }
 

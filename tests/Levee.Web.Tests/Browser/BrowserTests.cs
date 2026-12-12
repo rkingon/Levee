@@ -134,14 +134,119 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
         var arrived = await page.GotoAsync("/rendered");
         Assert.Contains("Ship it", await arrived!.TextAsync(), StringComparison.Ordinal);
         await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(1);
+        await region.Locator("> ul#notes > li").ClickAsync(new() { Position = new() { X = 8, Y = 8 } });
 
         Assert.EndsWith("/pin", await PostedAsync(page, () => region.Locator("button[hx-post$='/pin']").ClickAsync()), StringComparison.Ordinal);
         await Expect(region.Locator("> ul#notes button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
 
-        // Read with the page and again for the pin's answer; the region never asked for itself, on load or on the click.
+        // Read with the page and again for the pin's answer; the region never asked for itself, on load or on either click.
         Assert.Equal(2, sample.Platform.Listed);
         Assert.DoesNotContain(sample.Requests, r => r.StartsWith("GET /notes", StringComparison.Ordinal));
         Assert.Single(sample.Requests, r => r.StartsWith("POST /notes/", StringComparison.Ordinal));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_rendered_region_is_refreshed_by_a_writes_answer_and_from_the_page_morphing_in_what_changed(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var region = page.Locator("#rendered");
+        await page.GotoAsync("/rendered");
+        var pin = $"note-{sample.Platform.First}-pin";
+        await page.EvaluateAsync("id => { window.kept = document.getElementById(id); }", pin);
+        await sample.Platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(Guid.NewGuid(), "Written in another tab", DateTimeOffset.UtcNow)));
+
+        // A form outside the region, whose answer is the form again and names the region the pin changed.
+        await page.Locator("#pin-first-submit").ClickAsync();
+
+        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(2);
+        await Expect(region.Locator($"#{pin}")).ToHaveTextAsync("Unpin");
+        Assert.Single(sample.Requests, r => r == "GET /notes");
+        await sample.Platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(Guid.NewGuid(), "And another", DateTimeOffset.UtcNow)));
+        await region.Locator($"#{pin}").FocusAsync();
+
+        // From the page: Levee's event, on anything inside the region.
+        await page.EvaluateAsync("() => document.querySelector('#rendered li').dispatchEvent(new Event('levee:refresh', { bubbles: true }))");
+
+        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(3);
+        // Morphed: the row's button is the node it was, focused still.
+        Assert.True(await page.EvaluateAsync<bool>("id => window.kept === document.getElementById(id) && document.activeElement === window.kept", pin));
+        Assert.Equal(2, sample.Requests.Count(r => r == "GET /notes"));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_region_read_before_a_write_into_it_answered_ends_as_the_write_left_it(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var region = page.Locator("#rendered");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        // The first refresh reads the list before the pin, and arrives after its answer.
+        await page.RouteAsync(url => new Uri(url).AbsolutePath == "/notes", async route =>
+        {
+            if (route.Request.Method != "GET" || Interlocked.Increment(ref reads) > 1)
+            {
+                await route.ContinueAsync();
+                return;
+            }
+            var before = await route.FetchAsync();
+            read.SetResult();
+            await release.Task;
+            await route.FulfillAsync(new() { Response = before });
+        });
+        await page.GotoAsync("/rendered");
+        await page.EvaluateAsync("() => document.getElementById('rendered').dispatchEvent(new Event('levee:refresh'))");
+        await read.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        await region.Locator("button[hx-post$='/pin']").ClickAsync();
+        await Expect(region.Locator("button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
+        release.SetResult();
+
+        await Until(() => Volatile.Read(ref reads) == 2);
+        await Expect(region.Locator("button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
+        await page.WaitForTimeoutAsync(200);
+        await Expect(region.Locator("button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task Two_writes_into_a_region_whose_answers_cross_leave_it_showing_both(string engine)
+    {
+        var platform = new BrowserPlatform();
+        await using var sample = await OpenAsync(engine, platform);
+        var page = sample.Page;
+        var region = page.Locator("#rendered");
+        var second = Guid.NewGuid();
+        await platform.ChangeElsewhereAsync(notes => notes.Add(new NoteView(second, "Second", DateTimeOffset.UtcNow)));
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pinned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // The first pin's answer, rendered before the second pin, arrives after the second's.
+        await page.RouteAsync(url => new Uri(url).AbsolutePath == $"/notes/{platform.First}/pin", async route =>
+        {
+            var first = await route.FetchAsync();
+            pinned.SetResult();
+            await release.Task;
+            await route.FulfillAsync(new() { Response = first });
+        });
+        await page.GotoAsync("/rendered");
+        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(2);
+
+        await region.Locator($"#note-{platform.First}-pin").ClickAsync();
+        await pinned.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+        await region.Locator($"#note-{second}-pin").ClickAsync();
+        await Expect(region.Locator($"#note-{second}-pin")).ToHaveTextAsync("Unpin");
+        release.SetResult();
+
+        await Until(() => sample.Requests.Contains("GET /notes"));
+        await Expect(region.Locator($"#note-{platform.First}-pin")).ToHaveTextAsync("Unpin");
+        await Expect(region.Locator($"#note-{second}-pin")).ToHaveTextAsync("Unpin");
         Assert.Empty(sample.Thrown);
         Assert.Empty(sample.Logged);
     }
