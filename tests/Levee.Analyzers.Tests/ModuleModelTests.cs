@@ -120,6 +120,9 @@ public sealed class ModuleModelTests
     [InlineData("", true)]
     [InlineData("protected override void OnModelCreating(ModelBuilder modelBuilder) => Other(new ModelBuilder());\nprivate static void Other(ModelBuilder m) => m.MapModules();", true)]
     [InlineData("protected override void OnModelCreating(ModelBuilder modelBuilder) => new ModelBuilder().MapModules();", true)]
+    [InlineData("public static bool Mapped;\nprotected override void OnModelCreating(ModelBuilder modelBuilder) { if (Mapped) { modelBuilder.MapModules(); } }", true)]
+    [InlineData("protected override void OnModelCreating(ModelBuilder modelBuilder) { System.Action map = () => modelBuilder.MapModules(); }", true)]
+    [InlineData("protected override void OnModelCreating(ModelBuilder modelBuilder) { base.OnModelCreating(modelBuilder); modelBuilder.MapModules(); }", false)]
     public async Task The_apps_context_maps_the_module_on_the_ModelBuilder_its_OnModelCreating_is_given(string body, bool refused)
     {
         var output = await Compile("Adapter", "Shop.Adapters", $"namespace Shop.Adapters;\npublic sealed class ShopDb : DbContext\n{{\n{body}\n}}", await Module());
@@ -145,6 +148,44 @@ public sealed class ModuleModelTests
             public sealed class ShopDb : ShopModel { }
             [SeparateContext("OpenIddict")]
             public sealed class IdentityDb : DbContext { }
+            """, await Module());
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_module_referenced_by_an_Adapter_with_no_context_is_mapped_by_none_where_the_app_composes()
+    {
+        var module = await Module();
+        var stripe = await Compile("Adapter", "Shop.Stripe.Adapters", "namespace Shop.Stripe.Adapters;\ninternal static class Nothing { }", module);
+        var app = await Compile("Adapter", "Shop.Adapters", """
+            using Microsoft.Extensions.DependencyInjection;
+            namespace Shop.Adapters;
+            public sealed class ShopDb : DbContext { }
+            public static class ShopStore
+            {
+                public static IServiceCollection AddShopStore(this IServiceCollection services) => services.AddLeveePostgres<ShopDb>();
+            }
+            """);
+        Assert.Empty(stripe.Errors);
+        Assert.DoesNotContain(stripe.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.Modules.g.cs", StringComparison.Ordinal));
+        Assert.Empty(app.Errors);
+
+        var composition = await Compile("Composition", "Shop.Composition", "namespace Shop.Composition;\ninternal static class Nothing { }", app.Reference(), stripe.Reference(), module);
+
+        Assert.Contains(composition.Errors, e => e.Id == "LEVEE186" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)
+            .StartsWith("Shop.Composition composes Shop.Billing.Adapters, a module's Adapters, and no context it composes maps", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_modules_Adapters_mapping_another_modules_with_a_context_of_its_own_compiles()
+    {
+        var output = await Compile("Adapter", "Shop.Ledger.Adapters", Mapping.Replace("Shop.Billing.Adapters", "Shop.Ledger.Adapters", StringComparison.Ordinal) + """
+
+            public sealed class LedgerDb : DbContext
+            {
+                protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.MapModules();
+            }
             """, await Module());
 
         Assert.Empty(output.Errors);

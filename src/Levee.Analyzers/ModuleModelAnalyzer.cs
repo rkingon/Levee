@@ -51,7 +51,7 @@ public sealed class ModuleModelAnalyzer : DiagnosticAnalyzer
                 if (c.Operation is IInvocationOperation { TargetMethod: { Name: "MapModules", ContainingType: { Name: "LeveeModules" } maps } } call
                     && maps.ContainingNamespace.ToDisplayString().StartsWith("Levee.Generated.Modules_", StringComparison.Ordinal)
                     && call.Arguments.FirstOrDefault()?.Value is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Name: "OnModelCreating", IsOverride: true } onModel }
-                    && SymbolEqualityComparer.Default.Equals(c.ContainingSymbol, onModel))
+                    && SymbolEqualityComparer.Default.Equals(c.ContainingSymbol, onModel) && Unconditional(call.Syntax))
                 {
                     mapping.TryAdd(onModel.ContainingType, 0);
                 }
@@ -69,6 +69,31 @@ public sealed class ModuleModelAnalyzer : DiagnosticAnalyzer
                 }
             });
         });
+    }
+
+    /// <summary>
+    /// Whether the call runs whenever OnModelCreating does: a statement of its body, or its expression body, perhaps in a chain of
+    /// calls. Under a condition, a loop or a lambda, one model of the context would have the module and another not.
+    /// </summary>
+    private static bool Unconditional(SyntaxNode call)
+    {
+        for (var node = call.Parent; node is not null; node = node.Parent)
+        {
+            switch (node)
+            {
+                case Microsoft.CodeAnalysis.CSharp.Syntax.InvocationExpressionSyntax or Microsoft.CodeAnalysis.CSharp.Syntax.MemberAccessExpressionSyntax
+                    or Microsoft.CodeAnalysis.CSharp.Syntax.ExpressionStatementSyntax or Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentSyntax
+                    or Microsoft.CodeAnalysis.CSharp.Syntax.ArgumentListSyntax:
+                    continue;
+                case Microsoft.CodeAnalysis.CSharp.Syntax.ArrowExpressionClauseSyntax { Parent: Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax }:
+                    return true;
+                case Microsoft.CodeAnalysis.CSharp.Syntax.BlockSyntax { Parent: Microsoft.CodeAnalysis.CSharp.Syntax.MethodDeclarationSyntax }:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        return false;
     }
 
     private static bool Derives(INamedTypeSymbol type, INamedTypeSymbol dbContext)

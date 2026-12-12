@@ -45,6 +45,11 @@ internal static class PostgresChecks
         + "Fix: map its entities in {1}; a Tool's owner work builds its own context; a separate bounded context the app doesn't model "
         + "(identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.");
 
+    public static readonly StartupCheck ContextNotScoped = new(Area,
+        "{0} is registered {1}, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each "
+        + "hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, "
+        + "AddDbContext<{0}>(...) with no contextLifetime argument.");
+
     public static readonly StartupCheck RegisteredTwice = new(Area,
         "{0} is registered more than once, so it resolves as more than one context and only one is checked. "
         + "Fix: register it once, with {1}<{0}>, and nothing else.");

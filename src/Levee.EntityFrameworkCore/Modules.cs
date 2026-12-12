@@ -46,7 +46,7 @@ public static class LeveeIsolationExtensions
         ArgumentNullException.ThrowIfNull(entity);
         ArgumentNullException.ThrowIfNull(column);
         var body = column.Body is UnaryExpression { NodeType: ExpressionType.Convert } convert ? convert.Operand : column.Body;
-        if (body is not MemberExpression { Member: { } member } || member.DeclaringType?.IsAssignableFrom(typeof(T)) != true)
+        if (body is not MemberExpression { Member: { } member, Expression: ParameterExpression } || member.DeclaringType?.IsAssignableFrom(typeof(T)) != true)
         {
             throw new ArgumentException($"HasScopeIsolation takes the property its table's scope is in, as e => e.Tenant; {column} isn't one.", nameof(column));
         }

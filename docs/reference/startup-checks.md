@@ -617,6 +617,12 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
 ```
 
+### Context not scoped
+
+```text wrap
+… is registered …, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, AddDbContext<…>(...) with no contextLifetime argument.
+```
+
 ### Declared isolation missing
 
 ```text wrap

@@ -121,6 +121,16 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
         Assert.Contains("declares its scope in Tenant, stored as Int32", refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_scope_named_through_another_row_is_refused_as_it_is_declared()
+    {
+        using var db = new NestedDb(new DbContextOptionsBuilder<NestedDb>().UseNpgsql().Options);
+
+        var refused = Assert.Throws<ArgumentException>(() => db.Model);
+
+        Assert.Contains("HasScopeIsolation takes the property its table's scope is in", refused.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("declared", null)]
     [InlineData("shared", "its policy isn't scope isolation on Tenant")]
@@ -233,6 +243,18 @@ internal sealed class Undesigned : Migration
 internal sealed class UndeclaredDb(DbContextOptions<UndeclaredDb> options) : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Plan>(e => e.ToTable("undeclared_plans"));
+}
+
+internal sealed class NestedPlan
+{
+    public Guid Id { get; private set; }
+    public string Tenant { get; private set; } = "";
+    public NestedPlan? Parent { get; private set; }
+}
+
+internal sealed class NestedDb(DbContextOptions<NestedDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<NestedPlan>(e => e.HasScopeIsolation(p => p.Parent!.Tenant));
 }
 
 internal sealed class NumberedDb(DbContextOptions<NumberedDb> options) : DbContext(options)

@@ -38,6 +38,11 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         {
             return ValidateOptionsResult.Fail(PostgresChecks.RegisteredTwice.Format(twice.Name, twice == context ? "AddDbContext" : "AddLeveeSeparateContext"));
         }
+        // The operation's unit of work, its flush and a module's repository (DbContext) each resolve it: one instance only if scoped.
+        if (services.FirstOrDefault(d => d.ServiceType == context && !d.IsKeyedService) is { Lifetime: not ServiceLifetime.Scoped } unscoped)
+        {
+            return ValidateOptionsResult.Fail(PostgresChecks.ContextNotScoped.Format(context.Name, unscoped.Lifetime.ToString().ToLowerInvariant()));
+        }
         return Validated.In(scopes, log, "the context's check", resolved => Contexts(resolved, sanctioned));
     }
 

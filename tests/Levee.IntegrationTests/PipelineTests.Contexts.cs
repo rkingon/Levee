@@ -59,6 +59,21 @@ public sealed partial class PipelineTests
     }
 
     [Fact]
+    public async Task A_context_registered_other_than_scoped_is_refused_since_the_unit_of_work_and_a_module_would_hold_two()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App), ServiceLifetime.Transient);
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("SampleDbContext is registered transient", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Levees_own_DbContext_is_the_scopes_context_a_modules_repository_takes()
     {
         var builder = Host.CreateApplicationBuilder();

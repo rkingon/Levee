@@ -180,6 +180,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.AddRange(await ChildScopesAsync(ct));
             refusals.AddRange(await AggregatesUnheldAsync(ct));
+            refusals.AddRange(await DeclaredIsolationUnheldAsync(ct));
         }
         // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
         foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
@@ -798,7 +799,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 }
                 problems.AddRange(await ReadHeldUnwritableAsync(ct));
                 problems.AddRange(await InboundRootsUnheldAsync(ct));
-                problems.AddRange(await DeclaredIsolationUnheldAsync(ct));
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
                 if (catalog?.All.Where(o => o.Level == ScopeLevel.Parent).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } atParent
@@ -853,30 +853,34 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
-    /// Each source connecting from a root, held at start to what its deliveries are read by: each root mapped, every column it
-    /// names a column, its table isolated as one of Levee's own installers isolates one, so a binding is never guessed, and no two
-    /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
-    /// its own key to its own root.
-    /// </summary>
-    /// <summary>
     /// Each table the model declares one scope's (HasScopeIsolation, a module's mapping among them) held by exactly that policy
-    /// on that column: another policy beside it, or one the app wrote of its own, would read the module's rows as the module didn't say.
+    /// on that column, wherever the context reaches it: another policy beside it, or one the app wrote of its own, would read
+    /// the table's rows as its mapping didn't say.
     /// </summary>
     private async Task<List<string>> DeclaredIsolationUnheldAsync(CancellationToken ct)
     {
+        static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
         var problems = new List<string>();
         foreach (var (declared, table, column, _) in DeclaredIsolation.Of(db.Model))
         {
-            var type = (Microsoft.EntityFrameworkCore.Metadata.IEntityType)declared;
-            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, AuditedAggregate.RelationOf(type), ct);
+            // The table the mapping declares, as the migration isolated it: not its hierarchy's root's.
+            var relation = string.Join(".", table.Split('.').Select(Quote));
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
             if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column)
             {
-                problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(type.ClrType.Name, table, column,
+                problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(declared.ClrType.Name, table, column,
                     isolation is null ? problem : $"its policy isn't scope isolation on {column}"));
             }
         }
         return problems;
     }
+
+    /// <summary>
+    /// Each source connecting from a root, held at start to what its deliveries are read by: each root mapped, every column it
+    /// names a column, its table isolated as one of Levee's own installers isolates one, so a binding is never guessed, and no two
+    /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
+    /// its own key to its own root.
+    /// </summary>
 
     private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
     {

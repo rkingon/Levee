@@ -3740,7 +3740,8 @@ customizer swapped in, a second context, or the module's mapping applied by a Ho
 model alone: `dotnet ef` would write no table for them, `HoldAggregates` hold none, and the module's repositories fail
 as they run. So the Adapter project that declares the app's context references the module's Adapters, and each context
 it declares (but a library's `[SeparateContext]` store) calls `modelBuilder.MapModules()` on the `ModelBuilder` its
-`OnModelCreating` is given, or inherits an `OnModelCreating` that does. `MapModules()` is generated in that project, and
+`OnModelCreating` is given, as a statement of its body and never under a condition (one model of the context would have
+the module and another not), or inherits an `OnModelCreating` that does. `MapModules()` is generated in that project, and
 applies every module it references.
 
 The same holds where the app composes: wherever `AddLeveePostgres<T>()` makes `T` the unit of work, every module the

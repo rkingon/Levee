@@ -2,6 +2,11 @@
 bump: minor
 ---
 
+## Upgrading
+- **The app's context is registered scoped, refused at start otherwise:** `AddLeveePostgres<T>()` registers `DbContext` as
+  the scope's own `T`, which a transient `T` would make a second instance the unit of work never commits. Register it with
+  `AddDbContext<T>(...)` and no `contextLifetime` argument.
+
 ## Levee.EntityFrameworkCore
 - **A module's tables in the app's one context:** a module of the app's own declares its model in its Adapters,
   `[ModuleModel] internal static void Map(ModelBuilder modelBuilder)`, and each table's isolation on its mapping,
