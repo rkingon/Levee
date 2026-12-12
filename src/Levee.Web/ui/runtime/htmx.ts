@@ -49,13 +49,15 @@ function refreshRegions(): void {
     }
   });
   const held = new WeakMap<Element, { reads: number; writes: number; overlapped: boolean }>();
-  document.addEventListener('htmx:beforeRequest', (event) => {
+  // At send, which nothing cancels after, so every request counted ends. A view transition's update runs in the order
+  // it started, so a swap scheduled before the refresh is sent lands before the refresh's.
+  document.addEventListener('htmx:beforeSend', (event) => {
     const { elt, target, xhr, requestConfig } = (event as CustomEvent<RequestDetail>).detail;
     if (!target.matches(regions) || !refreshes(target)) return;
     const read = requestConfig.verb === 'get';
     if (read && elt !== target) return;
-    const region = held.get(target) ?? { reads: 0, writes: 0, overlapped: false };
-    held.set(target, region);
+    let region = held.get(target);
+    if (region === undefined) held.set(target, (region = { reads: 0, writes: 0, overlapped: false }));
     if (region.writes > 0 || (!read && region.reads > 0)) region.overlapped = true;
     if (read) region.reads++;
     else region.writes++;

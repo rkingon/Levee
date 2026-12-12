@@ -236,7 +236,7 @@ One of three, which Levee can't tell apart, so the page says which:
     <h1 class="font-heading text-2xl font-semibold">Overview</h1>
     @* The chart is the first paint, rendered with the page: the region fetches itself again only when it's refreshed. *@
     <HxRegion Get="@NoteActivity.For(Tenant)" Rendered="true" class="rounded-card bg-card p-4 text-card-foreground" />
-    @* A save's answer refreshes the chart. *@
+    @* Here so a save's answer has the chart to refresh (SaveNote). *@
     <NoteForm Tenant="@Tenant" />
 </main>
 

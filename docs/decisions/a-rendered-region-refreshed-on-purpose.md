@@ -8,7 +8,8 @@ from: the maintainer
 
 Built: every `HxRegion` but a pushed one fetches itself again on Levee's own event, `levee:refresh`, and only the nearest
 does (`hx-trigger="levee:refresh consume"`, beside its `load` or stream signal). A plain region whose first paint is its
-fragment (`Rendered="true"`) now carries `hx-get` with that as its one trigger, so a click inside still fetches nothing.
+fragment (`Rendered="true"`), which [had no `hx-get`](a-region-rendered-with-its-page.md), now carries one with that as
+its one trigger, so a click inside still fetches nothing.
 A write's answer names the regions it changed, `Http.Response.RefreshRegion(NoteActivity.For(Tenant))`, and every region
 on the page showing that URL refreshes, whatever the answer swaps and even if its requester is gone; the page fires it
 with `htmx.trigger(element, 'levee:refresh')` on the region or inside it. A region whose requests overlapped a write into

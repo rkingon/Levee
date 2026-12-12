@@ -462,6 +462,28 @@ describe('a region refreshed on purpose', () => {
     last('GET /notes').answer(200, '<p>pinned twice</p>');
     assert.equal(notes.textContent, 'pinned twice');
   });
+
+  it('counts only what was sent, and refreshes asked for during a read are one more read', () => {
+    shown(region('/notes', '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>'));
+    const notes = document.querySelector('[data-levee-region]');
+    const cancel = (event) => event.preventDefault();
+    document.addEventListener('htmx:beforeRequest', cancel, { once: true });
+    document.getElementById('pin').click();
+    assert.deepEqual(sent(), []);
+
+    htmx.trigger(notes, 'levee:refresh');
+    htmx.trigger(notes, 'levee:refresh');
+    htmx.trigger(notes, 'levee:refresh');
+    last('GET /notes').answer(200, '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    assert.deepEqual(sent(), ['GET /notes', 'GET /notes']);
+
+    // The cancelled post left nothing behind: a write the trailing read overlapped still has the region read again.
+    const trailing = HeldXhr.sent.at(-1);
+    document.getElementById('pin').click();
+    last('POST /pin').answer(200, '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    trailing.answer(200, '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    assert.deepEqual(sent(), ['GET /notes', 'GET /notes', 'POST /pin', 'GET /notes']);
+  });
 });
 
 describe('view transitions', () => {
