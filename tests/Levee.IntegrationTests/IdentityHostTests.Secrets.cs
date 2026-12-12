@@ -161,6 +161,22 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task Where_secrets_are_sealed_is_refused_at_start_in_a_root_the_apps_store_doesnt_map()
+    {
+        var db = await DatabaseAsync();
+        await SignOnTableAsync(db);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, Supplied, context: s =>
+        {
+            s.AddDbContext<SignOnDb>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+            s.AddLeveePostgres<SignOnDb>();
+            s.AddLeveeSchemeSecrets<CliConnection, CliKey>(c => c.Key, k => k.Account, k => k.Secret);
+        }));
+
+        Assert.Contains("SignOnDb doesn't map CliConnection", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Providers_on_this_machine_are_refused_at_start_outside_Development()
     {
         var db = await DatabaseAsync();

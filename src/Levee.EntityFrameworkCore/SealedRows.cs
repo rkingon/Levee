@@ -58,7 +58,7 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
     }
 
     public string? Unmapped(Type root, string column) =>
-        Mapped(root, column) is null ? SealedChecks.HandedRootUnmapped.Format(root.Name, typeof(TContext).Name, column) : null;
+        Mapped(root, column) is null ? typeof(TContext).Name : null;
 
     // A table of its own: a split or inherited mapping's column may be in another table than the one read here.
     private (IEntityType Type, string Table, string Column)? Mapped(Type root, string column) =>

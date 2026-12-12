@@ -159,7 +159,7 @@ internal sealed class SchemeSecretsAtStart : ILeveeStartCheck
         var kept = services.GetRequiredService<SchemeSecretsKept>();
         IReadOnlyList<string> problems = services.GetService<SignInMethods>()?.Source is null ? [SchemeSecretChecks.NoSource.Format(kept.Root.Name)]
             : services.GetService<ISealedRows>() is not { } rows ? [SchemeSecretChecks.NoStore.Format(kept.Root.Name)]
-            : rows.Unmapped(kept.Root, kept.Column) is { } why ? [SchemeSecretChecks.Unmapped.Format(kept.Root.Name, kept.Column, why)]
+            : rows.Unmapped(kept.Root, kept.Column) is { } context ? [SchemeSecretChecks.Unmapped.Format(kept.Root.Name, kept.Column, context)]
             : [];
         return Task.FromResult(problems);
     }
@@ -198,5 +198,6 @@ internal static class SchemeSecretChecks
         + "Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping {0}.");
 
     public static readonly StartupCheck Unmapped = new(Area,
-        "AddLeveeSchemeSecrets says the secrets are sealed in {0}.{1}, which the app's store can't read: {2}");
+        "AddLeveeSchemeSecrets says the secrets are sealed in {0}.{1}, and {2} doesn't map {0} to one table of its own with {1} a sealed column of it, so none is ever read. "
+        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the scheme's name), {1} its Sealed<<YourClientCredential>>? column.");
 }
