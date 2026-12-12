@@ -8,8 +8,10 @@ namespace Levee.Identity;
 /// </summary>
 /// <param name="Name">
 /// The scheme's name, one provider's for good: a login is found by it and the provider's subject, so a provider replaced, or
-/// one deleted and added again, takes a new name (the provider's own row id, never the tenant's). Lower-case letters, digits,
-/// <c>-</c> and <c>_</c>, starting with a letter or a digit, at most 64: it's a segment of its callback's path.
+/// one deleted and added again, takes a new name (the provider's own row id, never the tenant's alone). Lower-case letters,
+/// digits, <c>-</c> and <c>_</c>, starting with a letter or a digit, at most 64: it's a segment of its callback's path. A
+/// tenant's own provider is named <see cref="SchemeName.Of"/>, its tenant's partition and its row's id, and its reads are
+/// sent held to that partition.
 /// </param>
 /// <param name="DisplayName">What the sign-in pages call it: "Acme's single sign-on".</param>
 /// <param name="Authority">
@@ -23,7 +25,8 @@ public sealed record ExternalScheme(string Name, string DisplayName, Uri Authori
     /// <summary>
     /// Whether the app is a confidential client there: its client secret, sealed on the provider's row
     /// (<see cref="LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets{TRoot, TCredential}"/>), is sent with the code's
-    /// redemption, and nowhere else. Its <see cref="Name"/> is then that row's key, a <see cref="Guid"/> as <c>"D"</c> writes it.
+    /// redemption, and nowhere else. Its <see cref="Name"/> then carries that row's key: <see cref="SchemeName.Of"/>'s, the
+    /// tenant's own row read in its partition; or the key alone, a <see cref="Guid"/> as <c>"D"</c> writes it, a row every scope shares.
     /// False, the default: a public client, PKCE alone.
     /// </summary>
     public bool Confidential { get; init; }

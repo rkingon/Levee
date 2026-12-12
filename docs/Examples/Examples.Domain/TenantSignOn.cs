@@ -8,8 +8,9 @@ namespace Examples.Domain;
 [Credential]
 public sealed partial record SignOnClient(string Issuer, [property: Secret] string Secret);
 
-// A tenant's single sign-on provider, its key the scheme's name: a provider replaced is a row of its own. Its table is one
-// every scope shares (ShareAcrossScopes), as the scheme's read is of no one's scope; its tenant is a column the app's writes keep.
+// A tenant's single sign-on provider, its own row in a table isolated as each of the tenant's is: its scheme's name is the
+// tenant and this row's id (SchemeName.Of), so sign-in reads it, and its secret, in the tenant's scope. A provider replaced
+// is a row of its own.
 public sealed class TenantSignOn : IAggregateRoot
 {
     private TenantSignOn(Guid id, string tenant, string issuer, string clientId)
@@ -32,7 +33,12 @@ public sealed class TenantSignOn : IAggregateRoot
 
     public uint Version { get; private set; }
 
+    public string Scheme => SchemeName.Of(Tenant, Id);
+
     public static TenantSignOn Add(Guid id, string tenant, string issuer, string clientId) => new(id, tenant, issuer, clientId);
+
+    // The issuer stays: another is another provider, a row and a scheme of its own, since a name's logins are its issuer's.
+    public void UseClient(string clientId) => ClientId = clientId;
 
     public void EnterSecret(string secret) => Client = Sealed.Of(new SignOnClient(Issuer, secret));
 }

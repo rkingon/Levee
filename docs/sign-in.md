@@ -348,10 +348,15 @@ sent back to `/signin-external/<name>` under the Host's address, the redirect UR
 
 <!-- snippet: supplied-scheme-read -->
 ```csharp
-// A tenant's single sign-on provider, read by its scheme's name (the provider row's own id, never the tenant's) wherever
-// Levee needs it: its challenge, its callback, a login added, a way in counted. Null when there's none, or it was withdrawn.
-[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true, Unscoped = true)]
-public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>;
+// A tenant's single sign-on provider, read by its scheme's name wherever Levee needs it: its challenge, its callback, a
+// login added, a way in counted. In the tenant's scope the name says, so a name saying another tenant reads nothing of
+// this one's; null when there's none, or it was withdrawn.
+[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true)]
+public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>, IScopedOperation
+{
+    // A name of no tenant's has no scope, which the dispatcher refuses.
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Scheme) ?? "";
+}
 
 // Confidential where the tenant entered its client secret, which stays sealed on the provider's row and is never answered.
 public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId, bool Confidential = false);
@@ -360,10 +365,13 @@ public sealed record SignOnProvider(string Scheme, string Organization, string I
 
 <!-- snippet: supplied-scheme-handler -->
 ```csharp
-internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
+internal sealed class ReadSignOnProviderHandler(ITenantSignOns providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
 {
+    // Read in the tenant's scope the name says, by the row's id it says: a row another tenant keeps isn't there to find.
     public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
-        Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
+        Result<SignOnProvider?>.Success(SchemeName.ProviderOf(operation.Scheme) is { } id && await providers.FindAsync(id, ct) is { } provider
+            ? new SignOnProvider(provider.Scheme, provider.Tenant, provider.Issuer, provider.ClientId, provider.Client is not null)
+            : null);
 }
 ```
 <!-- end-snippet -->
@@ -388,14 +396,25 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
 The Login and Logins pages list the schemes added at start, and beside them only the names a second read answers,
 `ExternalLogins(name => ..., answer => ..., () => new <YourListedSchemes>())`, each read again by name: a tenant's provider
 isn't offered to everyone. One that isn't listed is still reached by its name, a form posting it as `Provider` to the
-ExternalLogin page. A read can be scoped, its key the one the name says, as a module's table is read in its tenant's
-scope; either is internal, a read and never `[Cached]`, granted to the system principal `levee.identity` like the other
-reads sign-in sends.
+ExternalLogin page. Either read is internal, a read and never `[Cached]`, granted to the system principal `levee.identity`
+like the other reads sign-in sends.
+
+A tenant's own provider is the tenant's row, in a table isolated as each of the tenant's is, so its owner's write
+configures it. Its scheme is named by the tenant's partition and the row's id, `SchemeName.Of(tenant, provider)`
+(`<partition>.<provider>`), and the read above is scoped by the partition that name says (`SchemeName.PartitionOf`, an
+`IScopedOperation`), its handler finding the row by the id it says (`SchemeName.ProviderOf`). Levee sends the read held to
+that partition: one the app makes for any other scope (no one's, every one's, a parent's, another key) is refused before
+its handler runs, and the scheme isn't offered. A name saying another tenant's partition beside this row's id is read in
+that tenant's scope, where the row isn't. A name of no partition (`acme-sso`, a Guid) is read as the app's operation says,
+in no one's scope for a provider every scope shares. The partition is lower-case letters, digits, `-` and `_`, at most 64
+(`SchemeName.Of` throws for any other key, before the tenant's write keeps anything); a scheme answered
+`ProvisionedIn` another partition than its name's isn't offered, logged.
 
 A scheme's name is one provider's for good: a login is found by its scheme's name and the provider's subject, so a name
 another provider answered for would sign that provider's people into the first's accounts. The name is the provider row's
-own id (lower-case letters, digits, `-` and `_`, at most 64), and a provider replaced, or one deleted and added again,
-takes a new one. Levee holds the dangerous half: the first login attached under a supplied name binds it to the issuer
+own: its id (lower-case letters, digits, `-` and `_`, at most 64), or its tenant's partition and its id as `SchemeName.Of`
+writes them; a provider replaced, or one deleted and added again, takes a new one, and so does a provider renamed from one
+form to the other, its logins made again under the new name (added on the Logins page as any scheme's). Levee holds the dangerous half: the first login attached under a supplied name binds it to the issuer
 answered (`Authority`, exactly as its tokens name it), for good, in a table the identity role can add to and never change.
 A bound name the source answers with another issuer resolves to nothing: its challenge goes back to Login, its callback
 too, and its logins count as no way in. A token naming another issuer than the scheme's, or a callback for a challenge
@@ -465,8 +484,10 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
 
 A provider that issues the app a client secret makes it a confidential client: the tenant enters the secret once, and it's
 sealed on the provider's own row, beside the issuer it was entered for, as [a tenant's vendor credential](connections.md)
-is. The row's key is the scheme's name, and it's read where the scheme's read runs: a table every scope shares for a read of
-no one's scope, the tenant's own for a read in the scope its name says:
+is. The row's key is the id the scheme's name carries, and it's read where the scheme's read ran: the tenant's own row, for a
+name saying its partition (`SchemeName.Of`), in a table isolated by the tenant; a row every scope shares
+(`ShareAcrossScopes`, written by the platform's operations alone), for a name that's the row's Guid and a read of no one's
+scope:
 
 <!-- snippet: scheme-secret-root -->
 ```csharp
@@ -475,8 +496,9 @@ no one's scope, the tenant's own for a read in the scope its name says:
 [Credential]
 public sealed partial record SignOnClient(string Issuer, [property: Secret] string Secret);
 
-// A tenant's single sign-on provider, its key the scheme's name: a provider replaced is a row of its own. Its table is one
-// every scope shares (ShareAcrossScopes), as the scheme's read is of no one's scope; its tenant is a column the app's writes keep.
+// A tenant's single sign-on provider, its own row in a table isolated as each of the tenant's is: its scheme's name is the
+// tenant and this row's id (SchemeName.Of), so sign-in reads it, and its secret, in the tenant's scope. A provider replaced
+// is a row of its own.
 public sealed class TenantSignOn : IAggregateRoot
 {
     private TenantSignOn(Guid id, string tenant, string issuer, string clientId)
@@ -499,9 +521,98 @@ public sealed class TenantSignOn : IAggregateRoot
 
     public uint Version { get; private set; }
 
+    public string Scheme => SchemeName.Of(Tenant, Id);
+
     public static TenantSignOn Add(Guid id, string tenant, string issuer, string clientId) => new(id, tenant, issuer, clientId);
 
+    // The issuer stays: another is another provider, a row and a scheme of its own, since a name's logins are its issuer's.
+    public void UseClient(string clientId) => ClientId = clientId;
+
     public void EnterSecret(string secret) => Client = Sealed.Of(new SignOnClient(Issuer, secret));
+}
+```
+<!-- end-snippet -->
+
+Its table is the tenant's, keyed by the id the tenant's write picks, which the sealed secret is bound to, and isolated by
+the tenant in the migration as each of the tenant's tables is:
+
+<!-- snippet: tenant-sign-on-mapping -->
+```csharp
+// A tenant's provider, keyed by the id its scheme's name carries, which its sealed secret is bound to: picked by the
+// tenant's write, never by the store. Isolated by its tenant in the migration, as each of the tenant's tables is.
+public static void MapSignOn(this ModelBuilder modelBuilder) =>
+    modelBuilder.Entity<TenantSignOn>(e =>
+    {
+        e.ToTable(ProvidersTable);
+        e.HasKey(p => p.Id);
+        e.Property(p => p.Id).ValueGeneratedNever();
+    });
+```
+<!-- end-snippet -->
+
+<!-- snippet: tenant-sign-on-migration -->
+```csharp
+// A tenant's provider is its own: isolated as each of the tenant's tables is, so its owner's write keeps it and
+// sign-in reads it, and its secret, in the tenant's scope alone.
+migrationBuilder.EnableScopeIsolation(SignOnModel.ProvidersTable, "Tenant");
+migrationBuilder.HoldAggregates<AppDbContext>();
+```
+<!-- end-snippet -->
+
+The tenant's owner configures it, in the tenant's scope, and enters the secret there; the answer is the scheme's name, which
+the tenant registers its redirect URI under:
+
+<!-- snippet: tenant-sign-on-configure -->
+```csharp
+// A tenant's owner configures its own provider, in the tenant's scope: its row is the tenant's, isolated as the rest of it
+// is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
+// what the tenant registers its redirect URI under, /signin-external/<scheme>.
+[Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.issuer_changed", "sign_on.tenant_unnamed"])]
+public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
+    : IOperation<SignOnConfigured>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record SignOnConfigured(string Scheme);
+```
+<!-- end-snippet -->
+
+<!-- snippet: tenant-sign-on-configure-handler -->
+```csharp
+internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperationHandler<ConfigureSignOn, SignOnConfigured>
+{
+    // Its client id and secret change on its row, a secret entered again rotating it. Another issuer is another provider: a
+    // row, and a name, of its own, so the logins the first made are never the second's.
+    public async Task<Result<SignOnConfigured>> HandleAsync(ConfigureSignOn operation, OperationContext context, CancellationToken ct)
+    {
+        // Named first: a tenant key no scheme's name can carry is refused before anything's written.
+        string scheme;
+        try
+        {
+            scheme = SchemeName.Of(operation.Tenant, operation.Provider);
+        }
+        catch (ArgumentException)
+        {
+            return Error.Validation("sign_on.tenant_unnamed", "Single sign-on needs a tenant key of lower-case letters, digits, - and _, at most 64.");
+        }
+        if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
+        {
+            provider = TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
+            providers.Add(provider);
+        }
+        else if (provider.Issuer != operation.Issuer)
+        {
+            return Error.Conflict("sign_on.issuer_changed", "That provider signs in at another issuer: configure the new one as a provider of its own.");
+        }
+        provider.UseClient(operation.ClientId);
+        if (operation.ClientSecret is { } secret)
+        {
+            provider.EnterSecret(secret);
+        }
+        return new SignOnConfigured(scheme);
+    }
 }
 ```
 <!-- end-snippet -->
@@ -523,8 +634,10 @@ Levee reads the row as the code is redeemed, in the scope the scheme's read ran 
 token request (`client_secret`), sent to the token endpoint of the scheme's own issuer's discovery, through the transport
 above; the app's `ICredentialOpenings` is told of each opening, its provider the scheme's name. A secret entered for another
 issuer than the one the scheme answers now, copied from another row, or not there in the read's scope sends nothing: the
-sign-in doesn't finish, and the log says the tenant enters it again. A secret rotated is the next sign-in's. A confidential
-scheme's name that isn't its row's key, or one with nowhere its secret is sealed, isn't offered. The provider's answer to a
+sign-in doesn't finish, and the log says the tenant enters it again. A secret rotated is the next sign-in's. A name saying
+its partition opens a secret only in a table isolated by scope, from the row whose owner column is that partition byte for
+byte, whatever its type or collation compares equal: in a table every scope shares, or a parent's, it sends nothing. A
+confidential scheme's name that carries no row's key, or one with nowhere its secret is sealed, isn't offered. The provider's answer to a
 refused redemption is never logged or shown, and an answer carrying the secret back (in a token's key id, say) isn't read,
 since either could echo what it was sent.
 
@@ -628,7 +741,9 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
-            .ProvisionedIn(provider.Organization, newWithoutAsking: true))
+        {
+            Confidential = provider.Confidential,
+        }.ProvisionedIn(provider.Organization, newWithoutAsking: true))
     .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject, first.Login.Provider,
         first.Login.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email)?.Value is { } email ? email[(email.LastIndexOf('@') + 1)..] : null)));
 ```
@@ -969,10 +1084,13 @@ each time the addresses are read and which answers whether that scheme vouches f
 <!-- snippet: supplied-vouch-read -->
 ```csharp
 // Whether a tenant's provider vouches for addresses at a domain: its tenant has verified that domain. Asked by Levee as the
-// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read. The
-// domain alone, so nothing of the mailbox is kept.
-[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true, Unscoped = true)]
-public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>;
+// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read; in the
+// tenant's scope its scheme's name says. The domain alone, so nothing of the mailbox is kept.
+[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true)]
+public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Scheme) ?? "";
+}
 ```
 <!-- end-snippet -->
 
@@ -994,7 +1112,10 @@ internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperat
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
-        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+        {
+            Confidential = provider.Confidential,
+        })
     .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
         (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
 ```
@@ -1005,7 +1126,9 @@ answers it then, so a domain no longer verified vouches for nothing from the nex
 with no tenant, a read that fails, an address outside the tenant's domains, or a name that no longer resolves to the
 provider its login was made with (withdrawn, or answered by another issuer) vouches for nothing. What's vouched is
 `Vouched`, never `Confirmed`, matched as any vouched address is and by nothing else. The read is internal, a read and
-never `[Cached]`, of no one's scope or in the scope its scheme says, granted to `levee.identity`; it answers whether, never
+never `[Cached]`, granted to `levee.identity`: for a scheme naming its tenant's partition, in that partition
+(`SchemeName.PartitionOf`, as above), held there as the scheme's read is, so one made for any other scope is refused
+before it runs and vouches for nothing; for any other scheme, of no one's scope; it answers whether, never
 the address, and one that takes the whole address rather than its domain marks it `[property: Personal]`. A write at a parent's level can't send it, so a person's
 addresses read there, where a supplied login would be judged, are refused, with the fix in the log.
 

@@ -49,10 +49,15 @@ public sealed record SignedOut(string Subject, string Session) : IOperation<Unit
 // end-snippet
 
 // begin-snippet: supplied-scheme-read
-// A tenant's single sign-on provider, read by its scheme's name (the provider row's own id, never the tenant's) wherever
-// Levee needs it: its challenge, its callback, a login added, a way in counted. Null when there's none, or it was withdrawn.
-[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true, Unscoped = true)]
-public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>;
+// A tenant's single sign-on provider, read by its scheme's name wherever Levee needs it: its challenge, its callback, a
+// login added, a way in counted. In the tenant's scope the name says, so a name saying another tenant reads nothing of
+// this one's; null when there's none, or it was withdrawn.
+[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true)]
+public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>, IScopedOperation
+{
+    // A name of no tenant's has no scope, which the dispatcher refuses.
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Scheme) ?? "";
+}
 
 // Confidential where the tenant entered its client secret, which stays sealed on the provider's row and is never answered.
 public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId, bool Confidential = false);
@@ -67,10 +72,13 @@ public sealed record RouteSignInAddress([property: Personal] string Address) : I
 
 // begin-snippet: supplied-vouch-read
 // Whether a tenant's provider vouches for addresses at a domain: its tenant has verified that domain. Asked by Levee as the
-// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read. The
-// domain alone, so nothing of the mailbox is kept.
-[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true, Unscoped = true)]
-public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>;
+// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read; in the
+// tenant's scope its scheme's name says. The domain alone, so nothing of the mailbox is kept.
+[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true)]
+public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Scheme) ?? "";
+}
 // end-snippet
 
 // begin-snippet: provisioned-sign-in
@@ -83,4 +91,19 @@ public sealed record ProvisionSignOnMember(string Organization, string Subject, 
 {
     string IScopedOperation.ScopeKey => Organization;
 }
+// end-snippet
+
+// begin-snippet: tenant-sign-on-configure
+// A tenant's owner configures its own provider, in the tenant's scope: its row is the tenant's, isolated as the rest of it
+// is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
+// what the tenant registers its redirect URI under, /signin-external/<scheme>.
+[Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.issuer_changed", "sign_on.tenant_unnamed"])]
+public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
+    : IOperation<SignOnConfigured>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record SignOnConfigured(string Scheme);
 // end-snippet

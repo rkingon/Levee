@@ -18,3 +18,7 @@ Levee.IStartCheck.ProblemsAsync(System.Threading.CancellationToken ct) -> System
 Levee.StartProblem
 Levee.StartProblem.StartProblem(string! wrong, string! fix) -> void
 override Levee.StartProblem.ToString() -> string!
+Levee.SchemeName
+static Levee.SchemeName.Of(string! partition, System.Guid provider) -> string!
+static Levee.SchemeName.PartitionOf(string! scheme) -> string?
+static Levee.SchemeName.ProviderOf(string! scheme) -> System.Guid?

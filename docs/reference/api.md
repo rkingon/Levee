@@ -1379,6 +1379,12 @@ there to write it with.
 - `Name { get; } -> string!`
 - `RetiredAttribute(string! name) -> void`
 
+**`Levee.SchemeName`**: The name of a tenant's own sign-in provider, supplied as the app runs: `<partition>.<provider>`, the partition its row is in and that row's own id. Sign-in reads the provider, its sealed client secret and its trust in that partition alone, so the tenant's own writes keep its row in a table isolated as each of the tenant's is, and a name naming another partition reads nothing of this one's.
+
+- `static Of(string! partition, System.Guid provider) -> string!`: The scheme's name of `provider`'s row in `partition`: a partition of lower-case letters, digits, `-` and `_`, starting with a letter or a digit, at most 64, since the name is a segment of its callback's path.
+- `static PartitionOf(string! scheme) -> string?`: The partition `scheme` says, or null where it isn't a name `SchemeName.Of` makes.
+- `static ProviderOf(string! scheme) -> System.Guid?`: The provider row's id `scheme` says, or null where it isn't a name `SchemeName.Of` makes.
+
 **`Levee.ScopeLevel`**: The level an operation's scope is at: its declaration's (a partition's, its input's or its caller's; none; every scope), or its caller's parent's.
 
 - `Parent = 1 -> Levee.ScopeLevel`: A parent, its caller's (`IParentScopedPrincipal.ParentKey`) or its input's (`IParentScopedOperation.ParentKey`), with no partition: a read of the parent's own rows (`EnableScopeParentIsolation`) and what every scope shares, and of no partition's; or a member's write of the parent's memberships.
@@ -1753,10 +1759,10 @@ there to write it with.
 
 - `Authority { get; init; } -> System.Uri!`: The provider's issuer, written exactly as its tokens name it (`iss`), trailing slash and all: its discovery document is at `.well-known/openid-configuration` under it, and a token naming any other issuer is refused. https. A name's logins are this issuer's for good.
 - `ClientId { get; init; } -> string!`: The app's client id at the provider.
-- `Confidential { get; init; } -> bool`: Whether the app is a confidential client there: its client secret, sealed on the provider's row (`LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets`), is sent with the code's redemption, and nowhere else. Its `ExternalScheme.Name` is then that row's key, a `Guid` as `"D"` writes it. False, the default: a public client, PKCE alone.
+- `Confidential { get; init; } -> bool`: Whether the app is a confidential client there: its client secret, sealed on the provider's row (`LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets`), is sent with the code's redemption, and nowhere else. Its `ExternalScheme.Name` then carries that row's key: `SchemeName.Of`'s, the tenant's own row read in its partition; or the key alone, a `Guid` as `"D"` writes it, a row every scope shares. False, the default: a public client, PKCE alone.
 - `DisplayName { get; init; } -> string!`: What the sign-in pages call it: "Acme's single sign-on".
 - `ExternalScheme(string! Name, string! DisplayName, System.Uri! Authority, string! ClientId) -> void`
-- `Name { get; init; } -> string!`: The scheme's name, one provider's for good: a login is found by it and the provider's subject, so a provider replaced, or one deleted and added again, takes a new name (the provider's own row id, never the tenant's). Lower-case letters, digits, `-` and `_`, starting with a letter or a digit, at most 64: it's a segment of its callback's path.
+- `Name { get; init; } -> string!`: The scheme's name, one provider's for good: a login is found by it and the provider's subject, so a provider replaced, or one deleted and added again, takes a new name (the provider's own row id, never the tenant's alone). Lower-case letters, digits, `-` and `_`, starting with a letter or a digit, at most 64: it's a segment of its callback's path. A tenant's own provider is named `SchemeName.Of`, its tenant's partition and its row's id, and its reads are sent held to that partition.
 - `ProvisionedIn(string! partition, bool newWithoutAsking = false) -> Levee.Identity.ExternalScheme!`: This scheme, its logins provisioned in `partition` (a tenant's, as its own operations are scoped): the app's write `SignInMethods.Provisions` names is sent there once for each account and login, at the first sign-in after Levee attaches it. With `newWithoutAsking`, a person whose login no account holds is never asked "new here, or add to an account?": their first sign-in makes a new account, or keeps the guest on that browser, as "new here" does. Adding the login to an account they have stays theirs to do from that account.
 
 **`Levee.Identity.ExternalSignIn`**: The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and value alone, issued by the scheme, as they were at that sign-in.

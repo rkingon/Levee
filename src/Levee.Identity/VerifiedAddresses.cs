@@ -238,7 +238,9 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
                 LogTrustMisplaced(log, operation?.GetType().Name ?? "null", supplied.Operation.Name);
                 return null;
             }
-            answered = await dispatcher.SendAsync(operation, SignInCaller.Principal, ct);
+            // A scheme naming its tenant is trusted by that tenant alone: a read the app makes for another scope is refused before it runs.
+            var trusted = await dispatcher.SendScopedAsync(operation, SignInCaller.Principal, ct, SchemeName.PartitionOf(row.Provider));
+            answered = trusted.IsSuccess ? trusted.Value.Value : trusted.Error;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {

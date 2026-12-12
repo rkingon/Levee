@@ -144,6 +144,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// <summary>The claim a once-send takes in place of its caller's key, and the partition it's held to (<see cref="Dispatcher.SendOnceAsync"/>).</summary>
     public SentOnce? Once { get; set; }
 
+    /// <summary>The partition a send is held to exactly, refused before its handler runs anywhere else (<see cref="Dispatcher.SendScopedAsync"/>).</summary>
+    public string? Within { get; set; }
+
     /// <summary>Null while no transaction opened; rolled back from its opening until the store confirms otherwise.</summary>
     public TransactionOutcome? Transaction { get; private set; }
 

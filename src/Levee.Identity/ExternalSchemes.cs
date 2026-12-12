@@ -39,7 +39,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     [GeneratedRegex(@"^[a-z0-9][a-z0-9_-]{0,63}\z", RegexOptions.CultureInvariant)]
     private static partial Regex NameShape();
 
-    private static bool Named(string? name) => name is not null && NameShape().IsMatch(name);
+    private static bool Named(string? name) => name is not null && (NameShape().IsMatch(name) || SchemeName.PartitionOf(name) is not null);
 
     /// <summary>Those added at start, as the composition declared them: the registry may change later, this never does.</summary>
     private IEnumerable<AuthenticationSchemeBuilder> AtStart => authentication.Value.Schemes;
@@ -192,7 +192,9 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
                 LogUnresolved(log, name, $"{source.Operation.Name} is made as {read.Operation.GetType().Name}");
                 return null;
             }
-            answered = await read.SendAsync(dispatcher, SignInCaller.Principal, ct);
+            // A forged partition is read in the forger's own scope, where a table isolated by it shows no other tenant's row; a
+            // read the app makes for any other scope is refused before it runs.
+            answered = await read.SendAsync(dispatcher, SignInCaller.Principal, SchemeName.PartitionOf(name), ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -255,11 +257,15 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         }
         if (scheme.Confidential && SchemeSecretsKept.Key(name) is null)
         {
-            return "it's Confidential, and its name isn't its row's key, a Guid as \"D\" writes it";
+            return "it's Confidential, and its name carries no row's key: SchemeName.Of's, or a Guid as \"D\" writes it";
         }
         if (scheme.Partition is not null && methods.Provisioning is null)
         {
             return "it's provisioned in a partition and o.SignIn.Provisions isn't declared";
+        }
+        if (scheme.Partition is { } provisioned && SchemeName.PartitionOf(name) is { } partition && provisioned != partition)
+        {
+            return $"it's provisioned in {provisioned}, and its name says the partition {partition}: a tenant's provider provisions in its own";
         }
         return Secure(scheme.Authority, environment) ? null : $"its authority {scheme.Authority} isn't an absolute https address";
     }
@@ -278,7 +284,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Operation}'s answer isn't a scheme, as {Why}. "
         + "Fix: make new ExternalScheme(name, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) for the name asked, a lower-case name of letters, digits, - and _, its issuer https; "
-        + "a confidential one {{ Confidential = true }} named by its row's own Guid key, its secret sealed where services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>) names; or answer null for none.")]
+        + "a confidential one {{ Confidential = true }} named by its row's own Guid key, SchemeName.Of(<YourTenant>, <YourProviderId>) for a tenant's own row, its secret sealed where services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>) names; or answer null for none.")]
     private static partial void LogMisshapen(ILogger logger, string name, string operation, string why);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: its logins are {Bound}'s, and the source answered {Authority}, so its people would sign into another provider's accounts. "

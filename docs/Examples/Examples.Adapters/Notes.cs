@@ -33,6 +33,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
+        modelBuilder.MapSignOn();
         modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
@@ -91,13 +92,12 @@ internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
 
 internal sealed class FixedSignOnProviders : ISignOnProviders
 {
-    public Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct) =>
-        Task.FromResult(scheme == "sso-0193" ? new SignOnProvider(scheme, "Acme", "https://login.acme.example/", "levee-app") : null);
+    public static readonly string Acme = SchemeName.Of("acme", Guid.Parse("0193a5c2-7b1e-7cc0-9d2e-4f1a2b3c4d5e"));
 
-    public Task<string?> RoutedAsync(string domain, CancellationToken ct) => Task.FromResult(domain == "acme.example" ? "sso-0193" : null);
+    public Task<string?> RoutedAsync(string domain, CancellationToken ct) => Task.FromResult(domain == "acme.example" ? Acme : null);
 
     public Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct) =>
-        Task.FromResult(scheme == "sso-0193" && string.Equals(domain, "acme.example", StringComparison.OrdinalIgnoreCase));
+        Task.FromResult(scheme == Acme && string.Equals(domain, "acme.example", StringComparison.OrdinalIgnoreCase));
 }
 
 internal sealed class FixedTenants : ITenants

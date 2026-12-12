@@ -10,9 +10,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
 {
     /// <summary>
     /// Where a confidential supplied scheme's client secret is sealed (<see cref="ExternalScheme.Confidential"/>): in
-    /// <paramref name="column"/> of the <typeparamref name="TRoot"/> whose key is the scheme's name, a [Credential] record holding
-    /// the issuer it was entered for beside the secret. Levee reads it as the code is redeemed, in the scope the scheme's read
-    /// ran in, and sends it to that issuer's token endpoint alone, so the app writes nothing that opens it; an issuer changed
+    /// <paramref name="column"/> of the <typeparamref name="TRoot"/> whose key the scheme's name carries (<see cref="SchemeName.Of"/>'s,
+    /// or the name itself), a [Credential] record holding the issuer it was entered for beside the secret. Levee reads it as the
+    /// code is redeemed, in the scope the scheme's read ran in (for a name saying its partition, from that partition's own row
+    /// in a table isolated by it), and sends it to that issuer's token endpoint alone, so the app writes nothing that opens it; an issuer changed
     /// since leaves it unopened until the tenant enters it again. The Composition's to call, since it names the Domain root.
     /// </summary>
     /// <param name="services">The app's services.</param>
@@ -69,8 +70,11 @@ internal sealed record SchemeSecretsKept(Type Root, string Column, Type Credenti
         return new(root, slot.Name, credential, from.Name, key.Name);
     }
 
-    /// <summary>The row a confidential scheme's name is the key of, or null where the name isn't a Guid as <c>"D"</c> writes it.</summary>
-    public static Guid? Key(string name) => Guid.TryParseExact(name, "D", out var key) && key.ToString("D") == name ? key : null;
+    /// <summary>
+    /// The row a confidential scheme's name is the key of: the name itself, a Guid as <c>"D"</c> writes it, or the provider a
+    /// <see cref="SchemeName"/> says; null for any other name.
+    /// </summary>
+    public static Guid? Key(string name) => Guid.TryParseExact(name, "D", out var key) && key.ToString("D") == name ? key : SchemeName.ProviderOf(name);
 
     private static PropertyInfo? Property(LambdaExpression selection) =>
         (selection.Body is UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } ? operand : selection.Body)
@@ -97,10 +101,13 @@ internal sealed partial class SchemeSecretOpener(SchemeSecretsKept kept, Dispatc
         {
             return Refused(scheme.Name, "the Host has no key ring to open it with (AddLeveePostgres registers Data Protection's)");
         }
+        // A name saying its partition reads its row only where the table is isolated by it and the row is that partition's
+        // exactly: in a shared table any tenant's name would read every tenant's row.
+        var partition = SchemeName.PartitionOf(scheme.Name);
         var read = await dispatcher.InUnitOrRefusedAsync(scope, SignInCaller.Principal, $"the external scheme {scheme.Name}'s secret", async (services, token) =>
         {
             var rows = services.GetService<ISealedRows>() ?? throw new InvalidOperationException(SchemeSecretChecks.NoStore.Format(kept.Root.Name));
-            var row = await rows.ReadAsync(kept.Root, kept.Column, key, token);
+            var row = await rows.ReadAsync(kept.Root, kept.Column, key, token, owner: partition);
             return (Row: row, Opened: row.Ciphertext is { } ciphertext && row.Origin is null ? keys.Open(row.Slot.Purposes, ciphertext) : default);
         }, ct);
         if (!read.IsSuccess)
@@ -108,7 +115,8 @@ internal sealed partial class SchemeSecretOpener(SchemeSecretsKept kept, Dispatc
             return Refused(scheme.Name, $"its row wasn't read ({read.Error.Code})");
         }
         var (found, open) = read.Value;
-        var opened = found.Ciphertext is null ? Refused(scheme.Name, $"no secret is sealed on {found.Slot.Connection} where its read's scope sees it")
+        var opened = partition is not null && !found.ByScope ? Refused(scheme.Name, $"its name says the partition {partition}, and {found.Slot.Table} isn't isolated by the scope it's read in")
+            : found.Ciphertext is null ? Refused(scheme.Name, $"no secret is sealed on {found.Slot.Connection} where its read's scope sees it")
             : found.Origin is not null ? Refused(scheme.Name, $"{found.Slot.Connection} keeps a tenant's endpoint, whose origin it's held to instead of its issuer")
             : open.Outcome switch
             {
@@ -199,5 +207,5 @@ internal static class SchemeSecretChecks
 
     public static readonly StartupCheck Unmapped = new(Area,
         "AddLeveeSchemeSecrets says the secrets are sealed in {0}.{1}, and {2} doesn't map {0} to one table of its own with {1} a sealed column of it, so none is ever read. "
-        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the scheme's name), {1} its Sealed<<YourClientCredential>>? column.");
+        + "Fix: map {0} in {2}, a table of its own keyed by one Guid (the id the scheme's name carries), {1} its Sealed<<YourClientCredential>>? column.");
 }

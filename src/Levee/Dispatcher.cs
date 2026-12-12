@@ -49,8 +49,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// <summary>
     /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, CancellationToken)"/>, answered with the scope it ran in:
     /// what a read of Levee's own beside it (a scheme's sealed secret) is held to, never the operation's scope taken again.
+    /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition.
     /// </summary>
-    internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct)
+    internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct,
+        string? within = null)
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
@@ -59,6 +61,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        observed.Within = within;
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key: null, observed, ct);
         if (!result.IsSuccess)
         {
@@ -547,6 +550,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             if (observed.Once is { } sentOnce && scoped.Value.Key != sentOnce.Partition)
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent once in {sentOnce.Partition}, would run in {scoped.Value.Key ?? "no partition"}.");
+            }
+            if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null))
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent for {within} alone, would run in {scoped.Value.Key ?? "no partition"}.");
             }
         }
         // Redacted once, for the audit and the outcome both.

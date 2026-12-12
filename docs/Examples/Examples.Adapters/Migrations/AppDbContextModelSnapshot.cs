@@ -456,6 +456,37 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("tenant_connections", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.TenantSignOn", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Client")
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("ClientId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Issuer")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("sign_on_providers", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.TenantWebhook", b =>
                 {
                     b.Property<Guid>("Id")
