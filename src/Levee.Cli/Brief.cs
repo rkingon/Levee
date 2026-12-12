@@ -66,6 +66,7 @@ internal static partial class Brief
     {
         string root;
         IReadOnlyList<string> hosts;
+        var unread = new List<string>();
         if (args.Count > 0)
         {
             var named = Path.GetFullPath(args.Positional(0, "the host"), directory);
@@ -79,15 +80,22 @@ internal static partial class Brief
             try
             {
                 root = Files.AppRoot(directory);
-                hosts = Files.ProjectsOf(root, "Host");
             }
             catch (CliException)
             {
                 return ([], []);
             }
+            try
+            {
+                hosts = Files.ProjectsOf(root, "Host");
+            }
+            catch (CliException e)
+            {
+                hosts = [];
+                unread.Add($"The app's own shapes aren't listed: {e.Message}");
+            }
         }
         var shapes = new List<Shape>();
-        var unread = new List<string>();
         foreach (var host in hosts)
         {
             var name = Path.GetRelativePath(root, host);
