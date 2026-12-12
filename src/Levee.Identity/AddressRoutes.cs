@@ -83,14 +83,15 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
         return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
     }
 
-    [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was sent to it: {Operation} {Why}. "
+    [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was issued or honored for it, and it counted as no way in: {Operation} {Why}. "
         + "Fix: answer the scheme's name, or null for none, from the declared read, o.SignIn.RoutesAddresses(address => new <YourRouteAddress>(address)), granted to the system principal \"levee.identity\".")]
     private static partial void LogUnrouted(ILogger logger, string operation, string why);
 
-    [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was sent to it: {Operation}, or resolving the scheme it answered, threw.")]
+    [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was issued or honored for it, and it counted as no way in: {Operation}, or resolving the scheme it answered, threw. "
+        + "Fix: answer the scheme's name, or null for none, from the declared read, o.SignIn.RoutesAddresses(address => new <YourRouteAddress>(address)), and let it answer an error rather than throw.")]
     private static partial void LogUnread(ILogger logger, Exception e, string operation);
 
-    [LoggerMessage(LogLevel.Error, "{Operation} routed an address to the external login {Scheme}, which isn't offered now, so no code was sent and the person wasn't sent on. "
+    [LoggerMessage(LogLevel.Error, "{Operation} routed an address to the external login {Scheme}, which isn't offered now, so no code was issued or honored for the address and the person wasn't sent on. "
         + "Fix: restore the provider, a scheme added at start or one o.SignIn.ExternalLogins(...) resolves, keeping the route while it's away; answer null only once the address signs in by its code again.")]
     private static partial void LogUnoffered(ILogger logger, string operation, string scheme);
 }
