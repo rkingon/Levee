@@ -286,6 +286,105 @@ public sealed class CheckTests
         Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
     }
 
+    [Theory]
+    // A module's system, in whatever tenant the input names.
+    [InlineData("request.Principal is SystemPrincipal { Subject: \"acme.sso\" }", true)]
+    [InlineData("request.Principal is SystemPrincipal { Subject: \"acme.sso\" } && (request.Scope.Unscoped || request.Scope.Key is not null)", false)]
+    [InlineData("Mine(request)", false, "private static bool Mine(AccessRequest request) => Deeper(request); private static bool Deeper(AccessRequest request) => request.Scope.Key == request.Principal.Subject;")]
+    [InlineData("Mine(request)", true, "private static bool Mine(AccessRequest request) => request.Principal is SystemPrincipal;")]
+    // A member is held by the database to the partitions it belongs to.
+    [InlineData("request.Principal is Member", false)]
+    [InlineData("false", false)]
+    [InlineData("request.Operation.Access switch { \"sso\" => false, _ => throw new System.InvalidOperationException() }", false)]
+    public async Task A_modules_grant_reads_the_scope_it_grants(string decision, bool refused, string helper = "")
+    {
+        var output = await CompileNamedByRole("Application", $$"""
+            using Levee;
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            internal sealed record Member(string Subject) : Principal(Subject), IMemberPrincipal;
+            internal sealed class SsoGrants : IAccessGrants
+            {
+                public IReadOnlyCollection<string> Words => ["sso"];
+                public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult({{decision}});
+                {{helper}}
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+    }
+
+    [Theory]
+    // The policy's own read of the key is no credit to the grant beside it.
+    [InlineData("ValueTask.FromResult(true)", true)]
+    [InlineData("ValueTask.FromResult(request.Scope.Key == \"acme\")", false)]
+    public async Task A_grant_is_judged_by_what_its_own_decision_reads_beside_a_policy(string grant, bool refused)
+    {
+        var output = await CompileNamedByRole("Composition", $$"""
+            using Levee;
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            [Refuses("access.denied")]
+            internal sealed class Both : IAccessPolicy, IAccessGrants
+            {
+                public IReadOnlyCollection<string> Words => ["sso"];
+                public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct) => {{grant}};
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) =>
+                    ValueTask.FromResult<Error?>(request.Scope.Key == "acme" ? null : Error.Forbidden("access.denied", "No."));
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+    }
+
+    [Theory]
+    // What a module granted was judged where it's written: a policy that accepts it alone needn't read the scope.
+    [InlineData("request.ModuleGranted ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("request is { ModuleGranted: true } ? null : Error.Forbidden(\"access.denied\", \"No.\")", false)]
+    [InlineData("request.Operation.Access switch { \"closed\" => Error.Forbidden(\"access.denied\", \"Closed.\"), _ when request.ModuleGranted => null, _ => Error.Forbidden(\"access.denied\", \"No.\") }", false)]
+    [InlineData("!request.ModuleGranted ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
+    [InlineData("request.Operation.Access switch { _ when request.ModuleGranted => null, _ => null }", true)]
+    public async Task A_policy_accepting_what_a_module_granted_is_credited_that_branch(string decision, bool refused)
+    {
+        var output = await CompileNamedByRole("Composition", $$"""
+            using Levee;
+            using System.Threading;
+            using System.Threading.Tasks;
+            [Refuses("access.denied")]
+            internal sealed class Access : IAccessPolicy
+            {
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult<Error?>({{decision}});
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+    }
+
+    [Fact]
+    public async Task A_modules_grant_that_holds_what_acts_is_refused()
+    {
+        var output = await Compile("Application", """
+            internal sealed class SsoGrants(IJobs jobs) : IAccessGrants
+            {
+                public System.Collections.Generic.IReadOnlyCollection<string> Words => ["sso"];
+                public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult(request.Scope.Key is not null);
+            }
+            internal sealed class Reads(IMembers members) : IAccessGrants
+            {
+                public System.Collections.Generic.IReadOnlyCollection<string> Words => ["sso-read"];
+                public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct) => ValueTask.FromResult(request.Scope.Key is not null);
+            }
+            """);
+
+        var refused = Assert.Single(Checks(output));
+        Assert.Contains("SsoGrants is a module's grant, and it holds jobs (IJobs)", refused, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Returning_a_cached_maintenance_error_is_a_deny_all_policy()
     {

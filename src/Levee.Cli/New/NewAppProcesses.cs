@@ -380,6 +380,8 @@ internal static partial class NewApp
                     // role there: never across every scope or in no one's, or a write that makes its caller a member, whose role is
                     // the one it joins as.
                     ("owner", Member) when (request.Scope.Key ?? request.Scope.Parent) is not null && request.Operation.Joins == Join.None => null,
+                    // A module's own words, as its grant (IAccessGrants) decided them: an arm above this one refuses what it grants.
+                    _ when request.ModuleGranted => null,
                     (var access, AnonymousPrincipal) => Error.Unauthenticated($"'{access}' needs a caller who's signed in: sign in first."),
                     {{(jobs ? JobArm + "\n            " : "")}}var (access, _) => Error.Forbidden("access.unconfigured", $"Nothing grants '{access}' here yet: write it in AccessPolicy."),
                 });

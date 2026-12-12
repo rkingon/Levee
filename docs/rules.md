@@ -2168,6 +2168,20 @@ never runs it across every scope ([Security](security.md#work-handed-from-a-pare
 ``` Reading it is the build's to see; comparing it rightly is the policy's, and the access
 tests'.
 
+A module's grant (`IAccessGrants`) is held the same way, by what its own `GrantsAsync` reads, or a method of its type
+that it calls: a policy beside it in the same class lends it nothing. Its refusal is `false`, and a grant true only for a
+caller held to a parent or a member (`request.Principal is IMemberPrincipal`) is credited as a policy's branch is. A
+policy's branch that holds only where a module granted (`_ when request.ModuleGranted => null`) is credited too: the
+grant was judged where it's written ([Security](security.md#a-modules-grants)).
+
+```csharp
+// Wrong: the module's system, in whatever tenant the input names
+ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "acme.sso" })
+
+// Right: the module's system, in no one's scope
+ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "acme.sso" } && request.Scope is { Unscoped: true, Key: null })
+```
+
 ## LEVEE114: A versioned operation writes
 
 An edit made against what its caller saw (`IVersionedOperation<TId>`) is held to the version of one aggregate: the root
@@ -2315,7 +2329,7 @@ The catalog holds the same where it's made, so one built from an assembly the bu
 
 ## LEVEE117: A check decides, it doesn't act
 
-An access policy or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
+An access policy, a module's grant (`IAccessGrants`) or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
 dispatcher, `IJobs` (a job or a process started, or one cancelled), Oxbow's client, or a vendor's typed provider client, in its

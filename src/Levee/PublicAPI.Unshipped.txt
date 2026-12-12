@@ -1,1 +1,6 @@
 #nullable enable
+Levee.AccessRequest.ModuleGranted.get -> bool
+Levee.AccessRequest.ModuleGranted.init -> void
+Levee.IAccessGrants
+Levee.IAccessGrants.GrantsAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
+Levee.IAccessGrants.Words.get -> System.Collections.Generic.IReadOnlyCollection<string!>!

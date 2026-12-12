@@ -418,7 +418,15 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     }
 }
 
-public sealed record AccessRequest(Principal Principal, OperationDescriptor Operation, IOperation Input, WorkScope Scope);
+public sealed record AccessRequest(Principal Principal, OperationDescriptor Operation, IOperation Input, WorkScope Scope)
+{
+    /// <summary>
+    /// The module's <see cref="IAccessGrants"/> that answers for the operation's access word granted it: the app's policy
+    /// accepts it by an arm of its own, after what it refuses everyone (<c>_ when request.ModuleGranted =&gt; null</c>), or
+    /// refuses it. False where no module answers the word, or it didn't grant.
+    /// </summary>
+    public bool ModuleGranted { get; init; }
+}
 
 /// <summary>The level an operation's scope is at: its declaration's (a partition's, its input's or its caller's; none; every scope), or its caller's parent's.</summary>
 public enum ScopeLevel
@@ -498,6 +506,25 @@ public interface IAccessPolicy
     /// operation listed and refused, or called unlisted, answers as it always did. Unanswered, every operation is listed.
     /// </summary>
     ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
+}
+
+/// <summary>
+/// A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's
+/// <see cref="IAccessPolicy"/>, for those words only, which reads the answer as <see cref="AccessRequest.ModuleGranted"/>
+/// and still decides. Registered as a singleton, as the policy is; checked as the dispatcher is first resolved: every
+/// operation declaring one of its words is handled in its own assembly, and no other grant answers that word.
+/// </summary>
+[Brief("A module's operations, granted by the module",
+    Shape = "An internal IAccessGrants in the module's Application, registered as a singleton by its entry point: Words its own operations alone declare, GrantsAsync deciding by the caller and scope (request.Scope.Key) as a policy does; the app's IAccessPolicy accepts it with _ when request.ModuleGranted => null after what it refuses everyone. It decides; it sends, enqueues or calls nothing.",
+    Index = "an `IAccessGrants` in the module's Application; the app's policy accepts `request.ModuleGranted`",
+    Doc = "docs/security.md#A module's grants")]
+public interface IAccessGrants
+{
+    /// <summary>The access words it answers for, as the module's <c>[Operation(name, access)]</c> declare them.</summary>
+    IReadOnlyCollection<string> Words { get; }
+
+    /// <summary>Whether it grants <paramref name="request"/>; false leaves the app's policy to decide it as any other.</summary>
+    ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct);
 }
 
 /// <summary>
