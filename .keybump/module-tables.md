@@ -15,7 +15,10 @@ bump: minor
   and `HoldAggregates<T>()`'s are one. The module's repositories take `DbContext`, which `AddLeveePostgres<T>()` now
   registers as the operation's own `T`. A migration `dotnet ef` writes has the module's tables;
   `migrationBuilder.EnableDeclaredIsolation(TargetModel)` installs each declared table's isolation from that migration's
-  own model, and `HoldAggregates<T>()` its holds. The Host's start holds a declaring table to exactly that policy. See
+  own model, and `HoldAggregates<T>()` its holds. A Guid scope is compared as its own text, so only the key
+  `Guid.ToString()` spells reads or writes its rows, never another spelling of it (upper case, braces). The Host's start
+  holds a declaring table to exactly that policy, and refuses one that casts the scope to a uuid. An OAuth grant kept on a
+  Guid-declared table is proven by the schema's own check once `migrationBuilder.UpgradeLeveeSchema()` has run. See
   [Postgres](docs/postgres.md#a-modules-tables).
 
 ## Levee.Analyzers

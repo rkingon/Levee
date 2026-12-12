@@ -29,8 +29,9 @@ internal static class PostgresChecks
 
     public static readonly RunTimeCheck IsolationUntargeted = new(Area,
         "EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was "
-        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table: "
-        + "migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", \"<your_column_type>\", \"{0}\").");
+        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a "
+        + "string: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", schema: \"{0}\"); a Guid's is compared as its text, which "
+        + "only the Designer's model installs.");
 
     public static readonly RunTimeCheck ScopeColumnType = new(Area,
         "{0} declares its scope in {1}, stored as {2}: a scope is text, so its column holds a string, or a Guid as a uuid. "
@@ -201,7 +202,8 @@ internal static class PostgresChecks
         "Fix: give {0} its own copy of {3}'s scope column, isolated as {3} is (EnableScopeIsolation(\"{0}\", \"{5}\")), and a key to the "
         + "root over its id and scope (HoldChildToRoot(\"{0}\", \"{6}\", \"{3}\", \"{7}\", \"{5}\"), LeveeSchema.ChildOf), with {1} setting "
         + "a {4}'s scope as it adds one; where {3}'s scope is its own key, isolate {0} on its key to it instead (EnableScopeIsolation(\"{0}\", \"{6}\")), "
-        + "which the key EF writes holds, with no copy of the scope.";
+        + "which the key EF writes holds, with no copy of the scope; where {3} declares its scope (HasScopeIsolation), {4} declares its own too, "
+        + "e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.";
 
     public static readonly RunTimeCheck AcrossScopesNotOwner = new(Area,
         "LeveeOwner.AcrossScopesAsync was handed a transaction of a role that doesn't own {0}'s Levee schema: across scopes is the owner's bootstrap, never the app's. "

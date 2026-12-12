@@ -68,6 +68,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             if (role == Role.HostPart)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnEndpointCaller(c)), OperationKind.AnonymousFunction, OperationKind.MethodReference);
+                start.RegisterSymbolAction(OnHandlerCaller, SymbolKind.NamedType);
             }
             start.RegisterSymbolAction(OnSeparateContext, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
             // A Tool administers the queue as the owner; everything else reaches it through IJobs.

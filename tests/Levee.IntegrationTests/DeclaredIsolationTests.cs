@@ -24,7 +24,10 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
         return LeveeSchema.DeclaredIsolation(db.Model);
     }
 
-    private async Task<long> CountAsAppAsync(string scope, string table)
+    private async Task<long> CountAsAppAsync(string scope, string table) => (long)(await AsAppAsync(scope, $"select count(*) from {table}")).Answer!;
+
+    /// <summary><paramref name="sql"/> as the runtime role in <paramref name="scope"/>: its answer (the rows a write touched), or the SQLSTATE refusing it.</summary>
+    private async Task<(object? Answer, string? Refused)> AsAppAsync(string scope, string sql)
     {
         await using var db = new NpgsqlConnection(postgres.App);
         await db.OpenAsync(Ct);
@@ -33,8 +36,17 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
         {
             await set.ExecuteNonQueryAsync(Ct);
         }
-        await using var count = new NpgsqlCommand($"select count(*) from {table}", db, tx);
-        return (long)(await count.ExecuteScalarAsync(Ct))!;
+        await using var command = new NpgsqlCommand(sql, db, tx);
+        try
+        {
+            var answer = sql.StartsWith("select", StringComparison.Ordinal) ? await command.ExecuteScalarAsync(Ct) : await command.ExecuteNonQueryAsync(Ct);
+            await tx.CommitAsync(Ct);
+            return (answer, null);
+        }
+        catch (PostgresException e)
+        {
+            return (null, e.SqlState);
+        }
     }
 
     private Task<string> PoliciesAsync(string table) =>
@@ -100,6 +112,35 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
     }
 
     [Fact]
+    public async Task A_Guid_scope_is_its_key_as_Guid_ToString_spells_it_and_no_other_spelling_reads_or_writes_its_rows()
+    {
+        var (acme, globex) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        await postgres.ExecuteAsync($"""
+            create table declared_guids ("Id" uuid primary key, "Tenant" uuid not null, "Name" text not null);
+            insert into declared_guids values (gen_random_uuid(), '{acme}', 'a'), (gen_random_uuid(), '{globex}', 'g');
+            """);
+
+        await postgres.ExecuteAsync(Installed<DeclaredGuidsDb>());
+
+        Assert.Equal(1, await CountAsAppAsync(acme.ToString(), "declared_guids"));
+        Assert.Equal((1, (string?)null), await WriteAsync(acme.ToString()));
+        // Each another key of Levee's (its audit, its quotas, its cached reads), though Postgres reads each as the same uuid.
+        foreach (var spelled in new[] { acme.ToString().ToUpperInvariant(), acme.ToString("B"), acme.ToString("N") })
+        {
+            Assert.Equal(0, await CountAsAppAsync(spelled, "declared_guids"));
+            Assert.Equal(0, (await AsAppAsync(spelled, """update declared_guids set "Name" = 'taken'""")).Answer);
+            Assert.Equal(0, (await AsAppAsync(spelled, """delete from declared_guids""")).Answer);
+            Assert.Equal((null, PostgresErrorCodes.InsufficientPrivilege), await WriteAsync(spelled));
+        }
+        // A key that isn't a Guid's names none of its rows, rather than failing the statement.
+        Assert.Equal(0, await CountAsAppAsync("acme", "declared_guids"));
+        Assert.Equal(2, await CountAsAppAsync(acme.ToString(), "declared_guids"));
+
+        async Task<(object?, string?)> WriteAsync(string scope) =>
+            await AsAppAsync(scope, $"""insert into declared_guids values (gen_random_uuid(), '{acme}', 'written')""");
+    }
+
+    [Fact]
     public void A_migration_with_no_target_model_is_told_to_have_one_and_one_declaring_nothing_adds_nothing()
     {
         var empty = Assert.Throws<InvalidOperationException>(() => new Undesigned().UpOperations);
@@ -135,24 +176,32 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
     [InlineData("declared", null)]
     [InlineData("shared", "its policy isn't scope isolation on Tenant")]
     [InlineData("another column", "its policy isn't scope isolation on Tenant")]
+    [InlineData("declared guid", null)]
+    [InlineData("cast guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows")]
+    // A Guid's column made text, compared without regard to case: two spellings of a key would share its rows.
+    [InlineData("text guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows")]
     public async Task The_start_holds_the_table_to_the_policy_its_mapping_declares(string installed, string? refusal)
     {
         var table = $"declared_start_{installed.Replace(' ', '_')}";
+        var guid = installed.EndsWith("guid", StringComparison.Ordinal);
         await postgres.ExecuteAsync($"""
-            create table {table} ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            create collation if not exists levee_test_caseless (provider = icu, locale = 'und-u-ks-level2', deterministic = false);
+            create table {table} ("Id" uuid primary key, "Tenant" {installed switch { "text guid" => "text collate levee_test_caseless", _ when guid => "uuid", _ => "text" }} not null, "Name" text not null);
             {installed switch
             {
-                "declared" => "",
+                "declared" or "declared guid" => "",
                 "shared" => LeveeSchema.Shared(table),
+                "cast guid" => LeveeSchema.Isolation(table, "Tenant", "uuid"),
+                "text guid" => LeveeSchema.Isolation(table, "Tenant"),
                 _ => LeveeSchema.Isolation(table, "Name"),
             }}
             """);
-        if (installed == "declared")
+        if (installed.StartsWith("declared", StringComparison.Ordinal))
         {
-            await postgres.ExecuteAsync(LeveeSchema.DeclaredIsolation(StartModel(table)));
+            await postgres.ExecuteAsync(LeveeSchema.DeclaredIsolation(StartModel(table, guid)));
         }
         var builder = Host.CreateApplicationBuilder();
-        builder.Services.AddSingleton(new StartTable(table));
+        builder.Services.AddSingleton(new StartTable(table, guid));
         builder.Services.AddDbContext<DeclaredStartDb>(o => o.UseNpgsql(postgres.App));
         builder.Services.AddLeveeOperations(builder.Configuration);
         builder.Services.AddLeveePostgres<DeclaredStartDb>();
@@ -170,14 +219,14 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
         else
         {
             var problem = Assert.Single(declared);
-            Assert.Contains($"Plan declares its table {table} one scope's by Tenant (HasScopeIsolation), but {refusal}", problem, StringComparison.Ordinal);
+            Assert.Contains($"{(guid ? "GuidPlan" : "Plan")} declares its table {table} one scope's by Tenant (HasScopeIsolation), but {refusal}", problem, StringComparison.Ordinal);
             Assert.Contains("Fix: in a migration (dotnet ef migrations add, then in its Up), migrationBuilder.EnableDeclaredIsolation(TargetModel)", problem, StringComparison.Ordinal);
         }
     }
 
-    private static Microsoft.EntityFrameworkCore.Metadata.IModel StartModel(string table)
+    private static Microsoft.EntityFrameworkCore.Metadata.IModel StartModel(string table, bool guid)
     {
-        using var db = new DeclaredStartDb(new DbContextOptionsBuilder<DeclaredStartDb>().UseNpgsql().Options, new StartTable(table));
+        using var db = new DeclaredStartDb(new DbContextOptionsBuilder<DeclaredStartDb>().UseNpgsql().Options, new StartTable(table, guid));
         return db.Model;
     }
 }
@@ -189,15 +238,33 @@ internal sealed class Plan
     public string Name { get; private set; } = "";
 }
 
+internal sealed class GuidPlan
+{
+    public Guid Id { get; private set; }
+    public Guid Tenant { get; private set; }
+    public string Name { get; private set; } = "";
+}
+
 internal sealed class NumberedPlan
 {
     public Guid Id { get; private set; }
     public int Tenant { get; private set; }
 }
 
-internal abstract class DeclaredModel(DbContextOptions options, string table, string? columnType = null) : DbContext(options)
+internal abstract class DeclaredModel(DbContextOptions options, string table, string? columnType = null, bool guid = false) : DbContext(options)
 {
-    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        if (guid)
+        {
+            modelBuilder.Entity<GuidPlan>(e =>
+            {
+                e.ToTable(table);
+                e.HasKey(p => p.Id);
+                e.HasScopeIsolation(p => p.Tenant);
+            });
+            return;
+        }
         modelBuilder.Entity<Plan>(e =>
         {
             e.ToTable(table);
@@ -208,6 +275,7 @@ internal abstract class DeclaredModel(DbContextOptions options, string table, st
             }
             e.HasScopeIsolation(p => p.Tenant);
         });
+    }
 }
 
 internal sealed class DeclaredPlansDb(DbContextOptions<DeclaredPlansDb> options) : DeclaredModel(options, "declared_plans");
@@ -218,10 +286,12 @@ internal sealed class DeclaredForeignDb(DbContextOptions<DeclaredForeignDb> opti
 
 internal sealed class DeclaredBoundedDb(DbContextOptions<DeclaredBoundedDb> options) : DeclaredModel(options, "declared_bounded", "character varying(8)");
 
-internal sealed record StartTable(string Name);
+internal sealed class DeclaredGuidsDb(DbContextOptions<DeclaredGuidsDb> options) : DeclaredModel(options, "declared_guids", guid: true);
+
+internal sealed record StartTable(string Name, bool Guid = false);
 
 /// <summary>One model per table its test names, so each case's Host maps its own.</summary>
-internal sealed class DeclaredStartDb(DbContextOptions<DeclaredStartDb> options, StartTable table) : DeclaredModel(options, table.Name)
+internal sealed class DeclaredStartDb(DbContextOptions<DeclaredStartDb> options, StartTable table) : DeclaredModel(options, table.Name, guid: table.Guid)
 {
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
         optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, TableKeyed>();

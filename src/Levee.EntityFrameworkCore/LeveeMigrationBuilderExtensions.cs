@@ -46,7 +46,7 @@ public static class LeveeMigrationBuilderExtensions
     /// <summary>
     /// Every table the migration's own target model declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>,
     /// a module's mapping or the app's): row-level security on its declared column, as <see cref="EnableScopeIsolation(MigrationBuilder, string, string, string, string)"/>
-    /// writes it, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration
+    /// writes it but a Guid's, compared as its own text with the scope's, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration
     /// replayed later installs what was declared when it was written. <c>migrationBuilder.EnableDeclaredIsolation(TargetModel)</c>,
     /// in the migration that adds such a table or changes its declaration.
     /// </summary>

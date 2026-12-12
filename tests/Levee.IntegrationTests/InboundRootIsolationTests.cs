@@ -36,6 +36,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
     {
         { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}", "Scope", "tenant" },
         { $"create table lines (id uuid primary key, \"TenantId\" uuid not null);\n{LeveeSchema.Isolation("lines", "TenantId", "uuid")}", "Scope", "TenantId" },
+        { $"create table lines (id uuid primary key, \"TenantId\" uuid not null);\n{LeveeSchema.ExactIsolation("lines", "TenantId", "uuid")}", "Scope", "TenantId" },
         { $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.PartitionIsolation("lines", "tenant")}", "Partition", "tenant" },
         { $"create table lines (id uuid primary key, org text not null);\n{LeveeSchema.ParentIsolation("lines", "org")}", "Parent", "org" },
         { $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}", "Platform", null },
@@ -68,6 +69,19 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         Assert.Equal(level is "Parent" or "Platform" || sql.Contains("levee_partition_read", StringComparison.Ordinal), isolation.OnlyPlatformWrites);
     }
 
+    [Theory]
+    [InlineData("text", false)]
+    [InlineData("uuid", false)]
+    [InlineData("uuid", true)]
+    public async Task A_uuid_compared_as_its_text_is_told_apart_from_the_scope_cast_to_a_uuid(string type, bool exact)
+    {
+        var (isolation, problem) = await ProveAsync("lines",
+            $"create table lines (id uuid primary key, tenant {type} not null);\n{(exact ? LeveeSchema.ExactIsolation("lines", "tenant", type) : LeveeSchema.Isolation("lines", "tenant", type))}");
+
+        Assert.True(isolation is not null, problem);
+        Assert.Equal((RootLevel.Scope, exact), (isolation.Level, isolation.Exact));
+    }
+
     [Fact]
     public async Task A_session_that_quotes_every_identifier_still_proves_Levees_isolation()
     {
@@ -95,6 +109,14 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
             $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}\n"
             + "drop policy levee_shared_write on lines;\ncreate policy levee_shared_write on lines for all using (true) with check (true);",
             null, "aren't the ones ShareAcrossScopes writes"
+        },
+        {
+            // A partition's compared as text: no installer writes it.
+            $"create table lines (id uuid primary key, tenant uuid not null);\n{LeveeSchema.ExactIsolation("lines", "tenant", "uuid")}\n"
+            + "drop policy levee_scope on lines;\ncreate policy levee_scope on lines "
+            + "using (public.levee_platform() or tenant::text = nullif(split_part(public.levee_scope(), ':', 1), '')) "
+            + "with check (public.levee_platform() or tenant::text = nullif(split_part(public.levee_scope(), ':', 1), ''));",
+            null, "isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes"
         },
         {
             $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}\n"

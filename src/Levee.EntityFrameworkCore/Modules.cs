@@ -19,7 +19,7 @@ public sealed class ModuleModelAttribute : Attribute;
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed class LeveeModuleModelAttribute(Type model) : Attribute
 {
-    public Type Model { get; } = model;
+    internal Type Model { get; } = model;
 }
 
 /// <summary>Generated: one per module the assembly's <c>MapModules()</c> applies, naming that module's mapping type.</summary>
@@ -27,7 +27,7 @@ public sealed class LeveeModuleModelAttribute(Type model) : Attribute
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed class LeveeMapsModuleAttribute(Type model) : Attribute
 {
-    public Type Model { get; } = model;
+    internal Type Model { get; } = model;
 }
 
 public static class LeveeIsolationExtensions
