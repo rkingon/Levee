@@ -5,6 +5,8 @@ Levee.Identity.ExternalScheme.Authority.get -> System.Uri!
 Levee.Identity.ExternalScheme.Authority.init -> void
 Levee.Identity.ExternalScheme.ClientId.get -> string!
 Levee.Identity.ExternalScheme.ClientId.init -> void
+Levee.Identity.ExternalScheme.Confidential.get -> bool
+Levee.Identity.ExternalScheme.Confidential.init -> void
 Levee.Identity.ExternalScheme.Deconstruct(out string! Name, out string! DisplayName, out System.Uri! Authority, out string! ClientId) -> void
 Levee.Identity.ExternalScheme.DisplayName.get -> string!
 Levee.Identity.ExternalScheme.DisplayName.init -> void
@@ -15,6 +17,8 @@ Levee.Identity.ExternalScheme.Name.init -> void
 Levee.Identity.SignInMethods.EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.ReachesLocalhost(bool localhost) -> Levee.Identity.SignInMethods!
+static Levee.Identity.LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets<TRoot, TCredential>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, System.Linq.Expressions.Expression<System.Func<TRoot!, Levee.Sealed<TCredential!>?>!>! column, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! issuer, System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! secret) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Levee.Identity.SignInMethods.RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!
 override Levee.Identity.ExternalScheme.Equals(object? obj) -> bool
 override Levee.Identity.ExternalScheme.GetHashCode() -> int

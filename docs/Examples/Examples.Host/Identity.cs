@@ -69,7 +69,11 @@ internal static class Identity
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
-                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+                {
+                    Confidential = provider.Confidential,
+                })
+            .ReachesLocalhost(builder.Environment.IsDevelopment())
             .RoutesAddresses(address => new RouteSignInAddress(address)));
         // end-snippet
     }

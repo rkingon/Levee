@@ -1,13 +1,12 @@
 ---
-status: open
+status: built
 release: next
 from: a trial
 ---
 
 # External schemes an app supplies as it runs, and whom each vouches for
 
-Open, slotted into [0.14.0](../roadmap.md#0140); its source and its vouching are built:
-`o.SignIn.ExternalLogins(name => ..., answer => ...)` names the app's internal
+Built: `o.SignIn.ExternalLogins(name => ..., answer => ...)` names the app's internal
 read of one scheme by name (the tenants' providers in its own table), which Levee sends as the system wherever it needs
 that scheme: a sign-in's challenge and callback, linking a login, the check that an account keeps a way in, on any
 replica and after a restart, never at start. The Host makes an OpenID Connect `ExternalScheme` from its answer, its
@@ -32,10 +31,16 @@ so the person reaches no client), and a refusal of the provider's answer as its 
 error
 ([An invitation's first sign-in](../sign-in.md#an-invitations-first-sign-in)).
 
-A scheme's client secret is handed to its handler by Levee.Identity, opened from where the app sealed it, bound to that
-scheme's provider. It's never in an operation's answer, and no general opener of a sealed value comes with it. Where a
-tenant names its provider's authority, the handler's requests to it (discovery, tokens) hold to [the destinations a
-tenant may name](no-private-destination-for-a-tenants-endpoint.md).
+A confidential scheme's client secret (`ExternalScheme { Confidential = true }`) is sealed on the provider's own row, its
+key the scheme's name, in a `[Credential]` record beside the issuer it was entered for, where the Composition's
+`AddLeveeSchemeSecrets<TRoot, TCredential>(...)` says. Levee.Identity reads it as the code is redeemed, in the scope the
+scheme's read ran in, and adds it to that one token request, sent to the token endpoint of the scheme's own issuer's
+discovery: a secret entered for another issuer, copied from another row or out of the read's scope sends nothing, and the
+app's `ICredentialOpenings` is told of each opening. It's never in an operation's answer, and no opener of a sealed value
+comes with it. Every supplied provider's discovery, keys and tokens hold to [the destinations a tenant may
+name](no-private-destination-for-a-tenants-endpoint.md): https alone, each connection's addresses judged, no proxy, cookie or
+redirect, whatever the app configures for every OpenID Connect handler; this machine only with `ReachesLocalhost(true)`,
+at the scheme's own authority, refused at start outside Development ([Its client secret](../sign-in.md#its-client-secret)).
 
 What a tenant's single sign-on is, as a feature, isn't decided here: this is the seam a module of the app's own
 builds it on ([a module of the app's own](a-module-of-the-apps-own.md)).

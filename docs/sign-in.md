@@ -353,7 +353,8 @@ sent back to `/signin-external/<name>` under the Host's address, the redirect UR
 [Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true, Unscoped = true)]
 public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>;
 
-public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId);
+// Confidential where the tenant entered its client secret, which stays sealed on the provider's row and is never answered.
+public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId, bool Confidential = false);
 ```
 <!-- end-snippet -->
 
@@ -375,7 +376,11 @@ internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IO
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
-        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+        {
+            Confidential = provider.Confidential,
+        })
+    .ReachesLocalhost(builder.Environment.IsDevelopment())
     .RoutesAddresses(address => new RouteSignInAddress(address)));
 ```
 <!-- end-snippet -->
@@ -404,6 +409,81 @@ A tenant's provider vouches for the addresses at its tenant's domains where the 
 The prefix `/signin-external/` is Levee's: a name there that resolves to nothing goes back to Login, never to another
 handler. Where a source is declared, ASP.NET's scheme registry takes nothing as the app runs: a scheme added then would be
 one replica's until it restarts, so it's refused.
+
+Each supplied provider's discovery, keys and tokens are fetched as [a tenant's endpoint](connections.md#a-tenants-endpoint)
+is sent to: https alone, every address its host resolves to judged as each connection is made, and no proxy, cookie or
+redirect, so an authority (or an endpoint its discovery names) at a private address, the cloud's metadata or this machine
+is reached by nothing, and its challenge goes back to Login, logged. A provider run beside the app as it's developed is
+reached with `ReachesLocalhost(builder.Environment.IsDevelopment())`, at its own authority alone, and the Host refuses to
+start with it anywhere but Development. Whatever the app configures for every OpenID Connect handler (a backchannel, a
+metadata address, a configuration) reaches no supplied provider; its events do, wrapped in Levee's checks.
+
+### Its client secret
+
+A provider that issues the app a client secret makes it a confidential client: the tenant enters the secret once, and it's
+sealed on the provider's own row, beside the issuer it was entered for, as [a tenant's vendor credential](connections.md)
+is. The row's key is the scheme's name, and it's read where the scheme's read runs: a table every scope shares for a read of
+no one's scope, the tenant's own for a read in the scope its name says:
+
+<!-- snippet: scheme-secret-root -->
+```csharp
+// A tenant's client at its own provider: the issuer it was entered for sealed beside the secret, so a provider changed
+// without the secret entered again sends it nowhere.
+[Credential]
+public sealed partial record SignOnClient(string Issuer, [property: Secret] string Secret);
+
+// A tenant's single sign-on provider, its key the scheme's name: a provider replaced is a row of its own. Its table is one
+// every scope shares (ShareAcrossScopes), as the scheme's read is of no one's scope; its tenant is a column the app's writes keep.
+public sealed class TenantSignOn : IAggregateRoot
+{
+    private TenantSignOn(Guid id, string tenant, string issuer, string clientId)
+    {
+        Id = id;
+        Tenant = tenant;
+        Issuer = issuer;
+        ClientId = clientId;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string Issuer { get; private set; }
+
+    public string ClientId { get; private set; }
+
+    public Sealed<SignOnClient>? Client { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public static TenantSignOn Add(Guid id, string tenant, string issuer, string clientId) => new(id, tenant, issuer, clientId);
+
+    public void EnterSecret(string secret) => Client = Sealed.Of(new SignOnClient(Issuer, secret));
+}
+```
+<!-- end-snippet -->
+
+The Composition says where it's sealed, since it names the Domain root:
+
+<!-- snippet: scheme-secrets-registration -->
+```csharp
+// Where a confidential scheme's client secret is sealed: the provider's own row, its key the scheme's name. Levee opens it
+// as the code is redeemed and sends it to that issuer's token endpoint alone.
+public static IServiceCollection AddTenantsSignOnSecrets(this IServiceCollection services) =>
+    services.AddLeveeSchemeSecrets<TenantSignOn, SignOnClient>(p => p.Client, c => c.Issuer, c => c.Secret);
+```
+<!-- end-snippet -->
+
+and the Host's answer says which schemes are confidential (`Confidential = provider.Confidential` above). The secret is
+never in the read's answer ([LEVEE116](rules.md#levee116-a-read-answers-no-secret)), and nothing of the app's opens it:
+Levee reads the row as the code is redeemed, in the scope the scheme's read ran in, opens it, and adds it to that one
+token request (`client_secret`), sent to the token endpoint of the scheme's own issuer's discovery, through the transport
+above; the app's `ICredentialOpenings` is told of each opening, its provider the scheme's name. A secret entered for another
+issuer than the one the scheme answers now, copied from another row, or not there in the read's scope sends nothing: the
+sign-in doesn't finish, and the log says the tenant enters it again. A secret rotated is the next sign-in's. A confidential
+scheme's name that isn't its row's key, or one with nowhere its secret is sealed, isn't offered. The provider's answer to a
+refused redemption is never logged or shown, and an answer carrying the secret back (in a token's key id, say) isn't read,
+since either could echo what it was sent.
 
 ## An address routed to its provider
 

@@ -17,15 +17,11 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
     public async Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct)
     {
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Name}'s credential is read for a handover only in Levee's own unit of work.");
-        var type = db.Model.FindEntityType(root);
-        var property = type?.FindProperty(column);
-        // A table of its own: a split or inherited mapping's column may be in another table than the one read here.
-        if (type is null || property is null || !SealedColumns.IsSealed(property.ClrType) || type.GetTableName() is not { } table
-            || type.IsAbstract() || type.GetMappingFragments(StoreObjectType.Table).Any() || !sealing.Schemas.TryGetValue(type, out var schema)
-            || property.GetColumnName(StoreObjectIdentifier.Table(table, type.GetSchema())) is not { } name)
+        if (Mapped(root, column) is not { } mapping || !sealing.Schemas.TryGetValue(mapping.Type, out var schema))
         {
             throw new RepeatedBugException(SealedChecks.HandedRootUnmapped.Format(root.Name, typeof(TContext).Name, column));
         }
+        var (type, table, name) = mapping;
         var mapped = type.GetSchema() is { } declared ? $"{Identifiers.Quote(declared)}.{Identifiers.Quote(table)}" : Identifiers.Quote(table);
         var relation = $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}";
         await ExecuteAsync($"lock table {mapped} in access share mode", ct);
@@ -60,6 +56,17 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
         }
         return new SealedRead(root, new SealedSlot(sealing.Database, schema, table, name, key), ciphertext, origin);
     }
+
+    public string? Unmapped(Type root, string column) =>
+        Mapped(root, column) is null ? typeof(TContext).Name : null;
+
+    // A table of its own: a split or inherited mapping's column may be in another table than the one read here.
+    private (IEntityType Type, string Table, string Column)? Mapped(Type root, string column) =>
+        db.Model.FindEntityType(root) is { } type && type.FindProperty(column) is { } property && SealedColumns.IsSealed(property.ClrType)
+        && type.GetTableName() is { } table && !type.IsAbstract() && !type.GetMappingFragments(StoreObjectType.Table).Any()
+        && property.GetColumnName(StoreObjectIdentifier.Table(table, type.GetSchema())) is { } name
+            ? (type, table, name)
+            : null;
 
     private async Task ExecuteAsync(string sql, CancellationToken ct)
     {

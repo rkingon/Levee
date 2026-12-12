@@ -111,7 +111,9 @@ public sealed class SignInMethods
     /// <paramref name="scheme"/> makes the app's internal read from a scheme's name, which Levee sends as the system wherever
     /// it needs that scheme (its challenge and callback, a login added, the check that an account keeps a way in), on any
     /// replica and after a restart, and which answers the app's own record, or null for none; <paramref name="answer"/> makes
-    /// the <see cref="ExternalScheme"/> from it. None is listed on the sign-in pages: a person reaches one by its name.
+    /// the <see cref="ExternalScheme"/> from it. None is listed on the sign-in pages: a person reaches one by its name. Each
+    /// provider's discovery, keys and tokens are fetched as a tenant's endpoint is sent to, never from an address of the
+    /// platform's own (<see cref="ReachesLocalhost"/>).
     /// </summary>
     public SignInMethods ExternalLogins<TScheme, TAnswer>(Func<string, TScheme> scheme, Func<TAnswer, ExternalScheme> answer)
         where TScheme : IOperation<TAnswer?> where TAnswer : class
@@ -122,6 +124,19 @@ public sealed class SignInMethods
         Source = new(typeof(TScheme), typeof(TAnswer), name => new Asked<TAnswer>(scheme(name), answer), null, null);
         return this;
     }
+
+    /// <summary>
+    /// Whether a supplied provider whose authority is on this machine is reached (a provider run beside the app as it's
+    /// developed), at that authority alone: <c>ReachesLocalhost(builder.Environment.IsDevelopment())</c>, refused at start
+    /// anywhere but Development.
+    /// </summary>
+    public SignInMethods ReachesLocalhost(bool localhost)
+    {
+        Localhost = localhost;
+        return this;
+    }
+
+    internal bool Localhost { get; private set; }
 
     /// <summary>
     /// As <see cref="ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>, and
