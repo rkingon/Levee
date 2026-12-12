@@ -82,11 +82,11 @@ internal static class Identity
     public static void AddTenantsSignOnRetiringItsRuntimeScheme(this WebApplicationBuilder builder)
     {
         // begin-snippet: supplied-scheme-retiring
-        // The scheme 0.13.1 added as it ran, added at start under the name its logins were made by and the issuer they were
-        // made at, called back outside /signin-external/ as its provider has it registered: its people sign in as before
-        // while each links the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+        // The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its tokens held to the
+        // issuer they were made at and its claims mapped as they were then (a login is found by the key they gave), called
+        // back outside /signin-external/ as its provider has it registered. Its people sign in as before while each links
+        // the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
-                .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
                 .ExternalLogins(name => new ReadSignOnProvider(name),
                     (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
                     {
@@ -95,6 +95,7 @@ internal static class Identity
             .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
             {
                 oidc.Authority = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+                oidc.TokenValidationParameters.ValidIssuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
                 oidc.ClientId = builder.Configuration["RetiringSignOn:Acme:ClientId"];
                 oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
                 oidc.CallbackPath = "/signin-acme-sso";

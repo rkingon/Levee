@@ -25,7 +25,8 @@ public sealed partial class IdentityHostTests
             values ('{account}', 'kim@acme.test', 'KIM@ACME.TEST', 'kim@acme.test', 'KIM@ACME.TEST', true, '{Guid.NewGuid():N}', '{Guid.NewGuid()}', false, false, true, 0);
             insert into identity."AspNetUserLogins" ("LoginProvider", "ProviderKey", "ProviderDisplayName", "UserId") values ('{legacy}', '{key}', 'Acme', '{account}');
             """);
-        var (old, tenants, name, keys, subject) = (Provider(), Provider(), SchemeName(), Keys(), Guid.NewGuid().ToString("N"));
+        // The tenant's provider, as it usually is, under both names.
+        var (tenants, name, keys, subject) = (Provider(), SchemeName(), Keys(), Guid.NewGuid().ToString("N"));
         // 0.13.1's installation has Oxbow's tables, which a Host holds only where it registers Oxbow.
         void Jobs(IServiceCollection s) =>
             s.AddLeveeOxbow(_ => NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "jobs", Password = "jobs" }.ConnectionString));
@@ -52,23 +53,29 @@ public sealed partial class IdentityHostTests
             Reaching(keys, tenants)(s);
             s.AddAuthentication().AddOpenIdConnect(legacy, "Acme", o =>
             {
-                o.Authority = old.Authority;
+                o.Authority = tenants.Authority;
+                o.TokenValidationParameters.ValidIssuer = tenants.Authority;
                 o.ClientId = "levee-app";
                 o.ResponseType = OpenIdConnectResponseType.Code;
                 o.ResponseMode = OpenIdConnectResponseMode.Query;
                 o.CallbackPath = $"/signin-{legacy}";
-                o.BackchannelHttpHandler = new ProviderNet(new EndpointGuard(new PublicResolver()), localhost: false, old);
+                o.BackchannelHttpHandler = new ProviderNet(new EndpointGuard(new PublicResolver()), localhost: false, tenants);
             });
         }))
         {
             using var http = Client(upgraded);
             using var challenged = await ChallengeAsync(http, legacy);
-            using var callback = await http.GetAsync(old.Approve(challenged, key), Ct);
+            using var callback = await http.GetAsync(tenants.Approve(challenged, key), Ct);
             using var signedIn = await http.GetAsync(callback.Headers.Location!.ToString().TrimStart('/'), Ct);
             Assert.Equal("/", signedIn.Headers.Location?.ToString());
             using var add = await PostAsync(http, "Identity/Account/Logins", "Add", ("Provider", name));
             using var added = await CalledBackAsync(http, tenants.Approve(add, subject));
             linked = (await HolderOfAsync(upgraded, name, subject))!;
+            using var fresh = Client(upgraded);
+            using var challengedFresh = await ChallengeAsync(fresh, name);
+            using var callbackFresh = await fresh.GetAsync(tenants.Approve(challengedFresh, subject), Ct);
+            using var signedInFresh = await fresh.GetAsync(callbackFresh.Headers.Location!.ToString().TrimStart('/'), Ct);
+            Assert.Equal("/", signedInFresh.Headers.Location?.ToString());
         }
         Supply(legacy, tenants);
         await using var retired = await HostAsync(db, Supplied, services: s =>

@@ -425,9 +425,10 @@ longer offer. Its logins are held under its name with no issuer bound to it, and
 never the source's (whoever answers it now may be another provider), so supplying the old name signs no one in, logged.
 Its people keep their accounts in three steps:
 
-1. Add it at start, under the name its logins were made by and the issuer they were made at (checked to be the provider
-   that issued them), called back where its provider has it registered: outside `/signin-external/`, which is Levee's once
-   a source is declared.
+1. Add it at start, under the name its logins were made by, its tokens held to the issuer they were made at (checked to
+   be the provider that issued them) and its claims mapped as they were then, since a login is found by the key they
+   gave; called back where its provider has it registered, outside `/signin-external/`, which is Levee's once a source is
+   declared. The app's other sign-in methods stay as they were.
 2. Supply the tenant's provider under a new name, its row's own id, registering `/signin-external/<name>` at the provider
    and, for a confidential client, sealing its secret first ([Its client secret](#its-client-secret)). A person signed in
    by the old adds it on the Logins page, whose Add takes any name the source resolves posted as `Provider` (a form of the
@@ -438,11 +439,11 @@ Its people keep their accounts in three steps:
 
 <!-- snippet: supplied-scheme-retiring -->
 ```csharp
-// The scheme 0.13.1 added as it ran, added at start under the name its logins were made by and the issuer they were
-// made at, called back outside /signin-external/ as its provider has it registered: its people sign in as before
-// while each links the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+// The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its tokens held to the
+// issuer they were made at and its claims mapped as they were then (a login is found by the key they gave), called
+// back outside /signin-external/ as its provider has it registered. Its people sign in as before while each links
+// the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
-        .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
         .ExternalLogins(name => new ReadSignOnProvider(name),
             (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
             {
@@ -451,6 +452,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
     .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
     {
         oidc.Authority = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+        oidc.TokenValidationParameters.ValidIssuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
         oidc.ClientId = builder.Configuration["RetiringSignOn:Acme:ClientId"];
         oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
         oidc.CallbackPath = "/signin-acme-sso";

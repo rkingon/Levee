@@ -8,7 +8,7 @@ namespace Levee.Identity;
 
 /// <summary>
 /// Readiness of sign-in: its store reached as the identity role, with what each of its pages and endpoints writes (Unhealthy:
-/// no one signs in here), and its sweep's last turn (Degraded: upkeep every replica shares, so taking one out sweeps nothing).
+/// a sign-in that needs it fails here), and its sweep's last turn (Degraded: upkeep every replica shares, so taking one out sweeps nothing).
 /// </summary>
 internal sealed class SignInHealthChecks : IPostConfigureOptions<HealthCheckServiceOptions>
 {
@@ -62,7 +62,7 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
             command.Parameters.AddWithValue("privileges", _needed.SelectMany(n => n.Privileges).ToArray());
             return await command.ExecuteScalarAsync(cancellationToken) is string missing
                 ? new HealthCheckResult(context.Registration.FailureStatus,
-                    $"The identity role lacks {missing}, so no one signs in here. Fix: as the owner, LeveeIdentitySetup.Grants(<identity-role>) after sign-in's store is migrated.")
+                    $"The identity role lacks {missing}, so a sign-in that needs it fails here. Fix: as the owner, LeveeIdentitySetup.Grants(<identity-role>) after sign-in's store is migrated.")
                 : HealthCheckResult.Healthy();
         }
         // A timeout is ASP.NET's to answer, as it answers every check's.
