@@ -115,6 +115,44 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task What_a_tenant_named_reads_handler_sends_is_never_answered_from_a_kept_read_filled_without_its_hold()
+    {
+        var db = await DatabaseAsync();
+        var (provider, keys, tenant) = (Provider(), Keys(), TenantKey());
+        var (own, strayed) = (Levee.SchemeName.Of(tenant, Guid.NewGuid()), Levee.SchemeName.Of(tenant, Guid.NewGuid()));
+        Supply(own, provider);
+        Supply(strayed, provider);
+        // A kept read in the tenant's partition reading its own key for one, a subscope of it for the other, which a fill held
+        // to nothing may, and the same generation covers.
+        TenantSchemes.Reaches[own] = tenant;
+        TenantSchemes.Reaches[strayed] = WorkScope.Partitioned(tenant, "department");
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins(n => new ReadThroughKeptScheme(n), (SuppliedProvider p) => Scheme(p))),
+            services: Reaching(keys, provider));
+        var dispatcher = app.Services.GetRequiredService<Dispatcher>();
+        foreach (var name in (string[])[own, strayed])
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                var filled = await dispatcher.SendAsync(new KeptTenantScheme(name), new SystemPrincipal("levee.identity"), Ct);
+                Assert.True(filled.IsSuccess, filled.IsSuccess ? null : filled.Error.Message);
+            }
+        }
+        var warm = (TenantSchemes.Kept.Count(n => n == own), TenantSchemes.Kept.Count(n => n == strayed));
+
+        OfferedScheme? kept, refused;
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            var schemes = scope.ServiceProvider.GetRequiredService<ExternalSchemes>();
+            (kept, refused) = (await schemes.FindAsync(own, Ct), await schemes.FindAsync(strayed, Ct));
+        }
+
+        Assert.Equal((1, 1), warm);
+        Assert.NotNull(kept);
+        Assert.Null(refused);
+        Assert.Equal((2, 2), (TenantSchemes.Kept.Count(n => n == own), TenantSchemes.Kept.Count(n => n == strayed)));
+    }
+
+    [Fact]
     public async Task A_tenants_provider_provisioned_in_another_partition_than_its_names_is_offered_nowhere()
     {
         var db = await DatabaseAsync();
@@ -282,6 +320,12 @@ public static class TenantSchemes
     /// <summary>The scheme a delegating read reads through, by the name it was asked.</summary>
     public static readonly ConcurrentDictionary<string, string> Delegated = new();
 
+    /// <summary>The scope a kept scheme read's handler reads, by the name it was asked.</summary>
+    public static readonly ConcurrentDictionary<string, string> Reaches = new();
+
+    /// <summary>Each name a kept scheme read's handler ran for.</summary>
+    public static readonly ConcurrentQueue<string> Kept = new();
+
     /// <summary>Schemes whose trust read is made for another scope than the partition their name says.</summary>
     public static readonly ConcurrentDictionary<string, bool> Misread = new();
 }
@@ -332,4 +376,51 @@ internal sealed class TrustTenantDomainHandler : IOperationHandler<TrustTenantDo
         SuppliedTrust.Asked.Enqueue((operation.Scheme, operation.Domain, context.Scope.Key, (context.Principal as SystemPrincipal)?.Subject));
         return Task.FromResult<Result<bool>>(SuppliedTrust.Trusts(operation.Scheme, operation.Domain));
     }
+}
+
+/// <summary>A tenant's provider read through a kept read its handler sends.</summary>
+[Operation("identity.kept_through_scheme", "sign-in", Internal = true)]
+public sealed record ReadThroughKeptScheme(string Name) : IOperation<SuppliedProvider?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Name) ?? "";
+}
+
+internal sealed class ReadThroughKeptSchemeHandler(Dispatcher dispatcher) : IOperationHandler<ReadThroughKeptScheme, SuppliedProvider?>
+{
+    public async Task<Result<SuppliedProvider?>> HandleAsync(ReadThroughKeptScheme operation, OperationContext context, CancellationToken ct)
+    {
+        var through = await dispatcher.SendAsync(new KeptTenantScheme(operation.Name), context.Principal, ct);
+        return through.IsSuccess ? SuppliedSchemes.Answers.GetValueOrDefault(operation.Name) : through.Error;
+    }
+}
+
+/// <summary>A kept read in a scheme name's partition whose handler reads the scope <see cref="TenantSchemes.Reaches"/> says.</summary>
+[Operation("identity.kept_tenant_scheme", "sign-in", Internal = true)]
+[Cached(Seconds = 60)]
+public sealed record KeptTenantScheme(string Name) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Name) ?? "";
+}
+
+internal sealed class KeptTenantSchemeHandler(Dispatcher dispatcher) : IOperationHandler<KeptTenantScheme, string>
+{
+    public async Task<Result<string>> HandleAsync(KeptTenantScheme operation, OperationContext context, CancellationToken ct)
+    {
+        TenantSchemes.Kept.Enqueue(operation.Name);
+        var read = await dispatcher.SendAsync(new ReadInScope(TenantSchemes.Reaches[operation.Name]), context.Principal, ct);
+        return read.IsSuccess ? operation.Name : read.Error;
+    }
+}
+
+/// <summary>A read in the scope its input names.</summary>
+[Operation("identity.read_in_scope", "sign-in", Internal = true)]
+public sealed record ReadInScope(string Scope) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class ReadInScopeHandler : IOperationHandler<ReadInScope, string>
+{
+    public Task<Result<string>> HandleAsync(ReadInScope operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<string>>(context.Scope.Key ?? "");
 }

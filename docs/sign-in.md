@@ -405,9 +405,10 @@ configures it. Its scheme is named by the tenant's partition and the row's id, `
 (`<partition>.<provider>`), and the read above is scoped by the partition that name says (`SchemeName.PartitionOf`, an
 `IScopedOperation`), its handler finding the row by the id it says (`SchemeName.ProviderOf`). Levee sends the read held to
 that partition: one the app makes for any other scope (no one's, every one's, a parent's, another key) is refused before
-its handler runs, and the scheme isn't offered; a read its handler sends runs in that partition or in no one's scope, and
-any other is refused before it runs. A name saying another tenant's partition beside this row's id is read in
-that tenant's scope, where the row isn't. A name of no partition (`acme-sso`, a Guid) is read as the app's operation says,
+its handler runs, and the scheme isn't offered; a read its handler sends, or a stream it opens or reads, runs in that
+partition or in no one's scope, and any other is refused before it runs. Nothing it sends is answered from a `[Cached]`
+read's kept result, nor kept: a result kept without the hold may hold what the hold refuses. A name saying another
+tenant's partition beside this row's id is read in that tenant's scope, where the row isn't. A name of no partition (`acme-sso`, a Guid) is read as the app's operation says,
 in no one's scope for a provider every scope shares. The partition is lower-case letters, digits, `-` and `_`, at most 64
 (`SchemeName.Of` throws for any other key, before the tenant's write keeps anything); a scheme answered
 `ProvisionedIn` another partition than its name's isn't offered, logged.

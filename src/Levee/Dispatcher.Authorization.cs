@@ -148,6 +148,7 @@ public sealed partial class Dispatcher
                 Role = unit.MemberRole ?? unit.MemberParentRole,
                 ParentRole = unit.MemberParentRole,
                 AdmittedFor = observed?.PartOf,
+                HeldTo = observed?.PartOf?.HeldTo,
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)

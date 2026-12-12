@@ -520,6 +520,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 + "outside the scope its process was started in.")
             : scoped;
 
+    /// <summary>
+    /// What a read held to a partition (<see cref="OperationContext.HeldTo"/>) refuses of what it sends, opens or reads: anything
+    /// but that partition's own key or no one's scope.
+    /// </summary>
+    private static Error? HeldAway(OperationContext? reader, OperationDescriptor descriptor, WorkScope scope, string how) =>
+        reader?.HeldTo is { } heldTo && !(scope.Key == heldTo && scope.Parent is null || scope.Unscoped)
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, {how} a read held to {heldTo}, would run in {scope.Key ?? "every scope"}.")
+            : null;
+
     // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed,
     // which answerWire answers as JSON too.
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
@@ -567,10 +576,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent for {within} alone, would run in {scoped.Value.Key ?? "no partition"}.");
             }
-            // What its handler sends reads that partition's rows, or what no tenant owns, and nothing of another's.
-            else if (observed.Within is null && observed.PartOf?.HeldTo is { } heldTo && !(scoped.Value.Key == heldTo && scoped.Value.Parent is null || scoped.Value.Unscoped))
+            // Both holds at once: a send for a partition of its own, from inside a held read, narrows that hold and never moves it.
+            if (HeldAway(observed.PartOf, descriptor, scoped.Value, "sent from") is { } away)
             {
-                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent from a read held to {heldTo}, would run in {scoped.Value.Key ?? "every scope"}.");
+                refused ??= away;
             }
         }
         // Redacted once, for the audit and the outcome both.
@@ -827,9 +836,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
-            // What its admissions read beyond its partition, its handler may answer from: nothing kept under its key, nor another's
-            // fill, is its answer.
-            if (context.ReadsBeyondItsPartition)
+            // What its admissions read beyond its partition, its handler may answer from; and a held read's answer, kept or filled
+            // without its hold, may hold what the hold refuses: nothing kept under its key, nor another's fill, is its answer.
+            if (context.ReadsBeyondItsPartition || context.HeldTo is not null)
             {
                 keeping = null;
             }
