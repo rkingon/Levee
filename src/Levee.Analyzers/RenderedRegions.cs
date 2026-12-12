@@ -5,7 +5,7 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE179's reading of a web's markup: an <c>&lt;HxRegion&gt;</c> written <c>Rendered="true"</c> with content between its
 /// tags, which it would never show. Only what the markup proves is judged: a value other than a literal true, content given
-/// as a <c>ChildContent</c> expression (which may be null), and markup C# makes (an <c>@(...)</c> expression, an
+/// as a <c>ChildContent</c> expression (which may be null), and a region C# makes (in an <c>@(...)</c> expression, an
 /// <c>@code</c> block, a string) are left to the region's own refusal as it renders.
 /// </summary>
 internal static class RenderedRegions
@@ -17,7 +17,9 @@ internal static class RenderedRegions
     /// <summary>Each such region in <paramref name="markup"/> (comments blanked): its <c>Rendered</c> attribute's span, and its <c>Get</c> as written.</summary>
     public static IEnumerable<(int Start, int Length, string? Get)> Find(string markup)
     {
-        var s = Blanked(markup);
+        var s = Blanked(markup, expressions: true);
+        // A body that's one expression (@(Tenant)) is still content; a directive (@code) isn't.
+        var bodies = Blanked(markup, expressions: false);
         var tags = Tag.Matches(s).Cast<Match>().Where(m => !InString(s, m.Index)).ToList();
         for (var t = 0; t < tags.Count; t++)
         {
@@ -25,13 +27,13 @@ internal static class RenderedRegions
             {
                 continue;
             }
-            var (end, closed, attributes) = StartTag(s, tags[t].Index + tags[t].Length);
+            var (end, closed, attributes) = StartTag(s, markup, tags[t].Index + tags[t].Length);
             var rendered = attributes.FirstOrDefault(a => string.Equals(a.Name, "Rendered", StringComparison.OrdinalIgnoreCase));
             if (closed || rendered.Name is null || (rendered.Value is { } value && !True.IsMatch(markup.Substring(value.Start, value.Length).Trim())))
             {
                 continue;
             }
-            if (Body(s, tags, t, end) is { } body && s.Substring(end, body - end).Trim().Length > 0)
+            if (Body(s, markup, tags, t, end) is { } body && bodies.Substring(end, body - end).Trim().Length > 0)
             {
                 var get = attributes.FirstOrDefault(a => a.Name == "Get").Value;
                 yield return (rendered.Start, rendered.Length, get is { } g ? markup.Substring(g.Start, g.Length).Trim() : null);
@@ -57,7 +59,7 @@ internal static class RenderedRegions
     }
 
     /// <summary>Where the region opened by <paramref name="tags"/>[<paramref name="at"/>] closes, the regions nested in it counted; null if it never does.</summary>
-    private static int? Body(string s, List<Match> tags, int at, int end)
+    private static int? Body(string s, string markup, List<Match> tags, int at, int end)
     {
         var depth = 1;
         for (var t = at + 1; t < tags.Count; t++)
@@ -73,7 +75,7 @@ internal static class RenderedRegions
                     return tags[t].Index;
                 }
             }
-            else if (!StartTag(s, tags[t].Index + tags[t].Length).Closed)
+            else if (!StartTag(s, markup, tags[t].Index + tags[t].Length).Closed)
             {
                 depth++;
             }
@@ -86,7 +88,7 @@ internal static class RenderedRegions
     private readonly record struct Attribute(string? Name, int Start, int Length, Span? Value);
 
     /// <summary>A start tag's attributes from <paramref name="i"/>, where it ends, and whether it closes itself.</summary>
-    private static (int End, bool Closed, List<Attribute> Attributes) StartTag(string s, int i)
+    private static (int End, bool Closed, List<Attribute> Attributes) StartTag(string s, string markup, int i)
     {
         var attributes = new List<Attribute>();
         while (i < s.Length)
@@ -123,11 +125,18 @@ internal static class RenderedRegions
             if (k < s.Length && s[k] == '=')
             {
                 k++;
-                while (k < s.Length && char.IsWhiteSpace(s[k]))
+                // Skipped in the markup itself: an unquoted expression (Rendered=@(true)) is blanked in s.
+                while (k < markup.Length && char.IsWhiteSpace(markup[k]))
                 {
                     k++;
                 }
-                if (k < s.Length && s[k] is '"' or '\'')
+                if (k + 1 < markup.Length && markup[k] == '@' && markup[k + 1] == '(')
+                {
+                    var from = k;
+                    k = Past(markup, k + 1);
+                    value = new Span(from, k - from);
+                }
+                else if (k < s.Length && s[k] is '"' or '\'')
                 {
                     var quote = s[k++];
                     var from = k;
@@ -156,29 +165,34 @@ internal static class RenderedRegions
     }
 
     /// <summary>
-    /// <paramref name="markup"/> with what C# makes blanked to the same length: each <c>@(...)</c> expression and each
-    /// <c>@code</c> or <c>@functions</c> block, so tag-shaped text in their strings is never read as markup.
+    /// <paramref name="markup"/> with what C# makes blanked to the same length: each <c>@code</c> or <c>@functions</c>
+    /// block, and each <c>@(...)</c> expression with <paramref name="expressions"/>, so tag-shaped text in their strings is
+    /// never read as markup.
     /// </summary>
-    private static string Blanked(string markup)
+    private static string Blanked(string markup, bool expressions)
     {
         var s = markup.ToCharArray();
         for (var i = 0; i < s.Length - 1; i++)
         {
             int open;
+            bool blank;
+            // An expression kept is still passed whole, so a directive's shape in its strings is never read as one.
             if (s[i] == '@' && s[i + 1] == '(')
             {
                 open = i + 1;
+                blank = expressions;
             }
             else if (s[i] == '@' && Code.Match(markup, i) is { Success: true } code && code.Index == i)
             {
                 open = i + code.Length - 1;
+                blank = true;
             }
             else
             {
                 continue;
             }
             var past = Past(markup, open);
-            for (var k = i; k < past; k++)
+            for (var k = i; blank && k < past; k++)
             {
                 if (s[k] != '\n')
                 {

@@ -115,14 +115,15 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     private enum Maps { Unseen, Generated, ByHand }
 
     /// <summary>
-    /// LEVEE178's refusal, when the app maps tokens by its [SignedIn] records (its own and those of the Composition or Host it
-    /// references) and none is a guest's, and nothing could make a guest by hand: no IGuestPrincipal named in its own code
-    /// (<paramref name="makesGuest"/>), and none unmarked in what it references unless every mapping in its own code is the
-    /// generated one, since a mapping of the app's own there may make it, in code the build can't see. Null otherwise.
+    /// LEVEE178's refusal, when the app maps tokens by its [SignedIn] records (its own and those of the Composition, Host or
+    /// TestSupport it references) and none is a guest's, and nothing could make a guest by hand: no IGuestPrincipal named in
+    /// its own code (<paramref name="makesGuest"/>), and none unmarked in what it references unless every mapping in its own
+    /// code is the generated one, since a mapping of the app's own there may make it, in code the build can't see. Null
+    /// otherwise.
     /// </summary>
     private static Func<Location, Diagnostic>? Guestless(Compilation compilation, bool makesGuest, Maps maps)
     {
-        var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) is Role.Composition or Role.Host).ToList();
+        var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(AppReferenced).ToList();
         var theirs = referenced.SelectMany(a => TypesOf(a.GlobalNamespace)).ToList();
         var own = TypesOf(compilation.Assembly.GlobalNamespace).ToList();
         var kinds = own.Concat(theirs).Select(SignedInKind).Where(k => k is not null).ToList();
@@ -319,7 +320,8 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static bool AppReferenced(IAssemblySymbol? assembly) => assembly is not null && Roles.Of(assembly) is Role.Composition or Role.Host;
+    // A test's shared fixtures may hold its mapping and the guest it makes, as a Composition or Host may.
+    private static bool AppReferenced(IAssemblySymbol? assembly) => assembly is not null && Roles.Of(assembly) is Role.Composition or Role.Host or Role.TestSupport;
 
     private static bool AnswersPrincipal(ITypeSymbol type) => type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke } && Principal(invoke.ReturnType);
 

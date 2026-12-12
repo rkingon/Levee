@@ -2,6 +2,11 @@
 bump: patch
 ---
 
+## Upgrading
+- **A region adopting `Rendered="true"` loses its content, refused otherwise (LEVEE179):** remove the placeholder or the
+  child component between its tags, `<HxRegion Get="@NoteList.For(Tenant)" Rendered="true" />`. A region keeping its placeholder omits
+  `Rendered`.
+
 ## Levee.Web
 - **[A region whose first paint is its fragment, rendered with the page](docs/web.md#what-a-region-shows-first):**
   `<HxRegion Get="@NoteList.For(Tenant)" Rendered="true" />` renders `Get`'s component itself, with the values its `For`

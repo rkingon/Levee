@@ -93,6 +93,10 @@ public sealed class FragmentRulesTests
     [InlineData("<HxRegion Rendered=\"@true\" Get=\"@(NoteList.For(Tenant))\">\n    <NoteList Tenant=\"@Tenant\" />\n</HxRegion>", "@(NoteList.For(Tenant))")]
     [InlineData("<Levee.Web.HxRegion Rendered=\"@(true)\" Get=\"@NoteList.For(Tenant)\"><HxRegion Get=\"@Tally.For(Tenant)\"><p>Counting</p></HxRegion></Levee.Web.HxRegion>", "@NoteList.For(Tenant)")]
     [InlineData("<HxRegion Rendered=\"true\">@Tenant</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">@(Tenant)</HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=@(true)>@(Tenant)</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
+    [InlineData("@(\"@code {\")<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">Loading</HxRegion>", "@NoteList.For(Tenant)")]
+    [InlineData("<HxRegion Rendered=@(true) Get=@(NoteList.For(Tenant))>@(Tenant)</HxRegion>", "@(NoteList.For(Tenant))")]
     [InlineData("<HxRegion Get=\"@NoteList.For(\"acme\")\" Rendered=\"true\"><p>Loading</p></HxRegion>", "@NoteList.For(\"acme\")")]
     public async Task A_rendered_region_given_content_is_refused_where_its_rendered(string markup, string get)
     {
@@ -109,6 +113,7 @@ public sealed class FragmentRulesTests
     /// <summary>What the markup doesn't prove is content beside a rendered fragment is the region's to refuse as it renders.</summary>
     [Theory]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\" />")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">\n@code { private const string Example = \"(\"; }\n</HxRegion>")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\"></HxRegion>")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\">\n    @* The list, rendered with the page. *@\n</HxRegion>")]
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"false\"><p>Loading</p></HxRegion>")]
