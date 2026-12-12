@@ -14,8 +14,10 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
 {
     public ValidateOptionsResult Validate(string? name, OneContext options)
     {
+        var alias = typeof(ContextAlias<>).MakeGenericType(context).GetField(nameof(ContextAlias<DbContext>.Resolve))!.GetValue(null);
         // By its options (AddDbContext, AddDbContextFactory), as itself or behind an interface (configured in OnConfiguring).
         var registered = services
+            .Where(d => !Aliased(d, alias))
             .SelectMany(d => Contexts(d).Select(t => (Context: t, Descriptor: d)))
             .Where(r => r.Context != context)
             .ToList();
@@ -35,6 +37,11 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
         if (sanctioned.Append(context).FirstOrDefault(t => services.Count(d => d.ServiceType == t) > 1) is { } twice)
         {
             return ValidateOptionsResult.Fail(PostgresChecks.RegisteredTwice.Format(twice.Name, twice == context ? "AddDbContext" : "AddLeveeSeparateContext"));
+        }
+        // The operation's unit of work, its flush and a module's repository (DbContext) each resolve it: one instance only if scoped.
+        if (services.FirstOrDefault(d => d.ServiceType == context && !d.IsKeyedService) is { Lifetime: not ServiceLifetime.Scoped } unscoped)
+        {
+            return ValidateOptionsResult.Fail(PostgresChecks.ContextNotScoped.Format(context.Name, unscoped.Lifetime.ToString().ToLowerInvariant()));
         }
         return Validated.In(scopes, log, "the context's check", resolved => Contexts(resolved, sanctioned));
     }
@@ -100,6 +107,10 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
 
     /// <summary>The role a context connects as, from its connection's settings: nothing is sent to find out.</summary>
     private static string? Role(DbContext db) => (db.Database.GetDbConnection() as Npgsql.NpgsqlConnection)?.UserName;
+
+    /// <summary>AddLeveePostgres' own DbContext for the context, unkeyed and scoped: the context itself, as a module's repository takes it.</summary>
+    private static bool Aliased(ServiceDescriptor d, object? alias) =>
+        d is { IsKeyedService: false, Lifetime: ServiceLifetime.Scoped } && d.ServiceType == typeof(DbContext) && ReferenceEquals(d.ImplementationFactory, alias);
 
     /// <summary>A registration AddDbContext makes for the context itself.</summary>
     private static bool Own(ServiceDescriptor d, Type context) =>

@@ -241,6 +241,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             source.AppendLine("    }").AppendLine("}");
         }
         context.AddSource("Levee.Assembly.g.cs", source.ToString());
+        Modules(context, compilation, role, own, root: role == Role.Composition || (role is Role.Host or Role.Tool && !composed && application));
         PrintSettings(context, settings);
         PrintCredentials(context, credentials);
 

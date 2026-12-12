@@ -282,6 +282,36 @@ public static partial class LeveeSchema
     public static string PartitionIsolation(string table, string column, string columnType = "text", string schema = "public") =>
         Isolated(table, column, columnType, schema, "select, insert, update, delete", partition: true);
 
+    /// <summary>
+    /// Each table <paramref name="model"/> declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>) given
+    /// <see cref="Isolation"/> on its declared column, in place of any isolation of Levee's it had (a policy of the app's own
+    /// refuses it), so running it again changes nothing, a later model's column takes over, and cached reads move on.
+    /// </summary>
+    internal static string DeclaredIsolation(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyModel model, string schema = "public")
+    {
+        Identifier(schema, nameof(schema));
+        var sql = new System.Text.StringBuilder();
+        foreach (var (_, table, column, columnType) in EntityFrameworkCore.DeclaredIsolation.Of(model))
+        {
+            var literal = Relation(table, nameof(table)).Replace("'", "''", StringComparison.Ordinal);
+            sql.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $$"""
+                do $levee$
+                declare v_table regclass := '{{literal}}'::regclass;
+                declare v_other text;
+                begin
+                  -- Levee's own isolations give way, so a table shared before is one scope's after; one of the app's own refuses it.
+                {{DropLevees("v_table")}}
+                  select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
+                  if v_other is not null then
+                    raise exception '% has policies of its own (%), which would read beside the scope''s', v_table, v_other
+                      using hint = 'Drop them first: a table its mapping declares one scope''s has Levee''s policy alone.';
+                  end if;
+                end $levee$;
+                """).AppendLine(Isolation(table, column, columnType, schema)).AppendLine(ReadsMoveOn(schema));
+        }
+        return sql.ToString();
+    }
+
     private static string Isolated(string table, string column, string columnType, string schema, string privileges, bool partition = false)
     {
         Identifier(schema, nameof(schema));

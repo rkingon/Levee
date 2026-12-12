@@ -8,9 +8,13 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Examples.Application/Examples.Application.csproj" />
+    <!-- A module of the app's own: its model, which the app's context maps (MapModules). -->
+    <ProjectReference Include="../Examples.Onboarding.Adapters/Examples.Onboarding.Adapters.csproj" />
     <ProjectReference Include="../../../src/Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
     <ProjectReference Include="../../../src/Levee.Http/Levee.Http.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
+    <!-- dotnet ef's alone (migrations add), never the app's. -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />
     <PackageReference Include="OpenIddict.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <!-- S3 reached by AWS's own SDK on a provider's pipeline (S3.cs). -->
