@@ -2453,14 +2453,15 @@ there to write it with.
 - `HxLive() -> void`
 - `Stream { get; set; } -> string!`: The stream's path, the page's own route's values in it: `Stream="@($"/{Tenant}/notes/live")"`.
 
-**`Levee.Web.HxRegion`**: An element that shows a fragment, fetched into itself on load, and kept up to date by its live page's stream: the HTML the stream pushes for `HxRegion.Push`, or fetched again on the signal `HxRegion.Live` names. It morphs what comes into its children (`morph:innerHTML`), so it stays the element that fetches and follows; what the client owns inside survives the morph. Its content (`HxRegion.ChildContent`) is the first paint: a placeholder until the fragment arrives or, on a live region, what the page already has, which the stream sends again as it opens only when it changed since. A pushed region with no content is filled by its stream as it opens, rather than fetched.
+**`Levee.Web.HxRegion`**: An element that shows a fragment (`HxRegion.Get`) and morphs what comes for it into its children (`morph:innerHTML`), so it stays the element that fetches and follows, and the one an `HxButton` inside answers into; what the client owns inside survives the morph. What it shows first is one of three: a placeholder, its content (), until the fragment it fetches once it's shown arrives; on a live region, what the page already has, its content: the HTML its page's stream pushes for replaces it, sent again as the stream opens only when what it loaded changed since; a region following the signal names fetches itself again on it, once as the stream follows and on each change; the fragment itself (), rendered with the page, which it never fetches again as it's shown. With none, it fetches its fragment once it's shown, but for a pushed region, which its stream fills as it opens.
 
 - `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`, `id`); never htmx's, which are the region's.
-- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: What it shows first.
+- `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: What it shows first: a placeholder, or on a live region what the page already has.
 - `Get { get; set; } -> Levee.Web.FragmentUrl`: The fragment it shows: `Get="@NoteList.For(Tenant)"`.
 - `HxRegion() -> void`
 - `Live { get; set; } -> Levee.Web.SseEvent?`: The live page's event it fetches itself again on (`LiveEvent.Changed(NoteEvents.Changed)`), where the stream can't render its fragment as it is; the stream is its `HxLive`'s.
 - `Push { get; set; } -> Levee.Web.SseEvent?`: The live page's event whose HTML it morphs in, the fragment rendered by the stream as it changes (`LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))`); the stream is its `HxLive`'s.
+- `Rendered { get; set; } -> bool`: Whether its first paint is its fragment, rendered with the page: `HxRegion.Get`'s component, given the values its `For` was given, loading as the page's caller inside the page's request (its failure is the page's), so it's given no content. A plain region then fetches nothing of its own; with `HxRegion.Push` or `HxRegion.Live`, it's that live region's first paint.
 
 **`Levee.Web.LeveeAntiforgery`**: Every request that isn't a GET carries the page's antiforgery token: htmx sends it as a header (the runtime reads it from `<ViteAssets>`'s meta), a plain form as Blazor's `<AntiforgeryToken />` field.
 

@@ -140,6 +140,31 @@ public sealed class LiveTests
     }
 
     [Fact]
+    public async Task A_rendered_pushed_region_says_what_it_loaded_as_the_fragment_given_as_its_content_does()
+    {
+        var platform = new FakePlatform(_ => FakePlatform.Json(NotesJson));
+
+        var html = await RenderPageAsync(platform.Client(LeveeCatalog.Catalog), null, rendered: true);
+
+        var digest = FirstPaint.Digest<IReadOnlyList<NoteView>>(JsonSerializer.Deserialize<List<NoteView>>(NotesJson, LeveeJson.Options)!);
+        Assert.Contains($"sse-connect=\"/acme/notes/live?levee-seen=notes%3A{digest}\"", html, StringComparison.Ordinal);
+        Assert.Contains("<div sse-swap=\"notes\" hx-swap=\"morph:innerHTML\" hx-ext=\"morph\" data-levee-region><ul data-tenant=\"acme\"><li>Ship it</li></ul></div>", html, StringComparison.Ordinal);
+        // Its stream's URL is written again once it loaded, which renders it again without loading it again.
+        Assert.Single(platform.Sent);
+    }
+
+    [Fact]
+    public async Task A_rendered_region_whose_load_fails_fails_its_pages_render_as_an_endpoints_would()
+    {
+        var forbidden = Error.Forbidden("access.tenant", "Not your tenant.");
+
+        var failed = await Assert.ThrowsAsync<FragmentFailedException>(() =>
+            RenderPageAsync(new FakePlatform(_ => FakePlatform.Refused(forbidden)).Client(LeveeCatalog.Catalog), null, rendered: true));
+
+        Assert.Equal("access.tenant", failed.Error.Code);
+    }
+
+    [Fact]
     public async Task A_region_whose_content_isnt_its_fragment_says_nothing_so_its_stream_pushes_it()
     {
         var html = await RenderPageAsync(new FakePlatform(_ => FakePlatform.Json(NotesJson)).Client(LeveeCatalog.Catalog), b => b.AddMarkupContent(0, "<ul></ul>"));
@@ -742,7 +767,7 @@ public sealed class LiveTests
     }
 
     /// <summary>A page whose <see cref="HxLive"/> holds one pushed region, its content <paramref name="content"/>.</summary>
-    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content, ClaimsPrincipal? caller = null)
+    private static async Task<string> RenderPageAsync(LeveeClient client, RenderFragment? content, ClaimsPrincipal? caller = null, bool rendered = false)
     {
         await using var services = new ServiceCollection().AddSingleton(client).BuildServiceProvider();
         await using var renderer = new HtmlRenderer(services, NullLoggerFactory.Instance);
@@ -754,6 +779,10 @@ public sealed class LiveTests
             if (content is not null)
             {
                 b.AddComponentParameter(3, nameof(HxRegion.ChildContent), content);
+            }
+            if (rendered)
+            {
+                b.AddComponentParameter(4, nameof(HxRegion.Rendered), true);
             }
             b.CloseComponent();
         }

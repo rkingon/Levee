@@ -896,6 +896,20 @@ public sealed class MessageTests
         Assert.Contains($"hx-{method.ToLowerInvariant()}=\"/acme/tickets\"", html, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_rendered_regions_fix_keeps_its_fragment_and_pasted_builds_clean()
+    {
+        const string Page = "@page \"/{team}\"\n{0}\n@code { [Parameter] public string Team { get; set; } = \"\"; }";
+        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor",
+            Page.Replace("{0}", "<HxRegion Get=\"@TicketList.For(Team)\" Rendered=\"true\">\n    <p>Loading</p>\n</HxRegion>", StringComparison.Ordinal))));
+
+        var fix = Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE179"));
+        var region = Pasted(fix, @"^Fix: give it no content, (?<code><HxRegion Get=""@TicketList\.For\(Team\)"" Rendered=""true"" />); or drop Rendered, and the content is its first paint");
+        var output = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", region, StringComparison.Ordinal))));
+
+        Assert.Empty(output.Errors);
+    }
+
     /// <summary>The page's URL, as the pasted expression makes it for team acme, given to the pasted component and rendered.</summary>
     private static async Task<string> Rendered(Probe.Output output, string page, string component, string parameter)
     {

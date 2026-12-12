@@ -125,6 +125,28 @@ public sealed class BrowserTests(BuiltSample built, Browsers browsers)
     }
 
     [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
+    public async Task A_rendered_region_is_its_fragment_as_the_page_arrives_and_a_button_inside_morphs_it_with_no_fetch_of_its_own(string engine)
+    {
+        await using var sample = await OpenAsync(engine);
+        var page = sample.Page;
+        var region = page.Locator("#rendered");
+
+        var arrived = await page.GotoAsync("/rendered");
+        Assert.Contains("Ship it", await arrived!.TextAsync(), StringComparison.Ordinal);
+        await Expect(region.Locator("> ul#notes > li")).ToHaveCountAsync(1);
+
+        Assert.EndsWith("/pin", await PostedAsync(page, () => region.Locator("button[hx-post$='/pin']").ClickAsync()), StringComparison.Ordinal);
+        await Expect(region.Locator("> ul#notes button", new() { HasText = "Unpin" })).ToBeVisibleAsync();
+
+        // Read with the page and again for the pin's answer; the region never asked for itself, on load or on the click.
+        Assert.Equal(2, sample.Platform.Listed);
+        Assert.DoesNotContain(sample.Requests, r => r.StartsWith("GET /notes", StringComparison.Ordinal));
+        Assert.Single(sample.Requests, r => r.StartsWith("POST /notes/", StringComparison.Ordinal));
+        Assert.Empty(sample.Thrown);
+        Assert.Empty(sample.Logged);
+    }
+
+    [Theory, MemberData(nameof(Browsers.Engines), MemberType = typeof(Browsers))]
     public async Task A_post_fragment_whose_platform_call_is_slow_answers_with_what_its_call_did(string engine)
     {
         await using var sample = await OpenAsync(engine, new BrowserPlatform { PinDelay = TimeSpan.FromSeconds(1) });
