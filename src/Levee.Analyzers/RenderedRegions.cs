@@ -5,7 +5,7 @@ namespace Levee.Analyzers;
 /// <summary>
 /// LEVEE179's reading of a web's markup: an <c>&lt;HxRegion&gt;</c> written <c>Rendered="true"</c> with content between its
 /// tags, which it would never show. Only what the markup proves is judged: a value other than a literal true, content given
-/// as a <c>ChildContent</c> expression (which may be null), and markup C# makes (an <c>@(...)</c> expression, an
+/// as a <c>ChildContent</c> expression (which may be null), and a region C# makes (in an <c>@(...)</c> expression, an
 /// <c>@code</c> block, a string) are left to the region's own refusal as it renders.
 /// </summary>
 internal static class RenderedRegions
@@ -31,7 +31,8 @@ internal static class RenderedRegions
             {
                 continue;
             }
-            if (Body(s, tags, t, end) is { } body && s.Substring(end, body - end).Trim().Length > 0)
+            // Read from the markup itself: a body that's one expression (@(Tenant)) is still content, though blanked in s.
+            if (Body(s, tags, t, end) is { } body && markup.Substring(end, body - end).Trim().Length > 0)
             {
                 var get = attributes.FirstOrDefault(a => a.Name == "Get").Value;
                 yield return (rendered.Start, rendered.Length, get is { } g ? markup.Substring(g.Start, g.Length).Trim() : null);

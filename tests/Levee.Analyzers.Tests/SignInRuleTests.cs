@@ -406,6 +406,33 @@ public sealed class GuestRecordTests
         Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
     }
 
+    // A fixture of the tests' own, shared from TestSupport, that maps a guest's token by hand to a guest it makes.
+    private const string Support = "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
+        + "public static class SupportCallers { public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => user.FindFirst(\"levee_caller\")?.Value == \"guest\" "
+        + "? new Visitor(user.FindFirst(\"sub\")!.Value, user.FindFirst(\"sub\")!.Value) : null; }";
+
+    [Theory]
+    // The fixture's mapper passed whole, as to MapLeveeOperations.
+    [InlineData("public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = App.Support.SupportCallers.Of; }",
+        false)]
+    // The same, called from a mapping beside the generated one.
+    [InlineData("public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
+        + "user => App.Support.SupportCallers.Of(user) ?? global::Levee.Generated.LeveeSignIn.Principal(user); }", false)]
+    // A test whose mapping is the generated one alone can't make the fixture's guest a caller.
+    [InlineData(Maps, true)]
+    public async Task A_test_mapping_by_a_TestSupport_fixture_is_judged_by_it(string code, bool refused)
+    {
+        var composition = await CompositionAsync(Person);
+        var support = await Probe.CompileAsync("TestSupport", "using Levee;\nnamespace App.Support\n{\n" + Support + "\n}", "App.TestSupport",
+            GeneratorTests.Levee, composition);
+        Assert.DoesNotContain(support.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+
+        var output = await Compile("Test", code, "App.Tests", composition, ReferenceAssembly(support));
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
+    }
+
     [Fact]
     public async Task A_test_mapping_by_its_Hosts_generated_mapping_of_its_own_namespace_is_judged()
     {

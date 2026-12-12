@@ -71,6 +71,31 @@ public sealed class OutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task A_send_failing_as_it_writes_leaves_the_one_beside_it_with_its_key_whole()
+    {
+        await using var services = Services(("Providers:Mail", "outbox"), ("Outbox:Directory", _outbox.FullName));
+        var mailer = services.GetRequiredService<IMailer>();
+        using var writing = new ManualResetEventSlim();
+        using var fail = new ManualResetEventSlim();
+        // The clock is read as the message is written: the first send is held there, then fails.
+        _clock.Next = () =>
+        {
+            writing.Set();
+            fail.Wait(Ct);
+            throw new OperationCanceledException();
+        };
+
+        var first = Task.Run(() => mailer.SendAsync(new Mail("acme", "Your code", "first"), "sign-in:ada", Ct), Ct);
+        writing.Wait(Ct);
+        var second = await mailer.SendAsync(new Mail("acme", "Your code", "second"), "sign-in:ada", Ct);
+        fail.Set();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.True(second.IsSuccess);
+        Assert.EndsWith("\n\nsecond\n", await File.ReadAllTextAsync(Assert.Single(_outbox.GetFiles()).FullName, Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_outbox_chosen_without_its_directory_is_refused_naming_it()
     {
         using var services = Services(("Providers:Mail", "outbox"));
@@ -100,8 +125,13 @@ public sealed class OutboxTests : IDisposable
 
     private sealed class Clock(DateTimeOffset now) : TimeProvider
     {
+        private Func<DateTimeOffset>? _next;
+
         public DateTimeOffset Now { get; set; } = now;
 
-        public override DateTimeOffset GetUtcNow() => Now;
+        /// <summary>What the next read alone answers.</summary>
+        public Func<DateTimeOffset>? Next { set => _next = value; }
+
+        public override DateTimeOffset GetUtcNow() => Interlocked.Exchange(ref _next, null) is { } next ? next() : Now;
     }
 }

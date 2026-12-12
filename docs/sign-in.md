@@ -1448,36 +1448,36 @@ internal sealed class OutboxMailer(OutboxSettings settings, TimeProvider time) :
     {
         Directory.CreateDirectory(settings.Directory);
         // Named by the key, as the vendor holds it: hashed, so no address is in a file's name and no key is too long for one.
-        var sent = Path.Combine(settings.Directory, $"{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))}.eml");
-        // Made only if it isn't there, so of two sends with one key the first is kept; a code is a credential, so the file is
-        // its owner's alone.
+        var name = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
+        var sent = Path.Combine(settings.Directory, $"{name}.eml");
+        if (File.Exists(sent))
+        {
+            return Unit.Value;
+        }
+        // Written whole beside it first, so a message is there only once it's complete; a code is a credential, so the file
+        // is its owner's alone.
+        var draft = Path.Combine(settings.Directory, $"{name}.{Guid.NewGuid():N}.tmp");
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
         if (!OperatingSystem.IsWindows())
         {
             options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
         }
-        FileStream file;
         try
         {
-            file = new FileStream(sent, options);
-        }
-        catch (IOException) when (File.Exists(sent))
-        {
-            return Unit.Value;
-        }
-        try
-        {
-            await using (file)
+            await using (var file = new FileStream(draft, options))
             {
                 await file.WriteAsync(Encoding.UTF8.GetBytes(
                     $"Date: {time.GetUtcNow():R}\nTo: {mail.To ?? mail.Tenant}\nSubject: {mail.Subject}\n\n{mail.Body}\n"), ct);
             }
+            // Never over another: of two sends with one key, the first published is kept.
+            File.Move(draft, sent, overwrite: false);
         }
-        catch
+        catch (IOException) when (File.Exists(sent))
         {
-            // Unwritten, it's no send: the next with its key writes it whole.
-            File.Delete(sent);
-            throw;
+        }
+        finally
+        {
+            File.Delete(draft);
         }
         return Unit.Value;
     }

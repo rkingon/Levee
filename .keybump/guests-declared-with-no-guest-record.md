@@ -2,6 +2,11 @@
 bump: patch
 ---
 
+## Upgrading
+- **A Host or test that declares guests (`o.SignIn.Guests`) and maps tokens by the generated `LeveeSignIn.Principal` marks
+  its guest's record, refused otherwise (LEVEE178):** add `[SignedIn(Caller.Guest)]` to its `IGuestPrincipal`, or declare
+  one marked so, beside its other `[SignedIn]` records. Its guests' calls were answered 401 before.
+
 ## Levee.Analyzers
 - **[LEVEE178](docs/rules.md#levee178-guests-sign-in-as-a-record-the-app-marks): guests declared where the app's records
   mark none for them are refused at build.** A Host (or a test composing one) calling `o.SignIn.Guests(...)` whose
