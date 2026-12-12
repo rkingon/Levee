@@ -12,23 +12,45 @@ app's own code, so what Levee doesn't first-party an app builds without waiting 
 
 What already holds, so isn't this decision's: a Composition composes operations from several Contracts and Application
 projects into one catalog, and `AddLeveePart` adds a part beside it; Levee's rules judge a module's projects as they do
-the app's, each project under its role (LEVEE001); its ports and adapters bind as any app's; an `IAdmission` of the
-module's is asked beside the app's, every one in turn; access words several Contracts projects share are described once
+the app's, each project under its role (LEVEE001), and a module's four projects (Contracts, Domain, Application,
+Adapters) build with no rule refusing the shape; its ports and adapters bind as any app's; an `IAdmission` of the
+module's is asked beside the app's, in registration order until one refuses; access words several Contracts projects share are described once
 (LEVEE154).
 
-What's missing, and this decision opens:
+What's missing, and this decision opens. A trial built a module of its own app (a tenant's single sign-on, four
+projects composed by the app's Composition) and hit each of these; where the workaround is named, it's what an app
+writes today:
+- **Its tables:** the product's data is one context (`AddLeveePostgres<TContext>`; another beside it is refused, a
+  library's own store apart, [Postgres](../postgres.md)), and the app's Adapters may not reference the module's
+  (LEVEE002), so the app's context can't map the module's records, and the module's repositories can't take the app's
+  context as a `DbContext` (the start refuses a second context's registration). `HoldAggregates` builds its model from
+  a design-time factory in the context's own assembly, else the bare context, so it missed a model customized from
+  elsewhere. The trial replaced EF's model customizer (one per app, so a second module can't add its own), gave the
+  module a holder for the app's context, ran `LeveeSchema.HoldAggregates` from the Tool and the fixture by hand, and
+  wrote the module's isolation into the app's migration. A module's model and isolation declared in its Adapters,
+  applied by the app's context, its design-time model, `HoldAggregates` and its migrations in one conventional step.
+- **A web sending its operations:** `AddLeveeClient` takes one catalog, the app's or the module's, and a catalog merged
+  by hand is refused (LEVEE020), so a web can't send both the app's operations and a module's; the trial seeded its
+  tenants' settings as the owner. A web's client over the public operations of every Contracts catalog it references.
+- **Its Host-side part:** a module's sign-in pages, callbacks and middleware have no project role: a Host may not
+  reference another Host, so they live in the app's Host and don't move with the module. A Host part a module ships and
+  the Host maps, so neither Composition nor the Tool references what only a Host may.
 - **Its access policy's grants:** an app has one `IAccessPolicy`, so a module can't say what its operations need; the
   app rewrites its policy for each module. A module's grants composed into the app's policy, the app still deciding.
-- **Its tables:** the product's data is one context (`AddLeveePostgres<TContext>`; another beside it is refused, a
-  library's own store apart, [Postgres](../postgres.md)), so a module's tables are the app's context's, configured and
-  migrated by hand, their isolation written in the app's migrations. A module's model and isolation declared beside it,
-  applied by the app's context and its migrations in one conventional step.
 - **Its start checks:** `IStartCheck` and the startup check's message are internal, so a module can't refuse a
-  misconfigured Host in Levee's voice. A narrow public contract for a module's check.
+  misconfigured Host in Levee's voice. A narrow public contract for a module's check, its message what's wrong, then `Fix:` and what to write.
 - **Its shape for agents:** `[Brief]` is internal and `levee brief` reads Levee's own packages, so an agent working in
-  the app never sees a module's conventional shape. A module's brief entries, read beside Levee's.
+  the app never sees a module's conventional shape. A module's brief entries, read from the assemblies the app
+  references, beside Levee's.
 - **The call that composes it:** one conventional entry point a module ships (its operations, adapters, policy grants,
-  model, checks), so composing one is a line, written the same way in every app.
+  model, checks; its Host part mapped by the Host), so composing one is a line, written the same way in every app.
+
+Each rule the trial ran into (LEVEE002, 012, 014, 018, 020) refuses what it should on its own; together they leave a
+module no sanctioned way through, so each contract opened here is one those rules then accept, not an exception to them.
+A module's sign-in needs seams of Levee.Identity's own, decided apart: [schemes an app supplies as it
+runs](an-apps-external-schemes-supplied-as-it-runs.md), [an address routed to its sign-in
+method](an-address-routed-to-its-sign-in-method.md) and [a first sign-in by a login the app
+provisions](a-first-sign-in-by-a-login-the-app-provisions.md).
 
 Not yet: a module in a package of its own repository (third parties, Levee's own deeper areas such as a tenant's
 settings or single sign-on a tenant brings). It needs what this decision opens plus a contract stable across Levee's
