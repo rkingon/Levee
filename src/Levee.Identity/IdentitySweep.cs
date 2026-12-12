@@ -99,7 +99,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
             await ForgetClientsAsync(scope.ServiceProvider, ct);
             await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(ct);
-            await scope.ServiceProvider.GetRequiredService<Provisionings>().RetryAsync(scope.ServiceProvider.GetRequiredService<ExternalSchemes>(), ct);
+            await scope.ServiceProvider.GetRequiredService<Provisionings>().RetryAsync(ct);
             ct.ThrowIfCancellationRequested();
             await scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(now.AddDays(-1), ct);
             await scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(now.AddDays(-1), ct);

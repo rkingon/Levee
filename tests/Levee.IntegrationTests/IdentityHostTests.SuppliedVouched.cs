@@ -320,6 +320,9 @@ public static class SuppliedTrust
 
     public static readonly ConcurrentQueue<(string Scheme, string Domain, string? Scope, string? Caller)> Asked = new();
 
+    /// <summary>What happens as a scheme's read answers, before its answer is back.</summary>
+    public static readonly ConcurrentDictionary<string, Action> Answering = new();
+
     public static readonly ConcurrentDictionary<string, DecideByTenant> Decided = new();
 
     public static bool Trusts(string? scheme, string? domain) =>
@@ -338,6 +341,10 @@ internal sealed class TrustSuppliedDomainHandler : IOperationHandler<TrustSuppli
     public Task<Result<bool>> HandleAsync(TrustSuppliedDomain operation, OperationContext context, CancellationToken ct)
     {
         SuppliedTrust.Asked.Enqueue((operation.Scheme, operation.Domain, context.Scope.Key, (context.Principal as SystemPrincipal)?.Subject));
+        if (SuppliedTrust.Answering.TryRemove(operation.Scheme, out var answering))
+        {
+            answering();
+        }
         return SuppliedTrust.Failing.GetValueOrDefault(operation.Scheme) switch
         {
             "fail" => Task.FromResult<Result<bool>>(Error.Unavailable("probe.unavailable", "The tenants' table couldn't be read.")),

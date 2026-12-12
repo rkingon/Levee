@@ -200,6 +200,27 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         return vouched;
     }
 
+    /// <summary>
+    /// The email a supplied scheme's login says, as <see cref="SignInMethods.EmailVouchedBy{TOperation}"/> reads it from the
+    /// provider's own principal and sign-in keeps it; null where it says none or the delegate threw.
+    /// </summary>
+    public string? Said(string provider, ClaimsPrincipal principal)
+    {
+        if (methods.SuppliedVouches is not { } supplied)
+        {
+            return null;
+        }
+        try
+        {
+            return Addresses.Normalize(CodeChannel.Email, supplied.Email(provider, principal));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogVouchFailed(log, e, provider);
+            return null;
+        }
+    }
+
     private string? Said(Func<ClaimsPrincipal, string?> email, Kept row)
     {
         try
@@ -225,14 +246,30 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         {
             throw new InvalidOperationException(SignInRunTime.VouchedInParentWrite.Format(writing.Name, supplied.Operation.Name));
         }
+        bool resolves;
+        try
+        {
+            resolves = await schemes.SuppliedNowAsync(row.Provider, ct) is not null;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // One login's read failing is that login vouching for nothing, never the person's other addresses unread.
+            LogTrustThrew(log, e, supplied.Operation.Name, row.Provider);
+            return null;
+        }
+        return resolves && await TrustsAsync(supplied, row.Provider, email, ct) == true ? email : null;
+    }
+
+    /// <summary>
+    /// The app's trust read (<see cref="SignInMethods.EmailVouchedBy{TOperation}"/>) for <paramref name="email"/> said by a login of
+    /// <paramref name="provider"/>, sent now as the system: null where it couldn't be made or read.
+    /// </summary>
+    public async Task<bool?> TrustsAsync(SignInMethods.SuppliedVouch supplied, string provider, string email, CancellationToken ct)
+    {
         Result<bool> answered;
         try
         {
-            if (await schemes.SuppliedNowAsync(row.Provider, ct) is null)
-            {
-                return null;
-            }
-            var operation = supplied.Make(row.Provider, email);
+            var operation = supplied.Make(provider, email);
             if (operation?.GetType() != supplied.Operation)
             {
                 LogTrustMisplaced(log, operation?.GetType().Name ?? "null", supplied.Operation.Name);
@@ -242,16 +279,15 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            // One login's read failing is that login vouching for nothing, never the person's other addresses unread.
-            LogTrustThrew(log, e, supplied.Operation.Name, row.Provider);
+            LogTrustThrew(log, e, supplied.Operation.Name, provider);
             return null;
         }
         if (!answered.IsSuccess)
         {
-            LogTrustFailed(log, supplied.Operation.Name, row.Provider, answered.Error.Code, answered.Error.Message);
+            LogTrustFailed(log, supplied.Operation.Name, provider, answered.Error.Code, answered.Error.Message);
             return null;
         }
-        return answered.Value ? email : null;
+        return answered.Value;
     }
 
     private sealed class Kept

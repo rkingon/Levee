@@ -334,7 +334,8 @@ waits in a short-lived cookie of that browser, bound to the account and the sign
 that confirmation: on a shared browser whoever signs in next is asked, and their no, any other sign-in, or signing out ends
 it. Signed in within the last ten minutes, a person adds a login on the Logins page, the provider's answer bound to their
 account, and removes one there or a passkey on the Passkeys page, never the last way in that still works (a method still
-declared, a scheme still added). A guest manages neither: its credentials come from verifying.
+declared, a scheme still added, a login whose provisioning has committed). A guest manages neither: its credentials come
+from verifying.
 
 ## External logins the app supplies
 
@@ -545,11 +546,11 @@ account, confirmed there ([An external login added to an account](#an-external-l
 <!-- snippet: provisioned-sign-in -->
 ```csharp
 // A person signing in by their organization's provider made its member: sent by Levee as the system, in the organization's
-// partition, once for each account and login, at the first sign-in after the login is theirs, before any client asks the
-// sign-in decision. So it judges the sign-in as the decision would: the domain of the address the provider answered.
+// partition, once for each account and login, at the first sign-in after the login is theirs, and only once the
+// organization vouches for the address its provider answered then.
 [Operation("sign_on.member", "sign-in", Summary = "Makes a person signing in by their organization's provider its member.", Internal = true,
-    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["sign_on.outside_domains"])]
-public sealed record ProvisionSignOnMember(string Organization, string Subject, string Scheme, string? Domain) : IOperation<Unit>, IScopedOperation
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ProvisionSignOnMember(string Organization, string Subject) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Organization;
 }
@@ -558,17 +559,11 @@ public sealed record ProvisionSignOnMember(string Organization, string Subject, 
 
 <!-- snippet: provisioned-sign-in-handler -->
 ```csharp
-internal sealed class ProvisionSignOnMemberHandler(ISignOnProviders providers, IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
 {
-    // A provider answering an address outside its organization's verified domains is refused, granting nothing: the login
-    // waits, so the organization verifying that domain admits them at their next sign-in. Never sent again once it's granted,
-    // so a member the organization removes later stays removed.
+    // Never sent again once it's granted, so a member the organization removes later stays removed.
     public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
     {
-        if (operation.Domain is not { } domain || !await providers.VerifiedAsync(operation.Scheme, domain, ct))
-        {
-            return Error.Forbidden("sign_on.outside_domains", "That address isn't at a domain this organization has verified.");
-        }
         await memberships.GrantAsync(operation.Subject, "member", ct);
         return Unit.Value;
     }
@@ -579,15 +574,16 @@ internal sealed class ProvisionSignOnMemberHandler(ISignOnProviders providers, I
 <!-- snippet: provisioned-schemes -->
 ```csharp
 // Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
-// asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, given
-// the domain of the address the provider answered.
+// asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, once
+// the tenant vouches for the address its provider answered (at a domain it verified).
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
             .ProvisionedIn(provider.Organization, newWithoutAsking: true))
-    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject, first.Login.Provider,
-        first.Login.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email)?.Value is { } email ? email[(email.LastIndexOf('@') + 1)..] : null)));
+    .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
+        (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))
+    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
 ```
 <!-- end-snippet -->
 
@@ -604,11 +600,21 @@ provisioned once its promotion has finished, never before, and a login removed w
 The same login attached again to the same account is provisioned where it first was, or not again.
 
 It runs at the provider's sign-in, before any client asks the app's decision (`Decides` is asked as a client is signed
-into, and may admit only members, so the membership has to be there first). So the write judges the sign-in as the
-decision would: given the domain of the address the provider answered, the example above refuses one outside its
-organization's verified domains (`ErrorKind.Forbidden`), granting nothing. A refusal signs no one in, the page saying the
-sign-in isn't admitted here, and the login's provisioning waits: the organization verifying that domain admits them at
-their next sign-in. Any other failure is the "try again" above.
+into, and may admit only members, so the membership has to be there first). So Levee judges the sign-in before the write
+runs, wherever it's sent from (the sign-in, a login linked or added, the sweep): the scheme still resolves to its
+provider, provisioned in the partition the login was recorded in, and where the app trusts its schemes to vouch for an
+email (`EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)`, [An invitation's first
+sign-in](#an-invitations-first-sign-in)), its trust read vouches now for the address the provider answered at the sign-in
+that attached the login, read from that answer as it came and kept with the login's provisioning until it's done. An
+address it doesn't vouch for, none answered, or a scheme provisioned elsewhere now writes nothing and signs no one in,
+the page saying the sign-in isn't admitted here; the login's provisioning waits, and the organization verifying that
+domain admits them at their next sign-in. A trust read that fails, or a scheme that doesn't resolve, is the "try again"
+above. A write that committed before is answered done whatever the judgment says now. The write may still refuse
+(`ErrorKind.Forbidden`), the same as a refusal here. Without the trust declared, the write is the only judge of whom it
+grants: it reads what the provider answered (`first.Login`) itself.
+
+A login whose provisioning hasn't committed isn't a way in until it does, so taking off another credential counts it as
+none ([An external login added to an account](#an-external-login-added-to-an-account)).
 
 Only a supplied scheme is provisioned: one added at start is bound to no partition. A partition holding `:` names a scope
 within one, and `ProvisionedIn` throws; a scheme answered provisioned where no `Provisions` is declared resolves to nothing,
@@ -2037,8 +2043,9 @@ first token, as any client is, and read only by this release's Hosts.
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
   its login's row, attached with it in one transaction and removed with it, never older than the one it replaces; a
   supplied scheme's name bound to its issuer by its first login, under a lock per name, never moved or freed; a
-  provisioning waiting from its login's attachment, in the same transaction, until the app's write is recorded, and that
-  write claimed once for good in its own transaction.
+  provisioning waiting from its login's attachment, in the same transaction, with the address its provider answered then,
+  until the app's write is recorded; that write sent only while its scheme provisions the partition recorded and the
+  tenant's trust vouches for that address, and claimed once for good in its own transaction.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build where the operation says it signs in (`SignsIn = true`); any other operation carrying a secret, sent from the Host
   as a principal made there, is refused ([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)),
