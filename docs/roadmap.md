@@ -6,8 +6,11 @@ section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md
 
 ## 0.14.0
 
-What 0.13's releases found and left open: rules that refuse what can't work and leave alone what does, and a stall
-no one sees.
+Whether a Host is ready and what it's doing, and what 0.13's releases left open: rules that refuse what can't work and
+leave alone what does, and a stall no one sees.
+
+- **A Host's health, and what it measures:** liveness, readiness, and the measures an operator watches
+  ([its decision](decisions/a-hosts-health-and-its-measures.md)).
 
 - **Guests declared whose mapping can never make a guest, refused however the mapping is shared:** LEVEE178 judged by
   what the mapping can return ([its decision](decisions/guests-mapped-to-no-record-refused-whatever-the-fixture.md)).
