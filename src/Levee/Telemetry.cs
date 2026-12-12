@@ -141,6 +141,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     public IdempotencyClaim? Claim { get; private set; }
 
+    /// <summary>The claim a once-send takes in place of its caller's key, and the partition it's held to (<see cref="Dispatcher.SendOnceAsync"/>).</summary>
+    public SentOnce? Once { get; set; }
+
     /// <summary>Null while no transaction opened; rolled back from its opening until the store confirms otherwise.</summary>
     public TransactionOutcome? Transaction { get; private set; }
 

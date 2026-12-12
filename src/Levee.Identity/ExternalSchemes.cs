@@ -231,6 +231,10 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         {
             return "its display name or client id is empty";
         }
+        if (scheme.Partition is not null && methods.Provisioning is null)
+        {
+            return "it's provisioned in a partition and o.SignIn.Provisions isn't declared";
+        }
         return Secure(scheme.Authority, environment) ? null : $"its authority {scheme.Authority} isn't an absolute https address";
     }
 
