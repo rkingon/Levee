@@ -672,7 +672,7 @@ internal static partial class CatalogCommand
     /// Whether the file is an assembly the generator gave a role (<c>LeveeRoleAttribute</c>), read from its metadata alone, so
     /// none of restore's other packages is loaded: only a roled assembly declares operations.
     /// </summary>
-    private static bool Roled(string path)
+    internal static bool Roled(string path)
     {
         try
         {
@@ -711,7 +711,7 @@ internal static partial class CatalogCommand
         }
     }
 
-    private static IEnumerable<Type> Types(Assembly assembly)
+    internal static IEnumerable<Type> Types(Assembly assembly)
     {
         try
         {

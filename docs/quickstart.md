@@ -117,9 +117,29 @@ list (a vendored sample, a copy of these docs' examples, a submodule) is no part
 
 ### The brief
 
-`brief` is read from the tool's own packages, not written beside them: each shape from the internal `[Brief]` on the type
-an app writes against, each rule from its descriptor. So the pinned tool prints the brief of the version the app is
-on, and the scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
+`brief` is read from the tool's own packages, not written beside them: each shape from the `[Brief]` on the type an app
+writes against, each rule from its descriptor. So the pinned tool prints the brief of the version the app is on, and the
+scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
+
+Inside an app it lists the app's own shapes beside Levee's, under the same needs: each `[Brief]` in the projects and
+packages its Hosts build with (a module's entry point, its operations), marked with the project it's in, its `Doc` a file
+in the app from its root, or a rule. It builds each Host first (`--no-build` reads the last build), and a Host that doesn't
+build is named above the index with its fix, the rest still printed.
+
+<!-- snippet: brief-of-the-app -->
+```csharp
+// What an agent working in the app reads in `dotnet levee brief`, beside Levee's shapes: the app's own shape for a need.
+[Brief("Billing a tenant for what's due",
+    Shape = "Send IssueDueBills(tenant) as a member, on a schedule or a button: it queues one job per due bill, each issuing it once; never issue a bill from a handler of your own.",
+    Index = "`IssueDueBills` sent as a member",
+    Doc = "docs/billing.md#Issuing what's due")]
+[Operation("bills.issue_due", "member", Summary = "Queues a job to issue each bill that's due.", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record IssueDueBills(string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
 After its index it holds what every need sits in (the shape of an app, an operation's path, every kind of failure), and
 each need's entry names the section to read before writing it: `dotnet levee docs <page>#<heading>` prints that section
 from the same tool, so an agent reads the brief once and the rest a section at a time.

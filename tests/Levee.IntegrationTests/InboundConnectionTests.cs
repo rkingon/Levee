@@ -678,7 +678,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         });
 
         var problems = new List<string>();
-        foreach (var check in app.Services.GetServices<IStartCheck>())
+        foreach (var check in app.Services.GetServices<ILeveeStartCheck>())
         {
             problems.AddRange(await check.ProblemsAsync(app.Services, Ct));
         }
@@ -695,7 +695,7 @@ public sealed class InboundConnectionTests(PostgresFixture postgres) : IClassFix
         await using var app = Build(db);
 
         var problems = new List<string>();
-        foreach (var check in app.Services.GetServices<IStartCheck>())
+        foreach (var check in app.Services.GetServices<ILeveeStartCheck>())
         {
             problems.AddRange(await check.ProblemsAsync(app.Services, Ct));
         }
