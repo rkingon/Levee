@@ -13,6 +13,7 @@ there to write it with.
 
 - `AccessRequest(Levee.Principal! Principal, Levee.OperationDescriptor! Operation, Levee.IOperation! Input, Levee.WorkScope! Scope) -> void`
 - `Input { get; init; } -> Levee.IOperation!`
+- `ModuleGranted { get; init; } -> bool`: The module's `IAccessGrants` that answers for the operation's access word granted it: the app's policy accepts it by an arm of its own, after what it refuses everyone (`_ when request.ModuleGranted => null`), or refuses it. False where no module answers the word, or it didn't grant.
 - `Operation { get; init; } -> Levee.OperationDescriptor!`
 - `Principal { get; init; } -> Levee.Principal!`
 - `Scope { get; init; } -> Levee.WorkScope!`
@@ -300,6 +301,11 @@ there to write it with.
 
 - `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
 - `Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!`: A member it was handed for (`c => c.Key`): one the handover selected, present and more than whitespace.
+
+**`Levee.IAccessGrants`**: A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's `IAccessPolicy`, for those words only, which reads the answer as `AccessRequest.ModuleGranted` and still decides. Registered as a singleton, as the policy is; checked as the dispatcher is first resolved: every operation declaring one of its words is handled in its own assembly, and no other grant answers that word.
+
+- `GrantsAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>`: Whether it grants `request`; false leaves the app's policy to decide it as any other.
+- `Words { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The access words it answers for, as the module's `[Operation(name, access)]` declare them.
 
 **`Levee.IAccessLimitedPrincipal`**: A principal its credential limits to the access words it was issued (an API key, a registered client): the dispatcher refuses an operation whose access isn't among them (`LeveeErrors.AccessNotGranted`), whatever the policy grants, and, when it's an `IScopedPrincipal`, any scope but its own key, whole.
 
@@ -864,7 +870,7 @@ there to write it with.
 - `const Cancelled = "operation.cancelled" -> string!`: The caller cancelled before the end: rolled back. What `IOperationOutcome` is told.
 - `const Conflict = "conflict" -> string!`: A duplicate the store refused: what a repeated `Idempotency.Conflicts` write gets.
 - `const ConstraintViolation = "store.constraint" -> string!`: A check, foreign key or trigger refused the change: repeating it can't help.
-- `const Contention = "store.contention" -> string!`: Transactions collided (a serialization failure, a deadlock): try again.
+- `const Contention = "store.contention" -> string!`: Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again.
 - `const DeviceDenied = "device.denied" -> string!`: The person denied the device's sign-in: it isn't signed in.
 - `const DeviceExpired = "device.expired" -> string!`: The sign-in code expired unanswered: start the sign-in again.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
@@ -2107,7 +2113,7 @@ there to write it with.
 - `Expires { get; init; } -> System.DateTimeOffset`
 - `RefreshToken { get; init; } -> string?`
 
-**`Levee.Client.LeveeClient`**: A platform's operations over HTTP, typed by a Contracts project's catalog (`LeveeCatalog.Catalog`), on the contract wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's, a handler on the `HttpClient` (`AddLeveeClient(...).AddHttpMessageHandler<T>()`). Anything that isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a problem that disagrees with its status) is `ErrorKind.Unavailable``LeveeErrors.Unreachable`; the caller's cancellation is thrown, never answered.
+**`Levee.Client.LeveeClient`**: A platform's operations over HTTP, typed by a Contracts project's catalog (`LeveeCatalog.Catalog`; a web's, `LeveeWebCatalog.Catalog`, every Contracts project it references), on the contract wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's, a handler on the `HttpClient` (`AddLeveeClient(...).AddHttpMessageHandler<T>()`). Anything that isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a problem that disagrees with its status) is `ErrorKind.Unavailable``LeveeErrors.Unreachable`; the caller's cancellation is thrown, never answered.
 
 - `LeveeClient(System.Net.Http.HttpClient! http, Levee.OperationCatalog! catalog, Levee.Client.LeveeClientOptions? options = null) -> void`
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
@@ -2125,7 +2131,7 @@ there to write it with.
 
 **`Levee.Client.LeveeClientServiceCollectionExtensions`**
 
-- `static AddLeveeClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Client.LeveeClientOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`: A `LeveeClient` for the platform whose contract is `catalog` (a Contracts project's `LeveeCatalog.Catalog`), through `IHttpClientFactory`: set its base address in `configure`, and add the app's authentication to what this returns, as a handler.
+- `static AddLeveeClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Client.LeveeClientOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`: A `LeveeClient` for the platform whose contract is `catalog` (a Contracts project's `LeveeCatalog.Catalog`; a web's `LeveeWebCatalog.Catalog`), through `IHttpClientFactory`: set its base address in `configure`, and add the app's authentication to what this returns, as a handler.
 
 **`Levee.Client.LeveeDeviceSignIn`**: A device's side of signing a person in by the device authorization grant (RFC 8628), against the Host's provider: `LeveeDeviceSignIn.StartAsync` asks for a code to show, `LeveeDeviceSignIn.WaitAsync` polls until the person answers it, and `LeveeDeviceSignIn.RefreshAsync` keeps the token going. `http.BaseAddress` is the Host; `clientId` the device client the Tool registered (`DeviceClientAsync`). It asks for `LeveeDeviceSignIn.Scope`, a refresh token; the access token is the person's, sent as the bearer of a `LeveeClient`.
 
@@ -2450,6 +2456,7 @@ there to write it with.
 - `static HxReplaceUrl(this Microsoft.AspNetCore.Http.HttpResponse! response, string! url) -> Microsoft.AspNetCore.Http.HttpResponse!`: Replaces the address bar's URL, adding no history (`HX-Replace-Url`).
 - `static HxReswap(this Microsoft.AspNetCore.Http.HttpResponse! response, string! swap) -> Microsoft.AspNetCore.Http.HttpResponse!`: Swaps the response as `swap` (`outerHTML`, `morph`) instead of the request's own (`HX-Reswap`).
 - `static HxRetarget(this Microsoft.AspNetCore.Http.HttpResponse! response, string! selector) -> Microsoft.AspNetCore.Http.HttpResponse!`: Swaps the response into `selector` instead of the request's target (`HX-Retarget`).
+- `static RefreshRegion(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.FragmentUrl region) -> Microsoft.AspNetCore.Http.HttpResponse!`: Has every `HxRegion` on the page showing `region` fetch itself again once the response arrives (`Http.Response.RefreshRegion(NoteActivity.For(Tenant))`): what a write elsewhere on the page changed, whatever the answer swaps, a 204's included. A page showing no such region does nothing, and a pushed region, which its stream keeps, isn't refreshed. Calls add up, and add up with `HtmxResponseExtensions.Trigger`'s.
 - `static Trigger(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.HxEvent! event) -> Microsoft.AspNetCore.Http.HttpResponse!`: As the other overload, for an event that carries no detail.
 - `static Trigger<TDetail>(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.HxEvent<TDetail>! event, TDetail detail) -> Microsoft.AspNetCore.Http.HttpResponse!`
 
@@ -2493,7 +2500,7 @@ there to write it with.
 - `HxLive() -> void`
 - `Stream { get; set; } -> string!`: The stream's path, the page's own route's values in it: `Stream="@($"/{Tenant}/notes/live")"`.
 
-**`Levee.Web.HxRegion`**: An element that shows a fragment (`HxRegion.Get`) and morphs what comes for it into its children (`morph:innerHTML`), so it stays the element that fetches and follows, and the one an `HxButton` inside answers into; what the client owns inside survives the morph. What it shows first is one of three. A placeholder, its content (`HxRegion.ChildContent`), until the fragment it fetches once it's shown arrives. On a live region, what the page already has, its content: the HTML its page's stream pushes for `HxRegion.Push` replaces it, sent again as the stream opens only when what it loaded changed since, and a region following the signal `HxRegion.Live` names fetches itself again on it, once as the stream follows and on each change. Or the fragment itself (`HxRegion.Rendered`), rendered with the page, which it never fetches again as it's shown. With none, it fetches its fragment once it's shown, but for a pushed region, which its stream fills as it opens.
+**`Levee.Web.HxRegion`**: An element that shows a fragment (`HxRegion.Get`) and morphs what comes for it into its children (`morph:innerHTML`), so it stays the element that fetches and follows, and the one an `HxButton` inside answers into; what the client owns inside survives the morph. What it shows first is one of three. A placeholder, its content (`HxRegion.ChildContent`), until the fragment it fetches once it's shown arrives. On a live region, what the page already has, its content: the HTML its page's stream pushes for `HxRegion.Push` replaces it, sent again as the stream opens only when what it loaded changed since, and a region following the signal `HxRegion.Live` names fetches itself again on it, once as the stream follows and on each change. Or the fragment itself (`HxRegion.Rendered`), rendered with the page, which it never fetches again as it's shown. With none, it fetches its fragment once it's shown, but for a pushed region, which its stream fills as it opens. Any but a pushed one fetches itself again on purpose, on Levee's `levee:refresh`: fired on it or inside it (`htmx.trigger(this, 'levee:refresh')`), or by a write's answer (`Http.Response.RefreshRegion(NoteActivity.For(Tenant))`); a click inside never fetches it.
 
 - `AdditionalAttributes { get; set; } -> System.Collections.Generic.IReadOnlyDictionary<string!, object!>?`: The element's other attributes (`class`, `id`); never htmx's, which are the region's.
 - `ChildContent { get; set; } -> Microsoft.AspNetCore.Components.RenderFragment?`: What it shows first: a placeholder, or on a live region what the page already has.
@@ -2501,7 +2508,7 @@ there to write it with.
 - `HxRegion() -> void`
 - `Live { get; set; } -> Levee.Web.SseEvent?`: The live page's event it fetches itself again on (`LiveEvent.Changed(NoteEvents.Changed)`), where the stream can't render its fragment as it is; the stream is its `HxLive`'s.
 - `Push { get; set; } -> Levee.Web.SseEvent?`: The live page's event whose HTML it morphs in, the fragment rendered by the stream as it changes (`LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))`); the stream is its `HxLive`'s.
-- `Rendered { get; set; } -> bool`: Whether its first paint is its fragment, rendered with the page: `HxRegion.Get`'s component, given the values its `For` was given, loading as the page's caller inside the page's request (its failure is the page's), so it's given no content. A plain region then fetches nothing of its own; with `HxRegion.Push` or `HxRegion.Live`, it's that live region's first paint.
+- `Rendered { get; set; } -> bool`: Whether its first paint is its fragment, rendered with the page: `HxRegion.Get`'s component, given the values its `For` was given, loading as the page's caller inside the page's request (its failure is the page's), so it's given no content. A plain region then fetches itself only when it's refreshed (`levee:refresh`); with `HxRegion.Push` or `HxRegion.Live`, it's that live region's first paint.
 
 **`Levee.Web.LeveeAntiforgery`**: Every request that isn't a GET carries the page's antiforgery token: htmx sends it as a header (the runtime reads it from `<ViteAssets>`'s meta), a plain form as Blazor's `<AntiforgeryToken />` field.
 

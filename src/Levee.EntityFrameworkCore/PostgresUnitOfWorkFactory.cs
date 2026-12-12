@@ -628,17 +628,22 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
-    /// and in the same round trip says where it resolves names.
+    /// and in the same round trip says where it resolves names. A call <paramref name="sent"/> from inside another's handler or
+    /// check waits on a lock at most 5s, or the session's own <c>lock_timeout</c> where that's shorter: its sender holds what it
+    /// locked while it waits on this one in-process, where Postgres sees no deadlock, so a lock queued behind the sender's (a
+    /// migration's, on a table both read) would hold this one forever.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "", string bound = "") => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "", bool sent = false) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
-          set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true)) as scoped
+          set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
+          case when {sent} then set_config('lock_timeout',
+            (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end) as scoped
         """).SingleAsync(ct);
 
     /// <summary>
@@ -1013,7 +1018,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 principal is IMemberPrincipal && !(scope.Parent is not null && principal is IParentScopedPrincipal),
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
                 join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited",
-                DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "");
+                DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
+                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check });
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.

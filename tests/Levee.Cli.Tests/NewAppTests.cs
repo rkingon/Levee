@@ -159,7 +159,7 @@ public sealed class NewAppTests : IDisposable
     [Theory]
     [InlineData("Plain", "src/Plain.Host/AccessPolicy.cs", "Plain.Host")]
     [InlineData("Full", "src/Full.Composition/AccessPolicy.cs", "Full.Composition")]
-    public async Task The_policy_grants_an_owners_work_in_a_tenant_or_at_a_parents_level_never_across_every_scope(string app, string file, string space)
+    public async Task The_policy_grants_an_owners_work_in_a_tenant_or_at_a_parents_level_never_across_every_scope_and_what_a_module_granted(string app, string file, string space)
     {
         Assert.Equal(0, (await Run(null, app == "Full" ? ["new", app, "--composition", "--no-build"] : ["new", app, "--no-build"])).Code);
         var ct = TestContext.Current.CancellationToken;
@@ -183,6 +183,11 @@ public sealed class NewAppTests : IDisposable
         Assert.Null(await Asked(new WorkScope(null, ReadOnly: false) { Parent = "globex" }));
         Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false)));
         Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false) { Unscoped = true }));
+        // A module's word is the module's grant to make, and the app's to accept.
+        var module = OperationDescriptor.Create<Sample.Contracts.CreateNoteLater, Unit>("sso.configure", "A module's write.", "sso-admin", Effects.Write, Idempotency.Idempotent, platform: false);
+        var granted = new AccessRequest(ada, module, new Sample.Contracts.CreateNoteLater("acme", "hi"), new WorkScope("acme", ReadOnly: false)) { ModuleGranted = true };
+        Assert.Null(await policy.AuthorizeAsync(granted, ct));
+        Assert.Equal("access.unconfigured", (await policy.AuthorizeAsync(granted with { ModuleGranted = false }, ct))?.Code);
     }
 
     private static IEnumerable<string> Shells() => new[] { "/bin/sh", "/bin/zsh", "/bin/bash" }.Where(File.Exists);

@@ -857,13 +857,13 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             };
             if (used is not null)
             {
-                context.ReportDiagnostic(Raw(role, context.Operation.Syntax.GetLocation(), used));
+                context.ReportDiagnostic(Raw(role, context.Compilation, context.Operation.Syntax.GetLocation(), used));
             }
         }
 
         // A web reaches no vendor, so what it sends is its own I/O, not a provider client bypassed.
-        private static Diagnostic Raw(Role role, Location location, string used) =>
-            role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, used) : Diagnostic.Create(Descriptors.RawHttp, location, used, role);
+        private static Diagnostic Raw(Role role, Compilation compilation, Location location, string used) =>
+            role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, used, Descriptors.WebClientRegistration(compilation)) : Diagnostic.Create(Descriptors.RawHttp, location, used, role);
 
         /// <summary>A member of a sender's, an extension over one, or one that hands one back: named as its owner's.</summary>
         private string? Member(ISymbol member, ITypeSymbol result)
@@ -901,7 +901,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
                 }
                 if (Held(heldType) is { } raw && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
                 {
-                    context.ReportDiagnostic(Raw(role, location, Holding(type, symbol, raw)));
+                    context.ReportDiagnostic(Raw(role, context.Compilation, location, Holding(type, symbol, raw)));
                 }
             }
         }
@@ -926,7 +926,7 @@ public sealed class ProviderAnalyzer : DiagnosticAnalyzer
             {
                 if (Held(heldType) is { } raw && member.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
                 {
-                    context.ReportDiagnostic(Raw(role, location, Holding(member.ContainingType, member, raw)));
+                    context.ReportDiagnostic(Raw(role, context.Compilation, location, Holding(member.ContainingType, member, raw)));
                 }
             }
         }

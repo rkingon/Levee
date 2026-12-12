@@ -5,7 +5,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Levee.Analyzers;
 
 /// <summary>
-/// LEVEE117: an access policy or an admission holds nothing that acts (the dispatcher, the job queue, Oxbow's client, a
+/// LEVEE117: an access policy, a module's grant or an admission holds nothing that acts (the dispatcher, the job queue, Oxbow's client, a
 /// vendor's typed provider client) nor anything that resolves services as it runs (<c>IServiceProvider</c> and its kin), and
 /// reaches none of them through what it holds: the app's classes it takes, by their own constructors, fields and properties,
 /// and a port, by every adapter of it the build sees. A check runs for a call that may be refused, is retried as what that
@@ -33,11 +33,12 @@ public sealed class CheckAnalyzer : DiagnosticAnalyzer
             {
                 return;
             }
+            var grants = start.Compilation.GetTypeByMetadataName("Levee.IAccessGrants");
             var reach = new Reach(start.Compilation);
             start.RegisterSymbolAction(symbol =>
             {
                 var type = (INamedTypeSymbol)symbol.Symbol;
-                if (Kind(type, policy, admission) is { } kind)
+                if (Kind(type, policy, grants, admission) is { } kind)
                 {
                     Own(symbol, type, kind, reach);
                 }
@@ -45,14 +46,15 @@ public sealed class CheckAnalyzer : DiagnosticAnalyzer
             // At a composition root, a referenced project's check is followed through the ports whose adapters only this one sees.
             if (Roles.Composes(role))
             {
-                start.RegisterCompilationEndAction(end => Referenced(end, policy, admission, reach));
+                start.RegisterCompilationEndAction(end => Referenced(end, policy, grants, admission, reach));
             }
         });
     }
 
-    private static string? Kind(INamedTypeSymbol type, INamedTypeSymbol policy, INamedTypeSymbol admission) =>
+    private static string? Kind(INamedTypeSymbol type, INamedTypeSymbol policy, INamedTypeSymbol? grants, INamedTypeSymbol admission) =>
         type.TypeKind is not (TypeKind.Class or TypeKind.Struct) || type.IsAbstract ? null
         : type.AllInterfaces.Contains(policy, SymbolEqualityComparer.Default) ? "an access policy"
+        : grants is not null && type.AllInterfaces.Contains(grants, SymbolEqualityComparer.Default) ? "a module's grant"
         : type.AllInterfaces.Contains(admission, SymbolEqualityComparer.Default) ? "an admission"
         : null;
 
@@ -71,13 +73,13 @@ public sealed class CheckAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static void Referenced(CompilationAnalysisContext context, INamedTypeSymbol policy, INamedTypeSymbol admission, Reach reach)
+    private static void Referenced(CompilationAnalysisContext context, INamedTypeSymbol policy, INamedTypeSymbol? grants, INamedTypeSymbol admission, Reach reach)
     {
         foreach (var assembly in context.Compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) != Role.None && !Roles.IsTest(Roles.Of(a))))
         {
             foreach (var type in Reach.Types(assembly.GlobalNamespace))
             {
-                if (Kind(type, policy, admission) is not { } kind)
+                if (Kind(type, policy, grants, admission) is not { } kind)
                 {
                     continue;
                 }

@@ -376,7 +376,7 @@ public sealed partial class SampleWebTests(BuiltSample built)
     }
 
     [Fact]
-    public async Task A_rendered_regions_page_holds_its_fragment_read_once_as_the_pages_caller_and_fetches_nothing_of_its_own()
+    public async Task A_rendered_regions_page_holds_its_fragment_read_once_as_the_pages_caller_and_fetches_it_only_when_its_refreshed()
     {
         var (factory, platform) = Web();
         await using var _ = factory;
@@ -385,9 +385,11 @@ public sealed partial class SampleWebTests(BuiltSample built)
 
         var page = await client.GetStringAsync("/rendered", Ct);
 
-        Assert.Contains("""<div id="rendered" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><ul id="notes" """, page, StringComparison.Ordinal);
+        // Fetched again only on Levee's event, which no click is.
+        Assert.Contains("""<div id="rendered" hx-get="/notes" hx-trigger="levee:refresh consume" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region><ul id="notes" """,
+            page, StringComparison.Ordinal);
         Assert.Contains("Ship it", page, StringComparison.Ordinal);
-        Assert.DoesNotContain("hx-get", page, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(page, "hx-get="));
         var read = Assert.Single(platform.Sent);
         Assert.Equal("/ops/notes.list", read.RequestUri!.AbsolutePath);
         Assert.Equal("ada", read.Headers.Authorization?.Parameter);

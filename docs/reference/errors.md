@@ -56,7 +56,7 @@ jobs and `LeveeClient` try it again.
 | `scope.uninvited` | Forbidden | 403 | no | An acceptance (`Joins = Join.Invited`) no pending invitation to the person's verified addresses matches (none, expired, revoked, declined, accepted): nothing was read. |
 | `scope.violation` | Forbidden | 403 | no | A write outside the unit of work's scope. |
 | `store.constraint` | Conflict | 409 | no | A check, foreign key or trigger refused the change: repeating it can't help. |
-| `store.contention` | Unavailable | 503 | yes | Transactions collided (a serialization failure, a deadlock): try again. |
+| `store.contention` | Unavailable | 503 | yes | Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again. |
 | `store.invalid_value` | Validation | 400 | no | A value its column's type refuses (not of the type, as a scope key not the policy's uuid; out of range; too long). SQL's other data exceptions are the query's bug. |
 | `store.stale` | Conflict | 409 | no | An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help. |
 | `store.unavailable` | Unavailable | 503 | yes | The store unreachable, or timed out: try again. |

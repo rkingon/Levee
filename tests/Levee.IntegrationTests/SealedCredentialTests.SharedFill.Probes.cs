@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Levee.Http;
 using Microsoft.EntityFrameworkCore;
 
@@ -88,6 +89,9 @@ public enum SharedRateVia
 
     /// <summary>As <see cref="NestedHeldElsewhere"/>, sent by a platform read the fill sends on that other database.</summary>
     NestedHeldThroughPlatformElsewhere,
+
+    /// <summary>The platform's, loaded by the fill itself, after an admission of it sent a platform read of its own.</summary>
+    Admitted,
 }
 
 /// <summary>A meter rate every tenant asks alike, kept for all of them: what's sent for it is every tenant's answer.</summary>
@@ -112,9 +116,10 @@ internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, T
 
     public async Task<Result<decimal>> HandleAsync(ReadSharedRate operation, OperationContext context, CancellationToken ct)
     {
+        await LockWaits.AtAsync(db, operation.Point, sent: false, ct);
         switch (operation.Via)
         {
-            case SharedRateVia.Platform:
+            case SharedRateVia.Platform or SharedRateVia.Admitted:
                 Isolation = await db.IsolationAsync(ct);
                 var key = (await db.PlatformMeters.SingleAsync(c => c.Id == operation.Connection, ct)).Key;
                 return (await meter.ReadAsync(operation.Point, MeteredCredential.Of(key), ct)).Map(r => r.Value);
@@ -149,6 +154,7 @@ internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi met
 {
     public async Task<Result<decimal>> HandleAsync(ReadMeterAsPlatform operation, OperationContext context, CancellationToken ct)
     {
+        await LockWaits.AtAsync(db, operation.Point, sent: true, ct);
         if (operation.Via == SharedRateVia.NestedHeldThroughPlatformElsewhere)
         {
             return await PinnedFill.SendAsync(dispatcher, operation.Point, operation.Connection, operation.Via, operation.Tenant!, ct);
@@ -200,6 +206,38 @@ internal static class ConnectionRoute
     private sealed class Restore(bool was) : IDisposable
     {
         public void Dispose() => Routed.Value = was;
+    }
+}
+
+/// <summary>How long a fill, and a read it sends, wait on a lock, by its point; and the fill's hold before it sends, where a test holds one.</summary>
+internal static class LockWaits
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource Reached, TaskCompletionSource Go)> Held = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Point, bool Sent), string> Seen = new();
+
+    public static async Task AtAsync(IConnections db, string point, bool sent, CancellationToken ct)
+    {
+        Seen[(point, sent)] = await db.LockTimeoutAsync(ct);
+        if (!sent && Held.TryGetValue(point, out var held))
+        {
+            held.Reached.TrySetResult();
+            await held.Go.Task.WaitAsync(ct);
+        }
+    }
+}
+
+/// <summary>Sends a platform read as it admits a fill that asks for one.</summary>
+internal sealed class SendsAsItAdmits(IServiceProvider services) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is ReadSharedRate { Via: SharedRateVia.Admitted } read)
+        {
+            var sent = await services.GetRequiredService<Dispatcher>().SendAsync(new ReadMeterAsPlatform(read.Point, read.Connection, read.Via), context.Principal, ct);
+            return sent.IsSuccess ? null : sent.Error;
+        }
+        return null;
     }
 }
 
