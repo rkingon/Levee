@@ -611,7 +611,9 @@ the page saying the sign-in isn't admitted here; the login's provisioning waits,
 domain admits them at their next sign-in. A trust read that fails, or a scheme that doesn't resolve, is the "try again"
 above. A write that committed before is answered done whatever the judgment says now. The write may still refuse
 (`ErrorKind.Forbidden`), the same as a refusal here. Without the trust declared, the write is the only judge of whom it
-grants: it reads what the provider answered (`first.Login`) itself.
+grants: it reads what the provider answered (`first.Login`) itself, and that holds for a login already waiting when the
+trust is taken out. A scheme's partition is the tenant's whose provider it is, for good: a provider moved to another
+tenant takes a new name, as one replaced does, since the trust read names the scheme, not the partition.
 
 A login whose provisioning hasn't committed isn't a way in until it does, so taking off another credential counts it as
 none ([An external login added to an account](#an-external-login-added-to-an-account)).
@@ -972,8 +974,10 @@ never `[Cached]`, of no one's scope or in the scope its scheme says, granted to 
 the address, and one that takes the whole address rather than its domain marks it `[property: Personal]`. A write at a parent's level can't send it, so a person's
 addresses read there, where a supplied login would be judged, are refused, with the fix in the log.
 
-Vouching refuses no sign-in. A scheme the app provisions has its write judge it first ([A first sign-in the app
-provisions](#a-first-sign-in-the-app-provisions)). Refusing one whose answer is outside its tenant's domains is the app's admission: its
+Vouching refuses no sign-in by a login an account already holds. A login's first sign-in by a scheme the app provisions
+is judged by this trust before its write runs, the address its provider answered then, and refused if it isn't vouched
+for ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)); with `EmailVouchedBy` taken out, the
+write alone judges it, waiting ones included. Refusing a sign-in whose answer is outside its tenant's domains is the app's admission: its
 `Decides` ([above](#staff-and-who-signs-into-which-web)) reads the login's scheme and claims (`attempt.Login`) against that
 tenant's domains and answers `SignInAs.Refused`, so the person reaches no client and is issued no token, and the web
 answers its page for `access_denied`. A refusal of the provider's answer in its token's validation (`context.Fail` in the

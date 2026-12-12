@@ -16,12 +16,22 @@ public sealed partial class IdentityHostTests
 {
     private static void Provisioning(SignInMethods m) => Codes(m
         .ExternalLogins(name => new ReadSuppliedScheme(name), (SuppliedProvider p) => Bound(Scheme(p)), () => new ListedSuppliedSchemes())
-        .EmailVouchedBy(SaidVerified, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
+        .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
         .Provisions(first =>
         {
             ProvisionedSchemes.Sent[first.Subject] = first;
             return new ProvisionMember(first.Partition, first.Subject, first.ProviderKey);
         }));
+
+    /// <summary>
+    /// The verified email only as the scheme's own issuer said it: what the provider's principal carries, and no copy of its
+    /// claims kept without their issuer, so a provisioning judged by an address read from anything else is refused.
+    /// </summary>
+    private static string? SaidByItsIssuer(string scheme, System.Security.Claims.ClaimsPrincipal login) =>
+        SuppliedSchemes.Answers.GetValueOrDefault(scheme) is { } supplied && SaidVerified(scheme, login) is { } email
+            && login.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Issuer.TrimEnd('/') == supplied.Issuer.TrimEnd('/')
+            ? email
+            : null;
 
     private static ExternalScheme Bound(ExternalScheme scheme) =>
         ProvisionedSchemes.Bindings.TryGetValue(scheme.Name, out var bound) ? scheme.ProvisionedIn(bound.Partition, bound.Direct) : scheme;
@@ -284,7 +294,7 @@ public sealed partial class IdentityHostTests
         // The app's provisioning changed since: another operation, the same login's one claim.
         await using var changed = await HostAsync(db, m => Codes(m
             .ExternalLogins(n => new ReadSuppliedScheme(n), (SuppliedProvider p) => Bound(Scheme(p)), () => new ListedSuppliedSchemes())
-            .EmailVouchedBy(SaidVerified, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
+            .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
             .Provisions(first => new ProvisionMemberAgain(first.Partition, first.Subject))), services: Reaching(keys, provider));
         var again = await SignInWithAsync(changed, provider, name, subject);
         var later = await SignInWithAsync(changed, provider, name, subject);
