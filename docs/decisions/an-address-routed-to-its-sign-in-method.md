@@ -14,7 +14,8 @@ operation still decides whether it's delivered ([an address admitted before its
 code](an-address-admitted-before-its-code.md)); a read that fails, or a scheme it names that can't be had, issues no
 code. Login sends a person whose address answers a scheme to that provider, and an address answering none keeps every
 declared method: codes, passkeys, passwords, a hint, a guest's messages. A Login of the app's that posts to Levee's Code
-page keeps the check. A Code page of the app's owns its handlers, as [the held
+page keeps the check. Removing a way in counts a confirmed address as a code, or as a password's second
+factor, only where its route answers none, so an account whose address is routed never removes its last way in. A Code page of the app's owns its handlers, as [the held
 decision](sign-in-pages-replaced-by-the-app.md) says.
 
 **Why:** a trial routing a tenant's people to their provider found no hook (`login_hint` only prefills), and replaced

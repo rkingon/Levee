@@ -10,15 +10,16 @@ Open, slotted into [0.14.0](../roadmap.md#0140): `ExternalLogins()` takes its sc
 (the tenants' providers in its own table), not only those registered at start, and the start counts a source as a
 scheme offered even while it offers none. Levee resolves a scheme through the source wherever it needs one: a sign-in's
 challenge and callback, linking a login, the check that an account keeps a way in. It does so on any replica and after
-a restart. The Login and Logins pages list only what the source offers. A scheme's name is one provider's for good, as
+a restart. The Login and Logins pages list the schemes registered at start beside those the
+source offers, and no other. A scheme's name is one provider's for good, as
 [a vouched email's](a-providers-vouched-email-matches-an-invitation.md) is: an account is found by its login's scheme
 and the provider's subject, so a provider replaced, or one deleted and added again, takes a new name.
 
 Vouching stays opt-in and stays what it is: judged each time a verified address is read, from the login's own scheme,
 the provider's last answer kept on its row and the app's trust as it is then, by the app's delegate, given the scheme's
 name and able to send a read. "This provider vouches for addresses at the domains its tenant has verified" is one
-delegate, not one per scheme. A scheme with no tenant, a read that fails or an address outside its domains vouches for
-nothing. A vouched address is `Vouched`, never `Confirmed`: it finds no account, earns no code and links no login.
+delegate, not one per scheme. For that delegate, a scheme with no tenant, a read that fails or an address outside its tenant's
+domains vouches for nothing. A vouched address is `Vouched`, never `Confirmed`: it finds no account, earns no code and links no login.
 Refusing the sign-in itself, for an answer outside a tenant's domains, is the app's admission, refused as a page, not
 an error.
 
