@@ -594,7 +594,7 @@ internal static class InboundRootIsolation
                     : Is(only, "*", Owned(printed, type, "NULLIF(levee_scope(), ''::text)"), [column], platform, scope) ? (new(RootLevel.Scope, column, false), "")
                     : Is(only, "*", Owned(printed, type, Partition), [column], platform, scope)
                         ? (new(RootLevel.Partition, column, false), "")
-                    : (null, "its levee_scope policy isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes");
+                    : (null, "its levee_scope policy isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes");
             case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_parent_write" } write]:
                 return Is(read, "r", Owned(printed, type, "NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)"), [column], platform, parent)
                     && Is(write, "*", [Writes], [], platform)

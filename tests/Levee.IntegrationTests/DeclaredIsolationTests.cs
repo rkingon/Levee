@@ -140,6 +140,19 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
             await AsAppAsync(scope, $"""insert into declared_guids values (gen_random_uuid(), '{acme}', 'written')""");
     }
 
+    [Theory]
+    [InlineData(true, "uuid")]
+    [InlineData(false, "text")]
+    public void A_scope_is_compared_as_the_column_its_conversion_stores_it_in(bool storedAsGuid, string stored)
+    {
+        using var db = new ConvertedDb(new DbContextOptionsBuilder<ConvertedDb>().UseNpgsql().Options, storedAsGuid);
+
+        var (_, _, _, columnType) = Assert.Single(EntityFrameworkCore.DeclaredIsolation.Of(db.Model));
+
+        Assert.Equal(stored, columnType);
+        Assert.Equal(storedAsGuid, LeveeSchema.DeclaredIsolation(db.Model).Contains("\"Tenant\"::text = nullif(", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void A_migration_with_no_target_model_is_told_to_have_one_and_one_declaring_nothing_adds_nothing()
     {
@@ -177,9 +190,9 @@ public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFix
     [InlineData("shared", "its policy isn't scope isolation on Tenant")]
     [InlineData("another column", "its policy isn't scope isolation on Tenant")]
     [InlineData("declared guid", null)]
-    [InlineData("cast guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows")]
+    [InlineData("cast guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)")]
     // A Guid's column made text, compared without regard to case: two spellings of a key would share its rows.
-    [InlineData("text guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows")]
+    [InlineData("text guid", "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)")]
     public async Task The_start_holds_the_table_to_the_policy_its_mapping_declares(string installed, string? refusal)
     {
         var table = $"declared_start_{installed.Replace(' ', '_')}";
@@ -325,6 +338,32 @@ internal sealed class NestedPlan
 internal sealed class NestedDb(DbContextOptions<NestedDb> options) : DbContext(options)
 {
     protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<NestedPlan>(e => e.HasScopeIsolation(p => p.Parent!.Tenant));
+}
+
+/// <summary>A string scope stored as a uuid, or a Guid's stored as text, by HasConversion&lt;T&gt;() alone.</summary>
+internal sealed class ConvertedDb(DbContextOptions<ConvertedDb> options, bool storedAsGuid) : DbContext(options)
+{
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
+        optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, Keyed>();
+
+    public bool StoredAsGuid => storedAsGuid;
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        if (storedAsGuid)
+        {
+            modelBuilder.Entity<Plan>(e => { e.ToTable("converted_plans"); e.Property(p => p.Tenant).HasConversion<Guid>(); e.HasScopeIsolation(p => p.Tenant); });
+        }
+        else
+        {
+            modelBuilder.Entity<GuidPlan>(e => { e.ToTable("converted_plans"); e.Property(p => p.Tenant).HasConversion<string>(); e.HasScopeIsolation(p => p.Tenant); });
+        }
+    }
+
+    private sealed class Keyed : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) => (context.GetType(), ((ConvertedDb)context).StoredAsGuid, designTime);
+    }
 }
 
 internal sealed class NumberedDb(DbContextOptions<NumberedDb> options) : DbContext(options)

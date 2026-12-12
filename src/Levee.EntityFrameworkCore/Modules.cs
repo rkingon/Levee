@@ -77,7 +77,8 @@ internal static class DeclaredIsolation
     /// </summary>
     public static string ColumnType(IReadOnlyProperty property, string owner)
     {
-        var stored = property.GetValueConverter()?.ProviderClrType ?? property.ClrType;
+        // HasConversion<T>() names the provider's type alone, its converter found only once the store's mapping is.
+        var stored = property.GetValueConverter()?.ProviderClrType ?? property.GetProviderClrType() ?? property.ClrType;
         return stored == typeof(string) ? "text" : stored == typeof(Guid) ? "uuid"
             : throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(owner, property.Name, stored.Name));
     }

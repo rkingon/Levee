@@ -103,7 +103,7 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
             + "drop policy levee_scope on lines;\n"
             + "create policy levee_scope on lines using (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::text) "
             + "with check (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::text);\nreset search_path;",
-            "public, pg_catalog", "isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes"
+            "public, pg_catalog", "isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes"
         },
         {
             $"create table lines (id uuid primary key);\n{LeveeSchema.Shared("lines")}\n"
@@ -116,12 +116,12 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
             + "drop policy levee_scope on lines;\ncreate policy levee_scope on lines "
             + "using (public.levee_platform() or tenant::text = nullif(split_part(public.levee_scope(), ':', 1), '')) "
             + "with check (public.levee_platform() or tenant::text = nullif(split_part(public.levee_scope(), ':', 1), ''));",
-            null, "isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes"
+            null, "isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes"
         },
         {
             $"create table lines (id uuid primary key, tenant text not null);\n{LeveeSchema.Isolation("lines", "tenant")}\n"
             + "drop policy levee_scope on lines;\ncreate policy levee_scope on lines using (public.levee_platform() or tenant is not null) with check (public.levee_platform() or tenant is not null);",
-            null, "isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes"
+            null, "isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes"
         },
         {
             // Prints as levee_platform() where evil is first on the search path, the same text as Levee's own.

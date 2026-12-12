@@ -34,6 +34,11 @@ public sealed class HostPartTests
             [System.AttributeUsage(System.AttributeTargets.Parameter | System.AttributeTargets.Property)] public sealed class FromServicesAttribute : System.Attribute { }
             [System.AttributeUsage(System.AttributeTargets.Parameter | System.AttributeTargets.Property)] public sealed class FromBodyAttribute : System.Attribute { }
             [System.AttributeUsage(System.AttributeTargets.Property)] public sealed class BindPropertyAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Parameter | System.AttributeTargets.Property)] public class ModelBinderAttribute : System.Attribute, Microsoft.AspNetCore.Mvc.ModelBinding.IBinderTypeProviderMetadata { public ModelBinderAttribute(System.Type binderType) { } }
+        }
+        namespace Microsoft.AspNetCore.Mvc.ModelBinding
+        {
+            public interface IBinderTypeProviderMetadata { }
         }
         namespace Microsoft.AspNetCore.Mvc.RazorPages.Infrastructure
         {
@@ -42,6 +47,7 @@ public sealed class HostPartTests
         namespace Microsoft.AspNetCore.Mvc.RazorPages
         {
             public abstract class PageModel { public Microsoft.AspNetCore.Http.HttpContext HttpContext => new(); }
+            public abstract class Page { }
             [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class NonHandlerAttribute : System.Attribute { }
         }
         """, "Microsoft.AspNetCore.Routing")).Reference());
@@ -120,6 +126,12 @@ public sealed class HostPartTests
     [InlineData("[Microsoft.AspNetCore.Mvc.RazorPages.Infrastructure.PageModel] public sealed class InvoicesPage { public void OnGetAsync(Principal caller) { } }", true)]
     [InlineData("public sealed class InvoicesPage : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.BindProperty] public Principal? Caller { get; set; } }", true)]
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { [Microsoft.AspNetCore.Mvc.FromBody] public Principal? Caller { get; set; } }", true)]
+    [InlineData("public abstract class Bound<T> : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.BindProperty] public T? Caller { get; set; } } "
+        + "public sealed class InvoicesPage : Bound<SystemPrincipal> { }", true)]
+    // A delegate a binder of its own makes from the request isn't the Host's.
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep([Microsoft.AspNetCore.Mvc.ModelBinder(typeof(object))] Func<Principal?> caller) => caller()?.Subject; }", true)]
+    // Routed both ways: a page model's handler is Razor's whatever MVC is told of it.
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.NonAction] public void OnPost(Principal caller) { } }", true)]
     // The Host's delegate, taken by the constructor or from the container: the caller the Host maps.
     [InlineData("public sealed class InvoicesController(Func<HttpContext, Principal?> caller) : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep() => caller(HttpContext)?.Subject; }", false)]
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep([Microsoft.AspNetCore.Mvc.FromServices] Func<HttpContext, Principal?> caller) => caller(HttpContext)?.Subject; }", false)]
@@ -144,6 +156,19 @@ public sealed class HostPartTests
         {
             Assert.Contains("in a Host part, deciding there who a request's caller is", Message(Assert.Single(output.Errors)), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task A_page_whose_model_is_another_assemblys_is_judged_by_that_models_handlers()
+    {
+        var shared = await Probe.CompileAsync("", "namespace Acme.Shared;\npublic class InvoicesModel : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public void OnPost(Levee.Principal caller) { } }",
+            "Acme.Shared", [GeneratorTests.Levee, await AspNet.Value]);
+
+        var output = await Compile("HostPart", "Acme.Billing.Host",
+            "namespace Acme.Billing.Host;\npublic sealed class Invoices : Microsoft.AspNetCore.Mvc.RazorPages.Page { public Acme.Shared.InvoicesModel Model => new(); }", shared.Reference());
+
+        Assert.StartsWith("The handler InvoicesModel.OnPost's caller, a Principal ASP.NET binds from the request, in a Host part",
+            Message(Assert.Single(output.Errors, e => e.Id == "LEVEE021")), StringComparison.Ordinal);
     }
 
     [Theory]

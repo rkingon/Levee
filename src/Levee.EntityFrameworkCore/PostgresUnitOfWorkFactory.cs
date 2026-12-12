@@ -876,7 +876,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(declared.ClrType.Name, table, column,
                     isolation is null ? problem
                     : isolation is { Level: RootLevel.Scope } && isolation.Column == column
-                        ? "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows"
+                        ? "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)"
                     : $"its policy isn't scope isolation on {column}"));
             }
         }
