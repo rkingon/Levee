@@ -82,7 +82,10 @@ public sealed partial class Dispatcher
         catch (Exception e)
         {
             LogKeepFailed(log, e, descriptor.Name);
+            Telemetry.CacheWrite(descriptor.Name, stored: false, log);
+            return;
         }
+        Telemetry.CacheWrite(descriptor.Name, stored: true, log);
     }
 
     // The kept reads being filled in this process, by key: a miss of one waits for it rather than running the read again.

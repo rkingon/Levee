@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Text.Json;
 
 namespace Levee.IntegrationTests;
@@ -12,6 +13,8 @@ internal sealed class Traced : IDisposable
 {
     private readonly ActivityListener _listener;
     private readonly ConcurrentQueue<Activity> _ended = new();
+    private readonly MeterListener _metrics = new();
+    private readonly ConcurrentQueue<Measured> _measured = new();
 
     public Traced()
     {
@@ -22,6 +25,32 @@ internal sealed class Traced : IDisposable
             ActivityStopped = _ended.Enqueue,
         };
         ActivitySource.AddActivityListener(_listener);
+        _metrics.InstrumentPublished = (instrument, listener) =>
+        {
+            if (instrument.Meter.Name == LeveeTelemetry.MeterName)
+            {
+                listener.EnableMeasurementEvents(instrument);
+            }
+        };
+        _metrics.SetMeasurementEventCallback<double>((instrument, value, tags, _) => _measured.Enqueue(Measure(instrument, value, tags)));
+        _metrics.SetMeasurementEventCallback<long>((instrument, value, tags, _) => _measured.Enqueue(Measure(instrument, value, tags)));
+        _metrics.Start();
+    }
+
+    /// <summary>What Levee's meter recorded while one of the trace's spans was current.</summary>
+    public IReadOnlyList<Measured> MeasuredIn(ActivityTraceId trace, string instrument) => [.. _measured.Where(m => m.Trace == trace && m.Instrument == instrument)];
+
+    /// <summary>What Levee's meter recorded while <paramref name="span"/> was current: a job's run, whose trace is its own.</summary>
+    public IReadOnlyList<Measured> MeasuredUnder(Activity span, string instrument) => [.. _measured.Where(m => m.Trace == span.TraceId && m.Span == span.SpanId && m.Instrument == instrument)];
+
+    private static Measured Measure(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
+    {
+        var named = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var tag in tags)
+        {
+            named[tag.Key] = tag.Value;
+        }
+        return new Measured(instrument.Name, value, named, Activity.Current?.TraceId, Activity.Current?.SpanId);
     }
 
     /// <summary>A root of the test's own, current in its flow from here: what it dispatches is in this trace.</summary>
@@ -48,5 +77,11 @@ internal sealed class Traced : IDisposable
 
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
 
-    public void Dispose() => _listener.Dispose();
+    public void Dispose()
+    {
+        _listener.Dispose();
+        _metrics.Dispose();
+    }
 }
+
+internal sealed record Measured(string Instrument, double Value, IReadOnlyDictionary<string, object?> Tags, ActivityTraceId? Trace, ActivitySpanId? Span);
