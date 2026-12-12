@@ -64,15 +64,15 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
             return await ShowAsync("That provider isn't offered here now, so the login wasn't added.");
         }
         // Taken only where it's kept: the same login attached to this account before keeps what it first said.
-        var said = provisionings.Provisioned(scheme) && !await provisionings.RecordedAsync(user.Id, scheme.Name, info.ProviderKey, HttpContext.RequestAborted)
-            ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims)
-            : null;
+        var provisioning = provisionings.Provisioned(scheme) && !await provisionings.RecordedAsync(user.Id, scheme.Name, info.ProviderKey, HttpContext.RequestAborted);
+        var said = provisioning ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims) : null;
         if (said is not null && SignInEvidence.TooLarge(said))
         {
             return await ShowAsync($"That {scheme.DisplayName} login said more than can be kept here, so it wasn't added.");
         }
         var login = new UserLoginInfo(info.LoginProvider, info.ProviderKey, scheme.DisplayName);
-        if (!await accounts.AttachAsync(user, scheme, login, evidence.Answer(info), HttpContext.RequestAborted, said))
+        if (!await accounts.AttachAsync(user, scheme, login, evidence.Answer(info), HttpContext.RequestAborted, said,
+            provisioning ? evidence.Said(scheme.Name, info.Principal) : null))
         {
             return await ShowAsync($"That {scheme.DisplayName} login is another account's, so it wasn't added.");
         }

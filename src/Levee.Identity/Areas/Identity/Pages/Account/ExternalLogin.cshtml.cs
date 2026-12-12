@@ -67,9 +67,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         var holder = await schemes.HolderAsync(scheme, info.ProviderKey, ct) is { } held ? await users.FindByIdAsync(held) : null;
         // What the provider said: kept with the sign-in it proves for the app's decision at every issuance, and with a login
         // the app provisions until its provisioning is recorded. Taken only where one of them needs it.
-        var needed = decisions.Declared
-            || provisionings.Provisioned(scheme) && (holder is null || !await provisionings.RecordedAsync(holder.Id, scheme.Name, info.ProviderKey, ct));
-        var evidence = needed ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims) : null;
+        var provisioning = provisionings.Provisioned(scheme) && (holder is null || !await provisionings.RecordedAsync(holder.Id, scheme.Name, info.ProviderKey, ct));
+        var evidence = decisions.Declared || provisioning ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims) : null;
+        // Read from the provider's own answer, as it came: what the tenant's trust is asked about before it's provisioned,
+        // taken with the evidence so a scheme provisioned before the person's choice still has it.
+        var address = evidence is not null && scheme.Supplied is not null ? answers.Said(scheme.Name, info.Principal) : null;
         if (evidence is not null && SignInEvidence.TooLarge(evidence))
         {
             LogTooLarge(log, info.LoginProvider, SignInEvidence.MostBytes);
@@ -80,15 +82,15 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         if (holder is not null)
         {
             await answers.AnsweredAsync(holder.Id, info, ct);
-            return await HeldAsync(holder, scheme, login, evidence, guest, ct);
+            return await HeldAsync(holder, scheme, login, evidence, address, guest, ct);
         }
         if (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme))
         {
-            return await NewAsync(scheme, login, evidence, answers.Answer(info), guest, direct: true, ct);
+            return await NewAsync(scheme, login, evidence, address, answers.Answer(info), guest, direct: true, ct);
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
         var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, scheme.DisplayName, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority);
+            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority, Address: address);
         var kept = pending.Keep(HttpContext);
         if (!kept && pending.Answer is { Identities: not null } answer)
         {
@@ -110,12 +112,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     /// Signs into the account that holds the login, provisioned first. The guest on this browser holding it (its promotion
     /// stopped after the login was attached) is promoted now, as it would have been.
     /// </summary>
-    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, IdentityUser? guest, CancellationToken ct)
+    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, IdentityUser? guest,
+        CancellationToken ct)
     {
         if (evidence is not null && provisionings.Provisioned(scheme))
         {
             // Attached before its scheme was provisioned, or by an attachment that saw it unprovisioned: provisioned from this sign-in.
-            await provisionings.HoldAsync(holder.Id, scheme, login.ProviderKey, evidence, ct);
+            await provisionings.HoldAsync(holder.Id, scheme, login.ProviderKey, evidence, address, ct);
         }
         var proof = Accounts.Login(login.LoginProvider, login.ProviderKey);
         if (guest is not null && guest.Id == holder.Id)
@@ -156,7 +159,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = Withdrawn;
             return Page();
         }
-        return await NewAsync(scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Evidence, pending.Answer,
+        return await NewAsync(scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Evidence, pending.Address, pending.Answer,
             await accounts.GuestAsync(HttpContext, ct), direct: false, ct);
     }
 
@@ -165,8 +168,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     /// scheme that doesn't ask does straight from its callback (<paramref name="direct"/>), where a concurrent callback that
     /// attached the same login first signs this one in as that account, the login proved just now.
     /// </summary>
-    private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, LoginAnswer? answer, IdentityUser? guest, bool direct,
-        CancellationToken ct)
+    private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, LoginAnswer? answer, IdentityUser? guest,
+        bool direct, CancellationToken ct)
     {
         var provisioned = provisionings.Provisioned(scheme);
         if (provisioned && evidence is null)
@@ -175,11 +178,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = "That sign-in couldn't be held here. Start again from the app.";
             return Page();
         }
-        var said = provisioned ? evidence : null;
+        var (said, vouched) = provisioned ? (evidence, address) : (null, null);
         var proof = Accounts.Login(login.LoginProvider, login.ProviderKey);
         if (guest is not null)
         {
-            if (!await accounts.AttachAsync(guest, scheme, login, answer, ct, said))
+            if (!await accounts.AttachAsync(guest, scheme, login, answer, ct, said, vouched))
             {
                 return Done(SignedIn.NotAllowed);
             }
@@ -194,13 +197,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return Done(SignedIn.NotAllowed);
         }
-        if (!await accounts.AttachAsync(made, scheme, login, answer, ct, said))
+        if (!await accounts.AttachAsync(made, scheme, login, answer, ct, said, vouched))
         {
             // Another account took the login first: the account made for it would have no way in.
             await users.DeleteAsync(made);
             if (direct && await schemes.HolderAsync(scheme, login.ProviderKey, ct) is { } held && await users.FindByIdAsync(held) is { } holder)
             {
-                return await HeldAsync(holder, scheme, login, evidence, guest: null, ct);
+                return await HeldAsync(holder, scheme, login, evidence, address, guest: null, ct);
             }
             Error = "That login was just added to another account. Sign in with it.";
             return Page();
@@ -248,7 +251,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         if (!await accounts.AttachAsync(user, scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Answer, HttpContext.RequestAborted,
-            provisioned ? pending.Evidence : null))
+            provisioned ? pending.Evidence : null, provisioned ? pending.Address : null))
         {
             Error = $"That {pending.Display} login was just added to another account, so it wasn't added to this one.";
             return Page();

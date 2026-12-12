@@ -182,6 +182,42 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_tenant_named_provisioning_is_judged_by_its_partitions_trust_alone_and_written_once_that_read_is_held_there()
+    {
+        var db = await DatabaseAsync();
+        var (provider, keys, subject, partition) = (Provider(), Keys(), Guid.NewGuid().ToString("N"), TenantKey());
+        var name = Levee.SchemeName.Of(partition, Guid.NewGuid());
+        Supply(name, provider);
+        ProvisionedSchemes.Bindings[name] = (partition, true);
+        var domain = ProvisionedSchemes.Domains[name] = Domain();
+        SuppliedTrust.Domains[name] = [domain];
+        // Its trust read made for "sso:<name>", no tenant's scope, until the app's fixed.
+        TenantSchemes.Misread[name] = true;
+        await using var app = await HostAsync(db, m => Codes(m
+            .ExternalLogins(n => new ReadTenantScheme(n), (SuppliedProvider p) => Bound(Scheme(p)))
+            .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustTenantDomain(scheme, DomainOf(address)))
+            .Provisions(first => new ProvisionMember(first.Partition, first.Subject, first.ProviderKey))), services: Reaching(keys, provider));
+        await FoundedAsync(app, partition);
+
+        var misread = await SignInWithAsync(app, provider, name, subject, At(name, subject));
+        var account = (await HolderOfAsync(app, name, subject))!;
+        await SettledAsync(db, account);
+        await SweepAsync(app);
+        var unwritten = Effects(partition, account);
+        var asked = SuppliedTrust.Asked.Any(a => a.Scheme == name);
+        TenantSchemes.Misread.TryRemove(name, out _);
+        await SweepAsync(app);
+        await SweepAsync(app);
+
+        Assert.Contains("Your sign-in couldn't be finished just now", misread.Page, StringComparison.Ordinal);
+        Assert.Equal(0, unwritten);
+        Assert.False(asked);
+        Assert.Equal(1, Effects(partition, account));
+        Assert.Contains(SuppliedTrust.Asked, a => a == (name, domain, partition, SignInCaller.Subject));
+        Assert.Equal((true, false), await RecordAsync(db, account, name));
+    }
+
+    [Fact]
     public async Task A_tenant_named_logins_trust_is_read_in_its_partition_alone()
     {
         var db = await DatabaseAsync();

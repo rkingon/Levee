@@ -200,6 +200,27 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         return vouched;
     }
 
+    /// <summary>
+    /// The email a supplied scheme's login says, as <see cref="SignInMethods.EmailVouchedBy{TOperation}"/> reads it from the
+    /// provider's own principal and sign-in keeps it; null where it says none or the delegate threw.
+    /// </summary>
+    public string? Said(string provider, ClaimsPrincipal principal)
+    {
+        if (methods.SuppliedVouches is not { } supplied)
+        {
+            return null;
+        }
+        try
+        {
+            return Addresses.Normalize(CodeChannel.Email, supplied.Email(provider, principal));
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogVouchFailed(log, e, provider);
+            return null;
+        }
+    }
+
     private string? Said(Func<ClaimsPrincipal, string?> email, Kept row)
     {
         try
@@ -225,22 +246,10 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         {
             throw new InvalidOperationException(SignInRunTime.VouchedInParentWrite.Format(writing.Name, supplied.Operation.Name));
         }
-        Result<bool> answered;
+        bool resolves;
         try
         {
-            if (await schemes.SuppliedNowAsync(row.Provider, ct) is null)
-            {
-                return null;
-            }
-            var operation = supplied.Make(row.Provider, email);
-            if (operation?.GetType() != supplied.Operation)
-            {
-                LogTrustMisplaced(log, operation?.GetType().Name ?? "null", supplied.Operation.Name);
-                return null;
-            }
-            // A scheme naming its tenant is trusted by that tenant alone: a read the app makes for another scope is refused before it runs.
-            var trusted = await dispatcher.SendScopedAsync(operation, SignInCaller.Principal, ct, SchemeName.PartitionOf(row.Provider));
-            answered = trusted.IsSuccess ? trusted.Value.Value : trusted.Error;
+            resolves = await schemes.SuppliedNowAsync(row.Provider, ct) is not null;
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -248,12 +257,39 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
             LogTrustThrew(log, e, supplied.Operation.Name, row.Provider);
             return null;
         }
-        if (!answered.IsSuccess)
+        return resolves && await TrustsAsync(supplied, row.Provider, email, ct) == true ? email : null;
+    }
+
+    /// <summary>
+    /// The app's trust read (<see cref="SignInMethods.EmailVouchedBy{TOperation}"/>) for <paramref name="email"/> said by a login of
+    /// <paramref name="provider"/>, sent now as the system: null where it couldn't be made or read.
+    /// </summary>
+    public async Task<bool?> TrustsAsync(SignInMethods.SuppliedVouch supplied, string provider, string email, CancellationToken ct)
+    {
+        Result<bool> answered;
+        try
         {
-            LogTrustFailed(log, supplied.Operation.Name, row.Provider, answered.Error.Code, answered.Error.Message);
+            var operation = supplied.Make(provider, email);
+            if (operation?.GetType() != supplied.Operation)
+            {
+                LogTrustMisplaced(log, operation?.GetType().Name ?? "null", supplied.Operation.Name);
+                return null;
+            }
+            // A scheme naming its tenant is trusted by that tenant alone: a read the app makes for another scope is refused before it runs.
+            var trusted = await dispatcher.SendScopedAsync(operation, SignInCaller.Principal, ct, SchemeName.PartitionOf(provider));
+            answered = trusted.IsSuccess ? trusted.Value.Value : trusted.Error;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            LogTrustThrew(log, e, supplied.Operation.Name, provider);
             return null;
         }
-        return answered.Value ? email : null;
+        if (!answered.IsSuccess)
+        {
+            LogTrustFailed(log, supplied.Operation.Name, provider, answered.Error.Code, answered.Error.Message);
+            return null;
+        }
+        return answered.Value;
     }
 
     private sealed class Kept

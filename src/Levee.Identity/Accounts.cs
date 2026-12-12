@@ -364,7 +364,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
-    /// a scheme still offered, a confirmed address no provider is routed for, a password a declared second factor can follow):
+    /// a scheme still offered whose login's provisioning isn't waiting, a confirmed address no provider is routed for, a
+    /// password a declared second factor can follow):
     /// the count and the removal under one lock per account, so two pages removing the last two at once leave one. False when
     /// it stays.
     /// </summary>
@@ -382,11 +383,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         var logins = 0;
         if (methods.ExternalDeclared)
         {
-            // Resolved under the lock, as the rest is counted: a provider withdrawn while this waited is no way in.
+            // Resolved under the lock, as the rest is counted: a provider withdrawn while this waited is no way in, nor a
+            // login whose sign-in would wait on its provisioning.
             foreach (var login in await users.GetLoginsAsync(current))
             {
                 if ((way is not Way.External gone || (login.LoginProvider, login.ProviderKey) != (gone.Provider, gone.Key))
-                    && await schemes.FindAsync(login.LoginProvider, ct) is not null)
+                    && await schemes.FindAsync(login.LoginProvider, ct) is { } scheme
+                    && await provisionings.SatisfiedAsync(current.Id, scheme, login.ProviderKey, ct))
                 {
                     logins++;
                 }
@@ -420,9 +423,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <paramref name="login"/> of <paramref name="scheme"/> added to <paramref name="user"/> with the provider's
     /// <paramref name="answer"/> it came with, and for a scheme the app provisions, its provisioning waiting with what the
     /// provider said (<paramref name="said"/>, which such a scheme's attachment has unless the account's login was recorded
-    /// before): all or none. False when the login is another account's, or its scheme's name another provider's.
+    /// before) and the email it said (<paramref name="address"/>): all or none. False when the login is another account's, or
+    /// its scheme's name another provider's.
     /// </summary>
-    public async Task<bool> AttachAsync(IdentityUser user, OfferedScheme scheme, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct, string? said = null)
+    public async Task<bool> AttachAsync(IdentityUser user, OfferedScheme scheme, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct, string? said = null,
+        string? address = null)
     {
         var provisioned = provisionings.Provisioned(scheme);
         if (provisioned && said is null && !await provisionings.RecordedAsync(user.Id, scheme.Name, login.ProviderKey, ct))
@@ -437,7 +442,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         await evidence.AttachedAsync(user.Id, login, answer, ct);
         if (provisioned)
         {
-            await provisionings.HoldAsync(user.Id, scheme, login.ProviderKey, said, ct);
+            await provisionings.HoldAsync(user.Id, scheme, login.ProviderKey, said, address, ct);
         }
         await transaction.CommitAsync(ct);
         return true;
