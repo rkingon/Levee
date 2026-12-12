@@ -83,6 +83,8 @@ public sealed class AgentToolsTests : IAsyncLifetime
                 {LeveeSchema.Isolation("drive_connections", "Tenant")}
                 create table onboarding_checklists ("Id" uuid primary key, "Tenant" text not null, "Title" text not null, "Done" boolean not null);
                 {LeveeSchema.Isolation("onboarding_checklists", "Tenant")}
+                create table sign_on_providers ("Id" uuid primary key, "Tenant" text not null, "Issuer" text not null, "ClientId" text not null, "Client" bytea);
+                {LeveeSchema.Isolation("sign_on_providers", "Tenant")}
                 {LeveeSchema.HoldAggregates(AppModel())}
                 """,
         });
