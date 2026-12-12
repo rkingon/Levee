@@ -389,13 +389,14 @@ public Task<PlayerView?> ShowAsync(Guid id, CancellationToken ct) =>
 ```
 <!-- end-snippet -->
 
-Right: it sends the operation through `Levee.Client`, registered with the Contracts project's catalog, the signed-in
-user's credentials forwarded by a handler, so the platform makes the caller:
+Right: it sends the operation through `Levee.Client`, registered with the web's catalog (every Contracts project it
+references, [LEVEE188](#levee188-a-webs-client-sends-every-contracts-catalog-it-references)), the signed-in user's
+credentials forwarded by a handler, so the platform makes the caller:
 
 <!-- snippet: web-client -->
 ```csharp
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```
@@ -3709,3 +3710,39 @@ renders.
 ```
 
 What each kind of region shows first is in [Fragments](web.md#fragments).
+
+## LEVEE188: A web's client sends every Contracts catalog it references
+
+A web's client finds each operation it sends in the catalog it was given, and one that isn't there is
+`operation.unknown`, refused as it's sent, never by the build. A web that references a module's Contracts beside the
+app's sends both, so a client typed by one of them (a Contracts project's `LeveeCatalog.Catalog`) compiles and then
+refuses every operation of the other. So in a Web project that references more than one Contracts catalog, one of them
+given to `AddLeveeClient` or a `LeveeClient` is refused. A web that runs is generated `LeveeWebCatalog.Catalog`
+(`using Levee.Generated;`), every public operation of every Contracts project it references, composed from the catalog
+each already publishes; a shared Web project has none, as it can't know which webs reference it, so one that registers
+the client takes the catalog as a parameter, each web passing its own.
+
+Wrong, in a web that references `Examples.Billing.Contracts` too:
+
+<!-- snippet: levee188-wrong -->
+```csharp
+// The web references Examples.Billing.Contracts too: its operations would be refused as they're sent.
+services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform);
+```
+<!-- end-snippet -->
+
+Right:
+
+<!-- snippet: web-client -->
+```csharp
+// The platform is reached only through its typed client, and the signed-in user's token goes with each call.
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+    .AddHttpMessageHandler<ForwardAccessToken>();
+builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+```
+<!-- end-snippet -->
+
+Only what's provably short is judged: a web referencing one catalog sends all of it, a catalog read for what it lists
+(`LeveeCatalog.Catalog.All`) types no client, and one passed through a method of the app's own (a shared project's
+`AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
+is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.

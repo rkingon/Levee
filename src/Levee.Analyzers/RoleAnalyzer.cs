@@ -105,12 +105,12 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
             }
             if (web && assembly.Name is "Levee.AspNetCore" or "Levee.Mcp")
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebHosts, Location.None, assembly.Name));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebHosts, Location.None, assembly.Name, Descriptors.WebClientRegistration(context.Compilation)));
                 continue;
             }
             if (web && ReachesData(assembly.Name))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name, Descriptors.WebClientRegistration(context.Compilation)));
                 continue;
             }
             if (web && Retries.Any(r => assembly.Name == r || assembly.Name.StartsWith(r + ".", StringComparison.Ordinal)) && !allowed.Any(a => Matches(a, assembly.Name)))

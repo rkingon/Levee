@@ -637,22 +637,23 @@ internal static partial class GenerateWeb
             string[] usings =
             [
                 "Levee.Client",
+                "Levee.Generated",
                 "Levee.Web",
-                Contracts,
                 $"{Contracts}.Health",
                 .. Public ? Array.Empty<string>() : [$"{App.Name}.{Shared}"],
                 $"{Project}.Components",
             ];
             var client = Public
                 ? """
-                    // The platform, reached only through its typed client. A public site sends as no one, so its writes carry no key and
-                    // are sent once.
-                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);
+                    // The platform, reached only through its typed client, over every Contracts project the web references. A public site
+                    // sends as no one, so its writes carry no key and are sent once.
+                    builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);
                     """
                 : SignsIn
                 ? """
-                    // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
-                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
+                    // The platform, reached only through its typed client, over every Contracts project the web references, each call as
+                    // the page's caller: the token their sign-in holds goes with it.
+                    builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
                     // Who the page's caller is: the Host's own sign-in (Levee.Identity), in Development too, where dev's Host answers over
                     // http (Identity:Authority, ClientId, ClientSecret), the session's tokens refreshed as it goes on and revoked as it signs out.
@@ -660,8 +661,9 @@ internal static partial class GenerateWeb
                     builder.Services.AddAuthorization();
                     """
                 : $$"""
-                    // The platform, reached only through its typed client, each call as the page's caller: the token their sign-in holds goes with it.
-                    builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
+                    // The platform, reached only through its typed client, over every Contracts project the web references, each call as
+                    // the page's caller: the token their sign-in holds goes with it.
+                    builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();
                     builder.Services.AddTransient<ForwardCredentials>();
                     // Who the page's caller is: Development's sign-in (/_levee/sign-in, no password), which refuses to start outside
                     // Development, its fields the claims the Host's Authentication.Principal reads, as the identity provider's token

@@ -25,7 +25,9 @@ public sealed partial class SnippetTests
 
         // As the project's ImplicitUsings has them, on a line of their own before the file's.
         // As the solution builds its projects: nullable on, every warning an error.
-        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
+        // A shape only wrong beside another project (a module's Contracts) gets one, as small as the shape needs.
+        MetadataReference[] beside = Beside().Match(source) is { Success: true } other ? [await ContractsBeside(other.Groups["assembly"].Value)] : [];
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true), ImplicitUsings + "\n" + source, "Wrong", [.. ReferencesOf(role), .. beside]);
 
         // A shape no rule can judge (where an invariant lives) compiles clean, so the page shows code that runs, wrong for the reason it gives.
         if (rule == Nothing)
@@ -65,6 +67,22 @@ public sealed partial class SnippetTests
 
     [GeneratedRegex(@"\A// fires: (?<rule>LEVEE\d{3}|nothing)\r?\n// role: (?<role>\w+)\r?\n")]
     private static partial Regex Header();
+
+    [GeneratedRegex(@"\A// fires: [^\n]*\n// role: [^\n]*\n// beside: (?<assembly>[\w.]+)\r?\n")]
+    private static partial Regex Beside();
+
+    /// <summary>A Contracts project of one public operation, named <paramref name="assembly"/>.</summary>
+    private static async Task<MetadataReference> ContractsBeside(string assembly)
+    {
+        var output = await Probe.CompileAsync("Contracts", $$"""
+            namespace {{assembly}}
+            {
+                [Levee.Operation("beside.ping", "member", Platform = true)] public sealed record Ping : Levee.IOperation<int>;
+            }
+            """, assembly, GeneratorTests.Levee);
+        Assert.Empty(output.Errors);
+        return output.Reference();
+    }
 
     /// <summary>
     /// What the example project of <paramref name="role"/> compiles against, as its build wrote it: a wrong shape sees what a
