@@ -629,7 +629,8 @@ internal static partial class GenerateForm
             "date" => " type=\"date\"",
             "time" => " type=\"time\"",
             "datetime" => " type=\"datetime-local\"",
-            "value" when f.Format == "email" => " type=\"email\"",
+            // Never type="email": the browser's own check refuses a mailbox not in ASCII, which the contract may take.
+            "value" when f.Format == "email" => " type=\"text\" inputmode=\"email\" autocomplete=\"email\" autocapitalize=\"off\" spellcheck=\"false\"",
             "value" when f.Format == "uri" => " type=\"url\"",
             _ => "",
         };
