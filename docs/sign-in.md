@@ -974,7 +974,7 @@ never `[Cached]`, of no one's scope or in the scope its scheme says, granted to 
 the address, and one that takes the whole address rather than its domain marks it `[property: Personal]`. A write at a parent's level can't send it, so a person's
 addresses read there, where a supplied login would be judged, are refused, with the fix in the log.
 
-Vouching refuses no sign-in by a login an account already holds. A login's first sign-in by a scheme the app provisions
+Vouching refuses no sign-in by a login an account holds and whose provisioning, if any, is done. A login's first sign-in by a scheme the app provisions
 is judged by this trust before its write runs, the address its provider answered then, and refused if it isn't vouched
 for ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)); with `EmailVouchedBy` taken out, the
 write alone judges it, waiting ones included. Refusing a sign-in whose answer is outside its tenant's domains is the app's admission: its
