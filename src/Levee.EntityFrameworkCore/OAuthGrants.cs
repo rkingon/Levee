@@ -359,7 +359,7 @@ internal static class OAuthGrantStoreChecks
 /// sealing what it opens; outside Development, kept where every node reads it and under an application name of the app's,
 /// not its directory.
 /// </summary>
-internal sealed class OAuthKeyRingAtStart : IStartCheck
+internal sealed class OAuthKeyRingAtStart : ILeveeStartCheck
 {
     public static readonly OAuthKeyRingAtStart Instance = new();
 

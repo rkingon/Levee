@@ -566,7 +566,7 @@ internal sealed class JobEndHook(JobEndings endings) : IJobDiscardHandler
 }
 
 /// <summary>Each process's input that declares a discard, as a Host starts: LEVEE123 again, for an assembly the build didn't judge.</summary>
-internal sealed class ProcessDiscardsAtStart : IStartCheck
+internal sealed class ProcessDiscardsAtStart : ILeveeStartCheck
 {
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<string>>([.. JobDiscards.ProcessRefusals(services.GetRequiredService<OperationCatalog>(), services.GetRequiredService<ProcessInputs>().Inputs)]);
