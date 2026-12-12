@@ -50,6 +50,8 @@ public sealed class BriefTests
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
         ["Levee.LeveeSettingsAttribute"] = Generated,
         ["Levee.LeveeCredentialAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.LeveeModuleModelAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
     };
 
     private static readonly IReadOnlyList<Brief.PublicType> Types = Brief.Types();

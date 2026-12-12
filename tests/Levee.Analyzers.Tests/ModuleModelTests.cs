@@ -35,7 +35,7 @@ public sealed class ModuleModelTests
             [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration, await Ef.Value, .. more]);
 
     private const string Mapping = """
-        namespace Shop.Billing.Adapters;
+        namespace Acme.Billing.Adapters;
         internal static class BillingModel
         {
             [ModuleModel]
@@ -43,7 +43,7 @@ public sealed class ModuleModelTests
         }
         """;
 
-    internal static async Task<MetadataReference> Module(string assembly = "Shop.Billing.Adapters")
+    internal static async Task<MetadataReference> Module(string assembly = "Acme.Billing.Adapters")
     {
         var module = await Compile("Adapter", assembly, Mapping);
         Assert.Empty(module.Errors);
@@ -51,8 +51,8 @@ public sealed class ModuleModelTests
     }
 
     private const string Context = """
-        namespace Shop.Adapters;
-        public sealed class ShopDb : DbContext
+        namespace Acme.Adapters;
+        public sealed class AcmeDb : DbContext
         {
             protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.MapModules();
         }
@@ -61,16 +61,16 @@ public sealed class ModuleModelTests
     [Fact]
     public async Task A_modules_model_is_published_for_the_apps_context_and_mapped_where_its_project_references_it()
     {
-        var module = await Compile("Adapter", "Shop.Billing.Adapters", Mapping);
-        var app = await Compile("Adapter", "Shop.Adapters", Context, module.Reference());
+        var module = await Compile("Adapter", "Acme.Billing.Adapters", Mapping);
+        var app = await Compile("Adapter", "Acme.Adapters", Context, module.Reference());
 
         Assert.Empty(module.Errors);
-        Assert.Contains("[assembly: global::Levee.EntityFrameworkCore.LeveeModuleModel(typeof(global::Levee.Generated.LeveeModule_Shop_Billing_Adapters_",
+        Assert.Contains("[assembly: global::Levee.EntityFrameworkCore.LeveeModuleModel(typeof(global::Levee.Generated.LeveeModule_Acme_Billing_Adapters_",
             module.Generated("Levee.Modules.g.cs"), StringComparison.Ordinal);
-        Assert.Contains("global::Shop.Billing.Adapters.BillingModel.Map(modelBuilder);", module.Generated("Levee.Modules.g.cs"), StringComparison.Ordinal);
+        Assert.Contains("global::Acme.Billing.Adapters.BillingModel.Map(modelBuilder);", module.Generated("Levee.Modules.g.cs"), StringComparison.Ordinal);
         // LEVEE002 accepts the reference: it's for the module's model, which the context maps.
         Assert.Empty(app.Errors);
-        Assert.Contains("[assembly: global::Levee.EntityFrameworkCore.LeveeMapsModule(typeof(global::Levee.Generated.LeveeModule_Shop_Billing_Adapters_",
+        Assert.Contains("[assembly: global::Levee.EntityFrameworkCore.LeveeMapsModule(typeof(global::Levee.Generated.LeveeModule_Acme_Billing_Adapters_",
             app.Generated("Levee.Modules.g.cs"), StringComparison.Ordinal);
     }
 
@@ -87,7 +87,7 @@ public sealed class ModuleModelTests
     [InlineData("file static class M { [ModuleModel] internal static void Map(ModelBuilder modelBuilder) { } }", true)]
     public async Task A_modules_model_is_internal_static_and_takes_the_ModelBuilder(string declaration, bool refused)
     {
-        var output = await Compile("Adapter", "Shop.Billing.Adapters", "namespace Shop.Billing.Adapters;\n" + declaration);
+        var output = await Compile("Adapter", "Acme.Billing.Adapters", "namespace Acme.Billing.Adapters;\n" + declaration);
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused, output.Ids.Contains("LEVEE185"));
@@ -98,7 +98,7 @@ public sealed class ModuleModelTests
     [InlineData("Composition")]
     public async Task A_modules_model_outside_an_Adapter_project_is_refused(string role)
     {
-        var output = await Compile(role, "Shop.Billing." + role, Mapping.Replace("Shop.Billing.Adapters", "Shop.Billing", StringComparison.Ordinal));
+        var output = await Compile(role, "Acme.Billing." + role, Mapping.Replace("Acme.Billing.Adapters", "Acme.Billing", StringComparison.Ordinal));
 
         var error = Assert.Single(output.Errors, e => e.Id == "LEVEE185");
         Assert.Contains($"BillingModel.Map is marked [ModuleModel], but it's in a {role} project", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
@@ -107,9 +107,9 @@ public sealed class ModuleModelTests
     [Fact]
     public async Task An_Adapter_referencing_another_that_publishes_no_model_is_still_refused()
     {
-        var other = await Compile("Adapter", "Shop.Stripe.Adapters", "namespace Shop.Stripe.Adapters;\ninternal static class Nothing { }");
+        var other = await Compile("Adapter", "Acme.Stripe.Adapters", "namespace Acme.Stripe.Adapters;\ninternal static class Nothing { }");
 
-        var app = await Compile("Adapter", "Shop.Adapters", "namespace Shop.Adapters;\npublic sealed class ShopDb : DbContext { }", other.Reference());
+        var app = await Compile("Adapter", "Acme.Adapters", "namespace Acme.Adapters;\npublic sealed class AcmeDb : DbContext { }", other.Reference());
 
         Assert.Contains("LEVEE002", app.Ids);
     }
@@ -125,13 +125,13 @@ public sealed class ModuleModelTests
     [InlineData("protected override void OnModelCreating(ModelBuilder modelBuilder) { base.OnModelCreating(modelBuilder); modelBuilder.MapModules(); }", false)]
     public async Task The_apps_context_maps_the_module_on_the_ModelBuilder_its_OnModelCreating_is_given(string body, bool refused)
     {
-        var output = await Compile("Adapter", "Shop.Adapters", $"namespace Shop.Adapters;\npublic sealed class ShopDb : DbContext\n{{\n{body}\n}}", await Module());
+        var output = await Compile("Adapter", "Acme.Adapters", $"namespace Acme.Adapters;\npublic sealed class AcmeDb : DbContext\n{{\n{body}\n}}", await Module());
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused, output.Ids.Contains("LEVEE186"));
         if (refused)
         {
-            Assert.Contains("Shop.Adapters references Shop.Billing.Adapters, a module's Adapters, and ShopDb doesn't map its model",
+            Assert.Contains("Acme.Adapters references Acme.Billing.Adapters, a module's Adapters, and AcmeDb doesn't map its model",
                 Assert.Single(output.Errors, e => e.Id == "LEVEE186").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
         }
     }
@@ -139,13 +139,13 @@ public sealed class ModuleModelTests
     [Fact]
     public async Task A_context_inheriting_its_mapping_and_a_librarys_separate_store_need_no_call_of_their_own()
     {
-        var output = await Compile("Adapter", "Shop.Adapters", """
-            namespace Shop.Adapters;
-            public abstract class ShopModel : DbContext
+        var output = await Compile("Adapter", "Acme.Adapters", """
+            namespace Acme.Adapters;
+            public abstract class AcmeModel : DbContext
             {
                 protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.MapModules();
             }
-            public sealed class ShopDb : ShopModel { }
+            public sealed class AcmeDb : AcmeModel { }
             [SeparateContext("OpenIddict")]
             public sealed class IdentityDb : DbContext { }
             """, await Module());
@@ -157,30 +157,30 @@ public sealed class ModuleModelTests
     public async Task A_module_referenced_by_an_Adapter_with_no_context_is_mapped_by_none_where_the_app_composes()
     {
         var module = await Module();
-        var stripe = await Compile("Adapter", "Shop.Stripe.Adapters", "namespace Shop.Stripe.Adapters;\ninternal static class Nothing { }", module);
-        var app = await Compile("Adapter", "Shop.Adapters", """
+        var stripe = await Compile("Adapter", "Acme.Stripe.Adapters", "namespace Acme.Stripe.Adapters;\ninternal static class Nothing { }", module);
+        var app = await Compile("Adapter", "Acme.Adapters", """
             using Microsoft.Extensions.DependencyInjection;
-            namespace Shop.Adapters;
-            public sealed class ShopDb : DbContext { }
-            public static class ShopStore
+            namespace Acme.Adapters;
+            public sealed class AcmeDb : DbContext { }
+            public static class AcmeStore
             {
-                public static IServiceCollection AddShopStore(this IServiceCollection services) => services.AddLeveePostgres<ShopDb>();
+                public static IServiceCollection AddAcmeStore(this IServiceCollection services) => services.AddLeveePostgres<AcmeDb>();
             }
             """);
         Assert.Empty(stripe.Errors);
         Assert.DoesNotContain(stripe.Compilation.SyntaxTrees, t => t.FilePath.EndsWith("Levee.Modules.g.cs", StringComparison.Ordinal));
         Assert.Empty(app.Errors);
 
-        var composition = await Compile("Composition", "Shop.Composition", "namespace Shop.Composition;\ninternal static class Nothing { }", app.Reference(), stripe.Reference(), module);
+        var composition = await Compile("Composition", "Acme.Composition", "namespace Acme.Composition;\ninternal static class Nothing { }", app.Reference(), stripe.Reference(), module);
 
         Assert.Contains(composition.Errors, e => e.Id == "LEVEE186" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)
-            .StartsWith("Shop.Composition composes Shop.Billing.Adapters, a module's Adapters, and no context it composes maps", StringComparison.Ordinal));
+            .StartsWith("Acme.Composition composes Acme.Billing.Adapters, a module's Adapters, and no context it composes maps", StringComparison.Ordinal));
     }
 
     [Fact]
     public async Task A_modules_Adapters_mapping_another_modules_with_a_context_of_its_own_compiles()
     {
-        var output = await Compile("Adapter", "Shop.Ledger.Adapters", Mapping.Replace("Shop.Billing.Adapters", "Shop.Ledger.Adapters", StringComparison.Ordinal) + """
+        var output = await Compile("Adapter", "Acme.Ledger.Adapters", Mapping.Replace("Acme.Billing.Adapters", "Acme.Ledger.Adapters", StringComparison.Ordinal) + """
 
             public sealed class LedgerDb : DbContext
             {
@@ -194,13 +194,13 @@ public sealed class ModuleModelTests
     [Fact]
     public async Task The_apps_Adapters_name_nothing_of_the_modules()
     {
-        var module = await Compile("Adapter", "Shop.Billing.Adapters", Mapping + "\npublic static class Helper { public static int Answer => 1; }");
+        var module = await Compile("Adapter", "Acme.Billing.Adapters", Mapping + "\npublic static class Helper { public static int Answer => 1; }");
 
-        var app = await Compile("Adapter", "Shop.Adapters", Context.Replace("modelBuilder.MapModules();", "modelBuilder.MapModules();\n    public static int Leak => Shop.Billing.Adapters.Helper.Answer;",
+        var app = await Compile("Adapter", "Acme.Adapters", Context.Replace("modelBuilder.MapModules();", "modelBuilder.MapModules();\n    public static int Leak => Acme.Billing.Adapters.Helper.Answer;",
             StringComparison.Ordinal), module.Reference());
 
         Assert.Contains(app.Errors, e => e.Id == "LEVEE002"
-            && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Helper is Shop.Billing.Adapters's, another Adapter project", StringComparison.Ordinal));
+            && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).StartsWith("Helper is Acme.Billing.Adapters's, another Adapter project", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -208,9 +208,9 @@ public sealed class ModuleModelTests
     [InlineData("modelBuilder.MapModules(); System.Action<ModelBuilder> map = global::Levee.Generated.{0}.Map;")]
     public async Task The_modules_published_mapping_is_called_by_its_generated_MapModules_alone(string body)
     {
-        var module = await Compile("Adapter", "Shop.Billing.Adapters", Mapping);
+        var module = await Compile("Adapter", "Acme.Billing.Adapters", Mapping);
         var bridge = Bridge(module);
-        var output = await Compile("Adapter", "Shop.Adapters", Context.Replace("=> modelBuilder.MapModules();", "{ " + string.Format(System.Globalization.CultureInfo.InvariantCulture, body, bridge) + " }",
+        var output = await Compile("Adapter", "Acme.Adapters", Context.Replace("=> modelBuilder.MapModules();", "{ " + string.Format(System.Globalization.CultureInfo.InvariantCulture, body, bridge) + " }",
             StringComparison.Ordinal), module.Reference());
 
         Assert.Contains("LEVEE020", output.Ids);
@@ -223,7 +223,7 @@ public sealed class ModuleModelTests
     [Fact]
     public async Task A_modules_published_model_written_by_hand_is_refused()
     {
-        var output = await Compile("Adapter", "Shop.Billing.Adapters", "[assembly: LeveeModuleModel(typeof(object))]\nnamespace Shop.Billing.Adapters;\ninternal static class Nothing { }");
+        var output = await Compile("Adapter", "Acme.Billing.Adapters", "[assembly: LeveeModuleModel(typeof(object))]\nnamespace Acme.Billing.Adapters;\ninternal static class Nothing { }");
 
         Assert.Contains("LEVEE020", output.Ids);
     }
@@ -239,16 +239,16 @@ public sealed class ModuleModelTests
     {
         var module = await Module();
         var app = mapped
-            ? await Compile("Adapter", "Shop.Adapters", Context, module)
-            : await Compile("Adapter", "Shop.Adapters", "namespace Shop.Adapters;\npublic sealed class ShopDb : DbContext { }");
+            ? await Compile("Adapter", "Acme.Adapters", Context, module)
+            : await Compile("Adapter", "Acme.Adapters", "namespace Acme.Adapters;\npublic sealed class AcmeDb : DbContext { }");
         Assert.Empty(app.Errors);
 
-        var composition = await Compile("Composition", "Shop.Composition", """
+        var composition = await Compile("Composition", "Acme.Composition", """
             using Microsoft.Extensions.DependencyInjection;
-            namespace Shop.Composition;
-            public static class ShopComposition
+            namespace Acme.Composition;
+            public static class AcmeComposition
             {
-                public static IServiceCollection AddShop(this IServiceCollection services) => services.AddLeveePostgres<Shop.Adapters.ShopDb>();
+                public static IServiceCollection AddAcme(this IServiceCollection services) => services.AddLeveePostgres<Acme.Adapters.AcmeDb>();
             }
             """, app.Reference(), module);
 
@@ -256,8 +256,8 @@ public sealed class ModuleModelTests
         if (refused)
         {
             var messages = composition.Errors.Where(e => e.Id == "LEVEE186").Select(e => e.GetMessage(System.Globalization.CultureInfo.InvariantCulture)).ToList();
-            Assert.Contains(messages, m => m.StartsWith("AddLeveePostgres<ShopDb> makes ShopDb the unit of work, and Shop.Billing.Adapters", StringComparison.Ordinal));
-            Assert.Contains(messages, m => m.StartsWith("Shop.Composition composes Shop.Billing.Adapters, a module's Adapters, and no context it composes maps", StringComparison.Ordinal));
+            Assert.Contains(messages, m => m.StartsWith("AddLeveePostgres<AcmeDb> makes AcmeDb the unit of work, and Acme.Billing.Adapters", StringComparison.Ordinal));
+            Assert.Contains(messages, m => m.StartsWith("Acme.Composition composes Acme.Billing.Adapters, a module's Adapters, and no context it composes maps", StringComparison.Ordinal));
         }
     }
 }
