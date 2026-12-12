@@ -116,10 +116,16 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
         {
             return Error.Validation("sign_on.tenant_unnamed", "Single sign-on needs a tenant key of lower-case letters, digits, - and _, at most 64.");
         }
-        // Checked before it's kept: the issuer is the row's for good, so one sign-in can't reach would strand it.
-        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
+        // Checked before it's kept, as sign-in checks the scheme it's made into: the issuer is the row's for good, so one
+        // sign-in can't reach would strand it.
+        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.UserInfo.Length > 0
+            || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
         {
             return Error.Validation("sign_on.issuer_invalid", "The issuer is the provider's https address, exactly as its tokens name it.");
+        }
+        if (string.IsNullOrWhiteSpace(operation.ClientId) || operation.ClientSecret is { } entered && string.IsNullOrWhiteSpace(entered))
+        {
+            return Error.Validation("sign_on.client_invalid", "The client id, and a secret where one is entered, are what the provider issued the app: neither is blank.");
         }
         if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
         {

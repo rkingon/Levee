@@ -1,8 +1,10 @@
 using Levee.Identity;
 using Levee.Oxbow;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -46,22 +48,36 @@ public sealed partial class IdentityHostTests
             return await command.ExecuteScalarAsync(Ct) as string;
         }
         var (identity, app) = (await HeldAsync("identity"), await HeldAsync("app"));
-        string linked;
-        await using (var upgraded = await HostAsync(db, Supplied, services: s =>
+        // Added at start as the example adds it: its tokens held to the issuer its logins were made at, byte for byte.
+        void Legacy(IServiceCollection s)
         {
             Jobs(s);
             Reaching(keys, tenants)(s);
             s.AddAuthentication().AddOpenIdConnect(legacy, "Acme", o =>
             {
                 o.Authority = tenants.Authority;
-                o.TokenValidationParameters.ValidIssuer = tenants.Authority;
+                o.TokenValidationParameters.IssuerValidator = (named, _, _) => string.Equals(named, tenants.Authority, StringComparison.Ordinal)
+                    ? named
+                    : throw new SecurityTokenInvalidIssuerException($"{named} isn't {tenants.Authority}.") { InvalidIssuer = named };
                 o.ClientId = "levee-app";
                 o.ResponseType = OpenIdConnectResponseType.Code;
                 o.ResponseMode = OpenIdConnectResponseMode.Query;
                 o.CallbackPath = $"/signin-{legacy}";
                 o.BackchannelHttpHandler = new ProviderNet(new EndpointGuard(new PublicResolver()), localhost: false, tenants);
             });
-        }))
+        }
+        // Its provider's discovery and tokens naming another issuer, for the same key: never the old account's.
+        tenants.TokenIssuer = "https://elsewhere.test/";
+        Exception? drifted;
+        await using (var drifting = await HostAsync(db, Supplied, services: Legacy))
+        {
+            using var http = Client(drifting);
+            using var challenged = await ChallengeAsync(http, legacy);
+            drifted = await Record.ExceptionAsync(async () => { using var _ = await http.GetAsync(tenants.Approve(challenged, key), Ct); });
+        }
+        tenants.TokenIssuer = null;
+        string linked;
+        await using (var upgraded = await HostAsync(db, Supplied, services: Legacy))
         {
             using var http = Client(upgraded);
             using var challenged = await ChallengeAsync(http, legacy);
@@ -90,6 +106,7 @@ public sealed partial class IdentityHostTests
         using var signedInAgain = await again.GetAsync(callbackAgain.Headers.Location!.ToString().TrimStart('/'), Ct);
         var signedInAs = (await SendAsync(again, "identity.whoami", new { }, Access(await AuthorizedAsync(again)))).Body.GetProperty("subject").GetString();
 
+        Assert.IsType<SecurityTokenInvalidIssuerException>(Assert.IsType<AuthenticationFailureException>(drifted).InnerException);
         Assert.All(["levee_external_schemes INSERT", "levee_external_schemes SELECT", "levee_provisionings INSERT", "levee_provisionings SELECT", "levee_provisionings UPDATE"],
             needed => Assert.Contains(needed, identity?.Split(", ") ?? []));
         Assert.Null(app);

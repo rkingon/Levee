@@ -95,6 +95,33 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_provider_configured_with_what_sign_in_cant_use_is_refused_and_its_row_left_as_it_was()
+    {
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        var (tenant, provider, another) = ($"acme-{Guid.NewGuid():N}", Guid.NewGuid(), Guid.NewGuid());
+        await Dispatcher.SendAsync(new FoundTenant(tenant, "Core"), ada, Ct);
+        var configured = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, provider, "https://login.acme.example/", "levee-app", "secret"), ada, Ct);
+        async Task<(object? ClientId, object? Client)> RowAsync() =>
+            (await AsAppAsync(tenant, $"select \"ClientId\" from sign_on_providers where \"Id\" = '{provider}'"),
+                await AsAppAsync(tenant, $"select \"Client\" from sign_on_providers where \"Id\" = '{provider}'"));
+        var before = await RowAsync();
+
+        var credentialed = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, another, "https://ada:pw@login.acme.example/", "levee-app"), ada, Ct);
+        var unnamed = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, provider, "https://login.acme.example/", " "), ada, Ct);
+        var blank = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, provider, "https://login.acme.example/", "levee-app", " "), ada, Ct);
+        var after = await RowAsync();
+        var kept = await AsAppAsync(tenant, $"select count(*) from sign_on_providers where \"Id\" = '{another}'");
+
+        Assert.True(configured.IsSuccess, configured.Error?.Message);
+        Outcomes.Failed(credentialed, ErrorKind.Validation, "sign_on.issuer_invalid");
+        Outcomes.Failed(unnamed, ErrorKind.Validation, "sign_on.client_invalid");
+        Outcomes.Failed(blank, ErrorKind.Validation, "sign_on.client_invalid");
+        Assert.Equal(("levee-app", "levee-app"), (before.ClientId, after.ClientId));
+        Assert.Equal((byte[]?)before.Client, (byte[]?)after.Client);
+        Assert.Equal(0L, kept);
+    }
+
+    [Fact]
     public async Task A_tenant_whose_key_no_schemes_name_carries_is_refused_and_keeps_no_provider()
     {
         var ada = new Person($"ada-{Guid.NewGuid():N}");

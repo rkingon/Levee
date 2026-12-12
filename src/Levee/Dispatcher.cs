@@ -104,9 +104,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             return new OnceSent.Done();
         }
-        // Refused before its claim was read (an admission that reads what the first send made): whether one committed is the
-        // claim's to say, never the refusal's.
-        return observed.Claim is null && observed.Scope is { Key: var key } scope && key == partition && await ClaimedAsync(scope, principal, claim, ct)
+        // Refused before its claim was read (an admission that reads what the first send made, an input whose wire resolves
+        // another scope now): whether one committed is the claim's to say, in the partition it's kept in, never the refusal's.
+        return observed.Claim is null && await SentOnceAsync(principal, partition, once, ct)
             ? new OnceSent.DoneBefore()
             : new OnceSent.Failed(result.Error);
     }

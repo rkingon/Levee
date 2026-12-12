@@ -309,6 +309,33 @@ public sealed partial class IdentityHostTests
         Assert.True(await KeptForGoodAsync(db));
     }
 
+    [Fact]
+    public async Task A_write_committed_and_not_recorded_is_answered_done_though_the_operation_made_now_is_sent_in_another_partition()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, partition) = Provisioned();
+        var (keys, subject) = (Keys(), Guid.NewGuid().ToString("N"));
+        await using var app = await HostAsync(db, Provisioning, services: Reaching(keys, provider));
+        await FoundedAsync(app, partition);
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke update on identity.levee_provisionings from identity;");
+        var lost = await SignInWithAsync(app, provider, name, subject);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant update on identity.levee_provisionings to identity;");
+        var account = (await HolderOfAsync(app, name, subject))!;
+        // Made in the row's partition, and sent in the one its wire reads back.
+        await using var changed = await HostAsync(db, m => Codes(m
+            .ExternalLogins(n => new ReadSuppliedScheme(n), (SuppliedProvider p) => Bound(Scheme(p)), () => new ListedSuppliedSchemes())
+            .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
+            .Provisions(first => new ProvisionMemberCanonical(CanonicalTenant.Of(first.Partition), first.Subject))), services: Reaching(keys, provider));
+        var again = await SignInWithAsync(changed, provider, name, subject);
+
+        Assert.Contains("Your sign-in couldn't be finished just now", lost.Page, StringComparison.Ordinal);
+        Assert.Equal("/", again.Location);
+        Assert.Equal((1, 0), (Effects(partition, account), Effects(partition.ToUpperInvariant(), account)));
+        Assert.Equal((true, false), await RecordAsync(db, account, name));
+        Assert.Contains(new TenantMember(account, "inviter"), await MembersAsync(app, partition));
+    }
+
     /// <summary>Whether every once-claim is kept for good: no lifetime its sweep could pass.</summary>
     private static async Task<bool> KeptForGoodAsync(Database db)
     {
@@ -614,6 +641,45 @@ internal sealed class ProvisionMemberAgainHandler(IMemberships memberships) : IO
     public async Task<Result<Unit>> HandleAsync(ProvisionMemberAgain operation, OperationContext context, CancellationToken ct)
     {
         await ProvisionedSchemes.GrantAsync(memberships, operation.Partition, operation.Subject, ct);
+        return Unit.Value;
+    }
+}
+
+/// <summary>A tenant's key, written as made and read back in upper case, as its converter canonicalizes it.</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(CanonicalTenantJson))]
+[ValueObject(typeof(string))]
+public readonly record struct CanonicalTenant
+{
+    private readonly string _key;
+
+    private CanonicalTenant(string key) => _key = key;
+
+    public static CanonicalTenant Of(string key) => new(key);
+
+    public string Key() => _key;
+}
+
+internal sealed class CanonicalTenantJson : System.Text.Json.Serialization.JsonConverter<CanonicalTenant>
+{
+    public override CanonicalTenant Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert, System.Text.Json.JsonSerializerOptions options) =>
+        CanonicalTenant.Of(reader.GetString()!.ToUpperInvariant());
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, CanonicalTenant value, System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.Key());
+}
+
+/// <summary>The same provisioning, its partition a key canonicalized as it's read: made in the row's case, sent in another.</summary>
+[Operation("identity.provision_member_canonical", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ProvisionMemberCanonical(CanonicalTenant Tenant, string Subject) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant.Key();
+}
+
+internal sealed class ProvisionMemberCanonicalHandler(IMemberships memberships) : IOperationHandler<ProvisionMemberCanonical, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(ProvisionMemberCanonical operation, OperationContext context, CancellationToken ct)
+    {
+        await ProvisionedSchemes.GrantAsync(memberships, operation.Tenant.Key(), operation.Subject, ct);
         return Unit.Value;
     }
 }
