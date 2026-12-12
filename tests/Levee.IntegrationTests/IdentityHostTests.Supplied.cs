@@ -31,7 +31,7 @@ public sealed partial class IdentityHostTests
     private sealed class FakeProvider(string authority)
     {
         private readonly RSA _rsa = RSA.Create(2048);
-        private readonly ConcurrentDictionary<string, (string Subject, string Nonce, string Client)> _codes = new();
+        private readonly ConcurrentDictionary<string, (string Subject, string Nonce, string Client, string? Email, bool Verified)> _codes = new();
 
         public string Authority { get; } = authority;
 
@@ -40,14 +40,17 @@ public sealed partial class IdentityHostTests
         /// <summary>Every client secret a token request carried, in its body or its Basic credential.</summary>
         public ConcurrentQueue<string> Secrets { get; } = new();
 
-        /// <summary>The person signs in at the provider as <paramref name="subject"/>: where it sends the browser back.</summary>
-        public string Approve(HttpResponseMessage challenged, string subject)
+        /// <summary>
+        /// The person signs in at the provider as <paramref name="subject"/>, its answer naming <paramref name="email"/> where
+        /// one is given: where it sends the browser back.
+        /// </summary>
+        public string Approve(HttpResponseMessage challenged, string subject, string? email = null, bool verified = true)
         {
             var authorize = challenged.Headers.Location!;
             Assert.StartsWith(Authority + "authorize", authorize.AbsoluteUri, StringComparison.Ordinal);
             var query = HttpUtility.ParseQueryString(authorize.Query);
             var code = Guid.NewGuid().ToString("N");
-            _codes[code] = (subject, query["nonce"]!, query["client_id"]!);
+            _codes[code] = (subject, query["nonce"]!, query["client_id"]!, email, verified);
             return $"{query["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(query["state"]!)}";
         }
 
@@ -90,6 +93,17 @@ public sealed partial class IdentityHostTests
                 }
                 var access = Guid.NewGuid().ToString("N");
                 var now = DateTime.UtcNow;
+                var claims = new Dictionary<string, object>
+                {
+                    ["sub"] = granted.Subject,
+                    ["nonce"] = granted.Nonce,
+                    ["name"] = "Kim",
+                    ["at_hash"] = Base64UrlEncoder.Encode(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(access))[..16]),
+                };
+                if (granted.Email is { } email)
+                {
+                    (claims["email"], claims["email_verified"]) = (email, granted.Verified);
+                }
                 var idToken = new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
                 {
                     Issuer = issuer,
@@ -97,13 +111,7 @@ public sealed partial class IdentityHostTests
                     IssuedAt = now,
                     NotBefore = now,
                     Expires = now.AddMinutes(5),
-                    Claims = new Dictionary<string, object>
-                    {
-                        ["sub"] = granted.Subject,
-                        ["nonce"] = granted.Nonce,
-                        ["name"] = "Kim",
-                        ["at_hash"] = Base64UrlEncoder.Encode(SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(access))[..16]),
-                    },
+                    Claims = claims,
                     SigningCredentials = new SigningCredentials(new RsaSecurityKey(_rsa) { KeyId = "k1" }, SecurityAlgorithms.RsaSha256),
                 });
                 return Json(new { access_token = access, token_type = "Bearer", expires_in = 300, id_token = idToken });
@@ -223,11 +231,11 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>A person new here signs up with the supplied scheme, on one browser: the account it made.</summary>
-    private async Task<string> SignedUpAsync(WebApplication app, FakeProvider provider, string name, string subject)
+    private async Task<string> SignedUpAsync(WebApplication app, FakeProvider provider, string name, string subject, string? email = null, bool verified = true)
     {
         using var http = Client(app);
         using var challenged = await ChallengeAsync(http, name);
-        using var asked = await CalledBackAsync(http, provider.Approve(challenged, subject));
+        using var asked = await CalledBackAsync(http, provider.Approve(challenged, subject, email, verified));
         using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
         Assert.Equal("/", made.Headers.Location?.ToString());
         return (await HolderOfAsync(app, name, subject))!;

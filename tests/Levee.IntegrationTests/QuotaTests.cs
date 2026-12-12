@@ -116,6 +116,8 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         using var host = await BuildAsync();
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var (tenant, ada) = NewTenant();
+        using var traced = new Traced();
+        using var root = Traced.Root();
         // Checked at its first operation, which the store passes; the count is lost after.
         Assert.True((await dispatcher.SendAsync(new CountStampsUncounted(tenant), ada, Ct)).IsSuccess);
         await postgres.ExecuteAsync("revoke execute on function levee_quota_take(text, text, text, integer, integer) from app");
@@ -132,6 +134,11 @@ public sealed class QuotaTests(PostgresFixture postgres) : IClassFixture<Postgre
         {
             await postgres.ExecuteAsync("grant execute on function levee_quota_take(text, text, text, integer, integer) to app");
         }
+        Assert.True((await dispatcher.SendAsync(new CountStamps(tenant), ada, Ct)).IsSuccess);
+
+        // As an operator watches it: the store failing to count, a read let through uncounted, and the count recovered.
+        Assert.Equal(["counted", "failed", "uncounted", "counted"],
+            traced.MeasuredIn(root.TraceId, "levee.quota.calls").Select(m => m.Tags["levee.quota.outcome"]));
     }
 
     [Fact]

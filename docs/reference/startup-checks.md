@@ -1005,6 +1005,12 @@ The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third
 AddLeveeIdentity's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>) with builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle("…", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.
 ```
 
+### Vouch unsupplied
+
+```text wrap
+AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy("<YourScheme>", <YourVouchedEmail>).
+```
+
 ## Settings
 
 ### No configuration

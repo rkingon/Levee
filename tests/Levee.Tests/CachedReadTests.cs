@@ -456,11 +456,18 @@ internal sealed class KeptReads : IReadCache
     /// <summary>Held before each value is kept, where a test holds it.</summary>
     public TaskCompletionSource? Keeping { get; set; }
 
+    /// <summary>Every value set refused, as a store that can't be reached throws.</summary>
+    public bool Refusing { get; set; }
+
     public async ValueTask SetAsync(string key, string result, TimeSpan expiry, bool local, CancellationToken ct)
     {
         if (Keeping is { } keeping)
         {
             await keeping.Task;
+        }
+        if (Refusing)
+        {
+            throw new InvalidOperationException("the read cache, unreachable");
         }
         _kept[key] = result;
         Sets.Enqueue((key, expiry, local));

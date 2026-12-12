@@ -84,6 +84,39 @@ public sealed partial class ProviderTests
     }
 
     [Fact]
+    public async Task A_billed_send_lost_mid_wire_then_one_answered_are_measured_by_how_each_ended_naming_no_connection_or_caller()
+    {
+        using var traced = Traced.Start();
+        var ledger = new Ledger(_transport);
+        _transport.Throws(new HttpRequestException(HttpRequestError.ResponseEnded));
+
+        var lost = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+        var answered = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+
+        Assert.Equal((LeveeErrors.ProviderUnavailable, true), (lost.Error!.Code, answered.IsSuccess));
+        Assert.Equal([
+            new Dictionary<string, object?> { ["levee.provider"] = "vendor", ["levee.provider.action"] = "price", ["levee.billed.outcome"] = "failed", ["levee.billed.reached"] = true },
+            new Dictionary<string, object?> { ["levee.provider"] = "vendor", ["levee.provider.action"] = "price", ["levee.billed.outcome"] = "answered", ["levee.billed.reached"] = true },
+        ], traced.Counts("levee.billed.sends"));
+    }
+
+    [Fact]
+    public async Task A_listener_that_throws_as_its_told_a_billed_send_changes_neither_its_answer_nor_its_record()
+    {
+        using var root = new System.Diagnostics.Activity("test").SetIdFormat(System.Diagnostics.ActivityIdFormat.W3C).Start();
+        using var throwing = new ThrowingCounts(root.TraceId);
+        var ledger = new Ledger(_transport);
+        _transport.Then(HttpStatusCode.OK, """{"part_number":"p","price":2}""");
+
+        var quote = await Charging(() => Vendor(more: s => s.AddSingleton<IBilledSendLedger>(ledger)).PriceAsync("p", Ct));
+
+        Assert.True(quote.IsSuccess);
+        Assert.Equal(new BilledSendEnd(BilledOutcome.Answered, 200, null, MayHaveReached: true, Attempts: 1), Assert.Single(ledger.Ended).End);
+        Assert.True(throwing.Threw);
+    }
+
+    [Fact]
     public async Task A_billed_send_whose_every_attempt_failed_before_the_wire_is_recorded_as_unreached()
     {
         var ledger = new Ledger(_transport);

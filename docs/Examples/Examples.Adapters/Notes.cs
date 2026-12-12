@@ -94,6 +94,9 @@ internal sealed class FixedSignOnProviders : ISignOnProviders
         Task.FromResult(scheme == "sso-0193" ? new SignOnProvider(scheme, "Acme", "https://login.acme.example/", "levee-app") : null);
 
     public Task<string?> RoutedAsync(string domain, CancellationToken ct) => Task.FromResult(domain == "acme.example" ? "sso-0193" : null);
+
+    public Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct) =>
+        Task.FromResult(scheme == "sso-0193" && string.Equals(domain, "acme.example", StringComparison.OrdinalIgnoreCase));
 }
 
 internal sealed class FixedTenants : ITenants

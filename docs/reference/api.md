@@ -1015,7 +1015,7 @@ there to write it with.
 **`Levee.LeveeTelemetry`**: What an app's exporter subscribes to: Levee's spans and metrics, through .NET's own `ActivitySource` and `Meter`, so no OpenTelemetry package is Levee's to depend on. With OpenTelemetry's SDK: `tracing.AddSource(LeveeTelemetry.ActivitySourceName)` and `metrics.AddMeter(LeveeTelemetry.MeterName)`.
 
 - `const ActivitySourceName = "Levee" -> string!`: The name of `Dispatcher.Source`: a span for every operation sent, subscription opened and stream rechecked.
-- `const MeterName = "Levee" -> string!`: The name of Levee's meter: `levee.operation.duration`, in seconds, by operation and outcome.
+- `const MeterName = "Levee" -> string!`: The name of Levee's meter: `levee.operation.duration`, in seconds, by operation, how it came and how it ended; a quota's takes, a kept read's writes and billed sends, each counted by names the app declares.
 
 **`Levee.ListingContext`**: Who a listing is for, and where its admissions read (`IAdmission.ListsAsync`). A listing has no input, so its scope is the caller's own: an `IScopedPrincipal`'s key, an `IParentScopedPrincipal`'s parent, otherwise none (`WorkScope.Unscoped`, what every scope shares). It's no operation: what reads only within one (`IBilledSends`) refuses here.
 
@@ -1856,6 +1856,7 @@ there to write it with.
 - `Decides<TOperation>(System.Func<Levee.Identity.SignInAttempt!, TOperation>! decide) -> Levee.Identity.SignInMethods!`
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 - `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email (`IVerifiedAddresses`) that an invitation and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
+- `EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!`
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
 - `ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!`
 - `ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!`

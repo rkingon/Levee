@@ -15,6 +15,7 @@ internal sealed class Traced : IDisposable
     private readonly MeterListener _metrics = new();
     private readonly ConcurrentQueue<Activity> _ended = new();
     private readonly ConcurrentQueue<Measured> _measured = new();
+    private readonly ConcurrentQueue<Measured> _counted = new();
 
     private Traced(bool rooted, bool spans)
     {
@@ -47,12 +48,14 @@ internal sealed class Traced : IDisposable
         {
             if (trace is not null && Activity.Current?.TraceId == trace)
             {
-                var named = new Dictionary<string, object?>(StringComparer.Ordinal);
-                foreach (var tag in tags)
-                {
-                    named[tag.Key] = tag.Value;
-                }
-                _measured.Enqueue(new Measured(instrument.Name, instrument.Unit, value, named));
+                _measured.Enqueue(new Measured(instrument.Name, instrument.Unit, value, Named(tags)));
+            }
+        });
+        _metrics.SetMeasurementEventCallback<long>((instrument, value, tags, _) =>
+        {
+            if (trace is not null && Activity.Current?.TraceId == trace)
+            {
+                _counted.Enqueue(new Measured(instrument.Name, instrument.Unit, value, Named(tags)));
             }
         });
         _metrics.Start();
@@ -72,6 +75,24 @@ internal sealed class Traced : IDisposable
     public IReadOnlyList<Activity> InTrace(string trace) => [.. _ended.Where(s => s.TraceId.ToHexString() == trace)];
 
     public IReadOnlyList<Measured> Measurements => [.. _measured];
+
+    /// <summary>The tag sets a counter added under, in order: kept apart from <see cref="Measurements"/>, so a call's duration is still its one measurement.</summary>
+    public IReadOnlyList<IReadOnlyDictionary<string, object?>> Counts(string instrument)
+    {
+        var counted = _counted.Where(c => c.Instrument == instrument).ToList();
+        Assert.All(counted, c => Assert.Equal(1, c.Value));
+        return [.. counted.Select(c => c.Tags)];
+    }
+
+    private static Dictionary<string, object?> Named(ReadOnlySpan<KeyValuePair<string, object?>> tags)
+    {
+        var named = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var tag in tags)
+        {
+            named[tag.Key] = tag.Value;
+        }
+        return named;
+    }
 
     public Activity Span(string name) => Assert.Single(_ended, s => s.DisplayName == name);
 

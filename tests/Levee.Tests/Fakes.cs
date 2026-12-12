@@ -68,6 +68,12 @@ internal sealed class Store
     /// <summary>Every quota count taken.</summary>
     public int Counted;
 
+    /// <summary>What a quota's take answers: the wait until its window ends, as one spent; null where it's counted.</summary>
+    public TimeSpan? QuotaSpent { get; set; }
+
+    /// <summary>Every quota's take refused by the store, as one it can't reach.</summary>
+    public bool QuotaDown { get; set; }
+
     /// <summary>Every COMMIT sent and its answer lost, as a connection broken mid-COMMIT loses it.</summary>
     public bool LoseCommits { get; set; }
 
@@ -182,8 +188,12 @@ internal sealed class FakeUnitOfWork(Store store, WorkScope scope, ITransactionW
 
     public Task<TimeSpan?> TakeQuotaAsync(QuotaAttribute quota, string subject, byte[]? value, CancellationToken ct)
     {
+        if (store.QuotaDown)
+        {
+            throw new StoreRefusal(LeveeErrors.StoreUnavailable);
+        }
         Interlocked.Increment(ref store.Counted);
-        return Task.FromResult<TimeSpan?>(null);
+        return Task.FromResult(store.QuotaSpent);
     }
 
     public ValueTask DisposeAsync()

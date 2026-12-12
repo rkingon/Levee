@@ -146,6 +146,10 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
                 throw new InvalidOperationException(SignInChecks.VouchUnoffered.Format(scheme));
             }
         }
+        if (methods.SuppliedVouches is not null && methods.Source is null)
+        {
+            throw new InvalidOperationException(SignInChecks.VouchUnsupplied.Format());
+        }
         var catalog = services.GetService<OperationCatalog>();
         var known = services.GetService<IServiceProviderIsService>();
         foreach (var (channel, delivery) in new[] { ("EmailCodes", methods.Email), ("SmsCodes", methods.Sms) })
@@ -181,6 +185,13 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             // scope or every one's, since an address names no tenant until its route does.
             Held(catalog, known, router.Operation, "o.SignIn.RoutesAddresses", "an internal read of no one's scope or every one's, Unscoped = true or Platform = true, never [Cached]",
                 d => (d.Unscoped || d.Platform) && d.ReadOnly && d.Cached is null, typeof(string));
+        }
+        if (methods.SuppliedVouches is { } vouch)
+        {
+            // Asked each time an address is read, so a kept answer would outlive a domain's trust withdrawn; and sent by the
+            // system, which holds no parent's level.
+            Held(catalog, known, vouch.Operation, "o.SignIn.EmailVouchedBy", "an internal read, never [Cached]: of no one's scope, Unscoped = true, or an IScopedOperation in the scope its scheme says",
+                d => !d.Platform && !d.CallerScoped && d.Level == ScopeLevel.Partition && d.ReadOnly && d.Cached is null, typeof(bool));
         }
         if (methods.Guest is { } promoter)
         {
@@ -280,6 +291,11 @@ internal static class SignInChecks
     public static readonly StartupCheck RouteWithoutWay = new(Area,
         "AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "
         + "Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new {0}(address)); or take RoutesAddresses out.");
+
+    public static readonly StartupCheck VouchUnsupplied = new(Area,
+        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. "
+        + "Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); "
+        + "or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy(\"<YourScheme>\", <YourVouchedEmail>).");
 
     public static readonly StartupCheck LifetimeTooShort = new(Area,
         "IdempotencyKeyLifetime is {0}, and {1} sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, "
