@@ -7,6 +7,8 @@ namespace Sample.Contracts;
 public sealed record NoteView(Guid Id, string Text, DateTimeOffset CreatedAt, uint Version);
 
 /// <summary>The caller picks the id, so a repeat (a retried request, a job run twice) conflicts instead of writing a second note.</summary>
+[Brief("A note a member keeps", Shape = "Send CreateNote(id, tenant, text) as the member, its id picked once per note, so a retry conflicts.",
+    Index = "`CreateNote` sent as the member", Doc = "docs/notes.md#Keeping a note")]
 [Operation("notes.create", "member", Summary = "Writes a note.", Effects = Effects.Write, Idempotency = Idempotency.Conflicts,
     Errors = ["note.empty", "note.banned"])]
 public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation

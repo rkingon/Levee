@@ -8,7 +8,7 @@ namespace Levee;
 /// A check of what only the running process can see (its database, connected as its own role), made as a Host starts. A
 /// package registers its own with <see cref="StartChecks.Add"/>; a problem it finds is a <see cref="StartupCheck"/>'s message.
 /// </summary>
-internal interface IStartCheck
+internal interface ILeveeStartCheck
 {
     /// <summary>What's wrong, each with its fix; none when it holds. Runs in a DI scope of its own.</summary>
     Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct);
@@ -21,13 +21,13 @@ internal interface IStartCheck
 }
 
 /// <summary>
-/// Every <see cref="IStartCheck"/>, run once as a Host starts, before any hosted service: the unit of work's package runs
+/// Every <see cref="ILeveeStartCheck"/>, and the app's <see cref="IStartCheck"/>s, run once as a Host starts, before any hosted service: the unit of work's package runs
 /// them, since Levee's core holds no hosting. A Host that's built but never started (a test resolving the dispatcher, EF's
 /// design-time tools) runs none of them, and its first operation still checks what it reaches.
 /// </summary>
 internal static class StartChecks
 {
-    public static IServiceCollection Add(IServiceCollection services, IStartCheck check)
+    public static IServiceCollection Add(IServiceCollection services, ILeveeStartCheck check)
     {
         services.TryAddEnumerable(ServiceDescriptor.Singleton(check));
         services.TryAddSingleton<Ran>();
@@ -49,7 +49,7 @@ internal static class StartChecks
         }
         var scopes = services.GetRequiredService<IServiceScopeFactory>();
         var log = services.GetService<ILoggerFactory>()?.CreateLogger("Levee") ?? Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
-        var checks = services.GetServices<IStartCheck>().ToList();
+        var checks = services.GetServices<ILeveeStartCheck>().ToList();
         foreach (var gates in new[] { true, false })
         {
             var problems = new List<string>();
@@ -58,11 +58,30 @@ internal static class StartChecks
                 await using var scope = OwnedScope.Of(scopes, log, "Levee's start checks");
                 problems.AddRange(await check.ProblemsAsync(scope.ServiceProvider, ct));
             }
+            if (!gates)
+            {
+                problems.AddRange(await AppsAsync(scopes, log, ct));
+            }
             if (problems.Count > 0)
             {
                 throw new InvalidOperationException(string.Join(" ", problems));
             }
         }
+    }
+
+    /// <summary>
+    /// The app's and its modules' checks (<see cref="IStartCheck"/>), once Levee's gates hold: an app check reaching the
+    /// database would otherwise reach it over what a gate refuses. Resolved once, in one scope, so each is made once.
+    /// </summary>
+    private static async Task<IReadOnlyList<string>> AppsAsync(IServiceScopeFactory scopes, ILogger log, CancellationToken ct)
+    {
+        await using var scope = OwnedScope.Of(scopes, log, "the app's start checks");
+        var problems = new List<string>();
+        foreach (var check in scope.ServiceProvider.GetServices<IStartCheck>())
+        {
+            problems.AddRange((await check.ProblemsAsync(ct)).Select(p => p.ToString()));
+        }
+        return problems;
     }
 
     private sealed class Ran

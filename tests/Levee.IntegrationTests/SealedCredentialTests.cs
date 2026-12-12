@@ -374,7 +374,7 @@ public sealed partial class SealedCredentialTests(PostgresFixture postgres) : IC
         using var host = Build(tokenUrl: "http://auth.ledger.test/oauth2/token");
         await using var scope = host.Services.CreateAsyncScope();
 
-        var check = host.Services.GetServices<IStartCheck>().Single(c => c.GetType().Name == "ClientCredentialsAtStart");
+        var check = host.Services.GetServices<ILeveeStartCheck>().Single(c => c.GetType().Name == "ClientCredentialsAtStart");
 
         var problems = await check.ProblemsAsync(scope.ServiceProvider, Ct);
 

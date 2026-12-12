@@ -42,6 +42,7 @@ internal static class Drains
                 o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
                 o.Filter.Committed().On<CreateNote>().On<NotesImported>();
             });
+            oxbow.Services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
         }
         return oxbow;
     }
