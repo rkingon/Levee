@@ -282,10 +282,15 @@ public static partial class LeveeSchema
     public static string PartitionIsolation(string table, string column, string columnType = "text", string schema = "public") =>
         Isolated(table, column, columnType, schema, "select, insert, update, delete", partition: true);
 
+    /// <summary><see cref="Isolation"/>, a column that isn't text compared as its own text with the scope's: what a declared table is given.</summary>
+    internal static string ExactIsolation(string table, string column, string columnType, string schema = "public") =>
+        Isolated(table, column, columnType, schema, "select, insert, update, delete", exact: true);
+
     /// <summary>
     /// Each table <paramref name="model"/> declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>) given
-    /// <see cref="Isolation"/> on its declared column, in place of any isolation of Levee's it had (a policy of the app's own
-    /// refuses it), so running it again changes nothing, a later model's column takes over, and cached reads move on.
+    /// <see cref="Isolation"/> on its declared column, a Guid's compared as its own text with the scope's, in place of any
+    /// isolation of Levee's it had (a policy of the app's own refuses it), so running it again changes nothing, a later
+    /// model's column takes over, and cached reads move on.
     /// </summary>
     internal static string DeclaredIsolation(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyModel model, string schema = "public")
     {
@@ -307,23 +312,28 @@ public static partial class LeveeSchema
                       using hint = 'Drop them first: a table its mapping declares one scope''s has Levee''s policy alone.';
                   end if;
                 end $levee$;
-                """).AppendLine(Isolation(table, column, columnType, schema)).AppendLine(ReadsMoveOn(schema));
+                """).AppendLine(ExactIsolation(table, column, columnType, schema)).AppendLine(ReadsMoveOn(schema));
         }
         return sql.ToString();
     }
 
-    private static string Isolated(string table, string column, string columnType, string schema, string privileges, bool partition = false)
+    /// <param name="exact">
+    /// The column's own text compared with the scope's, where its type isn't text: a key is a string, and cast to the
+    /// column's type two spellings of it (a Guid's case, its braces) would read and write the same rows.
+    /// </param>
+    private static string Isolated(string table, string column, string columnType, string schema, string privileges, bool partition = false, bool exact = false)
     {
         Identifier(schema, nameof(schema));
         table = Relation(table, nameof(table));
         column = Quoted(column, nameof(column));
         var scope = partition ? $"split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1)" : $"{schema}.levee_scope()";
+        var owns = exact && columnType != "text" ? $"{column}::text = nullif({scope}, '')" : $"{column} = nullif({scope}, '')::{columnType}";
         return $"""
             alter table {table} enable row level security;
             alter table {table} force row level security;
             create policy levee_scope on {table}
-              using ({schema}.levee_platform() or {column} = nullif({scope}, '')::{columnType})
-              with check ({schema}.levee_platform() or {column} = nullif({scope}, '')::{columnType});
+              using ({schema}.levee_platform() or {owns})
+              with check ({schema}.levee_platform() or {owns});
             {Admit(table, schema, privileges)}
             """;
     }

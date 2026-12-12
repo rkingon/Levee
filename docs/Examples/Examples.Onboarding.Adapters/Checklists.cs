@@ -14,6 +14,7 @@ internal static class OnboardingModel
         {
             e.ToTable("onboarding_checklists");
             e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedNever(); // the id the module assigns: a row keeping a sealed credential refuses a key the store generates
             e.HasScopeIsolation(c => c.Tenant); // installed by the app's migration, held to at the Host's start
         });
 }

@@ -2,10 +2,8 @@
 Levee.EntityFrameworkCore.LeveeIsolationExtensions
 Levee.EntityFrameworkCore.LeveeMapsModuleAttribute
 Levee.EntityFrameworkCore.LeveeMapsModuleAttribute.LeveeMapsModuleAttribute(System.Type! model) -> void
-Levee.EntityFrameworkCore.LeveeMapsModuleAttribute.Model.get -> System.Type!
 Levee.EntityFrameworkCore.LeveeModuleModelAttribute
 Levee.EntityFrameworkCore.LeveeModuleModelAttribute.LeveeModuleModelAttribute(System.Type! model) -> void
-Levee.EntityFrameworkCore.LeveeModuleModelAttribute.Model.get -> System.Type!
 Levee.EntityFrameworkCore.ModuleModelAttribute
 Levee.EntityFrameworkCore.ModuleModelAttribute.ModuleModelAttribute() -> void
 static Levee.EntityFrameworkCore.LeveeIsolationExtensions.HasScopeIsolation<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity, System.Linq.Expressions.Expression<System.Func<T!, object?>!>! column) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!

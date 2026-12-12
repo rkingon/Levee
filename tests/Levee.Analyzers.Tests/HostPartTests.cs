@@ -24,6 +24,32 @@ public sealed class HostPartTests
                 public static Microsoft.AspNetCore.Routing.IEndpointRouteBuilder MapPost(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, string pattern, System.Delegate handler) => endpoints;
             }
         }
+        namespace Microsoft.AspNetCore.Mvc
+        {
+            [Controller] public abstract class ControllerBase { public Microsoft.AspNetCore.Http.HttpContext HttpContext => new(); }
+            public abstract class Controller : ControllerBase { }
+            [System.AttributeUsage(System.AttributeTargets.Class)] public sealed class ControllerAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Class)] public sealed class NonControllerAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class NonActionAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Parameter | System.AttributeTargets.Property)] public sealed class FromServicesAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Parameter | System.AttributeTargets.Property)] public sealed class FromBodyAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Property)] public sealed class BindPropertyAttribute : System.Attribute { }
+            [System.AttributeUsage(System.AttributeTargets.Parameter | System.AttributeTargets.Property)] public class ModelBinderAttribute : System.Attribute, Microsoft.AspNetCore.Mvc.ModelBinding.IBinderTypeProviderMetadata { public ModelBinderAttribute(System.Type binderType) { } }
+        }
+        namespace Microsoft.AspNetCore.Mvc.ModelBinding
+        {
+            public interface IBinderTypeProviderMetadata { }
+        }
+        namespace Microsoft.AspNetCore.Mvc.RazorPages.Infrastructure
+        {
+            [System.AttributeUsage(System.AttributeTargets.Class)] public sealed class PageModelAttribute : System.Attribute { }
+        }
+        namespace Microsoft.AspNetCore.Mvc.RazorPages
+        {
+            public abstract class PageModel { public Microsoft.AspNetCore.Http.HttpContext HttpContext => new(); }
+            public abstract class Page { }
+            [System.AttributeUsage(System.AttributeTargets.Method)] public sealed class NonHandlerAttribute : System.Attribute { }
+        }
         """, "Microsoft.AspNetCore.Routing")).Reference());
 
     internal static async Task<Probe.Output> Compile(string role, string assembly, string code, params MetadataReference[] more) =>
@@ -86,6 +112,41 @@ public sealed class HostPartTests
     [InlineData("public static class Routes { public static IEndpointRouteBuilder MapBilling(this IEndpointRouteBuilder e) => e.MapPost(\"/sweep\", Sweep); private static string Sweep(Principal caller) => caller.Subject; }", true)]
     [InlineData("public static class Routes { public static IEndpointRouteBuilder MapBilling(this IEndpointRouteBuilder e, Func<HttpContext, Principal?> caller) => e.MapPost(\"/sweep\", (HttpContext http) => Named(caller(http))); "
         + "private static string? Named(Principal? caller) => caller?.Subject; }", false)]
+    // An endpoint's hook, from the container: no request binds a delegate.
+    [InlineData("public static class Routes { public static IEndpointRouteBuilder MapBilling(this IEndpointRouteBuilder e) => e.MapPost(\"/sweep\", (HttpContext http, Func<HttpContext, Principal?> caller) => caller(http)?.Subject); }", false)]
+    // A controller's action and a page's handler, found by convention rather than mapped: ASP.NET binds their parameters from the request too.
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string Sweep(SystemPrincipal caller) => caller.Subject; }", true)]
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.Controller { public string Sweep([Microsoft.AspNetCore.Mvc.FromBody] Principal caller) => caller.Subject; }", true)]
+    [InlineData("public sealed class InvoicesController { public string Sweep(Principal[] callers) => callers[0].Subject; }", true)]
+    [InlineData("[Microsoft.AspNetCore.Mvc.Controller] public class Invoices { public string Sweep(Principal caller) => caller.Subject; }", true)]
+    [InlineData("public sealed class InvoicesPage : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public void OnPostSweep(Principal caller) { } }", true)]
+    [InlineData("public sealed class Invoicescontroller { public string Sweep(Principal caller) => caller.Subject; }", true)]
+    [InlineData("public abstract class Swept : Microsoft.AspNetCore.Mvc.ControllerBase { public string Sweep(Principal caller) => caller.Subject; } public sealed class Invoices : Swept { }", true)]
+    [InlineData("public abstract class Swept<T> : Microsoft.AspNetCore.Mvc.ControllerBase { public string Sweep(T caller) => \"\"; } public sealed class Invoices : Swept<SystemPrincipal> { }", true)]
+    [InlineData("[Microsoft.AspNetCore.Mvc.RazorPages.Infrastructure.PageModel] public sealed class InvoicesPage { public void OnGetAsync(Principal caller) { } }", true)]
+    [InlineData("public sealed class InvoicesPage : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.BindProperty] public Principal? Caller { get; set; } }", true)]
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { [Microsoft.AspNetCore.Mvc.FromBody] public Principal? Caller { get; set; } }", true)]
+    [InlineData("public abstract class Bound<T> : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.BindProperty] public T? Caller { get; set; } } "
+        + "public sealed class InvoicesPage : Bound<SystemPrincipal> { }", true)]
+    // A delegate a binder of its own makes from the request isn't the Host's.
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep([Microsoft.AspNetCore.Mvc.ModelBinder(typeof(object))] Func<Principal?> caller) => caller()?.Subject; }", true)]
+    // Routed both ways: a page model's handler is Razor's whatever MVC is told of it.
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.NonAction] public void OnPost(Principal caller) { } }", true)]
+    // The Host's delegate, taken by the constructor or from the container: the caller the Host maps.
+    [InlineData("public sealed class InvoicesController(Func<HttpContext, Principal?> caller) : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep() => caller(HttpContext)?.Subject; }", false)]
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep([Microsoft.AspNetCore.Mvc.FromServices] Func<HttpContext, Principal?> caller) => caller(HttpContext)?.Subject; }", false)]
+    [InlineData("public sealed class InvoicesPage(Func<HttpContext, Principal?> caller) : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public string? OnPost() => caller(HttpContext)?.Subject; }", false)]
+    // Not routed: a method MVC is told isn't an action or a handler, a page's method that isn't a handler, a class that isn't a controller.
+    [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { [Microsoft.AspNetCore.Mvc.NonAction] public string Named(Principal caller) => caller.Subject; }", false)]
+    [InlineData("[Microsoft.AspNetCore.Mvc.NonController] public sealed class InvoicesController { public string Named(Principal caller) => caller.Subject; }", false)]
+    [InlineData("public sealed class InvoicesPage : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public string Named(Principal caller) => caller.Subject; "
+        + "[Microsoft.AspNetCore.Mvc.RazorPages.NonHandler] public string OnNamed(Principal caller) => caller.Subject; }", false)]
+    [InlineData("internal sealed class InvoicesController { public string Named(Principal caller) => caller.Subject; }", false)]
+    [InlineData("public static class Billing { public sealed class HelperController { public string Named(Principal caller) => caller.Subject; } }", false)]
+    [InlineData("public abstract class Swept : Microsoft.AspNetCore.Mvc.ControllerBase { public virtual string Sweep(Principal caller) => caller.Subject; } "
+        + "public sealed class Invoices : Swept { [Microsoft.AspNetCore.Mvc.NonAction] public override string Sweep(Principal caller) => caller.Subject; }", false)]
+    [InlineData("public sealed class InvoicesPage : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public void On(Principal caller) { } public void OnAsync(Principal caller) { } }", false)]
+    [InlineData("public static class Invoices { public static string Named(Principal caller) => caller.Subject; }", false)]
     public async Task A_Host_part_takes_its_callers_from_the_Host(string code, bool refused)
     {
         var output = await Compile("HostPart", "Acme.Billing.Host", "namespace Acme.Billing.Host;\n" + code);
@@ -95,6 +156,34 @@ public sealed class HostPartTests
         {
             Assert.Contains("in a Host part, deciding there who a request's caller is", Message(Assert.Single(output.Errors)), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task A_page_whose_model_is_another_assemblys_is_judged_by_that_models_handlers()
+    {
+        var shared = await Probe.CompileAsync("", "namespace Acme.Shared;\npublic class InvoicesModel : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public void OnPost(Levee.Principal caller) { } }",
+            "Acme.Shared", [GeneratorTests.Levee, await AspNet.Value]);
+
+        var output = await Compile("HostPart", "Acme.Billing.Host",
+            "namespace Acme.Billing.Host;\npublic sealed class Invoices : Microsoft.AspNetCore.Mvc.RazorPages.Page { public Acme.Shared.InvoicesModel Model => new(); }", shared.Reference());
+
+        Assert.StartsWith("The handler InvoicesModel.OnPost's caller, a Principal ASP.NET binds from the request, in a Host part",
+            Message(Assert.Single(output.Errors, e => e.Id == "LEVEE021")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Acme.Shared")]
+    // A library's own namespace, whatever it shares with ASP.NET's, is no framework base.
+    [InlineData("Microsoft.AspNetCore.Acme")]
+    public async Task An_action_a_Host_part_inherits_from_another_assembly_is_judged_where_its_controller_exposes_it(string @namespace)
+    {
+        var shared = await Probe.CompileAsync("", $"namespace {@namespace};\npublic abstract class Swept<T> : Microsoft.AspNetCore.Mvc.ControllerBase {{ public string Sweep(T caller) => \"\"; }}",
+            "Acme.Shared", [GeneratorTests.Levee, await AspNet.Value]);
+
+        var output = await Compile("HostPart", "Acme.Billing.Host", $"namespace Acme.Billing.Host;\npublic sealed class Invoices : {@namespace}.Swept<SystemPrincipal> {{ }}", shared.Reference());
+
+        Assert.StartsWith("The action Invoices.Sweep's caller, a SystemPrincipal ASP.NET binds from the request, in a Host part",
+            Message(Assert.Single(output.Errors, e => e.Id == "LEVEE021")), StringComparison.Ordinal);
     }
 
     [Theory]
@@ -167,12 +256,40 @@ public sealed class HostPartTests
     [InlineData("file sealed class Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", true)]
     [InlineData("internal sealed class Hidden<T> : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", true)]
     [InlineData("internal sealed class Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", false)]
+    [InlineData("internal struct Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", true)]
+    // A class in a struct is a class: the registration names it through the struct.
+    [InlineData("internal struct Outer { internal sealed class Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); } }", false)]
     public async Task A_start_check_its_registration_cant_name_is_refused(string declaration, bool refused)
     {
         var output = await Compile("Adapter", "Acme.Billing.Adapters", "namespace Acme.Billing.Adapters;\n" + declaration);
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE197"));
+        Assert.Equal(!refused, output.Compilation.SyntaxTrees.Any(t => t.ToString().Contains("global::Levee.IStartCheck, global::Acme.Billing.Adapters.", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("internal readonly record struct", true)]
+    [InlineData("internal sealed record", false)]
+    public async Task A_grant_the_container_cant_compose_is_refused_with_the_class_it_takes(string kind, bool refused)
+    {
+        // A grant and a start check at once: told once.
+        var output = await Compile("Application", "Acme.Billing.Application", "namespace Acme.Billing.Application;\n" + kind + """
+             BillingGrants : IAccessGrants, IStartCheck
+            {
+                public System.Collections.Generic.IReadOnlyCollection<string> Words => ["billing"];
+                public System.Threading.Tasks.ValueTask<bool> GrantsAsync(AccessRequest request, System.Threading.CancellationToken ct) => System.Threading.Tasks.ValueTask.FromResult(false);
+                public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]);
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE197"));
+        if (refused)
+        {
+            Assert.StartsWith("Acme.Billing.Application.BillingGrants is a struct, which the container composes only as a class, and its project's generated registration",
+                Message(Assert.Single(output.Errors, e => e.Id == "LEVEE197")), StringComparison.Ordinal);
+        }
     }
 
     [Fact]

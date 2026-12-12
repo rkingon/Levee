@@ -72,7 +72,9 @@ app.MapOnboarding(http => LeveeSignIn.Principal(http.User)); // a module's Host 
 Each of what a module brings is the app's own shape, documented where the app's is:
 
 - **Its tables:** in the app's one context, its model declared in its Adapters, its isolation installed by the app's
-  migration ([A module's tables](postgres.md#a-modules-tables)).
+  migration ([A module's tables](postgres.md#a-modules-tables)). An app still as the scaffold wrote it has no migration,
+  no `dotnet ef` and no design-time factory: it sets up all three first, its first migration calling `AddLeveeSchema()`
+  ([Migrations](postgres.md#migrations)).
 - **Who may run its operations:** an `IAccessGrants` in its Application, for the access words its operations alone
   declare, which the app's policy accepts with one arm ([A module's grants](security.md#a-modules-grants)).
 - **Refusing a Host composed without what it needs:** an `IStartCheck` in its Application or Adapters

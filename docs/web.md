@@ -433,10 +433,11 @@ projects they share together ([the CLI](reference/cli.md)). On macOS, a `dotnet 
 (many worktrees' `dev` at once, or watches left running) warns without end and never builds:
 `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([the decision](decisions/dev-with-many-worktrees-on-macos.md)).
 
-A web maps its fragments' routes once, as it starts. `dotnet watch` applies a new `[Fragment]` component, or a changed
-route, to the running web without restarting it, so its route isn't mapped until the web starts again:
-stop `dotnet levee dev` and run it again (`dotnet watch` alone restarts on Ctrl+R)
-([why](decisions/a-new-fragment-routed-without-a-restart.md)).
+A web maps its fragments as it starts, and again the same way on each hot reload: a `[Fragment]` component `dotnet watch`
+adds, or a route or parameter it changes, answers without a restart. A change the start would refuse (a route value no
+`[Parameter]` binds) is logged with its `Fix:`, mapping nothing of it: the last mapping that held stays in service, each
+fragment at its route and bindings as they were then, until a save fixes it
+([the decision](decisions/a-new-fragment-mapped-as-it-hot-reloads.md)).
 
 No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
 `launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
@@ -470,7 +471,8 @@ HRESULT in hex too) and its last 20 lines but an exception's frames, with a `Fix
 under its watch before it listened (or, not listening, started), or whose build fails, leaves the rest running, since
 the watch builds and starts it again on the save that fixes it. A `dotnet watch` that itself ends before its process
 was up stops the rest, and `dev` exits with its code, since nothing would start it again. One that ends after it was up
-is said, and the rest go on.
+is said, and the rest go on. An app that exits once it was up (stopped, killed) waits on its watch, which starts it again
+on the next save of a file it builds: `dev` passes `--non-interactive`, so there's no Ctrl+R.
 
 `dotnet levee check` runs beside `dev`: its builds go to `bin/levee-check` and `obj/levee-check`, so they never race the
 watches' builds of the same projects in `bin` and `obj`.
@@ -1707,8 +1709,6 @@ export default class XEditor extends LeveeElement {
 - [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
   that owns its children, or a separate frontend under the `Web` role
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
-- [A new fragment routed without a restart](decisions/a-new-fragment-routed-without-a-restart.md): restart the web
-  after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).
 - [`dotnet levee dev` failing with many worktrees on macOS](decisions/dev-with-many-worktrees-on-macos.md): the SDK's
   watcher; `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([The dev loop](#the-dev-loop)).
 - [A region's own content on a failed fetch](decisions/a-regions-own-failure.md): the layout's `<levee-failure>`, or the

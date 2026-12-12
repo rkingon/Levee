@@ -1609,12 +1609,11 @@ there to write it with.
 **`Levee.EntityFrameworkCore.LeveeMapsModuleAttribute`**: Generated: one per module the assembly's `MapModules()` applies, naming that module's mapping type.
 
 - `LeveeMapsModuleAttribute(System.Type! model) -> void`
-- `Model { get; } -> System.Type!`
 
 **`Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions`**
 
 - `static AddLeveeSchema(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the app's first migration: `LeveeSchema.Create`, whether or not the database has Levee's schema already (`dotnet levee dev` makes it before the app has a migration).
-- `static EnableDeclaredIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, Microsoft.EntityFrameworkCore.Metadata.IModel! targetModel, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: Every table the migration's own target model declares one scope's (`LeveeIsolationExtensions.HasScopeIsolation`, a module's mapping or the app's): row-level security on its declared column, as `LeveeMigrationBuilderExtensions.EnableScopeIsolation` writes it, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration replayed later installs what was declared when it was written. `migrationBuilder.EnableDeclaredIsolation(TargetModel)`, in the migration that adds such a table or changes its declaration.
+- `static EnableDeclaredIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, Microsoft.EntityFrameworkCore.Metadata.IModel! targetModel, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: Every table the migration's own target model declares one scope's (`LeveeIsolationExtensions.HasScopeIsolation`, a module's mapping or the app's): row-level security on its declared column, as `LeveeMigrationBuilderExtensions.EnableScopeIsolation` writes it but a Guid's, compared as its own text with the scope's, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration replayed later installs what was declared when it was written. `migrationBuilder.EnableDeclaredIsolation(TargetModel)`, in the migration that adds such a table or changes its declaration.
 - `static EnableFeed(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! key, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration EF writes for an entity's `LeveeFeedExtensions.HasFeed`, after the table or its column: see `LeveeSchema.Feed`.
 - `static EnablePlatformOnly(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.PlatformOnly`.
 - `static EnableScopeIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, string! table, string! column, string! columnType = "text", string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!`: In the migration that creates `table`: see `LeveeSchema.Isolation`.
@@ -1635,7 +1634,6 @@ there to write it with.
 **`Levee.EntityFrameworkCore.LeveeModuleModelAttribute`**: Generated: the module's mapping, on its Adapters assembly, naming the type whose `Map(ModelBuilder)` applies it.
 
 - `LeveeModuleModelAttribute(System.Type! model) -> void`
-- `Model { get; } -> System.Type!`
 
 **`Levee.EntityFrameworkCore.LeveeOwner`**: Work as the database's owner, outside any operation: a Tool's migrations and role bootstrap. Everything else reaches the database only inside an operation's unit of work (LEVEE018 holds this to Tools and tests).
 

@@ -780,6 +780,7 @@ internal static class OnboardingModel
         {
             e.ToTable("onboarding_checklists");
             e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedNever(); // the id the module assigns: a row keeping a sealed credential refuses a key the store generates
             e.HasScopeIsolation(c => c.Tenant); // installed by the app's migration, held to at the Host's start
         });
 }
@@ -807,7 +808,9 @@ admits that reference, and holds the app's code to naming nothing of them), and 
 above](#you-write)). So every model of the context has the module: the Host's, the Tool's owner context, `dotnet ef`'s as
 it writes a migration, and `HoldAggregates<AppDbContext>()`'s, built by the same design-time factory. Then a migration is
 written as any is, `dotnet ef migrations add Onboarding` (with `--context AppDbContext` where the project has a library's
-store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`:
+store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`. An app with no
+migration yet (the scaffold has none, nor `dotnet ef` or the design-time factory) sets them up first, as
+[Migrations](#migrations) says, its first migration calling `AddLeveeSchema()` too:
 
 <!-- snippet: module-migration -->
 ```csharp
@@ -819,9 +822,11 @@ migrationBuilder.HoldAggregates<AppDbContext>(); // the module's aggregate held,
 `EnableDeclaredIsolation(TargetModel)` reads the model `dotnet ef` wrote beside the migration (its Designer), so a
 migration replayed later installs what was declared when it was written: on each table declaring its scope, the scope's
 policy on that column, in place of any isolation of Levee's it had (a policy of the app's own beside it fails the
-migration), and cached reads move on. A string column is compared whole, as text, whatever its length. A migration
-written by hand has no Designer, and is told to name each table instead (`EnableScopeIsolation`). The Host's start holds
-each declaring table to exactly that policy, on that column.
+migration), and cached reads move on. A string column is compared whole, as text, whatever its length; a Guid's as its
+own text, so its scope's key is the Guid as `ToString()` spells it, and another spelling (upper case, braces) reads and
+writes none of its rows. A migration written by hand has no Designer, and is told to name each table whose scope is a
+string instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
+column; a child table of a declaring root declares its scope too, so its policy is its root's.
 
 ## The runtime role
 
