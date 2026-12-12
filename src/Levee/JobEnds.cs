@@ -211,7 +211,12 @@ internal static class JobDiscards
             }
             if (!byType.TryGetValue(discards[0], out var discard))
             {
-                yield return JobEndChecks.DiscardUncatalogued.Format(job.Name, discards[0].Name);
+                // A client's catalog (a Contracts project's, a web's) holds nothing internal, so a public job's discard is never in
+                // it; the platform's composes every internal operation it references, judged there (LEVEE123).
+                if (discards[0].GetCustomAttributes(typeof(OperationAttribute), inherit: false) is not [OperationAttribute { Internal: true }])
+                {
+                    yield return JobEndChecks.DiscardUncatalogued.Format(job.Name, discards[0].Name);
+                }
                 continue;
             }
             if (DiscardFit.Unfit(job.Name, ScopeKind(job), (discard.Internal, (int)discard.Effects, discard.Idempotency == Idempotency.None, ScopeKind(discard)),

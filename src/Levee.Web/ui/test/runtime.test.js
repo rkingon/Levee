@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { after, before, beforeEach, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { createServer } from 'vite';
 
@@ -350,6 +350,139 @@ describe('in development, a morph over what a script changed', () => {
     assert.deepEqual(said, []);
     assert.equal(document.getElementById('menu').getAttribute('aria-expanded'), 'true');
     assert.equal(document.getElementById('inner').innerHTML, '', 'the morph brought the swapped content back to the server\'s');
+  });
+});
+
+// Before any test configures htmx again: each configuration adds the runtime's listeners once more.
+describe('a region refreshed on purpose', () => {
+  /** XMLHttpRequest as htmx drives it, each request held until the test answers it. */
+  class HeldXhr {
+    static sent = [];
+    upload = { addEventListener() {} };
+    #listeners = [];
+    status = 0;
+    response = '';
+    responseURL = '';
+    readyState = 0;
+    #headers = {};
+    open(method, url) {
+      this.method = method.toUpperCase();
+      this.url = url;
+    }
+    setRequestHeader() {}
+    overrideMimeType() {}
+    getAllResponseHeaders() {
+      return Object.entries(this.#headers).map(([name, value]) => `${name}: ${value}`).join('\r\n');
+    }
+    getResponseHeader(name) {
+      const key = Object.keys(this.#headers).find((h) => h.toLowerCase() === name.toLowerCase());
+      return key === undefined ? null : this.#headers[key];
+    }
+    send() {
+      HeldXhr.sent.push(this);
+    }
+    abort() {}
+    addEventListener(name, listener) {
+      this.#listeners.push([name, listener]);
+    }
+    answer(status, body, headers = {}) {
+      this.status = status;
+      this.response = body;
+      this.responseURL = new URL(this.url, document.baseURI).href;
+      this.#headers = headers;
+      this.readyState = 4;
+      this.onload?.();
+      for (const [name, listener] of this.#listeners) if (name === 'loadend') listener({ lengthComputable: false, loaded: 0, total: 0 });
+    }
+  }
+
+  const sent = () => HeldXhr.sent.map((x) => `${x.method} ${x.url}`);
+  const last = (request) => HeldXhr.sent.findLast((x) => `${x.method} ${x.url}` === request);
+  const region = (url, inside = '', trigger = 'levee:refresh consume') =>
+    `<div hx-get="${url}" hx-trigger="${trigger}" hx-swap="morph:innerHTML" hx-ext="morph" data-levee-region>${inside}</div>`;
+  let XMLHttpRequest;
+
+  beforeEach(() => {
+    XMLHttpRequest = globalThis.XMLHttpRequest;
+    globalThis.XMLHttpRequest = HeldXhr;
+    HeldXhr.sent = [];
+  });
+  afterEach(() => {
+    globalThis.XMLHttpRequest = XMLHttpRequest;
+  });
+  const shown = (html) => {
+    render(html);
+    htmx.process(document.body);
+  };
+
+  it('fetches the nearest region that refreshes, and only it', () => {
+    shown(region('/outer', region('/inner', '<span id="in-inner"></span>') + '<div sse-swap="notes" hx-swap="morph:innerHTML" data-levee-region><span id="in-pushed"></span></div>'));
+
+    htmx.trigger(document.getElementById('in-inner'), 'levee:refresh');
+    assert.deepEqual(sent(), ['GET /inner']);
+
+    // A pushed region, which its stream keeps, isn't one: the refresh is the region's around it.
+    htmx.trigger(document.getElementById('in-pushed'), 'levee:refresh');
+    assert.deepEqual(sent(), ['GET /inner', 'GET /outer']);
+  });
+
+  it("refreshes each region a write's answer names wherever the page shows it, its requester gone and its answer a 204", () => {
+    shown(
+      '<button id="write" hx-post="/acme/notes"></button>'
+      + region('/acme/activity') + region('/globex/activity') + region('/acme/activity', '', 'load')
+      + `<div id="pushed" hx-get="/acme/activity" hx-trigger="load" sse-swap="notes" data-levee-region></div>` + region('/acme/activity'),
+    );
+    HeldXhr.sent = [];
+    document.getElementById('write').click();
+    const write = last('POST /acme/notes');
+    document.getElementById('write').remove();
+
+    write.answer(204, '', { 'HX-Trigger': JSON.stringify({ 'levee/refresh-regions': { target: 'body', urls: ['/acme/activity'] } }) });
+
+    assert.deepEqual(sent(), ['POST /acme/notes', 'GET /acme/activity', 'GET /acme/activity']);
+  });
+
+  it('reads a region again once a write into it overtook a read of it, and only then', () => {
+    shown(region('/notes', '<p>before</p><button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>'));
+    const notes = document.querySelector('[data-levee-region]');
+    const pin = () => document.getElementById('pin');
+
+    // Alone, a write is answered with the region as it is after it.
+    pin().click();
+    last('POST /pin').answer(200, '<p>pinned</p><button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    assert.deepEqual(sent(), ['POST /pin']);
+
+    htmx.trigger(notes, 'levee:refresh');
+    const stale = last('GET /notes');
+    pin().click();
+    last('POST /pin').answer(200, '<p>pinned twice</p><button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    stale.answer(200, '<p>before the pin</p>');
+    assert.deepEqual(sent(), ['POST /pin', 'GET /notes', 'POST /pin', 'GET /notes']);
+
+    last('GET /notes').answer(200, '<p>pinned twice</p>');
+    assert.equal(notes.textContent, 'pinned twice');
+  });
+
+  it('counts only what was sent, and refreshes asked for during a read are one more read', () => {
+    shown(region('/notes', '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>'));
+    const notes = document.querySelector('[data-levee-region]');
+    const cancel = (event) => event.preventDefault();
+    document.addEventListener('htmx:beforeRequest', cancel, { once: true });
+    document.getElementById('pin').click();
+    assert.deepEqual(sent(), []);
+
+    htmx.trigger(notes, 'levee:refresh');
+    htmx.trigger(notes, 'levee:refresh');
+    htmx.trigger(notes, 'levee:refresh');
+    last('GET /notes').answer(200, '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    assert.deepEqual(sent(), ['GET /notes', 'GET /notes']);
+
+    // The cancelled post left nothing behind: a write the trailing read overlapped still has the region read again.
+    const trailing = HeldXhr.sent.at(-1);
+    document.getElementById('pin').click();
+    last('POST /pin').answer(200, '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    trailing.answer(200, '<button id="pin" hx-post="/pin" hx-target="closest [data-levee-region]" hx-swap="morph:innerHTML" hx-ext="morph"></button>');
+    assert.deepEqual(sent(), ['GET /notes', 'GET /notes', 'POST /pin', 'GET /notes']);
   });
 });
 

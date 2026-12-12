@@ -903,6 +903,24 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
 ```
 
+### Granted elsewhere
+
+```text wrap
+… answers the access word '…', and … declares it with no handler in …: a module's grants answer only for its own operations, never the app's or Levee's, which the app's policy decides. Fix: give the module's operations a word they alone declare, [Operation("<your.operation>", "<your-module-access>")], answered by an IAccessGrants in the project that handles them; leave '…' to the app's IAccessPolicy.
+```
+
+### Granted twice
+
+```text wrap
+The access word '…' is answered by … and by …, and an operation's word is one module's to grant. Fix: answer it in one IAccessGrants, the one in the project whose handlers handle its operations.
+```
+
+### Granted undeclared
+
+```text wrap
+… answers the access word '…', which no operation in the catalog declares, so it would grant nothing. Fix: answer the words its module's operations declare, [Operation("<your.operation>", "…")], and compose that module's operations.
+```
+
 ### Guests unverifiable
 
 ```text wrap
@@ -925,12 +943,6 @@ IdempotencyKeyLifetime is …, and … sends the app's operation under a key tha
 
 ```text wrap
 AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
-```
-
-### No delegate
-
-```text wrap
-AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.
 ```
 
 ### Normalizer replaced

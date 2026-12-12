@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -190,12 +191,21 @@ public sealed partial class OperationGenerator
         context.AddSource("Levee.SignIn.g.cs", source.ToString());
     }
 
+    /// <summary>
+    /// Whether LEVEE044 takes <paramref name="type"/>, marked of <paramref name="kind"/>: LEVEE178's and LEVEE180's Fix is then
+    /// the mark alone. A record read from a reference shows no syntax to say its properties are its positional ones; LEVEE044
+    /// judges that where it's marked.
+    /// </summary>
+    internal static bool Fits(INamedTypeSymbol type, int kind, Compilation compilation) =>
+        Unfit(type, Callers.First(c => c.Kind == kind), compilation, held: !type.DeclaringSyntaxReferences.IsEmpty) is null;
+
+    /// <summary>A record of <paramref name="kind"/>'s shape, unmarked: <c>{visibility} sealed record {name}(...) : Principal(Subject), ...;</c></summary>
+    internal static string ShapeOf(int kind, string name, string visibility) => string.Format(CultureInfo.InvariantCulture, Callers.First(c => c.Kind == kind).Shape, name, visibility);
+
     /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
-    /// <summary>Whether LEVEE044 takes <paramref name="type"/>, marked a guest's: LEVEE178's Fix is then the mark alone.</summary>
-    internal static bool FitsGuest(INamedTypeSymbol type, Compilation compilation) => Unfit(type, Callers.First(c => c.Kind == 3), compilation) is null;
 
     private static string? Unfit(INamedTypeSymbol type, (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape) caller,
-        Compilation compilation)
+        Compilation compilation, bool held = true)
     {
         if (!type.IsSealed || type.IsGenericType || !Derives(type, "Levee.Principal"))
         {
@@ -219,7 +229,7 @@ public sealed partial class OperationGenerator
         {
             return "its Kind isn't SubjectKind.Operator, so what staff do would be recorded as a customer's, and kept in a drain of what customers did";
         }
-        return Held(type, caller.Parameters);
+        return held ? Held(type, caller.Parameters) : null;
     }
 
     // By name, so a record declaring (ScopeKey, Subject) is made with each where it belongs.
