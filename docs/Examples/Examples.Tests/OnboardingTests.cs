@@ -131,6 +131,17 @@ public sealed class OnboardingTests(PipelineFixture pipeline)
         Assert.Contains("\"code\":\"access.denied\"", await started.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_credential_the_Host_refuses_is_answered_401_by_the_Host_parts_route_before_anything_is_sent()
+    {
+        using var http = pipeline.Host.CreateClient(new() { AllowAutoRedirect = false });
+        http.DefaultRequestHeaders.Authorization = new("Bearer", "not-a-token-the-platform-issued");
+
+        var started = await http.PostAsync($"/onboarding/acme/checklists/{Guid.CreateVersion7()}", null, Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, started.StatusCode);
+    }
+
     /// <summary>The module's table as a model maps it: its name, key, each column's name and store type, and its declared isolation.</summary>
     private static string Mapping(IModel model)
     {

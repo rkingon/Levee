@@ -19,6 +19,10 @@ public sealed class HostPartTests
         {
             public interface IApplicationBuilder { }
             public sealed class WebApplication : IApplicationBuilder, Microsoft.AspNetCore.Routing.IEndpointRouteBuilder { }
+            public static class EndpointRouteBuilderExtensions
+            {
+                public static Microsoft.AspNetCore.Routing.IEndpointRouteBuilder MapPost(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, string pattern, System.Delegate handler) => endpoints;
+            }
         }
         """, "Microsoft.AspNetCore.Routing")).Reference());
 
@@ -36,9 +40,9 @@ public sealed class HostPartTests
         }
         """;
 
-    internal static async Task<MetadataReference> PartAsync(string code = Part)
+    internal static async Task<MetadataReference> PartAsync(string code = Part, params MetadataReference[] more)
     {
-        var part = await Compile("HostPart", "Acme.Billing.Host", code);
+        var part = await Compile("HostPart", "Acme.Billing.Host", code, more);
         Assert.Empty(part.Errors);
         return part.Reference();
     }
@@ -77,6 +81,11 @@ public sealed class HostPartTests
     [InlineData("public static class Callers { public static Principal System() => new SystemPrincipal(\"acme.billing\"); }", true)]
     [InlineData("public sealed class Held(SystemPrincipal system) { public SystemPrincipal System { get; } = system; }", true)]
     [InlineData("public sealed class Hook(Func<HttpContext, Principal?> caller) { public Principal? Of(HttpContext http) => caller(http); }", false)]
+    // An endpoint's parameter ASP.NET binds from the request: the request would name its own caller.
+    [InlineData("public static class Routes { public static IEndpointRouteBuilder MapBilling(this IEndpointRouteBuilder e) => e.MapPost(\"/sweep\", (SystemPrincipal system) => system.Subject); }", true)]
+    [InlineData("public static class Routes { public static IEndpointRouteBuilder MapBilling(this IEndpointRouteBuilder e) => e.MapPost(\"/sweep\", Sweep); private static string Sweep(Principal caller) => caller.Subject; }", true)]
+    [InlineData("public static class Routes { public static IEndpointRouteBuilder MapBilling(this IEndpointRouteBuilder e, Func<HttpContext, Principal?> caller) => e.MapPost(\"/sweep\", (HttpContext http) => Named(caller(http))); "
+        + "private static string? Named(Principal? caller) => caller?.Subject; }", false)]
     public async Task A_Host_part_takes_its_callers_from_the_Host(string code, bool refused)
     {
         var output = await Compile("HostPart", "Acme.Billing.Host", "namespace Acme.Billing.Host;\n" + code);
@@ -108,6 +117,62 @@ public sealed class HostPartTests
                 + "Fix: call its mapping where the Host maps its surfaces, beside MapLeveeOperations: app.MapBilling(<YourCaller>) (dotnet levee explain LEVEE196)",
                 Message(Assert.Single(output.Errors, e => e.Id == "LEVEE196")));
         }
+    }
+
+    [Fact]
+    public async Task A_Host_part_with_several_mappings_is_told_them_as_alternatives()
+    {
+        var part = await PartAsync(Part.Replace("DescribeBilling(this IEndpointRouteBuilder endpoints)", "MapBillingAdmin(this IEndpointRouteBuilder endpoints)", StringComparison.Ordinal));
+
+        var output = await Compile("Host", "Acme.Host", "namespace Acme.Host;\npublic static class Program { }", part);
+
+        Assert.Contains("beside MapLeveeOperations: app.MapBilling(<YourCaller>), or app.MapBillingAdmin()", Message(Assert.Single(output.Errors, e => e.Id == "LEVEE196")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task A_Host_part_whose_module_isnt_composed_where_the_Host_composes_is_refused(bool composed, bool refused)
+    {
+        var contracts = await Compile("Contracts", "Acme.Billing.Contracts", """
+            namespace Acme.Billing.Contracts;
+            [Operation("billing.open", "member")]
+            public sealed record OpenInvoice(Guid Id) : IOperation<Unit>;
+            """);
+        var application = await Compile("Application", "Acme.Billing.Application", """
+            namespace Acme.Billing.Application;
+            internal sealed class OpenInvoiceHandler : IOperationHandler<Acme.Billing.Contracts.OpenInvoice, Unit>
+            {
+                public System.Threading.Tasks.Task<Result<Unit>> HandleAsync(Acme.Billing.Contracts.OpenInvoice operation, OperationContext context, System.Threading.CancellationToken ct) =>
+                    System.Threading.Tasks.Task.FromResult<Result<Unit>>(Unit.Value);
+            }
+            """, contracts.Reference());
+        // What it sends: a part that names none of the module's operations sends none.
+        var part = await PartAsync(Part.Replace("public static class BillingHost\n{", "public static class BillingHost\n{\n    public static object Opened() => new Acme.Billing.Contracts.OpenInvoice(Guid.Empty);", StringComparison.Ordinal),
+            contracts.Reference());
+
+        var output = await Compile("Host", "Acme.Host", "using Acme.Billing.Host;\nnamespace Acme.Host;\npublic static class Program { public static void Map(WebApplication app) => app.MapBilling(http => null); }",
+            [part, contracts.Reference(), .. composed ? new[] { application.Reference() } : []]);
+
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE198"));
+        if (refused)
+        {
+            Assert.StartsWith("Acme.Host references Acme.Billing.Host, a Host part sending Acme.Billing.Contracts's operations, and Acme.Host, where it composes, serves none of OpenInvoice",
+                Message(Assert.Single(output.Errors, e => e.Id == "LEVEE198")), StringComparison.Ordinal);
+        }
+    }
+
+    [Theory]
+    [InlineData("internal static class Outer { private sealed class Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); } }", true)]
+    [InlineData("file sealed class Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", true)]
+    [InlineData("internal sealed class Hidden<T> : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", true)]
+    [InlineData("internal sealed class Hidden : IStartCheck { public System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<StartProblem>> ProblemsAsync(System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<System.Collections.Generic.IReadOnlyList<StartProblem>>([]); }", false)]
+    public async Task A_start_check_its_registration_cant_name_is_refused(string declaration, bool refused)
+    {
+        var output = await Compile("Adapter", "Acme.Billing.Adapters", "namespace Acme.Billing.Adapters;\n" + declaration);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE197"));
     }
 
     [Fact]

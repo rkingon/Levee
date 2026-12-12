@@ -102,7 +102,7 @@ public sealed partial class SnippetTests
             ?? throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built: build the solution first.");
         // Less the Host parts a Host maps: a wrong shape shows one thing wrong, and a part it doesn't map would be another (LEVEE196).
         var parts = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
-            .Where(p => File.ReadAllText(p).Contains("<LeveeRole>HostPart</LeveeRole>", StringComparison.Ordinal))
+            .Where(p => role == "Host" && File.ReadAllText(p).Contains("<LeveeRole>HostPart</LeveeRole>", StringComparison.Ordinal))
             .Select(p => Path.GetFileNameWithoutExtension(p) + ".dll")
             .ToHashSet(StringComparer.Ordinal);
         return [.. File.ReadAllLines(written).Where(l => l.Length > 0 && !parts.Contains(Path.GetFileName(l))).Select(p => MetadataReference.CreateFromFile(p))];

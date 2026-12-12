@@ -47,28 +47,13 @@ every request's, sending through the `Dispatcher`:
 
 <!-- snippet: host-part-mapping -->
 ```csharp
-// The module's own pages and callbacks, each request's caller as the Host makes every request's.
+// The module's own routes, each request's caller as the Host makes every request's: a credential it refuses is a 401.
 public static IEndpointRouteBuilder MapOnboarding(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)
 {
-    // Where a tenant's first sign-in lands: its checklist started, then shown.
-    endpoints.MapPost("/onboarding/{tenant}/checklists/{id:guid}", async (string tenant, Guid id, HttpContext http, Dispatcher dispatcher) =>
-    {
-        if (caller(http) is not { } principal)
-        {
-            return Results.Unauthorized();
-        }
-        var started = await dispatcher.SendAsync(new StartChecklist(id, tenant, "Invite the team"), principal, http.RequestAborted);
-        return started.IsSuccess ? Results.Redirect($"/onboarding/{tenant}/checklists/{id}") : LeveeProblems.Result(started.Error, http);
-    });
-    endpoints.MapGet("/onboarding/{tenant}/checklists/{id:guid}", async (string tenant, Guid id, HttpContext http, Dispatcher dispatcher) =>
-    {
-        if (caller(http) is not { } principal)
-        {
-            return Results.Unauthorized();
-        }
-        var checklist = await dispatcher.SendAsync(new ChecklistOf(id, tenant), principal, http.RequestAborted);
-        return checklist.IsSuccess ? Results.Ok(checklist.Value) : LeveeProblems.Result(checklist.Error, http);
-    });
+    var onboarding = endpoints.MapLeveeApi("/onboarding", caller);
+    // Where a tenant's first sign-in lands: its checklist started.
+    onboarding.MapPost("/{tenant}/checklists/{id:guid}", (string tenant, Guid id) => new StartChecklist(id, tenant, "Invite the team"));
+    onboarding.MapGet("/{tenant}/checklists/{id:guid}", (string tenant, Guid id) => new ChecklistOf(id, tenant));
     return endpoints;
 }
 ```
@@ -92,6 +77,9 @@ Each of what a module brings is the app's own shape, documented where the app's 
   declare, which the app's policy accepts with one arm ([A module's grants](security.md#a-modules-grants)).
 - **Refusing a Host composed without what it needs:** an `IStartCheck` in its Application or Adapters
   ([A start check of the app's own](deploying.md#a-start-check-of-the-apps-own)).
+- **A check that needs the database, in the operation's transaction:** an `IAdmission`, registered by the app's
+  composition root as the app's own are, since where it's asked among them is the app's to order
+  ([LEVEE117](rules.md#levee117-a-check-decides-it-doesnt-act)).
 - **A web sending its operations:** a web referencing its Contracts beside the app's sends both, through the catalog
   generated in the web ([A module's operations](web.md#a-modules-operations)).
 - **Its shape for agents:** `[Brief]` on what other code uses, which `dotnet levee brief` lists beside Levee's in the
@@ -104,7 +92,9 @@ middleware, whatever a Host may serve. Seeing only Kernel and Contracts, it reac
 `Dispatcher`; a Composition, a Tool or a web referencing it fails the build, so neither carries what only a Host may.
 Its mapping is a `Map…` extension on `IEndpointRouteBuilder`, named as ASP.NET's and Levee's are, taking the caller as
 the Host supplies it: who a request is stays the Host's one mapping, judged by what it can return (LEVEE178,
-LEVEE180), whichever surface it's handed to. Its own vendor, where it has one, is the module's Adapters', behind a port.
+LEVEE180), whichever surface it's handed to; its routes, mapped with `MapLeveeApi(prefix, caller)`, answer a credential
+the Host refuses 401 before anything is sent. It may not reference `Levee.Http`: a vendor the module calls is its
+Adapters', behind a port, which holds a raw `HttpClient` no more than a Host's code is.
 
 ## What holds it
 
@@ -114,7 +104,9 @@ LEVEE180), whichever surface it's handed to. Its own vendor, where it has one, i
 - **Its model is mapped by the app's context** ([LEVEE185](rules.md#levee185-a-modules-model-is-its-adapters-to-declare),
   [LEVEE186](rules.md#levee186-a-modules-model-is-mapped-by-the-apps-context)).
 - **Its Host part is mapped** where it's referenced ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)),
-  and makes no caller of its own ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
+  its module composed where the Host composes ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)),
+  and it makes no caller of its own, nor binds one from a request ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)).
+- **Its grants and checks are ones its registration can name** ([LEVEE197](rules.md#levee197-a-grant-or-start-check-its-registration-can-name)).
 - **Its grants answer its own words alone**, refused at start otherwise
   ([startup checks](reference/startup-checks.md#security)).
 - **A web reaching it sends every catalog it references** ([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)).

@@ -711,7 +711,8 @@ internal sealed class RecountProcess : IProcess<RecountInput>
 ```
 
 A principal is made only in Composition, a Host or a Tool (and tests): constructing one (or a `with` of one) in Kernel,
-Contracts, Domain, Application, an Adapter, a Projection or a Host part fails the build. Nor is one held there: a constructor's parameter, a field
+Contracts, Domain, Application, an Adapter, a Projection or a Host part fails the build, as does a Host part's endpoint
+taking one as a parameter, which ASP.NET binds from the request. Nor is one held there: a constructor's parameter, a field
 or a property of a principal type (`SystemPrincipal`, `Principal`, the app's own, or one wrapped in `Lazy<T>`, `Func<T>`
 or an array) is refused, because what holds one sends as it, and so does whatever holds the holder:
 
@@ -736,7 +737,8 @@ once whichever node it's on, never a hosted service's loop, which runs on every 
 
 A Projection's routes act as the caller the app authenticates, where it authenticates them: its `Map` extension takes the
 caller as a delegate the Host or Composition supplies, as `MapLeveeOperations` does. So does a module's
-[Host part](modules.md#its-host-part)'s mapping, the Host supplying the delegate it gives `MapLeveeOperations`. A route whose credential is in its
+[Host part](modules.md#its-host-part)'s mapping, the Host supplying the delegate it gives `MapLeveeOperations`, its routes
+mapped with `MapLeveeApi(prefix, caller)` so a credential the Host refuses is answered 401 before anything is sent. A route whose credential is in its
 URL (a note's share link) is no exception: its caller is the token, so the delegate reads the token and makes a
 principal scoped to what it opens, and the access policy grants that principal that one thing. An anonymous caller and a
 token in the input leave the operation to authenticate, which the policy never sees:
@@ -3869,4 +3871,37 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
 // Right: the part's mapping, with the caller the Host makes every request's
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
 app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
+```
+
+## LEVEE197: A grant or start check its registration can name
+
+A module's `IAccessGrants` (in its Application) and its `IStartCheck`s (in its Application or Adapters) are composed by
+its project's generated registration, as its handlers are, so nothing else registers them. One the registration can't
+name (private to the type it's in, file-local, or generic with nothing to close it) would never be asked, and nothing
+would say so: a grant whose words every call is then refused, a check that never runs.
+
+```csharp
+// Wrong: private to the type it's in, so the registration can't register it (LEVEE197)
+internal static class Billing
+{
+    private sealed class CurrencyAtStart : IStartCheck { ... }
+}
+
+// Right
+internal sealed class CurrencyAtStart : IStartCheck { ... }
+```
+
+## LEVEE198: A Host part's module is composed
+
+A Host part sends its module's operations through the `Dispatcher`, which knows only what the Host's composition root
+(its Composition, or the Host itself) composed. A Host referencing the part and not the module (the one reference to its
+Adapters left out) builds, maps the part, and refuses each send as it's made (`operation.unknown`). So every public
+operation of each Contracts project a Host part sends is one the Host's root serves.
+
+```xml
+<!-- Wrong: the Host references the module's Host part, and nothing composes the module (LEVEE198) -->
+<ProjectReference Include="../Acme.Billing.Host/Acme.Billing.Host.csproj" />
+
+<!-- Right: and the module composed, from the project declaring the app's context where it has tables, else the root -->
+<ProjectReference Include="../Acme.Billing.Adapters/Acme.Billing.Adapters.csproj" />
 ```

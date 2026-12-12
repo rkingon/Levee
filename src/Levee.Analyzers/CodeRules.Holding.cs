@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Levee.Analyzers;
 
@@ -124,6 +125,29 @@ public sealed partial class CodeRules
                 Role.HostPart => Diagnostic.Create(Descriptors.HostPartCaller, context.Operation.Syntax.GetLocation(), $"{type.Name} is made"),
                 _ => Diagnostic.Create(Descriptors.PrincipalMade, context.Operation.Syntax.GetLocation(), type.Name, role),
             });
+        }
+    }
+
+    /// <summary>A Host part's endpoint taking a principal as a parameter: ASP.NET binds it from the request, which so names its own caller.</summary>
+    private static void OnEndpointCaller(OperationAnalysisContext context)
+    {
+        var parameters = context.Operation switch
+        {
+            IAnonymousFunctionOperation lambda => lambda.Symbol.Parameters,
+            IMethodReferenceOperation group => group.Method.Parameters,
+            _ => [],
+        };
+        if (parameters.IsEmpty || !IsEndpointHandler(context.Operation))
+        {
+            return;
+        }
+        foreach (var parameter in parameters)
+        {
+            if (HeldPrincipal(parameter.Type) is { } principal)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostPartCaller, context.Operation.Syntax.GetLocation(),
+                    $"An endpoint's {parameter.Name}, a {principal.Name} ASP.NET binds from the request,"));
+            }
         }
     }
 

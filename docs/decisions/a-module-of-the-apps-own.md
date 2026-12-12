@@ -32,7 +32,9 @@ What a trial building a module of its own app (a tenant's single sign-on) ran in
   ASP.NET Core, seeing Kernel and Contracts alone, so it reaches the module through the `Dispatcher`. A Host alone
   references it: a Composition, a Tool or a web referencing it fails the build (LEVEE002), so neither carries what only a
   Host may. The Host maps it with one of its `Map…` extensions on `IEndpointRouteBuilder`, or fails the build (LEVEE196),
-  handing it the caller delegate it gives `MapLeveeOperations`: a Host part makes no principal of its own (LEVEE021),
+  and composes the module whose operations it sends, or fails the build (LEVEE198),
+  handing it the caller delegate it gives `MapLeveeOperations`: a Host part makes no principal of its own, nor binds one
+  from a request (LEVEE021),
   and the delegate is judged by what it can return as the Host's own are (LEVEE178, LEVEE180), as is a sign-in it
   declares in a setup of its own ([Its Host part](../modules.md#its-host-part)).
 - **Its access policy's grants:** an `IAccessGrants` in the module's Application, for the access words its operations
@@ -47,10 +49,11 @@ What a trial building a module of its own app (a tenant's single sign-on) ran in
   ([The brief](../quickstart.md#the-brief)).
 - **The call that composes it:** the reference. Each of its projects' registration is generated, and registers its
   handlers, adapters, grants (an Application's) and start checks (an Application's or Adapter's) as the app's own are,
-  once however many roots run it; the app's composition root runs every registration it references. So composing a
+  once however many roots run it, one it can't name refused (LEVEE197); the app's composition root runs every registration it references. So composing a
   module is one `<ProjectReference>` to its Adapters, the same in every app: from the project declaring the app's
   context where it has tables, else from the composition root; and its Host part's reference and mapping in the Host. A
-  call the module shipped would do nothing that reference doesn't, and could only be forgotten.
+  call the module shipped would do nothing that reference doesn't, and could only be forgotten. A module's `IAdmission`
+  is still registered by the app's root, as the app's are: the order they're asked in is the app's.
 
 Each rule the trial ran into (LEVEE002, 012, 014, 018, 020) refuses what it should on its own; each contract above is one
 those rules then accept, not an exception to them. A module's sign-in needs seams of Levee.Identity's own, decided apart:

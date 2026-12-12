@@ -237,7 +237,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor HostPartCaller = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
-        "{0} in a Host part, deciding there who a request's caller is, apart from the Host's one mapping of who signed in. Fix: take the caller as a delegate the Host supplies, as MapLeveeOperations does: public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller), each endpoint answering Results.Unauthorized() where caller(http) is null, else sending dispatcher.SendAsync(<YourOperation>, principal, ct) as the principal it answered; the Host maps it with the delegate it gives MapLeveeOperations");
+        "{0} in a Host part, deciding there who a request's caller is, apart from the Host's one mapping of who signed in. Fix: take the caller as a delegate the Host supplies, as MapLeveeOperations does: public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller), mapping its routes with endpoints.MapLeveeApi(\"<your-prefix>\", caller), each route returning the operation it sends, so a credential the Host refuses is answered 401 before anything is sent; the Host maps it with the delegate it gives MapLeveeOperations");
 
     public static readonly DiagnosticDescriptor PrincipalHeld = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
@@ -1000,6 +1000,17 @@ internal static class Descriptors
         + "Fix: {2}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor HostPartUncomposed = Rule(
+        "LEVEE198", "A Host part's module is composed",
+        "{0} references {1}, a Host part sending {2}'s operations, and {4}, where it composes, serves none of {3}: the module isn't composed, so each is refused operation.unknown as it's sent. "
+        + "Fix: compose the module by one reference to its Adapters, <ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context where the module has tables, else from {4}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor UnnamedPart = Rule(
+        "LEVEE197", "A grant or start check its registration can name",
+        "{0} is {1}, and its project's generated registration, which composes it, can't name it: it would never be asked, and nothing would say so. "
+        + "Fix: declare it where the registration reaches it, internal sealed class {2} in the project's namespace, or nested only in internal or public types that aren't generic");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1023,6 +1034,6 @@ internal static class Descriptors
         "LEVEE180",
         "LEVEE185", "LEVEE186",
         "LEVEE188",
-        "LEVEE196",
+        "LEVEE196", "LEVEE197", "LEVEE198",
     ];
 }

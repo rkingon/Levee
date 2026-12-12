@@ -1222,6 +1222,8 @@ public sealed class MessageTests
         Assert.Contains("public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)",
             Fix("LEVEE021", "in a Host part"), StringComparison.Ordinal);
         Assert.StartsWith("Fix: {2} ", Fix("LEVEE196"), StringComparison.Ordinal);
+        Assert.Contains("internal sealed class {2} in the project's namespace", Fix("LEVEE197"), StringComparison.Ordinal);
+        Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198"), StringComparison.Ordinal);
     }
 
     [Fact]

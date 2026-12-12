@@ -552,7 +552,7 @@ internal static partial class NewApp
                     protected override void OnModelCreating(ModelBuilder modelBuilder)
                     {
                         modelBuilder.AddLeveeAudit();
-                        modelBuilder.MapModules(); // every module's model this project references
+                        modelBuilder.MapModules(); // so a module this project comes to reference is mapped with no edit here
                     }
                 }
 

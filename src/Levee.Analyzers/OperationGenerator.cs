@@ -74,6 +74,13 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         // for, its start checks beside what they check.
         var grants = role == Role.Application ? own.Where(t => Asked(t, "Levee.IAccessGrants")).ToList() : [];
         var checks = role is Role.Application or Role.Adapter ? own.Where(t => Asked(t, "Levee.IStartCheck")).ToList() : [];
+        foreach (var unnamed in grants.Concat(checks).Where(t => Unnameable(t) is not null).ToList())
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UnnamedPart, unnamed.Locations.FirstOrDefault() ?? Location.None, unnamed.ToDisplayString(),
+                Unnameable(unnamed), unnamed.Name));
+            grants.Remove(unnamed);
+            checks.Remove(unnamed);
+        }
         // The composition root is the Composition project when there is one, which every Host shares; else the Host (or a test) itself.
         var referencedRoles = compilation.SourceModule.ReferencedAssemblySymbols.Select(Roles.Of).ToList();
         var composed = referencedRoles.Contains(Role.Composition);
