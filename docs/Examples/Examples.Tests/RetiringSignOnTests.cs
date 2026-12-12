@@ -27,6 +27,7 @@ public sealed class RetiringSignOnTests
 
         Assert.Equal("https://login.acme.example/", Validated("https://login.acme.example/"));
         Assert.Throws<SecurityTokenInvalidIssuerException>(() => Validated("https://login.acme.example"));
+        Assert.Throws<SecurityTokenInvalidIssuerException>(() => Validated("https://LOGIN.acme.example/"));
         Assert.Throws<SecurityTokenInvalidIssuerException>(() => Validated("https://elsewhere.example/"));
     }
 }

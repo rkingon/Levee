@@ -14,3 +14,8 @@ bump: minor
   before its handler runs, and so is any read its handler sends to another partition or across every scope; the secret opens only in a table isolated by scope, from the row whose owner is that partition
   byte for byte; a scheme answered `ProvisionedIn` another partition than its name's isn't offered. A name of no partition
   (a row's Guid) is read as before.
+
+## Docs
+- **[A tenant's own provider](docs/sign-in.md#its-client-secret):** the example's `sign_on.configure` refuses, before
+  anything's kept, an issuer sign-in can't reach (not https, user info, a query or fragment) and a blank client id or
+  entered secret (`sign_on.client_invalid`), since the issuer is the row's for good.

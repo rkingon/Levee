@@ -99,7 +99,17 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
             return await UnsentAsync(transaction, provisioner, subject, provider, key, row.Partition, once,
                 judged == ProvisionSent.Done ? ProvisionSent.Waiting : judged, ct);
         }
-        var sent = await dispatcher.SendOnceAsync(operation, SignInCaller.Principal, row.Partition, once, ct);
+        OnceSent sent;
+        try
+        {
+            sent = await dispatcher.SendOnceAsync(operation, SignInCaller.Principal, row.Partition, once, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Refused before its claim was read, and the claim couldn't be read after: whether one committed is unknown.
+            LogUnclaimed(log, e, subject, provider);
+            return ProvisionSent.Waiting;
+        }
         if (sent is OnceSent.Failed failed)
         {
             LogFailed(log, provisioner.Operation.Name, subject, provider, failed.Error.Code, failed.Error.Message);

@@ -322,14 +322,21 @@ public sealed partial class IdentityHostTests
         var lost = await SignInWithAsync(app, provider, name, subject);
         await PostgresFixture.ExecuteOnAsync(db.Owner, "grant update on identity.levee_provisionings to identity;");
         var account = (await HolderOfAsync(app, name, subject))!;
-        // Made in the row's partition, and sent in the one its wire reads back.
+        // Its partition passes the check on the instance made, so the send reaches the dispatcher, which reads back another.
         await using var changed = await HostAsync(db, m => Codes(m
             .ExternalLogins(n => new ReadSuppliedScheme(n), (SuppliedProvider p) => Bound(Scheme(p)), () => new ListedSuppliedSchemes())
             .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
             .Provisions(first => new ProvisionMemberCanonical(CanonicalTenant.Of(first.Partition), first.Subject))), services: Reaching(keys, provider));
+        // The claim unreadable: whether it committed is unknown, so it waits.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke execute on function levee_idempotency_claim(text, text, text, bytea, boolean) from app;");
+        var unread = await SignInWithAsync(changed, provider, name, subject);
+        var waiting = await RecordAsync(db, account, name);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant execute on function levee_idempotency_claim(text, text, text, bytea, boolean) to app;");
         var again = await SignInWithAsync(changed, provider, name, subject);
 
         Assert.Contains("Your sign-in couldn't be finished just now", lost.Page, StringComparison.Ordinal);
+        Assert.Contains("Your sign-in couldn't be finished just now", unread.Page, StringComparison.Ordinal);
+        Assert.Equal((false, true), waiting);
         Assert.Equal("/", again.Location);
         Assert.Equal((1, 0), (Effects(partition, account), Effects(partition.ToUpperInvariant(), account)));
         Assert.Equal((true, false), await RecordAsync(db, account, name));

@@ -111,6 +111,9 @@ public sealed class SignInTests(PipelineFixture pipeline)
         var blank = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, provider, "https://login.acme.example/", "levee-app", " "), ada, Ct);
         var after = await RowAsync();
         var kept = await AsAppAsync(tenant, $"select count(*) from sign_on_providers where \"Id\" = '{another}'");
+        // No secret entered: the one sealed before is kept.
+        var renamed = await Dispatcher.SendAsync(new ConfigureSignOn(tenant, provider, "https://login.acme.example/", "levee-app-2"), ada, Ct);
+        var keptSecret = await RowAsync();
 
         Assert.True(configured.IsSuccess, configured.Error?.Message);
         Outcomes.Failed(credentialed, ErrorKind.Validation, "sign_on.issuer_invalid");
@@ -119,6 +122,9 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.Equal(("levee-app", "levee-app"), (before.ClientId, after.ClientId));
         Assert.Equal((byte[]?)before.Client, (byte[]?)after.Client);
         Assert.Equal(0L, kept);
+        Assert.True(renamed.IsSuccess, renamed.Error?.Message);
+        Assert.Equal("levee-app-2", keptSecret.ClientId);
+        Assert.Equal((byte[]?)before.Client, (byte[]?)keptSecret.Client);
     }
 
     [Fact]
