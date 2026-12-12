@@ -9,11 +9,14 @@ using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Identity;
 using Levee.Mcp;
+using Levee.Oxbow;
 using Levee.Testing;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Npgsql;
+using Oxbow;
 
 namespace Levee.IntegrationTests;
 
@@ -716,6 +719,32 @@ public sealed partial class IdentityHostTests
 
         // Begun before the refusal, a sweep would meet a container being disposed, logged beside it as a database's failure.
         Assert.False(refused.IsCompleted);
+    }
+
+    [Fact]
+    public async Task A_host_refused_once_it_listens_begins_no_job_and_logs_no_connections_failure()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"{OxbowSql.Sql}\n{LeveeSchema.ProcessJobTable()}\n{PostgresFixture.Grants}");
+        // Due as the Host starts: Levee's own upkeep, which a node that had begun work would fetch at once.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "insert into oxbow_job (kind, args) values ('levee_job_ends', '{}')");
+        var jobs = new NpgsqlConnectionStringBuilder(postgres.Jobs) { Database = db.Name }.ConnectionString;
+        var logs = new EventLogs();
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, identity: o => (o.Issuer, _) = (new Uri(Origin), o.ThirdPartyClients()),
+            services: s =>
+            {
+                s.AddSingleton<ILoggerProvider>(logs);
+                s.AddLeveeOxbow(_ => NpgsqlDataSource.Create(jobs), o => o.Queues["default"] = new QueueOptions()).AddLeveeJobs();
+            },
+            map: app => app.MapPost("/other", () => "other").LeveeResource("Elsewhere", "integration", "signed-in")));
+        Assert.StartsWith("The resource Elsewhere offers 'signed-in'", refusal.Message, StringComparison.Ordinal);
+
+        // Oxbow works once the Host has started: refused before then, it took no job, joined no queue and never led, and nothing
+        // met the Host being disposed to be logged beside the refusal as the database's failure.
+        Assert.Equal("available 0", await OwnerScalarAsync(db, "select state::text || ' ' || attempt from oxbow_job"));
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select (select count(*) from oxbow_queue) + (select count(*) from oxbow_leader) + (select count(*) from oxbow_periodic_job)"));
+        Assert.DoesNotContain(logs.Entries, e => e.Category == "Microsoft.EntityFrameworkCore.Database.Connection");
     }
 
     /// <summary>A sweep begun in a trace the test asked after: its advisory lock taken, as Npgsql traces the command.</summary>

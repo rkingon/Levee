@@ -144,6 +144,8 @@ public sealed class RuleAcrossRowsTests(PostgresFixture postgres) : IClassFixtur
         {
             await worker.StartAsync(Ct);
         }
+        // Oxbow works once the Host has started, which a Host started by hand never says: said here, as its start would.
+        ((Microsoft.Extensions.Hosting.Internal.ApplicationLifetime)host.Services.GetRequiredService<IHostApplicationLifetime>()).NotifyStarted();
         await EndedAsync(tenant, 3);
         // A run after they've run: nothing is live to be equal to, so Unique queues each again, and the job's own check of
         // what's persisted (the bill issued) is what keeps it from being issued twice.

@@ -111,13 +111,13 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
 sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
 kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
-package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes (1.0.0), and `.AddArgsEncryption(...)` on
+package where the app composes, at the version of Oxbow that `Levee.Oxbow` takes (1.0.1), and `.AddArgsEncryption(...)` on
 `AddLeveeOxbow(...).AddLeveeJobs()` ([Operations](operations.md#you-write) shows it whole), over the key ring every node
 shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't start, and nor does a pipeline test's.
 
 ```xml
 <!-- Directory.Packages.props: the version of Oxbow that Levee.Oxbow takes -->
-<PackageVersion Include="Oxbow.DataProtection" Version="1.0.0" />
+<PackageVersion Include="Oxbow.DataProtection" Version="1.0.1" />
 <!-- the Composition project (the Host, where there's none) -->
 <PackageReference Include="Oxbow.DataProtection" />
 ```
