@@ -50,6 +50,7 @@ public sealed class BriefTests
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
         ["Levee.LeveeSettingsAttribute"] = Generated,
         ["Levee.LeveeCredentialAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.ModuleModelAttribute"] = "A step of composing a module, read on its page (docs/postgres.md#A module's tables) where the module's shape sends an agent: the brief stays one read.",
         ["Levee.EntityFrameworkCore.LeveeModuleModelAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
     };

@@ -66,7 +66,7 @@ internal static class Roles
         [Role.Contracts] = "Operations and their views. What clients see.",
         [Role.Domain] = "Aggregates and invariants.",
         [Role.Application] = "Handlers and the ports they need.",
-        [Role.Adapter] = "Ports' implementations: the DbContext, repositories, vendors, static data. Never each other, but for a module's: the project that declares the app's context references a module's Adapters for its model (`[ModuleModel]`), mapped by `modelBuilder.MapModules()`, and names nothing of it (LEVEE002, LEVEE186).",
+        [Role.Adapter] = "Ports' implementations: the DbContext, repositories, vendors, static data. Never each other, but a module's, for the model its context maps (LEVEE186).",
         [Role.Infrastructure] = "Plumbing several adapters share: a vendor transport, `DelegatingHandler`s. May do I/O; sees nothing of the application's; declares no ports or operations.",
         [Role.Composition] = "The composition root hosts share: hosted services, the settings records of what it composes, the generated catalog. Optional: without one, the Host is the root.",
         [Role.Host] = "A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing.",

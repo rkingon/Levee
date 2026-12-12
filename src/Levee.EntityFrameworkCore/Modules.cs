@@ -12,10 +12,6 @@ namespace Levee.EntityFrameworkCore;
 /// model of the context (the Host's, the Tool's, <c>dotnet ef</c>'s, <c>HoldAggregates</c>') has it.
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
-[Brief("A module of the app's own whose records are tables in the app's database",
-    Shape = "In the module's Adapters, [ModuleModel] internal static void Map(ModelBuilder modelBuilder), each table's isolation declared on its mapping (HasScopeIsolation); its repositories take DbContext. The app's context's project references the module's Adapters, and its OnModelCreating calls modelBuilder.MapModules(). Never a second context, a model customizer, or the module naming the app's context.",
-    Index = "`[ModuleModel]`, applied by `modelBuilder.MapModules()`",
-    Doc = "docs/postgres.md#A module's tables")]
 public sealed class ModuleModelAttribute : Attribute;
 
 /// <summary>Generated: the module's mapping, on its Adapters assembly, naming the type whose <c>Map(ModelBuilder)</c> applies it.</summary>
