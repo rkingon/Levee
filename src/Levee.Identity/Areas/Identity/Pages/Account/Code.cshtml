@@ -34,6 +34,11 @@
         }
     }
 }
+else if (Model.Refused)
+{
+    <p role="alert">@Model.Error</p>
+    <p><a asp-page="Login" asp-route-returnUrl="@Model.Back">Sign in</a></p>
+}
 else
 {
     <p role="alert">This code's sign-in ended. <a asp-page="Login">Start again</a>.</p>

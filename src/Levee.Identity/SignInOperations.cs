@@ -171,6 +171,17 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
                     d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(IReadOnlyList<string>));
             }
         }
+        if (methods.Router is { } router)
+        {
+            if (!methods.ExternalDeclared || !methods.Codes)
+            {
+                throw new InvalidOperationException(SignInChecks.RouteWithoutWay.Format(router.Operation.Name));
+            }
+            // Asked at every code issued and redeemed, so a kept answer would outlive a route taken or withdrawn; of no one's
+            // scope or every one's, since an address names no tenant until its route does.
+            Held(catalog, known, router.Operation, "o.SignIn.RoutesAddresses", "an internal read of no one's scope or every one's, Unscoped = true or Platform = true, never [Cached]",
+                d => (d.Unscoped || d.Platform) && d.ReadOnly && d.Cached is null, typeof(string));
+        }
         if (methods.Guest is { } promoter)
         {
             Held(catalog, known, promoter.Operation, "o.SignIn.Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
@@ -265,6 +276,10 @@ internal static class SignInChecks
         "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
         + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
         + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+
+    public static readonly StartupCheck RouteWithoutWay = new(Area,
+        "AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "
+        + "Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new {0}(address)); or take RoutesAddresses out.");
 
     public static readonly StartupCheck LifetimeTooShort = new(Area,
         "IdempotencyKeyLifetime is {0}, and {1} sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, "

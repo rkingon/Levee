@@ -1859,6 +1859,7 @@ there to write it with.
 - `GuestsPerDevicePerHour { get; set; } -> int`: How many guests one device a native app's attestation vouched for may start in an hour (`IGuestAttestation`), counted in place of its client address, which a carrier shares among many phones.
 - `Passkeys() -> Levee.Identity.SignInMethods!`: Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.
 - `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
+- `RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!`
 - `SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!`
 - `SmsCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 

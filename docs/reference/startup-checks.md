@@ -957,6 +957,12 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Route without way
+
+```text wrap
+AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
+```
+
 ### Second factor without code
 
 ```text wrap

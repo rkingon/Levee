@@ -370,12 +370,13 @@ internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IO
 <!-- snippet: supplied-schemes -->
 ```csharp
 // Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
-// restart; listed on no page, so a person reaches theirs by its name. Its provider sends them back to
-// /signin-external/<name>, the redirect URI the tenant registers there.
+// restart; listed on no page, so a person reaches theirs by an address at a domain their tenant verified, or by its
+// name. Its provider sends them back to /signin-external/<name>, the redirect URI the tenant registers there.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
-        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)));
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+    .RoutesAddresses(address => new RouteSignInAddress(address)));
 ```
 <!-- end-snippet -->
 
@@ -400,6 +401,52 @@ its callback and the person's choice (new here, or the account they confirm it o
 The prefix `/signin-external/` is Levee's: a name there that resolves to nothing goes back to Login, never to another
 handler. Where a source is declared, ASP.NET's scheme registry takes nothing as the app runs: a scheme added then would be
 one replica's until it restarts, so it's refused.
+
+## An address routed to its provider
+
+A tenant whose people sign in by its provider has them type their address as anyone does. The app names a read that
+answers, for that address, the scheme it signs in by, or null for none: `RoutesAddresses(address => ...)`, beside a
+code and the external logins. Levee asks it wherever a code would be issued (the Code page's send, which Login's address
+fields post to, registering, a password's second factor) and again where one is redeemed, for the address in the one form
+sign-in keeps it (an email lower-cased, a phone number `+` and its digits).
+
+<!-- snippet: address-route-read -->
+```csharp
+// The scheme an address signs in by: its tenant's provider, where the domain it's at is one a tenant verified. Read across
+// every tenant's domains, a platform read; null for an address no tenant routes, which signs in by its code as any other.
+[Operation("sign_on.route", "sign-in", Summary = "Answers the single sign-on scheme an address signs in by, if any.", Internal = true, Platform = true)]
+public sealed record RouteSignInAddress([property: Personal] string Address) : IOperation<string?>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: address-route-handler -->
+```csharp
+internal sealed class RouteSignInAddressHandler(ISignOnProviders providers) : IOperationHandler<RouteSignInAddress, string?>
+{
+    // A phone number is no domain's: it signs in by its code.
+    public async Task<Result<string?>> HandleAsync(RouteSignInAddress operation, OperationContext context, CancellationToken ct) =>
+        Result<string?>.Success(operation.Address.Split('@') is [_, var domain] ? await providers.RoutedAsync(domain, ct) : null);
+}
+```
+<!-- end-snippet -->
+
+- **None:** the address signs in as any other, and Login keeps every declared method: codes, passkeys, passwords, a
+  client's hint, a guest's and a linking login's messages.
+- **A scheme:** no code is issued; the person is sent to that provider, back to the ExternalLogin page as its own button
+  sends them. A Login of the app's that posts to the Code page keeps the check, since it's asked where the code is issued.
+  A password's second code goes to the account's other confirmed address whose route answers none, or to the provider.
+- **A read that fails, or a scheme that isn't offered now:** no code, and the page says signing in with the address isn't
+  possible just now. A code issued before the route took effect signs no one in and isn't spent; one whose route can't be
+  read now waits, and the same code works once it can.
+
+Removing a passkey or a login counts a confirmed address as a way in, or as a password's second factor, only while its
+route answers none, so an account whose address is routed never removes its last way in. The route is read under the
+account's lock, as the rest is counted.
+
+The provider an address is sent to is visible to whoever types it, so the read routes by what isn't private: a domain a
+tenant verified, never whether an account exists. It's internal and never `[Cached]`, since a kept answer would outlive
+a route taken or withdrawn; in no one's scope (`Unscoped = true`) or, to read every tenant's verified domains, a platform
+read (`Platform = true`); granted to the system principal `levee.identity`.
 
 ## Guests
 
@@ -1741,13 +1788,15 @@ first token, as any client is, and read only by this release's Hosts.
   code declared, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
-  scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
+  scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; an address's route
+  that writes, is scoped to a caller or an input, or is `[Cached]`, or is declared with no code or no external login; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
   none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
   alone: a scope's keys from that scope's operations, and a key's secret only as Levee's key unit; the registered clients'
   table the same way, a client read and activated only as Levee's clients unit.
-- **At run time:** a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
+- **At run time:** a code issued or redeemed only for an address the app's route answers none for;
+  a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
   than its own, is no one's (401); a token is issued only as the kind the app's decision answers for its client, every
   time; a credential presented that doesn't hold (a key unknown, revoked or expired, a token
   that doesn't verify, a guest's no longer one, a registered client's revoked, a sign-in ended, a staff grant revoked) is
@@ -1795,6 +1844,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
 - **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
   them the pages list, if any.
+- **Which addresses sign in by which provider:** `RoutesAddresses(address => ...)`, the app's read of its verified
+  domains, or none.
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).
 

@@ -64,12 +64,13 @@ internal static class Identity
     {
         // begin-snippet: supplied-schemes
         // Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
-        // restart; listed on no page, so a person reaches theirs by its name. Its provider sends them back to
-        // /signin-external/<name>, the redirect URI the tenant registers there.
+        // restart; listed on no page, so a person reaches theirs by an address at a domain their tenant verified, or by its
+        // name. Its provider sends them back to /signin-external/<name>, the redirect URI the tenant registers there.
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
-                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)));
+                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+            .RoutesAddresses(address => new RouteSignInAddress(address)));
         // end-snippet
     }
 }

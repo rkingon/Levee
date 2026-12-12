@@ -41,6 +41,8 @@ public sealed class SignInMethods
 
     internal ParentClientAdmitter? ParentClientAdmission { get; private set; }
 
+    internal AddressRouter? Router { get; private set; }
+
     private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
 
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
@@ -125,6 +127,21 @@ public sealed class SignInMethods
         ArgumentNullException.ThrowIfNull(listed);
         ExternalLogins(scheme, answer);
         Source = Source! with { Listed = typeof(TListed), List = () => listed() };
+        return this;
+    }
+
+    /// <summary>
+    /// Which external login an address signs in by (a tenant's verified domain, its provider): <paramref name="route"/> makes
+    /// the app's internal read from the address as sign-in keeps it (an email lower-cased, a phone number <c>+</c> and its
+    /// digits), which Levee sends as the system and which answers the scheme's name, or null for none. It's asked wherever a
+    /// code would be issued (the Code page's send, registering, a password's second factor) and again where one is redeemed:
+    /// only null issues or honors a code; a scheme sends the person to it; a read that fails, or a scheme that doesn't
+    /// resolve, issues none. An address it routes counts as no way in when a login or passkey is removed.
+    /// </summary>
+    public SignInMethods RoutesAddresses<TRoute>(Func<string, TRoute> route) where TRoute : IOperation<string?>
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        Router = new(typeof(TRoute), address => route(address));
         return this;
     }
 
@@ -267,6 +284,8 @@ public sealed class SignInMethods
     internal sealed record ClientAdmitter(Type Operation, Func<ClientAttempt, IOperation<bool>> Make);
 
     internal sealed record ParentClientAdmitter(Type Operation, Func<ParentClientAttempt, IOperation<bool>> Make);
+
+    internal sealed record AddressRouter(Type Operation, Func<string, IOperation<string?>> Make);
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
 }
