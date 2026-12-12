@@ -924,6 +924,11 @@ internal static class Descriptors
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor RegionRenderedWithContent = Rule(
+        "LEVEE179", "A rendered region is its fragment alone",
+        "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "
+        + "Fix: give it no content, <HxRegion Get=\"{1}\" Rendered=\"true\" />; or drop Rendered, and the content is its first paint");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -943,5 +948,6 @@ internal static class Descriptors
         "LEVEE158",
         "LEVEE162",
         "LEVEE178",
+        "LEVEE179",
     ];
 }

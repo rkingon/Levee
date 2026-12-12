@@ -5,12 +5,15 @@ using Microsoft.AspNetCore.Http;
 namespace Levee.Web;
 
 /// <summary>
-/// An element that shows a fragment, fetched into itself on load, and kept up to date by its live page's stream: the HTML
-/// the stream pushes for <see cref="Push"/>, or fetched again on the signal <see cref="Live"/> names. It morphs what comes
-/// into its children (<c>morph:innerHTML</c>), so it stays the element that fetches and follows; what the client owns
-/// inside survives the morph. Its content (<see cref="ChildContent"/>) is the first paint: a placeholder until the fragment
-/// arrives or, on a live region, what the page already has, which the stream sends again as it opens only when it changed
-/// since. A pushed region with no content is filled by its stream as it opens, rather than fetched.
+/// An element that shows a fragment (<see cref="Get"/>) and morphs what comes for it into its children
+/// (<c>morph:innerHTML</c>), so it stays the element that fetches and follows, and the one an <see cref="HxButton"/> inside
+/// answers into; what the client owns inside survives the morph. What it shows first is one of three. A placeholder, its
+/// content (<see cref="ChildContent"/>), until the fragment it fetches once it's shown arrives. On a live region, what the
+/// page already has, its content: the HTML its page's stream pushes for <see cref="Push"/> replaces it, sent again as the
+/// stream opens only when what it loaded changed since, and a region following the signal <see cref="Live"/> names fetches
+/// itself again on it, once as the stream follows and on each change. Or the fragment itself (<see cref="Rendered"/>),
+/// rendered with the page, which it never fetches again as it's shown. With none, it fetches its fragment once it's shown,
+/// but for a pushed region, which its stream fills as it opens.
 /// </summary>
 public sealed class HxRegion : ComponentBase
 {
@@ -32,7 +35,15 @@ public sealed class HxRegion : ComponentBase
     /// </summary>
     [Parameter] public SseEvent? Live { get; set; }
 
-    /// <summary>What it shows first.</summary>
+    /// <summary>
+    /// Whether its first paint is its fragment, rendered with the page: <see cref="Get"/>'s component, given the values its
+    /// <c>For</c> was given, loading as the page's caller inside the page's request (its failure is the page's), so it's
+    /// given no content. A plain region then fetches nothing of its own; with <see cref="Push"/> or <see cref="Live"/>, it's
+    /// that live region's first paint.
+    /// </summary>
+    [Parameter] public bool Rendered { get; set; }
+
+    /// <summary>What it shows first: a placeholder, or on a live region what the page already has.</summary>
     [Parameter] public RenderFragment? ChildContent { get; set; }
 
     /// <summary>The element's other attributes (<c>class</c>, <c>id</c>); never htmx's, which are the region's.</summary>
@@ -51,22 +62,30 @@ public sealed class HxRegion : ComponentBase
         {
             throw new InvalidOperationException("<HxRegion> is given Push and Live: it follows its stream one way, the HTML the stream pushes (Push) or a signal it fetches again on (Live).");
         }
-        // Content is what the page has now; without it, a placeholder, so it asks once it's shown. A pushed one in a live page
-        // doesn't: what it would fetch could be older than the stream's opening, which pushes it once it follows.
-        var trigger = (Live, Push, ChildContent) switch
+        if (Rendered && ChildContent is not null)
+        {
+            throw new InvalidOperationException(WebChecks.RegionRenderedWithContent.Format(url));
+        }
+        var content = Rendered ? FragmentRenderer.Component(Get) : ChildContent;
+        // A live region's content is what the page has now, as a rendered fragment is on any region; other content is a
+        // placeholder, so it asks once it's shown. A pushed one in a live page doesn't: what it would fetch could be older
+        // than the stream's opening, which pushes it once it follows.
+        var trigger = (Live, Push, content) switch
         {
             ({ } live, _, null) => $"load, sse:{live.Name}",
             ({ } live, _, _) => $"sse:{live.Name}",
             (null, { }, { }) => null,
             (null, { }, null) when Page is not null => null,
+            (null, null, _) when Rendered => null,
             _ => "load",
         };
-        if (Push is { } shown && ChildContent is not null && Page is { } page)
+        if (Push is { } shown && content is not null && Page is { } page)
         {
             _load ??= new FragmentLoad(Get.Component, digest => page.Showed(shown, digest));
         }
         builder.OpenElement(0, "div");
         builder.AddMultipleAttributes(1, Hx.Passed(AdditionalAttributes, nameof(HxRegion), extends: true));
+        // No hx-get without a trigger: htmx would fetch a div on a click, which bubbles from every button inside.
         if (trigger is not null)
         {
             builder.AddAttribute(2, "hx-get", url);
@@ -84,12 +103,12 @@ public sealed class HxRegion : ComponentBase
             builder.OpenComponent<CascadingValue<FragmentLoad>>(8);
             builder.AddComponentParameter(9, nameof(CascadingValue<FragmentLoad>.Value), _load);
             builder.AddComponentParameter(10, nameof(CascadingValue<FragmentLoad>.IsFixed), true);
-            builder.AddComponentParameter(11, nameof(CascadingValue<FragmentLoad>.ChildContent), ChildContent);
+            builder.AddComponentParameter(11, nameof(CascadingValue<FragmentLoad>.ChildContent), content);
             builder.CloseComponent();
         }
         else
         {
-            builder.AddContent(12, ChildContent);
+            builder.AddContent(12, content);
         }
         builder.CloseElement();
     }

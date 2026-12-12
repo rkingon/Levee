@@ -12,7 +12,8 @@ namespace Levee.Analyzers;
 /// render mode, no Blazor script, no streamed render, no Razor Pages or MVC views). LEVEE026: no scoped CSS, which Tailwind never sees. LEVEE027:
 /// a tag with the web's elements' prefix has its element file, and an element file is shown by some markup. LEVEE035: no
 /// htmx request, target, trigger or swap written by hand, in markup or in a string, but the few that are the markup's own
-/// (<see cref="Htmx"/>); Levee.Web's components write the rest. Levee.Web's Vite
+/// (<see cref="Htmx"/>); Levee.Web's components write the rest. LEVEE179: a region rendered with its page given content
+/// (<see cref="RenderedRegions"/>). Levee.Web's Vite
 /// plugin holds the scripts themselves; this reads the markup Razor gives the analyzers and the files Levee.Web's targets add:
 /// a web's element files and those of the shared Web projects it references, and, in a shared project, the markup of the
 /// app's webs beside it (<see cref="WebsMarkup"/>).
@@ -61,7 +62,8 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WebInteractive, Descriptors.WebStreamRendering, Descriptors.WebViews, Descriptors.WebScopedCss, Descriptors.WebTagWithoutElement, Descriptors.WebElementUnused,
             Descriptors.HtmxByHand, Descriptors.HtmxGetByHand, Descriptors.HtmxFormByHand, Descriptors.HtmxButtonByHand, Descriptors.HtmxPostByHand,
-            Descriptors.HtmxStreamByHand, Descriptors.HtmxSwapByHand, Descriptors.HtmxOnComponent, Descriptors.ImageByHand, Descriptors.ImageUnnamed);
+            Descriptors.HtmxStreamByHand, Descriptors.HtmxSwapByHand, Descriptors.HtmxOnComponent, Descriptors.ImageByHand, Descriptors.ImageUnnamed,
+            Descriptors.RegionRenderedWithContent);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -185,6 +187,11 @@ public sealed class WebAnalyzer : DiagnosticAnalyzer
         {
             var (rule, args) = Wired(context.Compilation, $"A string in {name}", quoted.Value, quoted.Value.Trim('"', '\'', ' '), null, null, null);
             context.ReportDiagnostic(Diagnostic.Create(rule, At(path, text, quoted), args));
+        }
+        foreach (var (start, length, get) in RenderedRegions.Find(source))
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.RegionRenderedWithContent, At(path, text, start, length),
+                $"{name}'s <HxRegion>", get ?? "@<YourFragment>.For(<YourRouteValues>)"));
         }
         Images(context, path, name, text, source, web);
         foreach (Match found in Tag.Matches(source))

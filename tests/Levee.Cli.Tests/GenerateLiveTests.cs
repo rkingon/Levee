@@ -69,7 +69,8 @@ public sealed class GenerateLiveTests : IDisposable
         var page = Read("src", "Acme.Billing.Site", "Components", "Pages", "Notes.razor");
         Assert.StartsWith("@page \"/notes/{tenant}\"\n", page, StringComparison.Ordinal);
         Assert.Contains("<HxLive Stream=\"@($\"/notes/{Uri.EscapeDataString(Tenant)}/stream\")\">", page, StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@NotesList.For(Tenant)\" Push=\"@NotesLive.Changed\" id=\"notes\">\n            <NotesList Tenant=\"@Tenant\" />", page, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@NotesList.For(Tenant)\" Push=\"@NotesLive.Changed\" Rendered=\"true\" id=\"notes\" />", page, StringComparison.Ordinal);
+        Assert.DoesNotContain("<NotesList", page, StringComparison.Ordinal);
         Assert.DoesNotContain("sse-", page, StringComparison.Ordinal);
         var program = Read("src", "Acme.Billing.Site", "Program.cs");
         Assert.Contains("using Acme.Billing.Site;\nusing Acme.Billing.Site.Components;\n", program, StringComparison.Ordinal);
@@ -180,7 +181,7 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Equal((0, ""), (code, error));
         var page = Read("src", "Acme.Billing.Site", "Components", "Pages", "Ticks.razor");
         Assert.Contains("<HxLive Stream=\"/ticks/stream\">", page, StringComparison.Ordinal);
-        Assert.Contains("<HxRegion Get=\"@TicksList.For()\" Push=\"@TicksLive.Changed\" id=\"ticks\">", page, StringComparison.Ordinal);
+        Assert.Contains("<HxRegion Get=\"@TicksList.For()\" Push=\"@TicksLive.Changed\" Rendered=\"true\" id=\"ticks\" />", page, StringComparison.Ordinal);
         Assert.DoesNotContain("@code", page, StringComparison.Ordinal);
         Assert.Contains("app.MapGet(\"/ticks/stream\", (LeveeClient platform) =>", Read("src", "Acme.Billing.Site", "TicksLive.cs"), StringComparison.Ordinal);
         // Pong's one member is an instant, so the test knows the list rendered by its having something to show.

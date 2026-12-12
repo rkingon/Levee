@@ -1,1 +1,3 @@
 #nullable enable
+Levee.Web.HxRegion.Rendered.get -> bool
+Levee.Web.HxRegion.Rendered.set -> void

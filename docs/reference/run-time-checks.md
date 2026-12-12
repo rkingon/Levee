@@ -2012,3 +2012,9 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 ```text wrap
 <Picture> is given …, which isn't in the web's built images (…), so it has no file to show. Fix: publish the web again with dotnet publish, whose Vite build makes every component image of the web and the Web projects it references, and deploy wwwroot/dist whole; an image is named only by its component's generated member (<YourComponent>.Images.<YourImage>), never made by hand.
 ```
+
+### Region rendered with content
+
+```text wrap
+<HxRegion> showing … is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show. Fix: give it no content, <HxRegion Get="@<YourFragment>.For(<YourRouteValues>)" Rendered="true" />; or drop Rendered, and the content is its first paint; LEVEE179 refuses this in the build.
+```

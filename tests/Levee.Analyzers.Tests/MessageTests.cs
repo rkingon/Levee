@@ -944,6 +944,42 @@ public sealed class MessageTests
         Assert.Contains($"hx-{method.ToLowerInvariant()}=\"/acme/tickets\"", html, StringComparison.Ordinal);
     }
 
+    /// <summary>The Fix keeps the region's URL as the markup wrote it, a string argument whole; pasted, it builds and names the fragment.</summary>
+    [Theory]
+    [InlineData("@TicketList.For(Team)")]
+    [InlineData("@TicketList.For(\"acme\")")]
+    public async Task A_rendered_regions_fix_keeps_its_fragment_and_pasted_builds_clean(string get)
+    {
+        const string Page = "@page \"/{team}\"\n{0}\n@code { [Parameter] public string Team { get; set; } = \"\"; }";
+        var page = new Dictionary<string, string>(TicketRazor)
+        {
+            ["/app/App.Web/obj/Tickets.razor.g.cs"] = """
+                namespace App.Web.Components.Pages
+                {
+                    using App.Web.Components;
+                    public partial class Tickets : global::Microsoft.AspNetCore.Components.ComponentBase
+                    {
+                        [global::Microsoft.AspNetCore.Components.Parameter] public string Team { get; set; } = "";
+                        public object Url => {0};
+                    }
+                }
+                """,
+        };
+        var refused = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor",
+            Page.Replace("{0}", $"<HxRegion Get=\"{get}\" Rendered=\"true\">\n    <p>Loading</p>\n</HxRegion>", StringComparison.Ordinal))),
+            FragmentRulesTests.Program + TicketList, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", "\"\"", StringComparison.Ordinal)));
+
+        var fix = Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE179"));
+        var region = Pasted(fix, @"^Fix: give it no content, (?<code><HxRegion Get=""@(?<url>.+?)"" Rendered=""true"" />); or drop Rendered, and the content is its first paint");
+        var url = Regex.Match(region, @"Get=""@(?<url>.+?)"" Rendered").Groups["url"].Value;
+        Assert.Equal(get[1..], url);
+        var output = await FragmentRulesTests.Web(FragmentRulesTests.Files(("Components/Pages/Tickets.razor", Page.Replace("{0}", region, StringComparison.Ordinal))),
+            FragmentRulesTests.Program + TicketList, page.ToDictionary(p => p.Key, p => p.Value.Replace("{0}", url, StringComparison.Ordinal)));
+
+        Assert.Empty(output.Errors);
+        Assert.Contains("hx-get=\"/acme/tickets\"", await Rendered(output, "App.Web.Components.Pages.Tickets", "HxRegion", "Get"), StringComparison.Ordinal);
+    }
+
     /// <summary>The page's URL, as the pasted expression makes it for team acme, given to the pasted component and rendered.</summary>
     private static async Task<string> Rendered(Probe.Output output, string page, string component, string parameter)
     {

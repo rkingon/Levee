@@ -984,3 +984,9 @@ AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPri
 ```text wrap
 AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPrincipal in …, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
 ```
+
+## LEVEE179: A rendered region is its fragment alone
+
+```text wrap
+… is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). Fix: give it no content, <HxRegion Get="…" Rendered="true" />; or drop Rendered, and the content is its first paint
+```

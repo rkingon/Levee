@@ -3666,3 +3666,31 @@ internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subjec
 
 The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
 what a guest is, [Guests](sign-in.md#guests).
+
+## LEVEE179: A rendered region is its fragment alone
+
+`<HxRegion Get="..." Rendered="true">` renders its fragment with the page, as its first paint: `Get`'s component, given
+the values its `For` was given, loading as the page's caller. Content written between its tags would never show, and the
+region refuses it as it renders; so in a web's markup a region written `Rendered="true"` with content between its tags is
+refused where it says `Rendered`.
+
+Only what the markup proves is judged: a `Rendered` that isn't a literal `true` (`@painted`), content given as an
+expression (`ChildContent="@body"`, which may be null), and markup a C# string makes are the region's to refuse as it
+renders.
+
+```razor
+@* Wrong: rendered with the page, and a placeholder it would never show *@
+<HxRegion Get="@NoteList.For(Tenant)" Rendered="true">
+    <p>Loading</p>
+</HxRegion>
+
+@* Right: its first paint is the list itself *@
+<HxRegion Get="@NoteList.For(Tenant)" Rendered="true" />
+
+@* Right: a placeholder until the list it fetches once it's shown arrives *@
+<HxRegion Get="@NoteList.For(Tenant)">
+    <p>Loading</p>
+</HxRegion>
+```
+
+What each kind of region shows first is in [Fragments](web.md#fragments).
