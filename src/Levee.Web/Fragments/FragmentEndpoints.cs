@@ -64,10 +64,10 @@ internal static class FragmentEndpoints
     /// </summary>
     private static void Routable(IServiceProvider services, Type type, string route)
     {
+        var policies = services.GetRequiredService<ParameterPolicyFactory>();
         try
         {
             var pattern = RoutePatternFactory.Parse(route);
-            var policies = services.GetRequiredService<ParameterPolicyFactory>();
             foreach (var (name, references) in pattern.ParameterPolicies)
             {
                 foreach (var reference in references)
