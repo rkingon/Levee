@@ -1337,6 +1337,12 @@ The sign-in scheme … was added to (or taken from) the Host's schemes as it run
 … granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
 ```
 
+### Vouched in parent write
+
+```text wrap
+…, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and …, which a parent's write can't send: it could wait on a membership row the write holds until it commits. Fix: read the caller's verified addresses (ICallerAddresses.MineAsync) in an operation that can send: a read, or a partition's write, an IScopedOperation.
+```
+
 ## Subscriptions
 
 ### From read

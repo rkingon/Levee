@@ -169,9 +169,10 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
         var codeReceived = o.Events.OnAuthorizationCodeReceived;
         o.Events.OnAuthorizationCodeReceived = async context =>
         {
+            Keep(context);
             if (context.Properties?.Items.TryGetValue(ExternalSchemes.AuthorityItem, out var sent) != true || sent != issuer)
             {
-                Refuse(context, "The provider answering isn't the one the sign-in was sent to.");
+                context.Fail("The provider answering isn't the one the sign-in was sent to.");
                 return;
             }
             await codeReceived(context);
@@ -182,7 +183,7 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
             // The discovery document names the issuer the handler accepts; the scheme's name is bound to the one answered.
             if (context.SecurityToken?.Issuer != issuer)
             {
-                Refuse(context, "The provider's token names another issuer than the scheme's.");
+                context.Fail("The provider's token names another issuer than the scheme's.");
                 return;
             }
             await validated(context);
@@ -207,12 +208,9 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
 
     private const string Back = "levee.external.back";
 
-    // A refusal's result carries no ticket, so the page the challenge named is kept for the failure's redirect.
-    private static void Refuse(RemoteAuthenticationContext<OpenIdConnectOptions> context, string why)
-    {
-        context.HttpContext.Items[Back] = context.Properties?.RedirectUri;
-        context.Fail(why);
-    }
+    // A refusal's result carries no ticket, so the page the challenge named is kept for the failure's redirect, at the first
+    // event of the code's flow, before any handler of the app's: a refusal of theirs lands there too.
+    private static void Keep(RemoteAuthenticationContext<OpenIdConnectOptions> context) => context.HttpContext.Items[Back] = context.Properties?.RedirectUri;
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name}'s provider names {Endpoint} to send the browser to, which isn't an https address, so no one is sent there. "
         + "Fix: the provider's discovery document names an https authorization_endpoint; or its scheme's authority is another provider's.")]
@@ -256,4 +254,9 @@ internal static class SignInRunTime
         "The sign-in scheme {0} was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: "
         + "a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. "
         + "Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start on what AddLeveeIdentity answers.");
+
+    public static readonly RunTimeCheck VouchedInParentWrite = new("Security",
+        "{0}, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and {1}, "
+        + "which a parent's write can't send: it could wait on a membership row the write holds until it commits. "
+        + "Fix: read the caller's verified addresses (ICallerAddresses.MineAsync) in an operation that can send: a read, or a partition's write, an IScopedOperation.");
 }

@@ -73,6 +73,9 @@ internal sealed class SignedOutHandler : IOperationHandler<SignedOut, Unit>
 public interface ISignOnProviders
 {
     Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct);
+
+    /// <summary>Whether the tenant whose provider <paramref name="scheme"/> is has verified <paramref name="domain"/>; false where there's none.</summary>
+    Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct);
 }
 
 // begin-snippet: supplied-scheme-handler
@@ -80,5 +83,13 @@ internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IO
 {
     public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
         Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
+}
+// end-snippet
+
+// begin-snippet: supplied-vouch-handler
+internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperationHandler<SignOnVouches, bool>
+{
+    public async Task<Result<bool>> HandleAsync(SignOnVouches operation, OperationContext context, CancellationToken ct) =>
+        await providers.VerifiedAsync(operation.Scheme, operation.Domain, ct);
 }
 // end-snippet
