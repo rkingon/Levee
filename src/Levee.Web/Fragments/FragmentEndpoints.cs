@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee.Web;
@@ -34,6 +36,7 @@ internal static class FragmentEndpoints
         foreach (var type in fragments)
         {
             var fragment = type.GetCustomAttribute<FragmentAttribute>()!;
+            Routable(app.ServiceProvider, type, fragment.Route);
             var parameters = type.GetProperties(Declared).Where(p => p.IsDefined(typeof(ParameterAttribute)) && p.CanWrite).ToList();
             var route = FragmentRoute.Parameters(fragment.Route).Select(name =>
                 parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is { } parameter
@@ -52,6 +55,30 @@ internal static class FragmentEndpoints
             {
                 endpoint.Add(b => ((RouteEndpointBuilder)b).Order = -1);
             }
+        }
+    }
+
+    /// <summary>
+    /// The route parsed and each constraint made as the matcher makes them, which it does only once the endpoints are
+    /// published: a hot reload's refusal then would leave the endpoints swapped and the matcher on the last.
+    /// </summary>
+    private static void Routable(IServiceProvider services, Type type, string route)
+    {
+        try
+        {
+            var pattern = RoutePatternFactory.Parse(route);
+            var policies = services.GetRequiredService<ParameterPolicyFactory>();
+            foreach (var (name, references) in pattern.ParameterPolicies)
+            {
+                foreach (var reference in references)
+                {
+                    policies.Create(pattern.GetParameter(name), reference);
+                }
+            }
+        }
+        catch (Exception refused) when (refused is RoutePatternException or RouteCreationException or InvalidOperationException)
+        {
+            throw new InvalidOperationException(WebChecks.FragmentRouteRefused.Format(type.FullName, route, refused.Message), refused);
         }
     }
 

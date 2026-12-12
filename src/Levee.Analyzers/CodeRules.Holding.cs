@@ -312,17 +312,45 @@ public sealed partial class CodeRules
     }
 
     /// <summary>
-    /// A principal type, or one wrapped (Lazy&lt;T&gt;, Func&lt;T&gt;, an array). A delegate holds only what it hands back: one
-    /// that takes a principal (Action&lt;Principal&gt;) is given the caller's, and gives none.
+    /// A principal type, or one wrapped (Lazy&lt;T&gt;, Func&lt;T&gt;, an array, a collection: List&lt;T&gt; or a class deriving
+    /// from one, which MVC binds element by element). A delegate holds only what it hands back: one that takes a principal
+    /// (Action&lt;Principal&gt;) is given the caller's, and gives none.
     /// </summary>
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => type switch
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+
+    // Type arguments only shrink; an element type can grow (Rows<T> : List<Rows<T[]>>), so a generic definition's elements are
+    // expanded once on a path, its type arguments still read.
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, HashSet<ISymbol> expanding)
     {
-        INamedTypeSymbol named when Derives(named.OriginalDefinition, "Levee.Principal") => named,
-        INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } => invoke.Parameters
-            .Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
-            .Select(HeldPrincipal).FirstOrDefault(p => p is not null),
-        INamedTypeSymbol { IsGenericType: true } generic => generic.TypeArguments.Select(HeldPrincipal).FirstOrDefault(p => p is not null),
-        IArrayTypeSymbol array => HeldPrincipal(array.ElementType),
-        _ => null,
-    };
+        switch (type)
+        {
+            case INamedTypeSymbol named when Derives(named.OriginalDefinition, "Levee.Principal"):
+                return named;
+            case INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke }:
+                return invoke.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
+                    .Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null);
+            case INamedTypeSymbol named:
+                if (named.TypeArguments.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null) is { } argument)
+                {
+                    return argument;
+                }
+                if (!expanding.Add(named.OriginalDefinition))
+                {
+                    return null;
+                }
+                try
+                {
+                    return named.AllInterfaces.Where(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
+                        .Select(i => HeldPrincipal(i.TypeArguments[0], expanding)).FirstOrDefault(p => p is not null);
+                }
+                finally
+                {
+                    expanding.Remove(named.OriginalDefinition);
+                }
+            case IArrayTypeSymbol array:
+                return HeldPrincipal(array.ElementType, expanding);
+            default:
+                return null;
+        }
+    }
 }

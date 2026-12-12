@@ -712,11 +712,11 @@ internal sealed class RecountProcess : IProcess<RecountInput>
 
 A principal is made only in Composition, a Host or a Tool (and tests): constructing one (or a `with` of one) in Kernel,
 Contracts, Domain, Application, an Adapter, a Projection or a Host part fails the build, as does a Host part's endpoint,
-controller action or Razor Page handler (its own or one it inherits) taking one as a parameter, which ASP.NET binds from
-the request. A delegate it takes there is the caller hook the Host supplies, which no request binds. Nor is one held
-there: a constructor's parameter, a field or a property of a principal type (`SystemPrincipal`, `Principal`, the app's
-own, or one wrapped in `Lazy<T>`, `Func<T>` or an array) is refused, because what holds one sends as it, and so does
-whatever holds the holder:
+controller action or Razor Page handler (its own or one it inherits) taking one as a parameter, or a collection of them,
+which ASP.NET binds from the request. A delegate it takes there is the caller hook the Host supplies, which no request
+binds. Nor is one held there: a constructor's parameter, a field or a property of a principal type (`SystemPrincipal`,
+`Principal`, the app's own, or one wrapped in `Lazy<T>`, `Func<T>`, an array or a collection, a class deriving from
+`List<T>` too) is refused, because what holds one sends as it, and so does whatever holds the holder:
 
 ```csharp
 // Wrong: the Host registers a SystemPrincipal; a class of Application's takes it, and the process takes the class

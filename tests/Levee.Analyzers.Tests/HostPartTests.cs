@@ -128,6 +128,10 @@ public sealed class HostPartTests
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { [Microsoft.AspNetCore.Mvc.FromBody] public Principal? Caller { get; set; } }", true)]
     [InlineData("public abstract class Bound<T> : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { [Microsoft.AspNetCore.Mvc.BindProperty] public T? Caller { get; set; } } "
         + "public sealed class InvoicesPage : Bound<SystemPrincipal> { }", true)]
+    // A collection MVC binds element by element, a class of the app's own deriving from one too.
+    [InlineData("public sealed class SystemCallers : System.Collections.Generic.List<SystemPrincipal>; public sealed class InvoicesController { public int Sweep(SystemCallers callers) => callers.Count; }", true)]
+    [InlineData("public sealed class Callers : System.Collections.Generic.Dictionary<string, Principal>; public sealed class InvoicesController { public int Sweep(Callers callers) => callers.Count; }", true)]
+    [InlineData("public sealed class InvoicesController { public int Sweep(System.Collections.Generic.List<System.Collections.Generic.List<SystemPrincipal>> callers) => callers.Count; }", true)]
     // A delegate a binder of its own makes from the request isn't the Host's.
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep([Microsoft.AspNetCore.Mvc.ModelBinder(typeof(object))] Func<Principal?> caller) => caller()?.Subject; }", true)]
     // Routed both ways: a page model's handler is Razor's whatever MVC is told of it.
@@ -136,6 +140,9 @@ public sealed class HostPartTests
     [InlineData("public sealed class InvoicesController(Func<HttpContext, Principal?> caller) : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep() => caller(HttpContext)?.Subject; }", false)]
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { public string? Sweep([Microsoft.AspNetCore.Mvc.FromServices] Func<HttpContext, Principal?> caller) => caller(HttpContext)?.Subject; }", false)]
     [InlineData("public sealed class InvoicesPage(Func<HttpContext, Principal?> caller) : Microsoft.AspNetCore.Mvc.RazorPages.PageModel { public string? OnPost() => caller(HttpContext)?.Subject; }", false)]
+    // A collection of itself, or of one that grows with each element, holds no principal however far it's read.
+    [InlineData("public sealed class Nodes : System.Collections.Generic.List<Nodes>; public sealed class InvoicesController { public int Sweep(Nodes nodes) => nodes.Count; }", false)]
+    [InlineData("public class Rows<T> : System.Collections.Generic.List<Rows<T[]>>; public sealed class InvoicesController { public int Sweep(Rows<int> rows) => rows.Count; }", false)]
     // Not routed: a method MVC is told isn't an action or a handler, a page's method that isn't a handler, a class that isn't a controller.
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { [Microsoft.AspNetCore.Mvc.NonAction] public string Named(Principal caller) => caller.Subject; }", false)]
     [InlineData("[Microsoft.AspNetCore.Mvc.NonController] public sealed class InvoicesController { public string Named(Principal caller) => caller.Subject; }", false)]

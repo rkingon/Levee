@@ -713,6 +713,7 @@ public sealed partial class RuleTests
     [InlineData("Application", "internal sealed record Acting(Principal As);", true)]
     [InlineData("Adapter", "internal sealed class Holder { public Principal[] As { get; init; } = []; }", true)]
     [InlineData("Domain", "public sealed class Holder(System.Func<Principal> who) { public string Name => who().Subject; }", true)]
+    [InlineData("Application", "internal sealed class Callers : System.Collections.Generic.List<SystemPrincipal>; internal sealed class Holder(Callers callers) { public int Count => callers.Count; }", true)]
     [InlineData("Contracts", "public sealed record Envelope(string Text, Principal From);", true)]
     [InlineData("Application", """
         internal sealed class Escalator(Dispatcher dispatcher)

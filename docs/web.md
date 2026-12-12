@@ -435,8 +435,9 @@ projects they share together ([the CLI](reference/cli.md)). On macOS, a `dotnet 
 
 A web maps its fragments as it starts, and again the same way on each hot reload: a `[Fragment]` component `dotnet watch`
 adds, or a route or parameter it changes, answers without a restart. A change the start would refuse (a route value no
-`[Parameter]` binds) is logged with its `Fix:`, mapping nothing of it: the last mapping that held stays in service, each
-fragment at its route and bindings as they were then, until a save fixes it
+`[Parameter]` binds, a route or a constraint ASP.NET's routing can't read) is logged with its `Fix:`, mapping nothing of
+it: the last mapping that held stays in service, each fragment at its route and bindings as they were then, until a save
+fixes it
 ([the decision](decisions/a-new-fragment-mapped-as-it-hot-reloads.md)).
 
 No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its

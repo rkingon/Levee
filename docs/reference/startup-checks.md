@@ -1288,6 +1288,12 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 … is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one): [Parameter] public string? … { get; set; }; what isn't the form's (child content, a setting of the page) goes on the component that renders the form. LEVEE158 refuses this in the build.
 ```
 
+### Fragment route refused
+
+```text wrap
+… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64)) given the arguments it takes, or your own registered before builder.Build(): builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<YourConstraint>("your-name")).
+```
+
 ### Fragment unbound
 
 ```text wrap

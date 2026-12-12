@@ -39,6 +39,12 @@ public sealed class DocsTests
         Assert.Equal(tree, await Property("LeveeTree", version));
     }
 
+    [Fact]
+    public async Task The_tool_reads_the_tree_of_the_version_it_was_built_at()
+    {
+        Assert.Equal(await Property("LeveeTree", Levee.Cli.Cli.Version), Levee.Cli.Docs.Tree);
+    }
+
     private static Task<string> LeveeDocs(string version) => Property("LeveeDocs", version);
 
     private static async Task<string> Property(string name, string version)

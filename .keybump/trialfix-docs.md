@@ -7,6 +7,9 @@ bump: minor
   way its start does, so one `dotnet watch` adds, or a route or parameter it changes, answers without a restart. A change
   the start would refuse is logged with its `Fix:` and maps nothing; the last mapping that held stays in service. See
   [the decision](docs/decisions/a-new-fragment-mapped-as-it-hot-reloads.md).
+- **A fragment route ASP.NET's routing refuses is refused as the web starts:** one it can't parse, or a constraint it
+  doesn't know or can't make (`{id:nosuch}`, `{id:min(1,2)}`), fails `MapLeveeWeb` naming the fragment, where it was
+  mapped and failed every request; on a hot reload it's logged and the last mapping serves on.
 
 ## Docs
 - **[A module's tables](docs/postgres.md#a-modules-tables):** the module's mapping keys its rows by the id the module

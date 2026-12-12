@@ -9,8 +9,9 @@ supersedes: a-new-fragment-routed-without-a-restart
 
 Built: a web maps its `[Fragment]` components as it starts and again on each hot reload, the same way, so one
 `dotnet watch` adds, or a route or parameter it changes, answers without a restart
-([The dev loop](../web.md#the-dev-loop)). A change the start would refuse maps nothing of it and is logged with its
-`Fix:`; the last mapping that held stays in service until a save fixes it.
+([The dev loop](../web.md#the-dev-loop)). A change the start would refuse (routing's own refusals of a route or a
+constraint among them, judged before anything is published) maps nothing of it and is logged with its `Fix:`; the last
+mapping that held stays in service until a save fixes it.
 
 **Why:** under `dotnet levee dev` a restart is the whole of `dev` (its watches run without Ctrl+R), so a new fragment's
 post answered 404 beside the page that hot-reloaded with it. The objection held before, a second way of mapping that only
