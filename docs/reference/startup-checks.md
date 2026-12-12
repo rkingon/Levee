@@ -945,12 +945,6 @@ IdempotencyKeyLifetime is …, and … sends the app's operation under a key tha
 AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
 ```
 
-### No delegate
-
-```text wrap
-AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.
-```
-
 ### Normalizer replaced
 
 ```text wrap
