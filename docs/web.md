@@ -364,8 +364,11 @@ it. When it holds the client's registration, it takes the catalog as a parameter
 
 <!-- snippet: web-shared-client -->
 ```csharp
-public static IHttpClientBuilder AddPlatform(this IServiceCollection services, OperationCatalog catalog, Uri platform) =>
+public static IServiceCollection AddPlatform(this IServiceCollection services, OperationCatalog catalog, Uri platform)
+{
     services.AddLeveeClient(catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardAccessToken>();
+    return services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+}
 ```
 <!-- end-snippet -->
 

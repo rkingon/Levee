@@ -145,6 +145,8 @@ public sealed class WebCatalogTests
         var refused = Assert.Single(web.Errors, d => d.Id == "LEVEE188");
         var message = refused.GetMessage(CultureInfo.InvariantCulture);
         Assert.Contains(exe ? "types this web's client by" : "in a shared Web project", message, StringComparison.Ordinal);
+        Assert.Contains(exe ? "Fix: write LeveeWebCatalog.Catalog in its place (using Levee.Generated;)" : "Fix: take the catalog as a parameter of the method that registers the client",
+            message, StringComparison.Ordinal);
         Assert.Contains("App.Notes.Contracts", message, StringComparison.Ordinal);
         Assert.Contains("App.Sso.Contracts", message, StringComparison.Ordinal);
         Assert.StartsWith(registration.Contains("Sso", StringComparison.Ordinal) ? "App.Sso" : "App.Notes", refused.Location.SourceTree!.ToString()[refused.Location.SourceSpan.Start..], StringComparison.Ordinal);
@@ -171,6 +173,71 @@ public sealed class WebCatalogTests
             """, exe: true, references);
 
         Assert.Empty(web.Errors);
+    }
+
+    [Fact]
+    public async Task A_modules_public_job_whose_discard_is_its_platforms_own_is_sent_as_any_other()
+    {
+        var notes = await Contracts("Notes");
+        // Its discard is internal, so no client's catalog holds it: the platform's does, and runs it as the job ends.
+        var sso = await Contracts("Sso", """
+            [Operation("sso.sync", "member", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record SyncSso(string Tenant) : IOperation<Unit>, IScopedOperation, IDiscardedAs<RecordSyncFailed>
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+                public RecordSyncFailed Discarded(JobDiscarded discarded) => new(Tenant, discarded.ErrorCode);
+            }
+            [Operation("sso.record_sync_failed", "member", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+            public sealed record RecordSyncFailed(string Tenant, string Code) : IOperation<Unit>, IScopedOperation
+            {
+                string IScopedOperation.ScopeKey => Tenant;
+            }
+            """);
+
+        var web = await Web(Registers, exe: true, notes.Output.Reference(), sso.Output.Reference());
+
+        Assert.Empty(web.Errors);
+        using var image = new MemoryStream();
+        Assert.True(web.Compilation.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var loaded = new Images(new() { ["App.Notes.Contracts"] = notes.Image, ["App.Sso.Contracts"] = sso.Image });
+        try
+        {
+            var catalog = (OperationCatalog)loaded.LoadFromStream(new MemoryStream(image.ToArray()))
+                .GetType("Levee.Generated.LeveeWebCatalog", throwOnError: true)!.GetProperty("Catalog")!.GetValue(null)!;
+            Assert.Equal(["notes.list", "sso.list", "sso.sync"], catalog.All.Select(o => o.Name));
+        }
+        finally
+        {
+            loaded.Unload();
+        }
+    }
+
+    [Fact]
+    public async Task A_module_referenced_through_an_alias_alone_is_named_through_it()
+    {
+        var notes = await Contracts("Notes");
+        var sso = await Contracts("Sso");
+
+        var web = await Web(Registers, exe: true, notes.Output.Reference(), sso.Output.Reference().WithAliases(["Sso"]));
+
+        Assert.Empty(web.Errors);
+        Assert.Contains("Sso::App.Sso.Contracts.LeveeCatalog.Catalog.All", web.Generated("Levee.WebCatalog.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_web_that_references_no_contracts_sends_nothing()
+    {
+        var web = await Web("""
+            public static class Program
+            {
+                public static void Main() { }
+
+                public static int Count => LeveeWebCatalog.Catalog.All.Count;
+            }
+            """);
+
+        Assert.Empty(web.Errors);
+        Assert.Contains("global::System.Array.Empty<global::Levee.OperationDescriptor>()", web.Generated("Levee.WebCatalog.g.cs"), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -23,7 +23,7 @@ internal static class Descriptors
     public static string WebClientRegistration(Compilation compilation) =>
         compilation.Options.OutputKind == OutputKind.DynamicallyLinkedLibrary
             ? "services.AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>) in a method taking OperationCatalog catalog, each web passing its LeveeWebCatalog.Catalog"
-            : "services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)";
+            : "using Levee.Generated; then services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)";
 
     public static readonly DiagnosticDescriptor NoRole = Rule(
         "LEVEE001", "Every Levee project declares its role",

@@ -91,7 +91,7 @@ public sealed class MessageTests
     }
 
     [Theory]
-    [InlineData(true, "Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler")]
+    [InlineData(true, "Fix: send the operation that does it through the LeveeClient the web registers (using Levee.Generated; then services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler")]
     [InlineData(false, "(services.AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>) in a method taking OperationCatalog catalog, each web passing its LeveeWebCatalog.Catalog, a DelegatingHandler")]
     public async Task A_webs_client_is_registered_with_its_own_catalog_and_a_shared_projects_with_the_one_its_web_passes(bool exe, string registration)
     {

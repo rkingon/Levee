@@ -9,6 +9,11 @@ bump: minor
   `LeveeCatalog.Catalog`; a shared Web project that registers the client takes the catalog as a parameter, each web
   passing its own. A web referencing one Contracts project may keep its registration; `generate web` now writes the new one.
 
+## Levee
+- **A Contracts project's catalog (and a web's) holds a public job whose discard is internal:** the discard, internal to
+  the platform, is in no client's catalog, and the catalog no longer refuses to be made for it; the platform's still
+  refuses a discard that isn't an operation.
+
 ## Levee.Analyzers
 - **A web's client sends a module's operations beside the app's:** a Web project that runs is generated
   `LeveeWebCatalog.Catalog` (`Levee.Generated`), the public operations of every Contracts project it references,
