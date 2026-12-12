@@ -71,12 +71,12 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
         context.RegisterOperationBlockAction(b =>
         {
             if (authorize is not null && SymbolEqualityComparer.Default.Equals(b.OwningSymbol, authorize)
-                && b.OperationBlocks.All(block => Returns(block, parent).All(value => Refuses(value, parent, grant: false))))
+                && b.OperationBlocks.All(block => Returns(block, parent, grant: false).All(value => Refuses(value, parent, grant: false))))
             {
                 Interlocked.Exchange(ref deniesAll, 1);
             }
             if (grant is not null && SymbolEqualityComparer.Default.Equals(b.OwningSymbol, grant)
-                && b.OperationBlocks.All(block => Returns(block, parent).All(value => Refuses(value, parent, grant: true))))
+                && b.OperationBlocks.All(block => Returns(block, parent, grant: true).All(value => Refuses(value, parent, grant: true))))
             {
                 Interlocked.Exchange(ref grantsNone, 1);
             }
@@ -148,33 +148,29 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// What the method returns, not what a lambda or local function in it does, nor what an <c>if</c> returns only for a
-    /// caller held to a parent, or only what a module granted.
+    /// caller held to a parent, or (a policy's) only what a module granted.
     /// </summary>
-    private static IEnumerable<IOperation> Returns(IOperation operation, ImmutableArray<INamedTypeSymbol> parent)
+    private static IEnumerable<IOperation> Returns(IOperation operation, ImmutableArray<INamedTypeSymbol> parent, bool grant)
     {
         foreach (var child in operation.ChildOperations)
         {
-            if (child is IReturnOperation { ReturnedValue: { } value })
+            foreach (var value in Returned(child, parent, grant))
             {
                 yield return value;
             }
-            else if (child is IConditionalOperation { Type: null or { SpecialType: SpecialType.System_Void } } branch
-                && (HeldToParent(branch.Condition, parent) || ModuleGranted(branch.Condition)))
-            {
-                foreach (var nested in branch.WhenFalse is { } otherwise ? Returns(otherwise, parent) : [])
-                {
-                    yield return nested;
-                }
-            }
-            else if (child is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
-            {
-                foreach (var nested in Returns(child, parent))
-                {
-                    yield return nested;
-                }
-            }
         }
     }
+
+    /// <summary>What <paramref name="operation"/> returns, itself a return (an unbraced branch) or in what it holds.</summary>
+    private static IEnumerable<IOperation> Returned(IOperation operation, ImmutableArray<INamedTypeSymbol> parent, bool grant) => operation switch
+    {
+        IReturnOperation { ReturnedValue: { } value } => [value],
+        IConditionalOperation { Type: null or { SpecialType: SpecialType.System_Void } } branch
+            when HeldToParent(branch.Condition, parent) || (!grant && ModuleGranted(branch.Condition)) =>
+            branch.WhenFalse is { } otherwise ? Returned(otherwise, parent, grant) : [],
+        IAnonymousFunctionOperation or ILocalFunctionOperation => [],
+        _ => Returns(operation, parent, grant),
+    };
 
     /// <summary>A condition true only for a caller held to a parent: a pattern that requires one, alone or and-ed with others.</summary>
     private static bool HeldToParent(IOperation condition, ImmutableArray<INamedTypeSymbol> parent) => !parent.IsEmpty && condition switch
@@ -205,14 +201,25 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
     /// <summary>A condition true only where a module's grant granted: <c>request.ModuleGranted</c>, alone or and-ed with others.</summary>
     private static bool ModuleGranted(IOperation? condition) => condition switch
     {
-        IPropertyReferenceOperation { Property: { Name: "ModuleGranted", ContainingType: { Name: "AccessRequest", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } } } } => true,
+        IPropertyReferenceOperation { Property: var property } => IsModuleGranted(property),
         IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd } both => ModuleGranted(both.LeftOperand) || ModuleGranted(both.RightOperand),
         IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, RightOperand.ConstantValue: { HasValue: true, Value: true } } equals => ModuleGranted(equals.LeftOperand),
-        IIsPatternOperation { Pattern: IRecursivePatternOperation recursive } => recursive.PropertySubpatterns.Any(p =>
-            p.Member is IPropertyReferenceOperation { Property.Name: "ModuleGranted" } && p.Pattern is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: true } }),
+        IIsPatternOperation test => ModuleGranted(test.Pattern),
         IParenthesizedOperation inner => ModuleGranted(inner.Operand),
         _ => false,
     };
+
+    /// <summary>A pattern that matches only where a module granted: <c>{ ModuleGranted: true }</c> on the request, alone or and-ed.</summary>
+    private static bool ModuleGranted(IPatternOperation pattern) => pattern switch
+    {
+        IRecursivePatternOperation recursive => recursive.PropertySubpatterns.Any(p => p.Member is IPropertyReferenceOperation { Property: var property }
+            && IsModuleGranted(property) && p.Pattern is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: true } }),
+        IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => ModuleGranted(both.LeftPattern) || ModuleGranted(both.RightPattern),
+        _ => false,
+    };
+
+    private static bool IsModuleGranted(IPropertySymbol property) =>
+        property is { Name: "ModuleGranted", ContainingType: { Name: "AccessRequest", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } } };
 
     /// <summary>
     /// A value that's never a grant: for a policy, one of Error's factories, a static readonly Error, a throw; for a module's
@@ -242,7 +249,7 @@ public sealed class PolicyAnalyzer : DiagnosticAnalyzer
                 (HeldToParent(conditional.Condition, parent) || (!grant && ModuleGranted(conditional.Condition)) || Refuses(conditional.WhenTrue, parent, grant))
                 && Refuses(whenFalse, parent, grant),
             ISwitchExpressionOperation switched => switched.Arms.All(a =>
-                (!parent.IsEmpty && Requires(a.Pattern, parent)) || (!grant && ModuleGranted(a.Guard)) || Refuses(a.Value, parent, grant)),
+                (!parent.IsEmpty && Requires(a.Pattern, parent)) || (!grant && (ModuleGranted(a.Guard) || ModuleGranted(a.Pattern))) || Refuses(a.Value, parent, grant)),
             _ => false,
         };
     }

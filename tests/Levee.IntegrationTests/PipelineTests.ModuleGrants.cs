@@ -117,7 +117,7 @@ public sealed partial class PipelineTests
         await host.StartAsync(Ct);
 
         Assert.True(sent.IsSuccess, sent.Error?.Message);
-        Assert.NotEqual("completed", await JobStateAsync(id));
+        Assert.Equal("cancelled", await JobStateAsync(id));
         Assert.Equal(0, await postgres.CountAsync("select count(*) from notes where tenant = $1", acme));
         await host.StopAsync(Ct);
     }

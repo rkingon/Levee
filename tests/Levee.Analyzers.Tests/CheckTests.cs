@@ -348,12 +348,15 @@ public sealed class CheckTests
     [InlineData("request.Operation.Access switch { \"closed\" => Error.Forbidden(\"access.denied\", \"Closed.\"), _ when request.ModuleGranted => null, _ => Error.Forbidden(\"access.denied\", \"No.\") }", false)]
     [InlineData("!request.ModuleGranted ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
     [InlineData("request.Operation.Access switch { _ when request.ModuleGranted => null, _ => null }", true)]
+    [InlineData("request switch { { ModuleGranted: true } => null, _ => Error.Forbidden(\"access.denied\", \"No.\") }", false)]
+    [InlineData("request.Input is Asked { ModuleGranted: true } ? null : Error.Forbidden(\"access.denied\", \"No.\")", true)]
     public async Task A_policy_accepting_what_a_module_granted_is_credited_that_branch(string decision, bool refused)
     {
         var output = await CompileNamedByRole("Composition", $$"""
             using Levee;
             using System.Threading;
             using System.Threading.Tasks;
+            internal sealed record Asked(bool ModuleGranted) : IOperation;
             [Refuses("access.denied")]
             internal sealed class Access : IAccessPolicy
             {
@@ -363,6 +366,61 @@ public sealed class CheckTests
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+    }
+
+    [Theory]
+    // An unbraced else is what the method returns as much as a braced one.
+    [InlineData("if (request.ModuleGranted) return ValueTask.FromResult<Error?>(null); else return ValueTask.FromResult<Error?>(null);", true)]
+    [InlineData("if (request.ModuleGranted) return ValueTask.FromResult<Error?>(null); else return ValueTask.FromResult<Error?>(Error.Forbidden(\"access.denied\", \"No.\"));", false)]
+    public async Task A_policy_branch_after_what_a_module_granted_is_still_judged(string body, bool refused)
+    {
+        var output = await CompileNamedByRole("Composition", $$"""
+            using Levee;
+            using System.Threading;
+            using System.Threading.Tasks;
+            [Refuses("access.denied")]
+            internal sealed class Access : IAccessPolicy
+            {
+                public ValueTask<Error?> AuthorizeAsync(AccessRequest request, CancellationToken ct)
+                {
+                    {{body}}
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(refused ? ["LEVEE113"] : [], output.Ids.Distinct());
+    }
+
+    [Fact]
+    public async Task A_grant_gets_no_credit_for_what_a_module_granted()
+    {
+        var output = await CompileNamedByRole("Application", """
+            using Levee;
+            using System.Collections.Generic;
+            using System.Threading;
+            using System.Threading.Tasks;
+            internal sealed record Asked(bool ModuleGranted) : IOperation;
+            internal sealed class SsoGrants : IAccessGrants
+            {
+                public IReadOnlyCollection<string> Words => ["sso"];
+                public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct)
+                {
+                    if (request.Input is Asked { ModuleGranted: true })
+                    {
+                        return ValueTask.FromResult(true);
+                    }
+                    if (request.ModuleGranted)
+                    {
+                        return ValueTask.FromResult(true);
+                    }
+                    return ValueTask.FromResult(false);
+                }
+            }
+            """);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
+        Assert.Equal(["LEVEE113"], output.Ids.Distinct());
     }
 
     [Fact]
