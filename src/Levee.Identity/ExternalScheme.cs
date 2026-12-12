@@ -27,4 +27,27 @@ public sealed record ExternalScheme(string Name, string DisplayName, Uri Authori
     /// False, the default: a public client, PKCE alone.
     /// </summary>
     public bool Confidential { get; init; }
+
+    /// <summary>The partition a login of this scheme is provisioned in (<see cref="SignInMethods.Provisions{TOperation}"/>); null for none.</summary>
+    internal string? Partition { get; private init; }
+
+    /// <summary>Whether a login no account holds makes one (or keeps the guest's) without asking "new here, or add to an account?".</summary>
+    internal bool NewWithoutAsking { get; private init; }
+
+    /// <summary>
+    /// This scheme, its logins provisioned in <paramref name="partition"/> (a tenant's, as its own operations are scoped): the
+    /// app's write <see cref="SignInMethods.Provisions{TOperation}"/> names is sent there once for each account and login,
+    /// at the first sign-in after Levee attaches it. With <paramref name="newWithoutAsking"/>, a person whose login no account
+    /// holds is never asked "new here, or add to an account?": their first sign-in makes a new account, or keeps the guest
+    /// on that browser, as "new here" does. Adding the login to an account they have stays theirs to do from that account.
+    /// </summary>
+    public ExternalScheme ProvisionedIn(string partition, bool newWithoutAsking = false)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(partition);
+        if (partition.Contains(WorkScope.PartitionSeparator, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"{partition} isn't a partition: a key holding '{WorkScope.PartitionSeparator}' names a scope within one.", nameof(partition));
+        }
+        return this with { Partition = partition, NewWithoutAsking = newWithoutAsking };
+    }
 }

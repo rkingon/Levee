@@ -1757,12 +1757,21 @@ there to write it with.
 - `DisplayName { get; init; } -> string!`: What the sign-in pages call it: "Acme's single sign-on".
 - `ExternalScheme(string! Name, string! DisplayName, System.Uri! Authority, string! ClientId) -> void`
 - `Name { get; init; } -> string!`: The scheme's name, one provider's for good: a login is found by it and the provider's subject, so a provider replaced, or one deleted and added again, takes a new name (the provider's own row id, never the tenant's). Lower-case letters, digits, `-` and `_`, starting with a letter or a digit, at most 64: it's a segment of its callback's path.
+- `ProvisionedIn(string! partition, bool newWithoutAsking = false) -> Levee.Identity.ExternalScheme!`: This scheme, its logins provisioned in `partition` (a tenant's, as its own operations are scoped): the app's write `SignInMethods.Provisions` names is sent there once for each account and login, at the first sign-in after Levee attaches it. With `newWithoutAsking`, a person whose login no account holds is never asked "new here, or add to an account?": their first sign-in makes a new account, or keeps the guest on that browser, as "new here" does. Adding the login to an account they have stays theirs to do from that account.
 
 **`Levee.Identity.ExternalSignIn`**: The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and value alone, issued by the scheme, as they were at that sign-in.
 
 - `Claims { get; init; } -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!`
 - `ExternalSignIn(string! Provider, System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>! Claims) -> void`
 - `Provider { get; init; } -> string!`
+
+**`Levee.Identity.FirstSignIn`**: A login's first sign-in, as the app's provisioning (`SignInMethods.Provisions`) is sent it: `FirstSignIn.Partition` the one its scheme is provisioned in, where the operation runs; `FirstSignIn.Subject` the account that holds the login; `FirstSignIn.ProviderKey` the provider's subject; and `FirstSignIn.Login` what the provider answered at the sign-in that attached it, its `Provider` the scheme's name. The same at every send for that account and login.
+
+- `FirstSignIn(string! Partition, string! Subject, string! ProviderKey, Levee.Identity.ExternalSignIn! Login) -> void`
+- `Login { get; init; } -> Levee.Identity.ExternalSignIn!`
+- `Partition { get; init; } -> string!`
+- `ProviderKey { get; init; } -> string!`
+- `Subject { get; init; } -> string!`
 
 **`Levee.Identity.GuestAttempt`**: A guest grant to judge: the client asking, the token request's `levee_attestation` as a native app sent it (null when it sent none, and always for a web's server, which checks its own evidence, a captcha, before it asks), and the address counted: the one the Host sees, or a web's visitor's, which the web names.
 
@@ -1887,6 +1896,7 @@ there to write it with.
 - `GuestsPerDevicePerHour { get; set; } -> int`: How many guests one device a native app's attestation vouched for may start in an hour (`IGuestAttestation`), counted in place of its client address, which a carrier shares among many phones.
 - `Passkeys() -> Levee.Identity.SignInMethods!`: Passkeys (WebAuthn): registered on the Register and Passkeys pages, offered first on the sign-in page.
 - `Passwords(bool secondFactor = false) -> Levee.Identity.SignInMethods!`: Passwords, hashed by Identity and every wrong one counted towards lockout. With `secondFactor`, a correct password is followed by a code the app's declared code method sends, so a password is never the only factor. A forgotten password is a code's sign-in and a new password set: there's no reset link.
+- `Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!`
 - `ReachesLocalhost(bool localhost) -> Levee.Identity.SignInMethods!`: Whether a supplied provider whose authority is on this machine is reached (a provider run beside the app as it's developed), at that authority alone: `ReachesLocalhost(builder.Environment.IsDevelopment())`, refused at start anywhere but Development.
 - `RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!`
 - `SignsOut<TOperation>(System.Func<Levee.Identity.SessionEnded!, TOperation>! signedOut) -> Levee.Identity.SignInMethods!`
