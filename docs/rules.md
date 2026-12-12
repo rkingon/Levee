@@ -39,6 +39,11 @@ Two of Levee's packages are held by role too: `Levee.Http` only where a vendor i
 Infrastructure, what composes them, tests), and `Levee.Testing` only in a test (`Test`, `TestSupport`), since it runs
 code as an operation's handler would without the pipeline that holds one (`AdapterOperation`).
 
+An Adapter may reference a module's Adapters, one that declares a model (`[ModuleModel]`, LEVEE185): the app's context
+maps it ([Postgres](postgres.md#a-modules-tables)), through the mapping the build generates. It names nothing of them
+itself, a type, a member or a value of theirs: adapters still never depend on each other, and what the app needs of the
+module is a port it composes. An Adapter referencing one that declares no model is refused as before.
+
 Every project an app builds declares a role, so none sits outside these rules: a project without Levee that another
 references fails the build. Code several adapters share (a vendor transport, `DelegatingHandler`s) is Infrastructure.
 
@@ -3749,6 +3754,65 @@ internal sealed record ConnectedApp(string Subject, string ScopeKey, string Clie
 
 The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
 what a client may do, [Third-party clients](sign-in.md#third-party-clients).
+
+## LEVEE185: A module's model is its Adapters' to declare
+
+A module of the app's own (its Contracts, Domain, Application and Adapters projects) keeps its records in the app's
+database, in the app's one context: the unit of work, its transaction, its row-level security and its aggregates' holds
+are that context's alone. The module declares its part of the model where its repositories are, in its Adapters, as a
+method marked `[ModuleModel]`; its project's generated mapping publishes it, and the app's context applies it with
+`modelBuilder.MapModules()` ([Postgres](postgres.md#a-modules-tables)). So it's held to what that mapping can call, and
+to nothing else calling it: an internal static method of an Adapter project, neither generic nor async (a model is built
+at once), in a type the mapping can name (not a generic type, a file-local one or one private to another), taking the
+one `ModelBuilder` and answering nothing or that `ModelBuilder`. Public, it could be called by hand and map the module
+twice, or into a model that isn't the unit of work's.
+
+```csharp
+// Wrong: public, and in reach of whatever references the module (LEVEE185)
+[ModuleModel]
+public static void Map(ModelBuilder modelBuilder) => modelBuilder.Entity<Checklist>(e => e.ToTable("onboarding_checklists"));
+
+// Right: the module's Adapters, mapped by the app's context alone
+internal static class OnboardingModel
+{
+    [ModuleModel]
+    internal static void Map(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Checklist>(e =>
+        {
+            e.ToTable("onboarding_checklists");
+            e.HasKey(c => c.Id);
+            e.HasScopeIsolation(c => c.Tenant);
+        });
+}
+```
+
+## LEVEE186: A module's model is mapped by the app's context
+
+A module's tables are in the unit of work only if the app's context maps them, in its own `OnModelCreating`, so that
+every model of it (the Host's, the Tool's, `dotnet ef`'s as it writes a migration, `HoldAggregates`') has them. A model
+customizer swapped in, a second context, or the module's mapping applied by a Host's registration would reach the Host's
+model alone: `dotnet ef` would write no table for them, `HoldAggregates` hold none, and the module's repositories fail
+as they run. So the Adapter project that declares the app's context references the module's Adapters, and each context
+it declares (but a library's `[SeparateContext]` store) calls `modelBuilder.MapModules()` on the `ModelBuilder` its
+`OnModelCreating` is given, as a statement of its body and never under a condition (one model of the context would have
+the module and another not), or inherits an `OnModelCreating` that does. `MapModules()` is generated in that project, and
+applies every module it references.
+
+The same holds where the app composes: wherever `AddLeveePostgres<T>()` makes `T` the unit of work, every module the
+project sees is one `T`'s project maps; and a composition root (a Composition, a Host or Tool that composes itself)
+refuses a module none of the contexts it composes maps.
+
+```csharp
+// Wrong: the project references the Onboarding module, and its context maps none of it (LEVEE186)
+protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.AddLeveeAudit();
+
+// Right
+protected override void OnModelCreating(ModelBuilder modelBuilder)
+{
+    modelBuilder.AddLeveeAudit();
+    modelBuilder.MapModules();
+}
+```
 
 ## LEVEE188: A web's client sends every Contracts catalog it references
 

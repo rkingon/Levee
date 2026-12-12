@@ -907,6 +907,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: beside …, the factory dotnet ef makes it with, configured as AddDbContext configures it and calling the constructor … has, with what else it takes: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost").Options, <YourOtherArguments>); }
 ```
 
+### Isolation untargeted
+
+```text wrap
+EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", "<your_column_type>", "…").
+```
+
 ### Membership not installed
 
 ```text wrap
@@ -959,6 +965,12 @@ Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee sc
 
 ```text wrap
 The quota … can't be counted: …'s Levee schema has no … the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
+```
+
+### Scope column type
+
+```text wrap
+… declares its scope in …, stored as …: a scope is text, so its column holds a string, or a Guid as a uuid. Fix: HasScopeIsolation(e => e.<YourScopeProperty>) on a string property (a typed id converted to one), or a Guid.
 ```
 
 ### Step keys not installed

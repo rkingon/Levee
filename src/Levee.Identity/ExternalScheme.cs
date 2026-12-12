@@ -18,10 +18,6 @@ namespace Levee.Identity;
 /// are this issuer's for good.
 /// </param>
 /// <param name="ClientId">The app's client id at the provider.</param>
-[Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "AddLeveeSchemeSecrets<YourRoot, YourClient>(r => r.Client, c => c.Issuer, c => c.Secret) in Composition; ExternalScheme { Confidential = true }.",
-    Index = "an SSO secret: `AddLeveeSchemeSecrets`",
-    Doc = "docs/sign-in.md#Its client secret")]
 public sealed record ExternalScheme(string Name, string DisplayName, Uri Authority, string ClientId)
 {
     /// <summary>

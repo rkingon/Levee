@@ -65,7 +65,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.CoreIoProcess, Descriptors.WebIo,
-            Descriptors.HostReach, Descriptors.CompositionSurface, Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
+            Descriptors.HostReach, Descriptors.CompositionSurface, Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses, Descriptors.ModuleNamed);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -90,6 +90,16 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                 }
             }, SymbolKind.NamedType);
             var io = Roles.IsInner(role) || role == Role.Web;
+            if (role == Role.Adapter)
+            {
+                start.RegisterSyntaxNodeAction(c =>
+                {
+                    if (!Known.IsLeveeGenerated(c.Node.SyntaxTree))
+                    {
+                        OnModuleNamed(c, RoleOf);
+                    }
+                }, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
+            }
             if (io || Roles.Drives(role))
             {
                 start.RegisterSyntaxNodeAction(c =>
@@ -186,6 +196,18 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                     $"implements {contract.Name}, which isn't a port. Fix: if the application needs {contract.Name} from outside, declare it a [Port] in Application; if it's a shape several adapters share (a vendor's credentials, a transport's contract), move it to an Infrastructure project; for work run as the database's owner (migrations, bootstrap), call the adapter from a Tool project"));
             }
         }
+    }
+
+    /// <summary>What an Adapter names of a module's Adapters, which it references only for its context to map the module's model.</summary>
+    private static void OnModuleNamed(SyntaxNodeAnalysisContext context, Func<IAssemblySymbol, Role> roleOf)
+    {
+        if (context.Node is IdentifierNameSyntax { IsVar: true } || context.Node.IsPartOfStructuredTrivia()
+            || context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken).Symbol is not { } symbol || symbol is INamespaceSymbol
+            || symbol.ContainingAssembly is not { } from || SymbolEqualityComparer.Default.Equals(from, context.Compilation.Assembly) || roleOf(from) != Role.Adapter)
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleNamed, context.Node.GetLocation(), symbol.Name, from.Name));
     }
 
     private static void OnName(SyntaxNodeAnalysisContext context, Role role, Func<IAssemblySymbol, Role> roleOf)

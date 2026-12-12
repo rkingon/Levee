@@ -33,6 +33,65 @@ public sealed partial class PipelineTests
     private sealed class SideDbContext(DbContextOptions<SideDbContext> options) : DbContext(options);
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DbContext_registered_by_the_app_is_another_context_whichever_side_of_Levees_own_it_is(bool before)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(postgres.App));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        if (before)
+        {
+            builder.Services.AddScoped<DbContext>(sp => sp.GetRequiredService<SampleDbContext>());
+        }
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        if (!before)
+        {
+            builder.Services.AddScoped<DbContext>(sp => sp.GetRequiredService<SampleDbContext>());
+        }
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("DbContext is a DbContext besides SampleDbContext", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_context_registered_other_than_scoped_is_refused_since_the_unit_of_work_and_a_module_would_hold_two()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App), ServiceLifetime.Transient);
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+
+        var refused = await Assert.ThrowsAsync<Microsoft.Extensions.Options.OptionsValidationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("SampleDbContext is registered transient", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Levees_own_DbContext_is_the_scopes_context_a_modules_repository_takes()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddDbContext<SampleDbContext>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        using var host = builder.Build();
+        using var one = host.Services.CreateScope();
+        using var other = host.Services.CreateScope();
+
+        var validated = new OneContextValidation(builder.Services, typeof(SampleDbContext), host.Services.GetRequiredService<IServiceScopeFactory>(),
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance).Validate(null, new OneContext());
+
+        Assert.Same(one.ServiceProvider.GetRequiredService<SampleDbContext>(), one.ServiceProvider.GetRequiredService<DbContext>());
+        Assert.NotSame(one.ServiceProvider.GetRequiredService<DbContext>(), other.ServiceProvider.GetRequiredService<DbContext>());
+        Assert.DoesNotContain("is a DbContext besides", validated.FailureMessage ?? "", StringComparison.Ordinal);
+    }
+
+    [Theory]
     [InlineData("own role", null)]
     [InlineData("app role", "IdentityDb connects as app, the app's own role")]
     [InlineData("app entity", "maps Ledger, the app's own (its assembly is built with Levee)")]

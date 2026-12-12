@@ -58,6 +58,13 @@ public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvid
 public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId, bool Confidential = false);
 // end-snippet
 
+// begin-snippet: address-route-read
+// The scheme an address signs in by: its tenant's provider, where the domain it's at is one a tenant verified. Read across
+// every tenant's domains, a platform read; null for an address no tenant routes, which signs in by its code as any other.
+[Operation("sign_on.route", "sign-in", Summary = "Answers the single sign-on scheme an address signs in by, if any.", Internal = true, Platform = true)]
+public sealed record RouteSignInAddress([property: Personal] string Address) : IOperation<string?>;
+// end-snippet
+
 // begin-snippet: supplied-vouch-read
 // Whether a tenant's provider vouches for addresses at a domain: its tenant has verified that domain. Asked by Levee as the
 // system each time a person's verified addresses are read, so a domain no longer verified holds from the next read. The

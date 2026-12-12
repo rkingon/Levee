@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 
 /// <summary>Sign-in, offering exactly the declared methods, a passkey first.</summary>
 internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, ExternalSchemes schemes) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, ExternalSchemes schemes, AddressRoutes routes) : PageModel
 {
     public SignInMethods Methods => methods;
 
@@ -76,13 +76,33 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
         if (methods.SecondFactor)
         {
-            // The password is one factor: a code to the account's own confirmed address is the other, before any cookie.
-            var (channel, address) = methods.Email is not null && user is { EmailConfirmed: true, Email: { } email } ? (CodeChannel.Email, email)
-                : methods.Sms is not null && user is { PhoneNumberConfirmed: true, PhoneNumber: { } phone } ? (CodeChannel.Sms, phone)
-                : (CodeChannel.Email, (string?)null);
+            // The password is one factor: a code to the account's own confirmed address is the other, before any cookie; never
+            // to an address its provider holds, where that provider is the way in.
+            (CodeChannel Channel, string? Address)[] confirmed =
+            [
+                (CodeChannel.Email, methods.Email is not null && user.EmailConfirmed ? user.Email : null),
+                (CodeChannel.Sms, methods.Sms is not null && user.PhoneNumberConfirmed ? user.PhoneNumber : null),
+            ];
+            var (channel, address, routed, unknown) = (CodeChannel.Email, (string?)null, (OfferedScheme?)null, false);
+            foreach (var (via, held) in confirmed.Where(c => c.Address is not null))
+            {
+                var route = await routes.AskAsync(via, held, ct);
+                if (route is AddressRoute.None)
+                {
+                    (channel, address) = (via, held);
+                    break;
+                }
+                (routed, unknown) = (routed ?? (route as AddressRoute.To)?.Scheme, unknown || route is AddressRoute.Unavailable);
+            }
             if (address is null)
             {
-                await ShowAsync("This account has no confirmed address to send its second code to. Sign in with a code instead.");
+                if (routed is not null)
+                {
+                    return AddressRoutes.Challenge(signIn, Url, routed, ReturnUrl);
+                }
+                await ShowAsync(unknown
+                    ? "This account's second code can't be sent just now. Try again in a few minutes."
+                    : "This account has no confirmed address to send its second code to. Sign in with a code instead.");
                 return Page();
             }
             var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),

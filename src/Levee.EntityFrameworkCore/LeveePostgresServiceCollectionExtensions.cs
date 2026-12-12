@@ -56,6 +56,11 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<IReadCache, HybridReadCache>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
             .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
+        // A module's repositories can't name the app's context, so they take DbContext: the operation's own instance.
+        if (typeof(TContext) != typeof(DbContext))
+        {
+            services.AddScoped(typeof(DbContext), ContextAlias<TContext>.Resolve);
+        }
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
@@ -97,4 +102,11 @@ public static class LeveePostgresServiceCollectionExtensions
 
     internal static HeldDatabase Held<TContext>(IServiceProvider services) where TContext : DbContext =>
         DatabaseTls.Of(services.GetRequiredService<TContext>());
+}
+
+/// <summary>DbContext as the app's own context, registered by AddLeveePostgres alone: the one-context check knows it by this.</summary>
+internal static class ContextAlias<TContext>
+    where TContext : DbContext
+{
+    public static readonly Func<IServiceProvider, object> Resolve = provider => provider.GetRequiredService<TContext>();
 }

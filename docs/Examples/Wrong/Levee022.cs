@@ -4,7 +4,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Examples.Wrong.Levee022;
 
-public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options);
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(options)
+{
+    // The docs' Adapter project references a module (Onboarding), whose model its context maps.
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.MapModules();
+}
 
 internal sealed class NoteSignals(AppDbContext db)
 {

@@ -44,6 +44,29 @@ public static class LeveeMigrationBuilderExtensions
     }
 
     /// <summary>
+    /// Every table the migration's own target model declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>,
+    /// a module's mapping or the app's): row-level security on its declared column, as <see cref="EnableScopeIsolation(MigrationBuilder, string, string, string, string)"/>
+    /// writes it, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration
+    /// replayed later installs what was declared when it was written. <c>migrationBuilder.EnableDeclaredIsolation(TargetModel)</c>,
+    /// in the migration that adds such a table or changes its declaration.
+    /// </summary>
+    public static MigrationBuilder EnableDeclaredIsolation(this MigrationBuilder migrationBuilder, IModel targetModel, string schema = "public")
+    {
+        ArgumentNullException.ThrowIfNull(migrationBuilder);
+        ArgumentNullException.ThrowIfNull(targetModel);
+        // A migration with no Designer has an empty target model, not none.
+        if (!targetModel.GetEntityTypes().Any())
+        {
+            throw new InvalidOperationException(PostgresChecks.IsolationUntargeted.Format(schema));
+        }
+        if (LeveeSchema.DeclaredIsolation(targetModel, schema) is { Length: > 0 } sql)
+        {
+            migrationBuilder.Sql(sql);
+        }
+        return migrationBuilder;
+    }
+
+    /// <summary>
     /// <see cref="LeveeSchema.PartitionIsolation"/>: <paramref name="table"/> shared by every subscope of the partition its
     /// <paramref name="column"/> names (a tenant's connections, read in its live and test modes alike).
     /// </summary>

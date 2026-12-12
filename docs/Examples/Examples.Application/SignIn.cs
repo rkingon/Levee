@@ -74,6 +74,9 @@ public interface ISignOnProviders
 {
     Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct);
 
+    /// <summary>The scheme of the provider whose tenant verified <paramref name="domain"/>, or null.</summary>
+    Task<string?> RoutedAsync(string domain, CancellationToken ct);
+
     /// <summary>Whether the tenant whose provider <paramref name="scheme"/> is has verified <paramref name="domain"/>; false where there's none.</summary>
     Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct);
 }
@@ -83,6 +86,15 @@ internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IO
 {
     public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
         Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
+}
+// end-snippet
+
+// begin-snippet: address-route-handler
+internal sealed class RouteSignInAddressHandler(ISignOnProviders providers) : IOperationHandler<RouteSignInAddress, string?>
+{
+    // A phone number is no domain's: it signs in by its code.
+    public async Task<Result<string?>> HandleAsync(RouteSignInAddress operation, OperationContext context, CancellationToken ct) =>
+        Result<string?>.Success(operation.Address.Split('@') is [_, var domain] ? await providers.RoutedAsync(domain, ct) : null);
 }
 // end-snippet
 

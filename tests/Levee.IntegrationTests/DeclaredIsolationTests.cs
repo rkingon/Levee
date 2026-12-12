@@ -1,0 +1,263 @@
+using Levee.EntityFrameworkCore;
+using Levee.Generated;
+using Levee.Oxbow;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A table its mapping declares one scope's (HasScopeIsolation, as a module's does), isolated by the migration from its own
+/// target model and held to exactly that policy as the Host starts, read as the app's role.
+/// </summary>
+public sealed class DeclaredIsolationTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static string Installed<TContext>()
+        where TContext : DbContext
+    {
+        using var db = (TContext)Activator.CreateInstance(typeof(TContext), new DbContextOptionsBuilder<TContext>().UseNpgsql().Options)!;
+        return LeveeSchema.DeclaredIsolation(db.Model);
+    }
+
+    private async Task<long> CountAsAppAsync(string scope, string table)
+    {
+        await using var db = new NpgsqlConnection(postgres.App);
+        await db.OpenAsync(Ct);
+        await using var tx = await db.BeginTransactionAsync(Ct);
+        await using (var set = new NpgsqlCommand("select set_config('levee.scope', $1, true)", db, tx) { Parameters = { new() { Value = scope } } })
+        {
+            await set.ExecuteNonQueryAsync(Ct);
+        }
+        await using var count = new NpgsqlCommand($"select count(*) from {table}", db, tx);
+        return (long)(await count.ExecuteScalarAsync(Ct))!;
+    }
+
+    private Task<string> PoliciesAsync(string table) =>
+        postgres.TextAsync($"select string_agg(polname, ',' order by polname) from pg_policy where polrelid = '{table}'::regclass");
+
+    [Fact]
+    public async Task The_declared_policy_is_installed_and_installing_it_again_changes_nothing()
+    {
+        await postgres.ExecuteAsync("""
+            create table declared_plans ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            insert into declared_plans values (gen_random_uuid(), 'acme', 'a'), (gen_random_uuid(), 'globex', 'g');
+            """);
+
+        await postgres.ExecuteAsync(Installed<DeclaredPlansDb>());
+        await postgres.ExecuteAsync(Installed<DeclaredPlansDb>());
+
+        Assert.Equal("levee_scope", await PoliciesAsync("declared_plans"));
+        Assert.Equal(1, await CountAsAppAsync("acme", "declared_plans"));
+    }
+
+    [Fact]
+    public async Task A_table_shared_before_is_one_scopes_after()
+    {
+        await postgres.ExecuteAsync($"""
+            create table declared_shared ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            {LeveeSchema.Shared("declared_shared")}
+            insert into declared_shared values (gen_random_uuid(), 'acme', 'a'), (gen_random_uuid(), 'globex', 'g');
+            """);
+        Assert.Equal(2, await CountAsAppAsync("acme", "declared_shared"));
+
+        await postgres.ExecuteAsync(Installed<DeclaredSharedDb>());
+
+        Assert.Equal("levee_scope", await PoliciesAsync("declared_shared"));
+        Assert.Equal(1, await CountAsAppAsync("acme", "declared_shared"));
+    }
+
+    [Fact]
+    public async Task A_policy_of_the_apps_own_beside_it_refuses_the_migration()
+    {
+        await postgres.ExecuteAsync("""
+            create table declared_foreign ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            alter table declared_foreign enable row level security;
+            create policy anyone on declared_foreign using (true);
+            """);
+
+        var refused = await Assert.ThrowsAsync<PostgresException>(() => postgres.ExecuteAsync(Installed<DeclaredForeignDb>()));
+
+        Assert.Contains("has policies of its own (anyone)", refused.MessageText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_bounded_scope_column_compares_the_whole_scope_so_a_longer_one_sharing_its_prefix_reads_nothing()
+    {
+        await postgres.ExecuteAsync("""
+            create table declared_bounded ("Id" uuid primary key, "Tenant" character varying(8) not null, "Name" text not null);
+            insert into declared_bounded values (gen_random_uuid(), 'tenant-a', 'a');
+            """);
+
+        await postgres.ExecuteAsync(Installed<DeclaredBoundedDb>());
+
+        Assert.Equal(1, await CountAsAppAsync("tenant-a", "declared_bounded"));
+        Assert.Equal(0, await CountAsAppAsync("tenant-a-other", "declared_bounded"));
+    }
+
+    [Fact]
+    public void A_migration_with_no_target_model_is_told_to_have_one_and_one_declaring_nothing_adds_nothing()
+    {
+        var empty = Assert.Throws<InvalidOperationException>(() => new Undesigned().UpOperations);
+        using var undeclared = new UndeclaredDb(new DbContextOptionsBuilder<UndeclaredDb>().UseNpgsql().Options);
+        var nothing = new MigrationBuilder("Npgsql.EntityFrameworkCore.PostgreSQL");
+        nothing.EnableDeclaredIsolation(undeclared.Model);
+
+        Assert.Contains("a target model that maps nothing", empty.Message, StringComparison.Ordinal);
+        Assert.Empty(nothing.Operations);
+    }
+
+    [Fact]
+    public void A_scope_in_a_column_that_holds_neither_a_string_nor_a_Guid_is_refused_as_it_is_declared()
+    {
+        using var db = new NumberedDb(new DbContextOptionsBuilder<NumberedDb>().UseNpgsql().Options);
+
+        var refused = Assert.Throws<InvalidOperationException>(() => db.Model);
+
+        Assert.Contains("declares its scope in Tenant, stored as Int32", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_scope_named_through_another_row_is_refused_as_it_is_declared()
+    {
+        using var db = new NestedDb(new DbContextOptionsBuilder<NestedDb>().UseNpgsql().Options);
+
+        var refused = Assert.Throws<ArgumentException>(() => db.Model);
+
+        Assert.Contains("HasScopeIsolation takes the property its table's scope is in", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("declared", null)]
+    [InlineData("shared", "its policy isn't scope isolation on Tenant")]
+    [InlineData("another column", "its policy isn't scope isolation on Tenant")]
+    public async Task The_start_holds_the_table_to_the_policy_its_mapping_declares(string installed, string? refusal)
+    {
+        var table = $"declared_start_{installed.Replace(' ', '_')}";
+        await postgres.ExecuteAsync($"""
+            create table {table} ("Id" uuid primary key, "Tenant" text not null, "Name" text not null);
+            {installed switch
+            {
+                "declared" => "",
+                "shared" => LeveeSchema.Shared(table),
+                _ => LeveeSchema.Isolation(table, "Name"),
+            }}
+            """);
+        if (installed == "declared")
+        {
+            await postgres.ExecuteAsync(LeveeSchema.DeclaredIsolation(StartModel(table)));
+        }
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(new StartTable(table));
+        builder.Services.AddDbContext<DeclaredStartDb>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<DeclaredStartDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var problems = await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<DeclaredStartDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
+
+        var declared = problems.Where(p => p.Contains("(HasScopeIsolation)", StringComparison.Ordinal)).ToList();
+        if (refusal is null)
+        {
+            Assert.Empty(declared);
+        }
+        else
+        {
+            var problem = Assert.Single(declared);
+            Assert.Contains($"Plan declares its table {table} one scope's by Tenant (HasScopeIsolation), but {refusal}", problem, StringComparison.Ordinal);
+            Assert.Contains("Fix: in a migration (dotnet ef migrations add, then in its Up), migrationBuilder.EnableDeclaredIsolation(TargetModel)", problem, StringComparison.Ordinal);
+        }
+    }
+
+    private static Microsoft.EntityFrameworkCore.Metadata.IModel StartModel(string table)
+    {
+        using var db = new DeclaredStartDb(new DbContextOptionsBuilder<DeclaredStartDb>().UseNpgsql().Options, new StartTable(table));
+        return db.Model;
+    }
+}
+
+internal sealed class Plan
+{
+    public Guid Id { get; private set; }
+    public string Tenant { get; private set; } = "";
+    public string Name { get; private set; } = "";
+}
+
+internal sealed class NumberedPlan
+{
+    public Guid Id { get; private set; }
+    public int Tenant { get; private set; }
+}
+
+internal abstract class DeclaredModel(DbContextOptions options, string table, string? columnType = null) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Plan>(e =>
+        {
+            e.ToTable(table);
+            e.HasKey(p => p.Id);
+            if (columnType is not null)
+            {
+                e.Property(p => p.Tenant).HasColumnType(columnType);
+            }
+            e.HasScopeIsolation(p => p.Tenant);
+        });
+}
+
+internal sealed class DeclaredPlansDb(DbContextOptions<DeclaredPlansDb> options) : DeclaredModel(options, "declared_plans");
+
+internal sealed class DeclaredSharedDb(DbContextOptions<DeclaredSharedDb> options) : DeclaredModel(options, "declared_shared");
+
+internal sealed class DeclaredForeignDb(DbContextOptions<DeclaredForeignDb> options) : DeclaredModel(options, "declared_foreign");
+
+internal sealed class DeclaredBoundedDb(DbContextOptions<DeclaredBoundedDb> options) : DeclaredModel(options, "declared_bounded", "character varying(8)");
+
+internal sealed record StartTable(string Name);
+
+/// <summary>One model per table its test names, so each case's Host maps its own.</summary>
+internal sealed class DeclaredStartDb(DbContextOptions<DeclaredStartDb> options, StartTable table) : DeclaredModel(options, table.Name)
+{
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
+        optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, TableKeyed>();
+
+    public string Table => table.Name;
+
+    private sealed class TableKeyed : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) => (context.GetType(), ((DeclaredStartDb)context).Table, designTime);
+    }
+}
+
+/// <summary>A migration written by hand, with no Designer: its target model maps nothing.</summary>
+internal sealed class Undesigned : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder) => migrationBuilder.EnableDeclaredIsolation(TargetModel);
+}
+
+internal sealed class UndeclaredDb(DbContextOptions<UndeclaredDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<Plan>(e => e.ToTable("undeclared_plans"));
+}
+
+internal sealed class NestedPlan
+{
+    public Guid Id { get; private set; }
+    public string Tenant { get; private set; } = "";
+    public NestedPlan? Parent { get; private set; }
+}
+
+internal sealed class NestedDb(DbContextOptions<NestedDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<NestedPlan>(e => e.HasScopeIsolation(p => p.Parent!.Tenant));
+}
+
+internal sealed class NumberedDb(DbContextOptions<NumberedDb> options) : DbContext(options)
+{
+    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.Entity<NumberedPlan>(e => e.HasScopeIsolation(p => p.Tenant));
+}
