@@ -125,6 +125,7 @@ public sealed class NewAppTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.Tests", "JobPrincipalsTests.cs")));
         Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", plain, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeHealth().AllowAnonymous();", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Mcp", plain, StringComparison.Ordinal);
         Assert.Contains("Jobs = true,", Read("Plain", "tests", "Plain.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
 
@@ -132,6 +133,7 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("builder.Services.AddFull(builder.Configuration, builder.Environment);", full, StringComparison.Ordinal);
         Assert.Contains("WithLeveeOperations(request => ValueTask.FromResult(Authentication.Principal(request.User)));", full, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", full, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeHealth().AllowAnonymous();", full, StringComparison.Ordinal);
         Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);
         // Working no queue, it runs no job, so nothing restores one.
         Assert.DoesNotContain("JobPrincipal", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
@@ -157,7 +159,7 @@ public sealed class NewAppTests : IDisposable
     [Theory]
     [InlineData("Plain", "src/Plain.Host/AccessPolicy.cs", "Plain.Host")]
     [InlineData("Full", "src/Full.Composition/AccessPolicy.cs", "Full.Composition")]
-    public async Task The_policy_grants_an_owners_work_in_a_tenant_or_at_a_parents_level_never_across_every_scope(string app, string file, string space)
+    public async Task The_policy_grants_an_owners_work_in_a_tenant_or_at_a_parents_level_never_across_every_scope_and_what_a_module_granted(string app, string file, string space)
     {
         Assert.Equal(0, (await Run(null, app == "Full" ? ["new", app, "--composition", "--no-build"] : ["new", app, "--no-build"])).Code);
         var ct = TestContext.Current.CancellationToken;
@@ -181,6 +183,11 @@ public sealed class NewAppTests : IDisposable
         Assert.Null(await Asked(new WorkScope(null, ReadOnly: false) { Parent = "globex" }));
         Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false)));
         Assert.Equal("access.unconfigured", await Asked(new WorkScope(null, ReadOnly: false) { Unscoped = true }));
+        // A module's word is the module's grant to make, and the app's to accept.
+        var module = OperationDescriptor.Create<Sample.Contracts.CreateNoteLater, Unit>("sso.configure", "A module's write.", "sso-admin", Effects.Write, Idempotency.Idempotent, platform: false);
+        var granted = new AccessRequest(ada, module, new Sample.Contracts.CreateNoteLater("acme", "hi"), new WorkScope("acme", ReadOnly: false)) { ModuleGranted = true };
+        Assert.Null(await policy.AuthorizeAsync(granted, ct));
+        Assert.Equal("access.unconfigured", (await policy.AuthorizeAsync(granted with { ModuleGranted = false }, ct))?.Code);
     }
 
     private static IEnumerable<string> Shells() => new[] { "/bin/sh", "/bin/zsh", "/bin/bash" }.Where(File.Exists);
@@ -226,6 +233,18 @@ public sealed class NewAppTests : IDisposable
             // Physical, so a temp folder behind a link (macOS's /var) reads the same either way.
             Assert.EndsWith($"/{Path.GetFileName(_dir)}/{output}", (await InShell(shell, $"{cd} && pwd -P")).Trim(), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task A_host_of_mcp_alone_maps_its_health_as_every_host_does()
+    {
+        Assert.Equal(0, (await Run(null, "new", "Tools", "--surface", "mcp", "--no-build")).Code);
+
+        var program = Read("Tools", "src", "Tools.Host", "Program.cs");
+        Assert.Contains("using Levee.AspNetCore;", program, StringComparison.Ordinal);
+        Assert.Contains("app.MapLeveeHealth().AllowAnonymous();", program, StringComparison.Ordinal);
+        Assert.DoesNotContain("MapLeveeOperations", program, StringComparison.Ordinal);
+        Assert.Contains("<PackageReference Include=\"Levee.AspNetCore\" />", Read("Tools", "src", "Tools.Host", "Tools.Host.csproj"), StringComparison.Ordinal);
     }
 
     [Fact]

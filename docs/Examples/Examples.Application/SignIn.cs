@@ -67,3 +67,18 @@ internal sealed class SignedOutHandler : IOperationHandler<SignedOut, Unit>
     // Nothing kept per sign-in here yet: an app that keeps what's open per sid ends it here.
     public Task<Result<Unit>> HandleAsync(SignedOut operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
 }
+
+/// <summary>The tenants' single sign-on providers, each by its scheme's name.</summary>
+[Port]
+public interface ISignOnProviders
+{
+    Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct);
+}
+
+// begin-snippet: supplied-scheme-handler
+internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
+{
+    public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
+        Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
+}
+// end-snippet

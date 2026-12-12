@@ -11,6 +11,8 @@
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
     <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <!-- Readiness: each role the Host connects as, among the app's own checks. -->
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" />
     <!-- A credential an entity keeps is sealed under the app's Data Protection key ring. -->
     <PackageReference Include="Microsoft.AspNetCore.DataProtection.Abstractions" />
     <!-- Connections' OAuth grants are kept only under a ring every node reads: its repository and name are checked at start. -->

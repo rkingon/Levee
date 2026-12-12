@@ -26,7 +26,7 @@ A … project may not reference Levee.Http, the provider client: a vendor is rea
 ```
 
 ```text wrap
-A Web project may not reference …, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)); a process that serves /ops or MCP is a Host
+A Web project may not reference …, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (…); a process that serves /ops or MCP is a Host
 ```
 
 ```text wrap
@@ -82,7 +82,7 @@ Suppressing …: …. Fix: follow the rule. While an app migrates onto Levee (<L
 ## LEVEE008: The core and a web reference only the packages they may
 
 ```text wrap
-A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs
+A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (…, a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs
 ```
 
 ```text wrap
@@ -122,7 +122,7 @@ Port … is declared in a … project. Fix: move it to Application; a port is wh
 ```
 
 ```text wrap
-… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
+… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (…, a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
 ```
 
 ```text wrap
@@ -652,7 +652,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE117: A check decides, it doesn't act
 
 ```text wrap
-… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
+… is …, and it holds … (…): an access policy, a module's grant or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
 ```
 
 ```text wrap
@@ -660,7 +660,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ```
 
 ```text wrap
-… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
+… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy, a module's grant or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
 ```
 
 ## LEVEE118: An adapter's setup is its registration's to call
@@ -1003,4 +1003,14 @@ AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the a
 
 ```text wrap
 AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```
+
+## LEVEE188: A web's client sends every Contracts catalog it references
+
+```text wrap
+… types this web's client by …'s operations alone, and the web references … too: an operation of theirs is refused as it's sent (operation.unknown), not by the build. Fix: write LeveeWebCatalog.Catalog in its place (using Levee.Generated;), the catalog generated in this web over every Contracts project it references
+```
+
+```text wrap
+… types a client by …'s operations alone, in a shared Web project that references … too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)
 ```

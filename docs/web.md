@@ -26,7 +26,8 @@ A project of the `Web` role that references `Levee.Web` (`dotnet levee generate 
 ```
 
 Its composition: the web's plumbing, the platform's typed client with the browser's credentials forwarded, and the
-pages mapped after the app's own sign-in:
+pages mapped after the app's own sign-in. The client is typed by `LeveeWebCatalog.Catalog` (`using Levee.Generated;`),
+generated in the web over every Contracts project it references ([A module's operations](#a-modules-operations)):
 
 <!-- snippet: web-compose -->
 ```csharp
@@ -39,7 +40,7 @@ builder.Services.AddLeveeWeb();
 <!-- snippet: web-client -->
 ```csharp
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```
@@ -346,6 +347,30 @@ elements are still held where they're defined, against the markup of the webs be
 Each web's calls say which web sent them: product events' `ui.web` is its application name
 (`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx
 trigger ([Product events](events.md#two-sources)).
+
+### A module's operations
+
+A module of the app's own (its operations in a Contracts project of its own) is sent through the same client as the app's:
+the web references the module's Contracts project beside the app's, and its `LeveeWebCatalog` holds the public operations
+of both, composed from the catalog each Contracts project publishes, so `SendAsync` and a fragment send a module's
+operation as they do the app's. An operation two of them name fails the web's build
+([LEVEE103](rules.md#levee103-operation-names-are-unique)). A client given one Contracts project's `LeveeCatalog`
+where the web references several would refuse the others' operations as they're sent, so the build refuses it
+([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)).
+
+A web that runs gets its `LeveeWebCatalog`; the shared Web project gets none, since it can't know which webs reference
+it. When it holds the client's registration, it takes the catalog as a parameter, and each web passes its own
+(`builder.Services.AddPlatform(LeveeWebCatalog.Catalog, platform)`):
+
+<!-- snippet: web-shared-client -->
+```csharp
+public static IServiceCollection AddPlatform(this IServiceCollection services, OperationCatalog catalog, Uri platform)
+{
+    services.AddLeveeClient(catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardAccessToken>();
+    return services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+}
+```
+<!-- end-snippet -->
 
 ## The dev loop
 
@@ -1569,7 +1594,9 @@ export default class XEditor extends LeveeElement {
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); its packages are an allowlist of what serving
   pages takes, so a vendor's SDK, EF Core, Npgsql or Polly fails the build
   ([LEVEE008](rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)); it does no I/O of its own but
-  the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)). Why: [a web is a driving
+  the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)); its client is typed by every
+  Contracts catalog it references, never one of several
+  ([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)). Why: [a web is a driving
   adapter](decisions/a-web-is-a-driving-adapter.md).
 - **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering, never streamed
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS

@@ -900,7 +900,25 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### External without scheme
 
 ```text wrap
-AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.
+AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
+```
+
+### Granted elsewhere
+
+```text wrap
+… answers the access word '…', and … declares it with no handler in …: a module's grants answer only for its own operations, never the app's or Levee's, which the app's policy decides. Fix: give the module's operations a word they alone declare, [Operation("<your.operation>", "<your-module-access>")], answered by an IAccessGrants in the project that handles them; leave '…' to the app's IAccessPolicy.
+```
+
+### Granted twice
+
+```text wrap
+The access word '…' is answered by … and by …, and an operation's word is one module's to grant. Fix: answer it in one IAccessGrants, the one in the project whose handlers handle its operations.
+```
+
+### Granted undeclared
+
+```text wrap
+… answers the access word '…', which no operation in the catalog declares, so it would grant nothing. Fix: answer the words its module's operations declare, [Operation("<your.operation>", "…")], and compose that module's operations.
 ```
 
 ### Guests unverifiable
