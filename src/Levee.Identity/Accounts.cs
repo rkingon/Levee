@@ -62,7 +62,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, Provisionings provisionings)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -364,8 +364,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
-    /// a scheme still offered, a password a declared second factor can follow): the count and the removal under one lock per
-    /// account, so two pages removing the last two at once leave one. False when it stays.
+    /// a scheme still offered, a confirmed address no provider is routed for, a password a declared second factor can follow):
+    /// the count and the removal under one lock per account, so two pages removing the last two at once leave one. False when
+    /// it stays.
     /// </summary>
     public async Task<bool> RemoveAsync(IdentityUser user, Way way, CancellationToken ct)
     {
@@ -391,7 +392,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                 }
             }
         }
-        var addressed = methods.Email is not null && current.EmailConfirmed || methods.Sms is not null && current.PhoneNumberConfirmed;
+        // A confirmed address is a way in only while its route answers none: one its provider holds is that provider's login.
+        var addressed = methods.Email is not null && current.EmailConfirmed && await routes.AskAsync(CodeChannel.Email, current.Email, ct) is AddressRoute.None
+            // A phone number held in another form than a code's is no code's way in: the code finds its account by that form.
+            || methods.Sms is not null && current.PhoneNumberConfirmed && Addresses.Normalize(CodeChannel.Sms, current.PhoneNumber) == current.PhoneNumber
+                && await routes.AskAsync(CodeChannel.Sms, current.PhoneNumber, ct) is AddressRoute.None;
         var password = methods.PasswordsDeclared && await users.HasPasswordAsync(current) && (!methods.SecondFactor || addressed);
         if (passkeys + logins == 0 && !addressed && !password)
         {

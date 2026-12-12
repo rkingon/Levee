@@ -33,6 +33,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
+        modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
@@ -92,6 +93,8 @@ internal sealed class FixedSignOnProviders : ISignOnProviders
 {
     public Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct) =>
         Task.FromResult(scheme == "sso-0193" ? new SignOnProvider(scheme, "Acme", "https://login.acme.example/", "levee-app") : null);
+
+    public Task<string?> RoutedAsync(string domain, CancellationToken ct) => Task.FromResult(domain == "acme.example" ? "sso-0193" : null);
 
     public Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct) =>
         Task.FromResult(scheme == "sso-0193" && string.Equals(domain, "acme.example", StringComparison.OrdinalIgnoreCase));

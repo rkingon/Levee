@@ -27,10 +27,28 @@ internal static class PostgresChecks
         "The quota {0} can't be counted: {1}'s Levee schema has no {2} the runtime role may run. Fix: "
         + "migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.");
 
+    public static readonly RunTimeCheck IsolationUntargeted = new(Area,
+        "EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was "
+        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table: "
+        + "migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", \"<your_column_type>\", \"{0}\").");
+
+    public static readonly RunTimeCheck ScopeColumnType = new(Area,
+        "{0} declares its scope in {1}, stored as {2}: a scope is text, so its column holds a string, or a Guid as a uuid. "
+        + "Fix: HasScopeIsolation(e => e.<YourScopeProperty>) on a string property (a typed id converted to one), or a Guid.");
+
+    public static readonly StartupCheck DeclaredIsolationMissing = new(Area,
+        "{0} declares its table {1} one scope's by {2} (HasScopeIsolation), but {3}. Fix: in a migration (dotnet ef migrations add, then in its Up), "
+        + "migrationBuilder.EnableDeclaredIsolation(TargetModel), which installs the policy its mapping declares, replacing the one it has.");
+
     public static readonly StartupCheck AnotherContext = new(Area,
         "{0} is a DbContext besides {1}, Levee's unit of work: it reaches the database outside every operation's transaction. "
         + "Fix: map its entities in {1}; a Tool's owner work builds its own context; a separate bounded context the app doesn't model "
         + "(identity) is marked [SeparateContext(library)] and registered with AddLeveeSeparateContext<T>, and nothing else.");
+
+    public static readonly StartupCheck ContextNotScoped = new(Area,
+        "{0} is registered {1}, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each "
+        + "hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, "
+        + "AddDbContext<{0}>(...) with no contextLifetime argument.");
 
     public static readonly StartupCheck RegisteredTwice = new(Area,
         "{0} is registered more than once, so it resolves as more than one context and only one is checked. "

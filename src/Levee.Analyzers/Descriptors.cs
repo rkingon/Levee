@@ -953,6 +953,32 @@ internal static class Descriptors
         "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "
         + "Fix: give it no content, <HxRegion Get=\"{1}\" Rendered=\"true\" />; or drop Rendered, and the content is its first paint");
 
+    public static readonly DiagnosticDescriptor ModuleModelShape = Rule(
+        "LEVEE185", "A module's model is its Adapters' to declare",
+        "{0} is marked [ModuleModel], but {1}: the app's context applies it through the module's generated mapping, nothing else. "
+        + "Fix: declare it in the module's Adapter project, [ModuleModel] internal static void {2}(ModelBuilder modelBuilder), in an internal or public static class");
+
+    public static readonly DiagnosticDescriptor ModuleUnmapped = Rule(
+        "LEVEE186", "A module's model is mapped by the app's context",
+        "{0} references {1}, a module's Adapters, and {2} doesn't map its model: the module's tables would be in no model of the context, its repositories failing as they run and no migration making them. "
+        + "Fix: in {2}'s OnModelCreating, modelBuilder.MapModules() on the ModelBuilder it's given, which applies every module's model the project references",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleUnregistered = Rule(
+        "LEVEE186", "A module's model is mapped by the app's context",
+        "AddLeveePostgres<{0}> makes {0} the unit of work, and {1}, a module's Adapters this project composes, has a model {0} doesn't map: its tables would be in no model of the unit of work, its repositories failing as they run. "
+        + "Fix: reference {1} from {2}, the project that declares {0}, and call modelBuilder.MapModules() in {0}'s OnModelCreating");
+
+    public static readonly DiagnosticDescriptor ModuleUncomposed = Rule(
+        "LEVEE186", "A module's model is mapped by the app's context",
+        "{0} composes {1}, a module's Adapters, and no context it composes maps {1}'s model: its tables would be in no model of the unit of work, its repositories failing as they run. "
+        + "Fix: reference {1} from the Adapter project that declares the app's context, and call modelBuilder.MapModules() in its OnModelCreating");
+
+    public static readonly DiagnosticDescriptor ModuleNamed = Rule(
+        "LEVEE002", "A role references only what it may",
+        "{0} is {1}'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. "
+        + "Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes");
+
     public static readonly DiagnosticDescriptor WebClientShort = Rule(
         "LEVEE188", "A web's client sends every Contracts catalog it references",
         "{0} types this web's client by {1}'s operations alone, and the web references {2} too: an operation of theirs is refused as it's sent (operation.unknown), not by the build. "
@@ -985,6 +1011,7 @@ internal static class Descriptors
         "LEVEE178",
         "LEVEE179",
         "LEVEE180",
+        "LEVEE185", "LEVEE186",
         "LEVEE188",
     ];
 }
