@@ -343,7 +343,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CheckActs = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
+        "{0} is {1}, and it holds {2} ({3}): an access policy, a module's grant or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
 
     public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
         "LEVEE117", "A check decides, it doesn't act",
@@ -352,7 +352,7 @@ internal static class Descriptors
     /// <summary>At a composition root, for a check of a project it references, reached through an adapter only the root sees.</summary>
     public static readonly DiagnosticDescriptor CheckActsThrough = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
+        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy, a module's grant or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
