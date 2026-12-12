@@ -186,7 +186,10 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                 case IDelegateCreationOperation { Type: { } type, Target: var target } when AnswersGuest(type):
                     if (target is IAnonymousFunctionOperation lambda)
                     {
-                        _lambdas.Add(Body.Of([lambda.Body], own));
+                        if (MayReturnGuest(lambda))
+                        {
+                            _lambdas.Add(Body.Of([lambda.Body], own));
+                        }
                     }
                     else if (target is IMethodReferenceOperation { Method: var method } && AnswersGuest(method))
                     {
@@ -326,6 +329,30 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
 
     private static bool AnswersGuest(IMethodSymbol method) =>
         MayBeGuest(method.ReturnType) || method.Parameters.Any(p => p.RefKind is RefKind.Out or RefKind.Ref && MayBeGuest(p.Type));
+
+    // What a lambda hands back, as written: if none could be a guest's (Of(user) as AnonymousPrincipal), it maps no guest.
+    private static bool MayReturnGuest(IAnonymousFunctionOperation lambda) =>
+        lambda.Body.Descendants().OfType<IReturnOperation>().Any(r => ReturnsFrom(r, lambda) && r.ReturnedValue is { } value && AsWritten(value).Type is { } type && MayBeGuest(type));
+
+    private static bool ReturnsFrom(IReturnOperation operation, IAnonymousFunctionOperation lambda)
+    {
+        var at = operation.Parent;
+        while (at is not null and not IAnonymousFunctionOperation and not ILocalFunctionOperation)
+        {
+            at = at.Parent;
+        }
+        return ReferenceEquals(at, lambda);
+    }
+
+    // Past what the compiler added alone, so a cast written stays.
+    private static IOperation AsWritten(IOperation operation)
+    {
+        while (operation is IConversionOperation { IsImplicit: true } or IParenthesizedOperation)
+        {
+            operation = operation is IConversionOperation conversion ? conversion.Operand : ((IParenthesizedOperation)operation).Operand;
+        }
+        return operation;
+    }
 
     // A principal a guest's could be: a sealed other (AnonymousPrincipal) never is, so what answers only it maps no guest.
     private static bool MayBeGuest(ITypeSymbol type) => type is INamedTypeSymbol named

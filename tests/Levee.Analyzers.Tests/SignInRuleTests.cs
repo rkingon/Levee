@@ -432,6 +432,8 @@ public sealed class GuestRecordTests
     [InlineData(Maps + "\npublic static class Fixture { private static AnonymousPrincipal OnlyAnonymous(System.Security.Claims.ClaimsPrincipal user) => "
         + "App.Support.SupportCallers.Of(user) as AnonymousPrincipal ?? new(); "
         + "public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal> Anonymous = OnlyAnonymous; }", true)]
+    [InlineData(Maps + "\npublic static class Fixture { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal> Anonymous = "
+        + "user => App.Support.SupportCallers.Of(user) as AnonymousPrincipal ?? new AnonymousPrincipal(); }", true)]
     public async Task A_test_mapping_by_a_TestSupport_fixture_is_judged_by_it(string code, bool refused)
     {
         var composition = await CompositionAsync(Person);
