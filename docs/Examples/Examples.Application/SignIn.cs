@@ -107,17 +107,11 @@ internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperat
 // end-snippet
 
 // begin-snippet: provisioned-sign-in-handler
-internal sealed class ProvisionSignOnMemberHandler(ISignOnProviders providers, IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
 {
-    // A provider answering an address outside its organization's verified domains is refused, granting nothing: the login
-    // waits, so the organization verifying that domain admits them at their next sign-in. Never sent again once it's granted,
-    // so a member the organization removes later stays removed.
+    // Never sent again once it's granted, so a member the organization removes later stays removed.
     public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
     {
-        if (operation.Domain is not { } domain || !await providers.VerifiedAsync(operation.Scheme, domain, ct))
-        {
-            return Error.Forbidden("sign_on.outside_domains", "That address isn't at a domain this organization has verified.");
-        }
         await memberships.GrantAsync(operation.Subject, "member", ct);
         return Unit.Value;
     }

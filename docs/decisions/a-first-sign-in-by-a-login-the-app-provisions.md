@@ -17,9 +17,13 @@ was lost, or one the app has since renamed make one effect, and a membership rev
 next sign-in. Identity's attaching the login and the app's write are two transactions: the attachment leaves the
 provisioning waiting in Identity's store, in the same transaction, and a write that fails leaves the person unsigned-in,
 sent again at their next sign-in or by the provider's sweep. It runs before any client asks the app's decision, which
-may admit only members, so the write judges the sign-in itself (an address outside its tenant's verified domains): a
-refusal grants nothing, signs no one in, and leaves the login waiting, admitted once the tenant vouches ([A first sign-in
-the app provisions](../sign-in.md#a-first-sign-in-the-app-provisions)).
+may admit only members, so Levee judges the sign-in before every send of the write, whichever path sends it: the scheme
+still provisions the partition the login was recorded in, and where the app trusts its schemes to vouch for an email
+(`EmailVouchedBy`), its trust read vouches now for the address the provider answered at the sign-in that attached the
+login. Otherwise nothing is written, no one is signed in, and the login waits, admitted once the tenant vouches; a write
+committed before is still acknowledged. Without the trust declared, the write judges the sign-in itself. A login whose
+provisioning hasn't committed isn't counted as a way in when another credential is removed ([A first sign-in the app
+provisions](../sign-in.md#a-first-sign-in-the-app-provisions)).
 
 `ProvisionedIn(partition, newWithoutAsking: true)` opts a scheme out of "new here, or add to an account?", sending its
 first sign-in straight down the path that makes a new account or keeps a guest's. Other schemes keep the choice. To add

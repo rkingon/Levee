@@ -16,23 +16,42 @@ public sealed partial class IdentityHostTests
 {
     private static void Provisioning(SignInMethods m) => Codes(m
         .ExternalLogins(name => new ReadSuppliedScheme(name), (SuppliedProvider p) => Bound(Scheme(p)), () => new ListedSuppliedSchemes())
+        .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
         .Provisions(first =>
         {
             ProvisionedSchemes.Sent[first.Subject] = first;
             return new ProvisionMember(first.Partition, first.Subject, first.ProviderKey);
         }));
 
+    /// <summary>
+    /// The verified email only as the scheme's own issuer said it: what the provider's principal carries, and no copy of its
+    /// claims kept without their issuer, so a provisioning judged by an address read from anything else is refused.
+    /// </summary>
+    private static string? SaidByItsIssuer(string scheme, System.Security.Claims.ClaimsPrincipal login) =>
+        SuppliedSchemes.Answers.GetValueOrDefault(scheme) is { } supplied && SaidVerified(scheme, login) is { } email
+            && login.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Issuer.TrimEnd('/') == supplied.Issuer.TrimEnd('/')
+            ? email
+            : null;
+
     private static ExternalScheme Bound(ExternalScheme scheme) =>
         ProvisionedSchemes.Bindings.TryGetValue(scheme.Name, out var bound) ? scheme.ProvisionedIn(bound.Partition, bound.Direct) : scheme;
 
-    /// <summary>A tenant's provider, its logins provisioned in the tenant: the scheme's name and the tenant's partition.</summary>
+    /// <summary>
+    /// A tenant's provider, its logins provisioned in the tenant: the scheme's name and the tenant's partition, the tenant
+    /// vouching for a domain of its own.
+    /// </summary>
     private static (FakeProvider Provider, string Name, string Partition) Provisioned(bool direct = true)
     {
         var (provider, name, partition) = (Provider(), SchemeName(), "tenant" + Guid.NewGuid().ToString("N")[..12]);
         Supply(name, provider);
         ProvisionedSchemes.Bindings[name] = (partition, direct);
+        var domain = ProvisionedSchemes.Domains[name] = Domain();
+        SuppliedTrust.Domains[name] = [domain];
         return (provider, name, partition);
     }
+
+    /// <summary>The verified address a provider says for one of its people, at the domain its tenant vouches for.</summary>
+    private static string At(string name, string subject) => $"{subject}@{ProvisionedSchemes.Domains[name]}";
 
     private static async Task<Result<Unit>> AsAppAsync(WebApplication app, IOperation<Unit> operation)
     {
@@ -96,16 +115,16 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>Signs in with the scheme on a browser of its own, straight from the callback: where it sent the browser, and the page.</summary>
-    private static async Task<(string? Location, string Page)> SignInWithAsync(WebApplication app, FakeProvider provider, string name, string subject)
+    private static async Task<(string? Location, string Page)> SignInWithAsync(WebApplication app, FakeProvider provider, string name, string subject, string? email = null)
     {
         using var http = Client(app);
-        return await SignInWithAsync(http, provider, name, subject);
+        return await SignInWithAsync(http, provider, name, subject, email);
     }
 
-    private static async Task<(string? Location, string Page)> SignInWithAsync(HttpClient http, FakeProvider provider, string name, string subject)
+    private static async Task<(string? Location, string Page)> SignInWithAsync(HttpClient http, FakeProvider provider, string name, string subject, string? email = null)
     {
         using var challenged = await ChallengeAsync(http, name);
-        using var back = await BackAsync(http, provider.Approve(challenged, subject));
+        using var back = await BackAsync(http, provider.Approve(challenged, subject, email ?? At(name, subject)));
         return (back.Headers.Location?.ToString(), await TextAsync(back));
     }
 
@@ -151,7 +170,7 @@ public sealed partial class IdentityHostTests
         await using var app = await HostAsync(db, Provisioning, services: Reaching(keys, provider));
         await FoundedAsync(app, partition);
 
-        var account = await SignedUpAsync(app, provider, name, subject);
+        var account = await SignedUpAsync(app, provider, name, subject, At(name, subject));
 
         Assert.Contains(new TenantMember(account, "inviter"), await MembersAsync(app, partition));
         Assert.Equal(1, Effects(partition, account));
@@ -169,7 +188,7 @@ public sealed partial class IdentityHostTests
         using var b = Client(app);
         using var challengedA = await ChallengeAsync(a, name);
         using var challengedB = await ChallengeAsync(b, name);
-        var (backA, backB) = (provider.Approve(challengedA, subject), provider.Approve(challengedB, subject));
+        var (backA, backB) = (provider.Approve(challengedA, subject, At(name, subject)), provider.Approve(challengedB, subject, At(name, subject)));
         await using var identity = AsIdentity(db);
         await identity.OpenAsync(Ct);
         var entered = ProvisionedSchemes.Entered[partition] = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -275,6 +294,7 @@ public sealed partial class IdentityHostTests
         // The app's provisioning changed since: another operation, the same login's one claim.
         await using var changed = await HostAsync(db, m => Codes(m
             .ExternalLogins(n => new ReadSuppliedScheme(n), (SuppliedProvider p) => Bound(Scheme(p)), () => new ListedSuppliedSchemes())
+            .EmailVouchedBy(SaidByItsIssuer, (scheme, address) => new TrustSuppliedDomain(scheme, DomainOf(address)))
             .Provisions(first => new ProvisionMemberAgain(first.Partition, first.Subject))), services: Reaching(keys, provider));
         var again = await SignInWithAsync(changed, provider, name, subject);
         var later = await SignInWithAsync(changed, provider, name, subject);
@@ -315,7 +335,7 @@ public sealed partial class IdentityHostTests
         async Task AddAsync()
         {
             using var add = await PostAsync(http, "Identity/Account/Logins", "Add", ("Provider", name));
-            using var callback = await http.GetAsync(provider.Approve(add, subject), Ct);
+            using var callback = await http.GetAsync(provider.Approve(add, subject, At(name, subject)), Ct);
             using var added = await http.GetAsync(callback.Headers.Location!.ToString().TrimStart('/'), Ct);
         }
         await AddAsync();
@@ -349,7 +369,7 @@ public sealed partial class IdentityHostTests
         var held = ProvisionedSchemes.Held[partition] = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using var http = Client(app);
         using var challenged = await ChallengeAsync(http, name);
-        var called = BackAsync(http, provider.Approve(challenged, subject));
+        var called = BackAsync(http, provider.Approve(challenged, subject, At(name, subject)));
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var account = (await HolderOfAsync(app, name, subject))!;
 
@@ -413,7 +433,7 @@ public sealed partial class IdentityHostTests
             var offered = (await schemes.FindAsync(name, Ct))!;
             var user = (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(who))!;
             Assert.True(await scope.ServiceProvider.GetRequiredService<Accounts>().AttachAsync(user, offered, new UserLoginInfo(name, subject, offered.DisplayName), null, Ct,
-                SignInEvidence.Of(name, [new System.Security.Claims.Claim("name", "Kim")])));
+                SignInEvidence.Of(name, [new System.Security.Claims.Claim("name", "Kim")]), At(name, subject)));
         }
 
         var elsewhere = await SignInWithAsync(app, provider, name, subject);
@@ -509,6 +529,9 @@ public sealed partial class IdentityHostTests
 public static class ProvisionedSchemes
 {
     public static readonly ConcurrentDictionary<string, (string Partition, bool Direct)> Bindings = new();
+
+    /// <summary>The domain each scheme's people's addresses are at, whether or not its tenant vouches for it now.</summary>
+    public static readonly ConcurrentDictionary<string, string> Domains = new();
 
     /// <summary>Committed grants, by partition and subject.</summary>
     public static readonly ConcurrentDictionary<string, int> Effects = new();

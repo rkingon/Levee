@@ -108,6 +108,18 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             : new OnceSent.Failed(result.Error);
     }
 
+    /// <summary>
+    /// Whether a once-send under <paramref name="once"/> committed in <paramref name="partition"/>, as
+    /// <see cref="SendOnceAsync"/> claims it: so a send that won't run now still acknowledges one that did.
+    /// </summary>
+    internal Task<bool> SentOnceAsync(Principal principal, string partition, string once, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrEmpty(partition);
+        ArgumentException.ThrowIfNullOrEmpty(once);
+        return ClaimedAsync(new WorkScope(partition, ReadOnly: false), principal, new SentOnce(once, partition), ct);
+    }
+
     /// <summary>Whether <paramref name="claim"/> was committed in <paramref name="scope"/>: asked in a transaction that commits nothing.</summary>
     private async Task<bool> ClaimedAsync(WorkScope scope, Principal principal, SentOnce claim, CancellationToken ct)
     {

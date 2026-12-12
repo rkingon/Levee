@@ -125,15 +125,16 @@ internal static class Identity
     {
         // begin-snippet: provisioned-schemes
         // Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
-        // asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, given
-        // the domain of the address the provider answered.
+        // asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, once
+        // the tenant vouches for the address its provider answered (at a domain it verified).
         builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
             .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
             .ExternalLogins(name => new ReadSignOnProvider(name),
                 (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
                     .ProvisionedIn(provider.Organization, newWithoutAsking: true))
-            .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject, first.Login.Provider,
-                first.Login.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email)?.Value is { } email ? email[(email.LastIndexOf('@') + 1)..] : null)));
+            .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
+                (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))
+            .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
         // end-snippet
     }
 }

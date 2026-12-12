@@ -14,9 +14,11 @@ bump: minor
   good, under a claim of Levee's kept in the write's own transaction: concurrent callbacks, a retry after a lost answer,
   or the operation changed since make one effect, and what the app revokes later isn't granted again. A write that fails
   is sent again at the next sign-in or by the sweep; a login added on the Logins page or confirmed on an account is
-  provisioned too, a guest's once its promotion finished. It runs before `Decides`, so the write judges the sign-in
-  (an address outside its tenant's domains): its `Forbidden` refusal grants nothing, signs no one in ("isn't admitted
-  here"), and leaves the login waiting for its next sign-in.
+  provisioned too, a guest's once its promotion finished. It runs before `Decides`, so it's judged first: where the app
+  declares `EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)`, its trust read must vouch now for the
+  address the provider answered at the login's attachment, the scheme still provisioned in that partition; otherwise,
+  or on the write's own `Forbidden`, nothing is granted, no one is signed in ("isn't admitted here"), and the login
+  waits for its next sign-in.
 - **`ProvisionedIn(partition, newWithoutAsking: true)`** skips "new here, or add to an account?" for that scheme: a
   login no account holds makes the account, or keeps the guest's.
 - **What the provider answered is kept for a provisioned scheme's first sign-in**, as it is where the app decides, under
