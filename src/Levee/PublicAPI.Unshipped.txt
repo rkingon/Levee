@@ -1,6 +1,20 @@
 #nullable enable
 Levee.AccessRequest.ModuleGranted.get -> bool
 Levee.AccessRequest.ModuleGranted.init -> void
+Levee.BriefAttribute
+Levee.BriefAttribute.BriefAttribute(string! need) -> void
+Levee.BriefAttribute.Doc.get -> string!
+Levee.BriefAttribute.Doc.init -> void
+Levee.BriefAttribute.Index.get -> string?
+Levee.BriefAttribute.Index.init -> void
+Levee.BriefAttribute.Need.get -> string!
+Levee.BriefAttribute.Shape.get -> string!
+Levee.BriefAttribute.Shape.init -> void
 Levee.IAccessGrants
 Levee.IAccessGrants.GrantsAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>
 Levee.IAccessGrants.Words.get -> System.Collections.Generic.IReadOnlyCollection<string!>!
+Levee.IStartCheck
+Levee.IStartCheck.ProblemsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StartProblem!>!>!
+Levee.StartProblem
+Levee.StartProblem.StartProblem(string! wrong, string! fix) -> void
+override Levee.StartProblem.ToString() -> string!

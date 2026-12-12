@@ -19,6 +19,7 @@ what's still missing as Levee's gap.
 
 ## Index
 
+- [A Host set up wrong refusing to start, with the fix (a module composed without what it needs)](#a-host-set-up-wrong-refusing-to-start-with-the-fix-a-module-composed-without-what-it-needs) → an `IStartCheck` answering `StartProblem`s
 - [A brand's look (colors, fonts, corners), one web or several](#a-brands-look-colors-fonts-corners-one-web-or-several) → a `LeveeTheme`, rendered by `<ThemeVariables>`
 - [A browser event a response raises, for an element to hear](#a-browser-event-a-response-raises-for-an-element-to-hear) → `HxEvent<TDetail>` declared once, raised with `Response.Trigger(...)`
 - [A button on each row of a live list (archive, mark done)](#a-button-on-each-row-of-a-live-list-archive-mark-done) → `dotnet levee generate action`
@@ -37,11 +38,11 @@ what's still missing as Levee's gap.
 - [A later query seeing pending writes, or answering what a save writes (a root's new Version)](#a-later-query-seeing-pending-writes-or-answering-what-a-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library with tables of its own (OpenIddict, an identity store)](#a-library-with-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
-- [A module's operations, granted by the module](#a-modules-operations-granted-by-the-module) → an `IAccessGrants` in the module's Application; the app's policy accepts `request.ModuleGranted`
 - [A nightly run over thousands of rows, or every row recomputed without flooding the queue](#a-nightly-run-over-thousands-of-rows-or-every-row-recomputed-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`; Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
 - [A part of a page showing what the platform answers, which htmx fetches, posts to or refreshes](#a-part-of-a-page-showing-what-the-platform-answers-which-htmx-fetches-posts-to-or-refreshes) → `@inherits Fragment<TData>`, `LoadAsync`, the markup reading `Data`; `[Fragment("/{tenant}/notes/list")]` on a component, `<HxRegion Get="@NoteList.For(tenant)">`
+- [A part of the app other code uses one way (a module's entry point, its operations)](#a-part-of-the-app-other-code-uses-one-way-a-modules-entry-point-its-operations) → `[Brief(...)]` on the type it's written with
 - [A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)](#a-persons-own-verified-email-or-phone-a-profiles-row-a-vendors-check-of-a-number-they-proved) → `ICallerAddresses.MineAsync` in the handler
 - [A public API of the app's own design (routes, versions)](#a-public-api-of-the-apps-own-design-routes-versions) → `MapLeveeApi` in a Projection, each route returning its operation; `AddLeveeOpenApi`
 - [A rate limit (lookups per hour, invitations per day)](#a-rate-limit-lookups-per-hour-invitations-per-day) → `[Quota(name, By, Limit, WindowSeconds)]`, `Member = nameof(...)` to count by an input, `QuotaBy.Parent` across an organization
@@ -103,12 +104,16 @@ what's still missing as Levee's gap.
 - [What an access word lets an app do, said to the person consenting](#what-an-access-word-lets-an-app-do-said-to-the-person-consenting) → `[assembly: AccessWord(word, description)]` in Contracts
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)](#who-holds-an-email-or-phone-number-for-the-platforms-own-work-suppression-by-address-a-support-lookup) → `IAddressHolders.HolderAsync` in a platform operation
-- [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
+- [Who may do what](#who-may-do-what) → an `IAccessGrants` in the module's Application; the app's policy accepts `request.ModuleGranted`; the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
 - [Work after a commit (an email, a vendor call, an integration event)](#work-after-a-commit-an-email-a-vendor-call-an-integration-event) → `IJobs.EnqueueAsync(operation, ...)` from the handler; `AddLeveeOxbow(jobs, o => ...).AddLeveeJobs()` where the app composes
 - [Work outside the platform that runs for minutes (a CLI, a build, a model's loop)](#work-outside-the-platform-that-runs-for-minutes-a-cli-a-build-a-models-loop) → `[Port(RunsLong = true)]`, called from `context.LongStepAsync`
 - [Work that runs for minutes (a report, a search), or resumes where it stopped (an agent's turn, a backfill)](#work-that-runs-for-minutes-a-report-a-search-or-resumes-where-it-stopped-an-agents-turn-a-backfill) → an `IProcess<TInput>`, started with `IJobs.StartAsync`; `new JobOptions(...) { Timeout = ... }`, `ProcessContext.HeartbeatAsync`
 
 ## Every need
+
+### A Host set up wrong refusing to start, with the fix (a module composed without what it needs)
+
+- `IStartCheck`: An IStartCheck registered where the part composes (services.AddScoped&lt;IStartCheck, &lt;YourCheck>>()), answering a new StartProblem("&lt;YourProblem>", "&lt;YourFix>") for each problem and none when the Host holds; Levee's start-check runner (AddLeveePostgres) runs it as the Host starts. ([Deploying: A start check of the app's own](../deploying.md#a-start-check-of-the-apps-own))
 
 ### A brand's look (colors, fonts, corners), one web or several
 
@@ -189,10 +194,6 @@ what's still missing as Levee's gap.
 - `ISubscription<TItem>`: An ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as server-sent events as they change; holding no transaction, it reads through operations. ([Subscriptions](../subscriptions.md))
 - `LeveeLive`: Start from dotnet levee generate live &lt;Page> --from &lt;Subscription>. One stream per page: LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))); &lt;HxLive Stream="..."> around &lt;HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" Rendered="true" />, its first paint the list rendered with the page. ([Webs: Live pages](../web.md#live-pages))
 
-### A module's operations, granted by the module
-
-- `IAccessGrants`: An internal IAccessGrants in the module's Application, registered as a singleton by its entry point: Words its own operations alone declare, GrantsAsync deciding by the caller and scope (request.Scope.Key) as a policy does; the app's IAccessPolicy accepts it with _ when request.ModuleGranted => null after what it refuses everyone. It decides; it sends, enqueues or calls nothing. ([Security: A module's grants](../security.md#a-modules-grants))
-
 ### A nightly run over thousands of rows, or every row recomputed without flooding the queue
 
 - `IPageQueued<TCursor>`: A process paging the rows: context.EachPageAsync("&lt;your-walk>", &lt;start>, after => new &lt;YourPage>(after), ct), each page an operation enqueuing a job per root past the cursor (Unique: true), answering an IPageQueued&lt;TCursor>. Never one operation reading every row, or enqueuing outside a step. ([Jobs & processes: A backfill, a page at a time](../jobs.md#a-backfill-a-page-at-a-time))
@@ -210,6 +211,10 @@ what's still missing as Levee's gap.
 
 - `Fragment<TData>`: A Razor component: @inherits Fragment&lt;IReadOnlyList&lt;NoteView>>, protected override Task&lt;Result&lt;IReadOnlyList&lt;NoteView>>> LoadAsync(CancellationToken ct) => Platform.SendAsync(new ListNotes(Tenant), ct); the markup reads Data. Never an awaiting OnInitializedAsync (LEVEE036). ([Webs: Fragments](../web.md#fragments))
 - `[Fragment]`: A Razor component, @attribute [Fragment("/{tenant}/notes/list")] (Method = FragmentMethod.Post for a form's or button's), each {name} a [Parameter], wired by its URL: &lt;HxRegion Get="@NoteList.For(Tenant)">, &lt;HxForm Post="@...">, &lt;HxButton Post="@...">. No hx-get, hx-post, hx-target, hx-trigger or hx-swap by hand. ([Webs: Fragments](../web.md#fragments))
+
+### A part of the app other code uses one way (a module's entry point, its operations)
+
+- `[Brief]`: [Brief("&lt;YourNeed>", Shape = "&lt;YourShape>", Doc = "&lt;your/page.md#Your heading>")] on the type it's written with, Doc a file in the app; dotnet levee brief, run in the app, lists it beside Levee's. ([Quickstart: The brief](../quickstart.md#the-brief))
 
 ### A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)
 
@@ -481,6 +486,7 @@ what's still missing as Levee's gap.
 
 ### Who may do what
 
+- `IAccessGrants`: An internal IAccessGrants in the module's Application, registered as a singleton by its entry point: Words its own operations alone declare, GrantsAsync deciding by the caller and scope (request.Scope.Key) as a policy does; the app's IAccessPolicy accepts it with _ when request.ModuleGranted => null after what it refuses everyone. It decides; it sends, enqueues or calls nothing. ([Security: A module's grants](../security.md#a-modules-grants))
 - `IAccessPolicy`: The app's one IAccessPolicy, in Composition (or the Host), asked once per operation before its unit of work opens, deciding by its access and scope (request.Scope.Key), its refusals declared with [Refuses]. Handlers never authorize. ([LEVEE113](../rules.md#levee113-an-access-policy-decides-by-scope))
 - `IInvitations`: IInvitations in the partition's write: InviteAsync(address, role, expiresAt), RevokeAsync(id), ListAsync(); the invitee's MineAsync(), DeclineAsync(id) and accepting write (Joins = Join.Invited) against IVerifiedAddresses. Email: o.Membership(m => m.Invitations(invite => new &lt;YourSendInvitation>(...))). ([Security: An invitation by address](../security.md#an-invitation-by-address))
 - `IMemberPrincipal`: An IMemberPrincipal (the token's sub alone), roles declared once, LeveeOptions.Membership(m => m.Role("owner", "owner", "member").Role("member", "member")): the database admits only members whose role grants the access. No IAdmission of the app's. ([Security: A subject in many scopes](../security.md#a-subject-in-many-scopes))

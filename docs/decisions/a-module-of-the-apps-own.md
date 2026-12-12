@@ -35,7 +35,7 @@ writes today:
 - **Its Host-side part:** a module's sign-in pages, callbacks and middleware have no project role: a Host may not
   reference another Host, so they live in the app's Host and don't move with the module. A Host part a module ships and
   the Host maps, so neither Composition nor the Tool references what only a Host may.
-- **Its access policy's grants, built:** a module says who may run its operations in an `IAccessGrants` in its
+- **Its access policy's grants: built.** A module says who may run its operations in an `IAccessGrants` in its
   Application, beside their handlers: the access words its own operations alone declare, and `GrantsAsync`, held to the
   scope as a policy is (LEVEE113) and to deciding alone (LEVEE117). The dispatcher is refused as it's first resolved where
   an operation declaring one of those words has no handler in the grant's assembly (the app's, another module's,
@@ -47,11 +47,15 @@ writes today:
   opens and at each recheck ([Security](../security.md#a-modules-grants)). Not taken: the module's grant standing unless
   the app refused it, which let a module's call through a policy that refuses everyone (closed for maintenance); and a
   grant answering listing, which would show what the app's `ListsAsync` hides.
-- **Its start checks:** `IStartCheck` and the startup check's message are internal, so a module can't refuse a
-  misconfigured Host in Levee's voice. A narrow public contract for a module's check, its message what's wrong, then `Fix:` and what to write.
-- **Its shape for agents:** `[Brief]` is internal and `levee brief` reads Levee's own packages, so an agent working in
-  the app never sees a module's conventional shape. A module's brief entries, read from the assemblies the app
-  references, beside Levee's.
+- **Its start checks: built.** A module's check, or the app's, is an `IStartCheck` answering a `StartProblem(wrong,
+  fix)` for each problem, both required, so it's said as Levee's are, `<what's wrong> Fix: <what to write>`, and none
+  goes out without its fix. It's registered as any service and run by the start-check runner `AddLeveePostgres`
+  installs, after Levee's gating checks, in the same refusal as the rest ([Deploying](../deploying.md#a-start-check-of-the-apps-own)).
+  Levee's own checks keep their internal hook.
+- **Its shape for agents: built.** `[Brief]` is public, and `dotnet levee brief`, run in an app, reads it from every
+  project and package the app's Hosts build with, listing the app's shapes beside Levee's under the same needs, each
+  marked with its project, its doc a file in the app; a Host that doesn't build is named with its fix
+  ([Quickstart](../quickstart.md#the-brief)).
 - **The call that composes it:** one conventional entry point a module ships (its operations, adapters, policy grants,
   model, checks; its Host part mapped by the Host), so composing one is a line, written the same way in every app.
 

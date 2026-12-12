@@ -40,9 +40,9 @@ internal static class Cli
 
     public static IReadOnlyList<Command> Commands { get; } =
     [
-        new(["dotnet levee brief"],
-            "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself.",
-            Done((_, _, output) => Brief.Run(output))),
+        new(["dotnet levee brief [HOST] [--no-build]"],
+            "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself. Inside an app, the app's own shapes beside Levee's: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.",
+            Coded(async (a, directory, output, ct) => { await Brief.RunAsync(a, directory, output, ct); return 0; })),
         new(["dotnet levee docs [PAGE[#HEADING]]..."],
             "Every guide and reference page, as markdown, from the tool itself: with no page, each page and its sections; a page whole, or one section and what's under it, by its heading or anchor, read as a link in a page names it (jobs.md#steps). The API page (docs api) is every public signature.",
             Done((a, _, output) => Docs.Run(a, output))),

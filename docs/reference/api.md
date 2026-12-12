@@ -107,6 +107,14 @@ there to write it with.
 - `Status { get; init; } -> int?`: The vendor's status, when it answered.
 - `Subject { get; init; } -> string!`: Who that operation ran for (`Principal.Subject`).
 
+**`Levee.BriefAttribute`**: A need an app meets, and the shape this type gives it. `dotnet levee brief` reads it from the assemblies the tool ships, and in an app from every project and package its Hosts build with, so an agent working in the app reads a module's shapes beside Levee's.
+
+- `BriefAttribute(string! need) -> void`
+- `Doc { get; init; } -> string!`: Where it's documented. Levee's: a page and one of its headings (`docs/jobs.md#Scheduled work`), a page alone, or a rule (`LEVEE021`). An app's: a file in the app, relative to its root (where its solution is), and a heading, or a rule.
+- `Index { get; init; } -> string?`: The brief's index row, in markdown: what to write, short enough for one line (``[ProviderAction("name", Acts.ByKey)]``). The type's own name when unset, which is enough only where the name is what's written.
+- `Need { get; } -> string!`: What the app needs, in its own words.
+- `Shape { get; init; } -> string!`: What to write, in a sentence an agent can act on.
+
 **`Levee.CachedAttribute`**: A read whose result the dispatcher keeps and answers again, after the access policy and admissions allow each call: keyed by its input, the database it reads, its scope's partition and the caller (unless `CachedAttribute.Shared`), and dropped by any write that commits in that partition, which bumps the partition's generation in its own transaction. Every call is still authorized as it's answered. A read only, never a subscription, a platform one or one whose input holds a `SecretAttribute` (LEVEE121).
 
 - `AcrossScopes { get; set; } -> bool`: One result for every caller in every scope, kept its `CachedAttribute.Seconds` whatever commits: a read of what no tenant owns (a market rate, a public search), `Unscoped` and `CachedAttribute.Shared` alone (LEVEE121). What it's sent to a vendor with is the platform's own credential; a tenant's, anywhere under it, is refused before it's sent.
@@ -294,7 +302,7 @@ there to write it with.
 - `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
 - `Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!`: A member it was handed for (`c => c.Key`): one the handover selected, present and more than whitespace.
 
-**`Levee.IAccessGrants`**: A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's `IAccessPolicy`, for those words only, which reads the answer as `AccessRequest.ModuleGranted` and still decides. Registered as a singleton, as the policy is; checked as the dispatcher is first resolved: each word declared by operations of one assembly, its own or one it references, none of Levee's, and answered by one module.
+**`Levee.IAccessGrants`**: A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's `IAccessPolicy`, for those words only, which reads the answer as `AccessRequest.ModuleGranted` and still decides. Registered as a singleton, as the policy is; checked as the dispatcher is first resolved: every operation declaring one of its words is handled in its own assembly, and no other grant answers that word.
 
 - `GrantsAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>`: Whether it grants `request`; false leaves the app's policy to decide it as any other.
 - `Words { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The access words it answers for, as the module's `[Operation(name, access)]` declare them.
@@ -507,6 +515,10 @@ there to write it with.
 - `GrantDomainAsync(string! domain, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<Levee.StaffGrant!>>!`: Grants staff to everyone who signs in with a verified email at `domain` (`example.com`), or answers the grant already live for it. From the platform's write. Refused with `LeveeErrors.InvalidInput` for what isn't a domain.
 - `ListAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StaffGrant!>!>!`: Every grant, live and revoked, each with whom it matched. From the platform's operation, never a [Cached] one.
 - `RevokeAsync(System.Guid id, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!`: Revokes the grant `id`: everyone it matched is staff by it no longer, from their next call. False when no grant by that id is live. From the platform's write.
+
+**`Levee.IStartCheck`**: A check of the app's own, or a module's, made as a Host starts: a Host set up so that the code it composes can't work (a module composed without what it needs) refuses to start, saying what's wrong and the fix, as Levee's own checks do. Registered as any service (`services.AddScoped<IStartCheck, YourCheck>()`) and taken by constructor; run, after Levee's checks that gate the rest, by the start-check runner `AddLeveePostgres` installs, once, before any hosted service starts. A Tool runs none, nor does a Host that's built but never started.
+
+- `ProblemsAsync(System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Levee.StartProblem!>!>!`: What's wrong, each with its fix; none when the Host holds. Runs in a DI scope the app's checks share.
 
 **`Levee.ISubscriptionHandler<TSubscription, TItem>`**: Streams a subscription's items, for as long as its caller reads them. It holds no transaction: to read data, dispatch an operation.
 
@@ -1431,6 +1443,10 @@ there to write it with.
 
 - `Address = 0 -> Levee.StaffTarget`: An address, canonical (an email upper-cased, a phone its `+` and digits): the first person to sign in with it verified.
 - `Domain = 1 -> Levee.StaffTarget`: An email domain, upper-cased: each person who signs in with a verified email there.
+
+**`Levee.StartProblem`**: A problem an `IStartCheck` found, said as Levee says its own: what's wrong, then `Fix:` and what to write. Both are required, so a refusal without its fix can't be made.
+
+- `StartProblem(string! wrong, string! fix) -> void`
 
 **`Levee.SubjectKind`**: Who a principal's subject is, for what's recorded of it: a person, no one, the platform, or the platform's operators.
 
