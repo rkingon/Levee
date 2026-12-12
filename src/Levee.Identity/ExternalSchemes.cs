@@ -25,7 +25,7 @@ internal sealed record OfferedScheme(string Name, string DisplayName, ExternalSc
 /// provider signs no one into the first's accounts and counts as no way in. A name whose logins a scheme added at start
 /// made is never the source's, and a bound one never again a scheme added at start's.
 /// </summary>
-internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<AuthenticationOptions> authentication, Dispatcher dispatcher,
+internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<AuthenticationOptions> authentication, IAuthenticationSchemeProvider registry, Dispatcher dispatcher,
     LeveeUsersDb db, IHostEnvironment environment, TimeProvider time, ILogger<ExternalSchemes> log)
 {
     /// <summary>The ticket's property holding the authority a challenge was issued under, carried through the provider and the external cookie.</summary>
@@ -33,7 +33,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
 
     private readonly Dictionary<string, OfferedScheme?> _resolved = new(StringComparer.Ordinal);
 
-    [GeneratedRegex("^[a-z0-9][a-z0-9_-]{0,63}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9_-]{0,63}\z", RegexOptions.CultureInvariant)]
     private static partial Regex NameShape();
 
     private static bool Named(string? name) => name is not null && NameShape().IsMatch(name);
@@ -59,8 +59,9 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         OfferedScheme? resolved = null;
         if (StaticExternal(name) is { } added)
         {
-            // A name bound to a supplied provider is that provider's for good, whatever a later composition adds under it.
-            resolved = await BoundAsync(name, ct) is null ? new(added.Name, added.DisplayName!, null) : null;
+            // A name bound to a supplied provider is that provider's for good, whatever a later composition adds under it; and
+            // a handler taken out of the registry since is no way in.
+            resolved = await BoundAsync(name, ct) is null && await registry.GetSchemeAsync(name) is not null ? new(added.Name, added.DisplayName!, null) : null;
         }
         else if (methods.Source is { } source && Named(name) && !AtStart.Any(s => string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase)))
         {
@@ -110,8 +111,8 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     }
 
     /// <summary>
-    /// The scheme a proof (an external cookie, a pending login) was made by, if it still offers it: added at start, its name
-    /// no supplied scheme's; or supplied, resolving now to the <paramref name="authority"/> its challenge was issued under.
+    /// The scheme a proof (an external cookie, a pending login) was made by, if it still offers it: added at start, the proof
+    /// carrying no authority; or supplied, resolving now to the <paramref name="authority"/> its challenge was issued under.
     /// </summary>
     public async Task<OfferedScheme?> ProvedAsync(string provider, string? authority, CancellationToken ct)
     {
@@ -119,7 +120,8 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         {
             return null;
         }
-        return offered.Supplied is null || offered.Authority == authority ? offered : null;
+        // A start scheme's proof carries no authority: one carrying a supplied provider's is that provider's, whatever has the name here.
+        return offered.Authority == authority ? offered : null;
     }
 
     /// <summary>
@@ -223,9 +225,9 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         return Secure(scheme.Authority, environment) ? null : $"its authority {scheme.Authority} isn't an absolute https address";
     }
 
-    /// <summary>An https address; or, in Development, http to this machine.</summary>
-    public static bool Secure(Uri? address, IHostEnvironment environment) =>
-        address is { IsAbsoluteUri: true } && string.IsNullOrEmpty(address.Query) && string.IsNullOrEmpty(address.Fragment) && string.IsNullOrEmpty(address.UserInfo)
+    /// <summary>An https address, with no query unless <paramref name="query"/>; or, in Development, http to this machine.</summary>
+    public static bool Secure(Uri? address, IHostEnvironment environment, bool query = false) =>
+        address is { IsAbsoluteUri: true } && (query || string.IsNullOrEmpty(address.Query)) && string.IsNullOrEmpty(address.Fragment) && string.IsNullOrEmpty(address.UserInfo)
         && (address.Scheme == Uri.UriSchemeHttps || environment.IsDevelopment() && address.Scheme == Uri.UriSchemeHttp && address.IsLoopback);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Why}. "

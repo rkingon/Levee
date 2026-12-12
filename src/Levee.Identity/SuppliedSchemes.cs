@@ -108,12 +108,15 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
 
     public OpenIdConnectOptions For(ExternalScheme answer)
     {
-        if (_built.TryGetValue(answer.Name, out var kept) && kept.Answer == answer)
+        // The issuer is compared as written, as it's bound: Uri's equality takes a host's casing as the same.
+        if (_built.TryGetValue(answer.Name, out var kept) && kept.Answer == answer && kept.Answer.Authority.OriginalString == answer.Authority.OriginalString)
         {
             return kept.Options;
         }
         var options = new OptionsFactory<OpenIdConnectOptions>([.. setups, new ConfigureNamedOptions<OpenIdConnectOptions>(answer.Name, o => Apply(answer, o))], posts,
             validations).Create(answer.Name);
+        // A secret the app configures for every OpenID Connect handler is another provider's: none is sent to this one.
+        options.ClientSecret = null;
         options.Validate(answer.Name);
         _built[answer.Name] = (answer, options);
         return options;
@@ -152,7 +155,7 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
         var redirecting = o.Events.OnRedirectToIdentityProvider;
         o.Events.OnRedirectToIdentityProvider = async context =>
         {
-            if (!Uri.TryCreate(context.ProtocolMessage.IssuerAddress, UriKind.Absolute, out var endpoint) || !ExternalSchemes.Secure(endpoint, environment))
+            if (!Uri.TryCreate(context.ProtocolMessage.IssuerAddress, UriKind.Absolute, out var endpoint) || !ExternalSchemes.Secure(endpoint, environment, query: true))
             {
                 LogInsecureEndpoint(log, answer.Name, context.ProtocolMessage.IssuerAddress);
                 context.HandleResponse();
@@ -194,7 +197,9 @@ internal sealed partial class SuppliedSchemeOptions(IEnumerable<IConfigureOption
             }
             LogFailed(log, answer.Name, context.Failure?.Message);
             context.HandleResponse();
-            // The page the challenge named reads no external sign-in, and says so.
+            // The page the challenge named reads the browser's external sign-in, and another flow's could still be there.
+            await context.HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+            // So the page the challenge named reads no external sign-in, and says so.
             var back = context.Properties?.RedirectUri ?? context.HttpContext.Items[Back] as string;
             context.Response.Redirect(back is ['/', not '/' and not '\\', ..] ? back : context.Request.PathBase + SignInPages.Login);
         };

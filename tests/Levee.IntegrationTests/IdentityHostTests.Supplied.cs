@@ -37,6 +37,9 @@ public sealed partial class IdentityHostTests
 
         public string? TokenIssuer { get; set; }
 
+        /// <summary>Every client secret a token request carried, in its body or its Basic credential.</summary>
+        public ConcurrentQueue<string> Secrets { get; } = new();
+
         /// <summary>The person signs in at the provider as <paramref name="subject"/>: where it sends the browser back.</summary>
         public string Approve(HttpResponseMessage challenged, string subject)
         {
@@ -73,6 +76,14 @@ public sealed partial class IdentityHostTests
             if (url == Authority + "token")
             {
                 var form = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(Ct));
+                if (form["client_secret"] is { } secret)
+                {
+                    Secrets.Enqueue(secret);
+                }
+                if (request.Headers.Authorization is { } basic)
+                {
+                    Secrets.Enqueue(basic.ToString());
+                }
                 if (!_codes.TryRemove(form["code"]!, out var granted))
                 {
                     return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = JsonContent.Create(new { error = "invalid_grant" }) };
@@ -175,6 +186,22 @@ public sealed partial class IdentityHostTests
         using var callback = await http.GetAsync(back, Ct);
         Assert.Equal(HttpStatusCode.Redirect, callback.StatusCode);
         return await http.GetAsync(callback.Headers.Location!.ToString().TrimStart('/'), Ct);
+    }
+
+    private static async Task WaitingOnAdvisoryLockAsync(Database db)
+    {
+        await using var owner = new NpgsqlConnection(db.Owner);
+        await owner.OpenAsync(Ct);
+        for (var tries = 0; tries < 200; tries++)
+        {
+            await using var command = new NpgsqlCommand("select exists (select 1 from pg_locks where locktype = 'advisory' and not granted)", owner);
+            if (await command.ExecuteScalarAsync(Ct) is true)
+            {
+                return;
+            }
+            await Task.Delay(50, Ct);
+        }
+        Assert.Fail("Nothing came to wait on the account's lock.");
     }
 
     /// <summary>A page's text as the browser shows it, its entities read.</summary>
@@ -402,7 +429,7 @@ public sealed partial class IdentityHostTests
             await lockIt.ExecuteNonQueryAsync(Ct);
         }
         var removing = PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", key));
-        await Task.Delay(500, Ct);
+        await WaitingOnAdvisoryLockAsync(db);
         SuppliedSchemes.Answers[name] = null;
         await transaction.CommitAsync(Ct);
         using var kept = await removing;
@@ -497,6 +524,97 @@ public sealed partial class IdentityHostTests
         Assert.Equal("second", HttpUtility.ParseQueryString(second.Headers.Location!.Query)["client_id"]);
         Assert.Equal($"https://localhost/auth/signin-external/{name}", HttpUtility.ParseQueryString(second.Headers.Location!.Query)["redirect_uri"]);
         Assert.Equal("/auth/Identity/Account/Login", stale.Headers.Location?.ToString());
+    }
+
+    [Fact]
+    public async Task A_supplied_providers_proof_is_never_a_start_schemes_of_the_same_name()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, keys, subject) = (Provider(), SchemeName(), Keys(), Guid.NewGuid().ToString("N"));
+        Supply(name, provider);
+        await using var supplying = await HostAsync(db, Supplied, services: Reaching(keys, provider));
+        await using var composing = await HostAsync(db, m => Codes(m.ExternalLogins()), services: s =>
+        {
+            Reaching(keys, provider)(s);
+            s.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestProvider>(name, "Composed", _ => { });
+        });
+        var jar = new CookieContainer();
+        using var a = Replica(supplying, jar);
+        using var b = Replica(composing, jar);
+
+        using var challenged = await ChallengeAsync(a, name);
+        using var callback = await a.GetAsync(provider.Approve(challenged, subject), Ct);
+        using var page = await b.GetAsync(callback.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.Contains("isn't offered here now", await TextAsync(page), StringComparison.Ordinal);
+        Assert.DoesNotContain("No account here uses", await TextAsync(page), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_sign_in_that_fails_at_its_provider_finishes_no_other_flow_of_the_browser()
+    {
+        var db = await DatabaseAsync();
+        var (good, bad, goodName, badName, keys) = (Provider(), Provider(), SchemeName(), SchemeName(), Keys());
+        Supply(goodName, good);
+        Supply(badName, bad);
+        bad.TokenIssuer = "https://elsewhere.test/";
+        await using var app = await HostAsync(db, Supplied, services: Reaching(keys, good, bad));
+        using var http = Client(app);
+        var subject = Guid.NewGuid().ToString("N");
+
+        // One tab comes back from its provider and stops short of the page; another's provider then answers wrong.
+        using var first = await ChallengeAsync(http, goodName);
+        using var firstBack = await http.GetAsync(good.Approve(first, subject), Ct);
+        using var second = await ChallengeAsync(http, badName);
+        using var failed = await CalledBackAsync(http, bad.Approve(second, subject));
+        using var abandoned = await http.GetAsync(firstBack.Headers.Location!.ToString().TrimStart('/'), Ct);
+
+        Assert.Contains("didn't finish", await TextAsync(failed), StringComparison.Ordinal);
+        Assert.Contains("didn't finish", await TextAsync(abandoned), StringComparison.Ordinal);
+        Assert.Null(await HolderOfAsync(app, goodName, subject));
+    }
+
+    [Fact]
+    public async Task A_secret_the_Host_configures_for_every_handler_is_sent_to_no_supplied_provider()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, keys, subject) = (Provider(), SchemeName(), Keys(), Guid.NewGuid().ToString("N"));
+        Supply(name, provider);
+        await using var app = await HostAsync(db, Supplied, services: s =>
+        {
+            Reaching(keys, provider)(s);
+            s.ConfigureAll<OpenIdConnectOptions>(o => o.ClientSecret = "the-hosts-own");
+        });
+
+        var account = await SignedUpAsync(app, provider, name, subject);
+
+        Assert.NotNull(account);
+        Assert.Empty(provider.Secrets);
+    }
+
+    [Fact]
+    public async Task A_start_scheme_taken_out_of_the_registry_is_no_way_in()
+    {
+        var db = await DatabaseAsync();
+        var key = Guid.NewGuid().ToString("N");
+        await using var app = await HostAsync(db, m => m.ExternalLogins(), services: s =>
+        {
+            TestProviderAdded(s);
+            s.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestProvider>("other", "Other", _ => { });
+        });
+        using var http = ExternalClient(app, key, "Ada");
+        using var asked = await ExternalAsync(http);
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+        using var add = await PostAsync(http, "Identity/Account/Logins", "Add", ("Provider", "other"));
+        using var added = await http.GetAsync(add.Headers.Location!.ToString().TrimStart('/'), Ct);
+        var account = (await HolderOfAsync(app, key))!;
+        Assert.Equal(account, await HolderOfAsync(app, "other", key));
+
+        app.Services.GetRequiredService<IAuthenticationSchemeProvider>().RemoveScheme("other");
+        using var kept = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", key));
+
+        Assert.Contains("the only way you have to sign in", await kept.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(account, await HolderOfAsync(app, key));
     }
 }
 
