@@ -227,7 +227,7 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Conflict)]
     public const string ConstraintViolation = "store.constraint";
 
-    /// <summary>Transactions collided (a serialization failure, a deadlock): try again.</summary>
+    /// <summary>Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again.</summary>
     [LeveeCode(ErrorKind.Unavailable)]
     public const string Contention = "store.contention";
 
