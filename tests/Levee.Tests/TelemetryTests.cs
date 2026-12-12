@@ -73,6 +73,7 @@ public sealed class TelemetryTests
         {
             ["levee.operation"] = "probe.remember",
             ["levee.call"] = "send",
+            ["levee.entry"] = "app",
             ["levee.transaction.outcome"] = "committed",
         }, measured.Tags);
         // Neither the caller nor the scope they acted in is ever an attribute: a trace isn't where personal data goes.
