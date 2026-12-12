@@ -170,7 +170,14 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
 
         private bool Published(IMethodSymbol? method) => method is not null && published.Count > 0 && OperationGenerator.MemberId(method) is { } id && published.Contains(id);
 
-        private static bool Handed(IOperation reference) => Outer(reference).Parent is IArgumentOperation;
+        private static bool Handed(IOperation reference) => Outer(reference).Parent switch
+        {
+            IArgumentOperation => true,
+            // Kept in a local that's handed on: `Action<...> setup = Shared.Takes; AddLeveeIdentity(..., setup)`.
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var local } } => Root(reference).Descendants()
+                .Any(o => o is ILocalReferenceOperation used && SymbolEqualityComparer.Default.Equals(used.Local, local) && Outer(used).Parent is IArgumentOperation),
+            _ => false,
+        };
     }
 
     private enum Maps { Unseen, MakesNone, ByHand }
@@ -389,6 +396,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                         break;
                     // A principal read from what isn't one (an item, a feature, a user-defined conversion), or held somewhere: anyone.
                     case IConversionOperation { Type: { } to, Operand.Type: { } from } when MayBe(kind, to) && !Principal(from):
+                    case ICoalesceOperation { ValueConversion.IsUserDefined: true, Type: { } coalesced } when MayBe(kind, coalesced):
                     case IPatternOperation { NarrowedType: { } narrowed, InputType: { } input } when MayBe(kind, narrowed) && !Principal(input):
                     case IPropertyReferenceOperation { Type: { } type } when MayBe(kind, type):
                     case IFieldReferenceOperation { Type: { } held } when MayBe(kind, held):
@@ -421,12 +429,25 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         {
             IConversionOperation { Conversion: { IsImplicit: true, IsUserDefined: false } } c => Narrowed(c.Operand),
             IParenthesizedOperation p => Narrowed(p.Operand),
+            ICoalesceOperation { ValueConversion.IsUserDefined: true } c => [c.Type],
             ICoalesceOperation c => Narrowed(c.Value).Concat(Narrowed(c.WhenNull)),
+            // A task made of what it's given (ValueTask.FromResult) hands back that alone.
+            IInvocationOperation { TargetMethod: { Name: "FromResult", ContainingType: { Name: "Task" or "ValueTask", ContainingNamespace: var tasks } }, Arguments.Length: 1 } made
+                when tasks.ToDisplayString() == "System.Threading.Tasks" => Narrowed(made.Arguments[0].Value),
             IConditionalOperation { WhenFalse: { } otherwise } c => Narrowed(c.WhenTrue).Concat(Narrowed(otherwise)),
             ISwitchExpressionOperation s => s.Arms.SelectMany(a => Narrowed(a.Value)),
             IConditionalAccessOperation a => Narrowed(a.WhenNotNull),
             _ => [value.Type],
         };
+    }
+
+    private static IOperation Root(IOperation operation)
+    {
+        while (operation.Parent is { } parent)
+        {
+            operation = parent;
+        }
+        return operation;
     }
 
     /// <summary>Where a value goes, past what only carries it on as a delegate.</summary>
@@ -447,12 +468,17 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         var at = Outer(operation);
         return at.Parent switch
         {
-            IArgumentOperation { Parameter: { } parameter } => Levee(parameter.ContainingAssembly),
+            IArgumentOperation { Parameter: { } parameter } => Levee(parameter.ContainingAssembly) && Slot(parameter.OriginalDefinition.Type),
             ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property } } assigned when ReferenceEquals(assigned.Value, at) =>
-                Levee(property.ContainingAssembly),
+                Levee(property.ContainingAssembly) && Slot(property.OriginalDefinition.Type),
             _ => false,
         };
     }
+
+    // Declared to answer a principal (Principal, or a task of one), not whatever a generic projection (Result.Map) is handed.
+    private static bool Slot(ITypeSymbol type) =>
+        type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: INamedTypeSymbol answer }
+        && (IsLevee(answer, "Principal") || answer.TypeArguments.Length == 1 && answer.TypeArguments[0] is INamedTypeSymbol inner && IsLevee(inner, "Principal"));
 
     private static bool Levee(IAssemblySymbol? assembly) => assembly?.Name is "Levee" || assembly?.Name.StartsWith("Levee.", StringComparison.Ordinal) == true;
 
@@ -480,17 +506,23 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
     /// Whether a local holds a delegate read from the app's referenced code where it's used: its assignments before, in
     /// order, one read from there setting it and an overwrite on the use's own path clearing it.
     /// </summary>
-    private static bool HoldsTheirs(ILocalReferenceOperation use)
+    private static bool HoldsTheirs(ILocalReferenceOperation use) => HoldsTheirs(use, new HashSet<ILocalSymbol>(SymbolEqualityComparer.Default));
+
+    private static bool HoldsTheirs(ILocalReferenceOperation use, HashSet<ILocalSymbol> visiting)
     {
-        var body = (IOperation)use;
-        while (body.Parent is { } parent)
+        if (!visiting.Add(use.Local))
         {
-            body = parent;
+            return false;
         }
         var path = use.Syntax.AncestorsAndSelf().ToList();
         var holds = false;
-        foreach (var (syntax, value) in Assignments(body, use.Local).Where(a => a.Syntax.SpanStart < use.Syntax.SpanStart).OrderBy(a => a.Syntax.SpanStart))
+        foreach (var (syntax, value) in Assignments(Root(use), use.Local).Where(a => a.Syntax.SpanStart < use.Syntax.SpanStart).OrderBy(a => a.Syntax.SpanStart))
         {
+            if (Unwrapped(value) is ILocalReferenceOperation alias)
+            {
+                holds = HoldsTheirs(alias, visiting) || holds && !Overwrites(syntax, path);
+                continue;
+            }
             var from = Unwrapped(value) switch
             {
                 IPropertyReferenceOperation property => property.Property.ContainingAssembly,

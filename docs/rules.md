@@ -3656,7 +3656,8 @@ an unmarked record in its Composition may be made where the build can't see, so 
 
 `Guests(...)` called in a Composition or a TestSupport fixture is judged in the Host or test that calls it: the
 generator publishes each member there that declares guests (directly, through another of its own, or handing a setup on
-as a callback), and the refusal is at the Host's call. An app that marks no record at all, mapping by hand, isn't judged.
+as a callback), and the refusal is at the Host's call; one that declares them only on a branch (a flag its caller passes) is
+left to its caller. An app that marks no record at all, mapping by hand, isn't judged.
 A guest's record with guests not declared is the app having turned them off: a token issued before still maps until it
 lapses, and the provider makes no more.
 
@@ -3706,9 +3707,9 @@ What each kind of region shows first is in [Fragments](web.md#fragments).
 
 A token a member consents to a third-party client names its caller a delegate (`levee_caller` = `delegate`), and the
 generated mapping (`LeveeSignIn.Principal`) makes it the app's `[SignedIn(Caller.Delegate)]` record, an
-`IDelegatePrincipal` held to the partition and the access words the member chose. An app that takes third-party clients
-(`o.ThirdPartyClients()` on `AddLeveeIdentity`) and marks no delegate's record still builds and starts, and a client
-still gets its consent and its token; the mapping, having no record of that kind, makes each token no one, so the client
+`IDelegatePrincipal` held to the partition and the access words the member chose. Without this rule, an app that takes
+third-party clients (`o.ThirdPartyClients()` on `AddLeveeIdentity`) and marks no delegate's record builds and starts,
+and a client still gets its consent and its token; the mapping, having no record of that kind, makes each token no one, so the client
 is listed tools and refused every call, which looks like a broken consent rather than a missing line. So in a Host, or a
 test that composes one, `ThirdPartyClients(...)` is refused where the app maps its tokens by its `[SignedIn]` records
 and none is a delegate's.

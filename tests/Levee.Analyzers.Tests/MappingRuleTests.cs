@@ -23,6 +23,7 @@ public sealed class MappingRuleTests
             public sealed class Request { public System.Security.Claims.ClaimsPrincipal User { get; } = new(); }
             public static class LeveeEndpoints { public static object MapLeveeOperations(this object endpoints, System.Func<Request, global::Levee.Principal?> principal) => endpoints; }
             public sealed class LeveeMcpOptions { public System.Func<Request, System.Threading.Tasks.ValueTask<global::Levee.Principal?>>? Principal { get; set; } }
+            public static class Projections { public static TOut Project<T, TOut>(this T value, System.Func<T, TOut> map) => map(value); }
         }
         """;
 
@@ -75,6 +76,7 @@ public sealed class MappingRuleTests
         + "    public static AnonymousPrincipal OnlyAnonymous(System.Security.Claims.ClaimsPrincipal user) => new();\n"
         + "    public static System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Mapping => Of;\n"
         + "    public static Token Wrap(System.Security.Claims.ClaimsPrincipal user) => new(user);\n"
+        + "    public static Token? MaybeToken(System.Security.Claims.ClaimsPrincipal user) => user.FindFirst(\"levee_caller\") is null ? null : new(user);\n"
         + "}\n"
         + "public sealed record Token(System.Security.Claims.ClaimsPrincipal User) { public static implicit operator Principal(Token token) => Fixture.Of(token.User)!; }";
 
@@ -100,9 +102,14 @@ public sealed class MappingRuleTests
     [InlineData("public static class Test { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = App.Support.Fixture.Mapping; }", false)]
     [InlineData(GuestRecordTests.Maps + "\npublic static class Test { public static System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops() "
         + "{ var mapping = App.Support.Fixture.Mapping; return mapping; } }", false)]
-    // A guest by the fixture's user-defined conversion.
+    // The same mapping handed on through another local.
+    [InlineData(GuestRecordTests.Maps + "\npublic static class Test { public static System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops() "
+        + "{ var first = App.Support.Fixture.Mapping; var mapper = first; return mapper; } }", false)]
+    // A guest by the fixture's user-defined conversion, alone or on the left of a ??.
     [InlineData(GuestRecordTests.Maps + "\npublic static class Test { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
         + "user => App.Support.Fixture.Wrap(user); }", false)]
+    [InlineData("public static class Test { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
+        + "user => App.Support.Fixture.MaybeToken(user) ?? " + Generated + "(user); }", false)]
     public async Task A_tests_mapping_is_judged_by_what_its_fixtures_can_hand_back(string code, bool refused)
     {
         var composition = await GuestRecordTests.CompositionAsync(GuestRecordTests.Person);
@@ -125,6 +132,7 @@ public sealed class MappingRuleTests
     // Installed alone, on /ops or MCP, a mapping that can make no guest.
     [InlineData("public static class Map { public static object Install(object app) => app.MapLeveeOperations(request => App.Records.Callers.OnlyAnonymous(request.User)); }", true)]
     [InlineData("public static class Map { public static LeveeMcpOptions Mcp() => new() { Principal = async request => App.Records.Callers.OnlyAnonymous(request.User) }; }", true)]
+    [InlineData("public static class Map { public static LeveeMcpOptions Mcp() => new() { Principal = _ => System.Threading.Tasks.ValueTask.FromResult<Principal?>(new AnonymousPrincipal()) }; }", true)]
     [InlineData("public static class Map { public static object Install(object app) => app.MapLeveeOperations(request => " + Generated + "(request.User) as App.Records.Member); }", true)]
     // The generated mapping narrowed to a person's, through a method of the Host's own.
     [InlineData("public static class Map { private static Principal? Members(System.Security.Claims.ClaimsPrincipal user) => " + Generated + "(user) as App.Records.Member; "
@@ -133,6 +141,8 @@ public sealed class MappingRuleTests
     [InlineData("public static class Map { public static object Install(object app) => app.MapLeveeOperations(request => App.Records.Callers.Of(request.User)); }", false)]
     // A delegate that makes no guest, never installed: the Host's mapping may be composed where the build can't see.
     [InlineData("public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, AnonymousPrincipal> Anonymous = _ => new(); }", false)]
+    // The same, handed to a projection of Levee's that isn't a mapping.
+    [InlineData("public static class Map { public static AnonymousPrincipal Projected(int value) => value.Project(_ => new AnonymousPrincipal()); }", false)]
     public async Task A_Hosts_mapping_is_judged_by_what_it_can_hand_back_where_its_installed(string code, bool refused)
     {
         var composition = await PartAsync("Composition", Shared, "App.Composition");
@@ -162,6 +172,8 @@ public sealed class MappingRuleTests
         + "    public static void Through(Levee.Identity.SignInMethods m) => Guests(m);\n"
         + "    public static void Called(Levee.Identity.SignInMethods m) => Run(m, Guests);\n"
         + "    public static void Captured(Levee.Identity.SignInMethods m) { System.Action<Levee.Identity.SignInMethods> kept = Guests; Run(m, Members); }\n"
+        + "    public static void Kept(Levee.Identity.SignInMethods m) { System.Action<Levee.Identity.SignInMethods> setup = Guests; Run(m, setup); }\n"
+        + "    public static void Maybe(Levee.Identity.SignInMethods m, bool on) { if (on) { m.Guests(p => p.Member); } }\n"
         + "    private static void Run(Levee.Identity.SignInMethods m, System.Action<Levee.Identity.SignInMethods> configure) => configure(m);\n"
         + "}";
 
@@ -169,6 +181,7 @@ public sealed class MappingRuleTests
     [InlineData("Guests", true)]
     [InlineData("Through", true)]
     [InlineData("Called", true)]
+    [InlineData("Kept", true)]
     [InlineData("Members", false)]
     [InlineData("Captured", false)]
     public async Task Guests_declared_by_a_Compositions_setup_are_judged_where_the_Host_calls_it(string setup, bool refused)
@@ -184,6 +197,29 @@ public sealed class MappingRuleTests
             var error = Assert.Single(output.Errors, e => e.Id == "LEVEE178");
             Assert.Equal(setup, error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
         }
+    }
+
+    [Fact]
+    public async Task Guests_a_Compositions_setup_declares_on_a_flag_are_left_to_its_caller()
+    {
+        var composition = await PartAsync("Composition", Setup, "App.Composition", await IdentityAsync());
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\npublic static class Program { public static void Compose(Levee.Identity.SignInMethods methods) => "
+            + "App.Records.Setup.Maybe(methods, false); }", composition);
+
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE178");
+    }
+
+    [Fact]
+    public async Task Guests_declared_by_a_Compositions_setup_the_Host_keeps_and_hands_on_are_judged()
+    {
+        var composition = await PartAsync("Composition", Setup, "App.Composition", await IdentityAsync());
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\npublic static class Program\n{\n"
+            + "    public static void Compose(Levee.Identity.SignInMethods methods) { System.Action<Levee.Identity.SignInMethods> setup = App.Records.Setup.Guests; Run(methods, setup); }\n"
+            + "    private static void Run(Levee.Identity.SignInMethods m, System.Action<Levee.Identity.SignInMethods> configure) => configure(m);\n}", composition);
+
+        Assert.Single(output.Errors, e => e.Id == "LEVEE178");
     }
 
     [Fact]

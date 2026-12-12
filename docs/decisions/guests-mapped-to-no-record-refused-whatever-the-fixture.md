@@ -16,7 +16,7 @@ and a mapping of a Composition's or fixture's handed on still may make one, and 
 and only discarded, asked about, or replaced before it's handed on maps nothing. `Guests(...)` called in a Composition
 or a TestSupport fixture is judged in the Host or test that calls it: the generator publishes each member there that
 declares guests, directly, through another of its own, or handing a setup on as a callback, and the refusal is at the
-Host's call.
+Host's call; one that declares them only on a branch, a flag its caller passes, is left to its caller.
 
 **Why:** narrowing the rule by the mapping's declared types in 0.13.1 refused a working mapper (one returning a guest
 through a user-defined conversion) and stopped refusing a case it caught (`LeveeSignIn.Principal(...) as Member`), by

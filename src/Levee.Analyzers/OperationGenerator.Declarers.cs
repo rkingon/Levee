@@ -35,7 +35,8 @@ public sealed partial class OperationGenerator
     /// In a Composition or TestSupport, the Host's or test's build can't see what its members run. So each member whose body
     /// declares guests or third-party clients, or calls a member that does (its own, or one a Composition it references
     /// publishes), or hands one on as a callback, is published: the Host or test calling it declares them, and its mapping
-    /// is judged for them (LEVEE178, LEVEE180).
+    /// is judged for them (LEVEE178, LEVEE180). One that does so only on a branch (a flag its caller passes) isn't: a caller
+    /// may turn them off.
     /// </summary>
     private static void PublishDeclarers(StringBuilder source, Compilation compilation, Role role)
     {
@@ -52,10 +53,10 @@ public sealed partial class OperationGenerator
                 var used = node switch
                 {
                     BaseObjectCreationExpressionSyntax => [model.GetSymbolInfo(node).Symbol as IMethodSymbol],
-                    SimpleNameSyntax name => Used(model.GetSymbolInfo(name).Symbol, name),
+                    SimpleNameSyntax name => Used(model.GetSymbolInfo(name).Symbol, name, model),
                     _ => [],
                 };
-                if (used.All(u => u is null) || Member(model.GetEnclosingSymbol(node.SpanStart)) is not { } member)
+                if (used.All(u => u is null) || Branched(node) || Member(model.GetEnclosingSymbol(node.SpanStart)) is not { } member)
                 {
                     continue;
                 }
@@ -93,16 +94,31 @@ public sealed partial class OperationGenerator
     }
 
     // A method called, or handed on as a callback (a method group captured and kept is no call); a property's accessors.
-    private static IMethodSymbol?[] Used(ISymbol? symbol, SimpleNameSyntax name) => symbol switch
+    private static IMethodSymbol?[] Used(ISymbol? symbol, SimpleNameSyntax name, SemanticModel model) => symbol switch
     {
-        IMethodSymbol method when Called(name) || Handed(name) => [method],
+        IMethodSymbol method when Called(name) || Handed(name, model) => [method],
         IPropertySymbol property => [property.GetMethod, property.SetMethod],
         _ => [],
     };
 
     private static bool Called(SimpleNameSyntax name) => Named(name).Parent is InvocationExpressionSyntax;
 
-    private static bool Handed(SimpleNameSyntax name) => Named(name).Parent is ArgumentSyntax;
+    // Handed on, or kept in a local that is: `Action<...> setup = Guests; AddLeveeIdentity(..., setup)`.
+    private static bool Handed(SimpleNameSyntax name, SemanticModel model) => Named(name).Parent switch
+    {
+        ArgumentSyntax => true,
+        EqualsValueClauseSyntax { Parent: VariableDeclaratorSyntax declarator } when model.GetDeclaredSymbol(declarator) is ILocalSymbol local =>
+            declarator.Ancestors().OfType<BlockSyntax>().LastOrDefault() is { } body && body.DescendantNodes().OfType<IdentifierNameSyntax>()
+                .Any(i => i.Parent is ArgumentSyntax && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(i).Symbol, local)),
+        _ => false,
+    };
+
+    // On a branch of the member's body, not run whenever it is.
+    private static bool Branched(SyntaxNode node) =>
+        node.Ancestors().TakeWhile(a => a is not BaseMethodDeclarationSyntax and not AccessorDeclarationSyntax and not LocalFunctionStatementSyntax)
+            .Any(a => a is IfStatementSyntax or ElseClauseSyntax or SwitchSectionSyntax or SwitchExpressionArmSyntax or ConditionalExpressionSyntax
+                or ConditionalAccessExpressionSyntax or CatchClauseSyntax or ForStatementSyntax or ForEachStatementSyntax or WhileStatementSyntax
+                or BinaryExpressionSyntax { RawKind: (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalAndExpression or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.LogicalOrExpression or (int)Microsoft.CodeAnalysis.CSharp.SyntaxKind.CoalesceExpression });
 
     // The whole of what names it: `Setup.Guests`, not `Guests` alone.
     private static ExpressionSyntax Named(SimpleNameSyntax name) => name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;

@@ -176,11 +176,18 @@ public sealed partial class IdentityHostTests
     {
         var db = await DatabaseAsync();
         // The Host's own assembly marks no delegate's record (LEVEE180 judges that at build), and its mapping makes the delegate itself.
+        var made = 0;
         await using var app = await ThirdPartyHostAsync(db, application: typeof(LeveePostgres).Assembly.GetName().Name,
-            mapping: user => user.FindFirst(LeveeClaims.Caller)?.Value == "delegate"
-                ? new MappedConnector(user.FindFirst(LeveeClaims.Subject)!.Value, user.FindFirst(LeveeClaims.Scope)!.Value, user.FindFirst(LeveeClaims.Client)!.Value,
-                    user.FindAll(LeveeClaims.Access).Select(c => c.Value).ToHashSet(StringComparer.Ordinal))
-                : Levee.Generated.LeveeSignIn.Principal(user));
+            mapping: user =>
+            {
+                if (user.FindFirst(LeveeClaims.Caller)?.Value != "delegate")
+                {
+                    return Levee.Generated.LeveeSignIn.Principal(user);
+                }
+                Interlocked.Increment(ref made);
+                return new MappedConnector(user.FindFirst(LeveeClaims.Subject)!.Value, user.FindFirst(LeveeClaims.Scope)!.Value, user.FindFirst(LeveeClaims.Client)!.Value,
+                    user.FindAll(LeveeClaims.Access).Select(c => c.Value).ToHashSet(StringComparer.Ordinal));
+            });
         using var http = Connector(app);
         var eve = await UserAsync(app, "eve@example.test", "Correct-horse-31");
         await MemberAsync(db, "acme", eve, "owner");
@@ -190,6 +197,7 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(HttpStatusCode.OK, called.Status);
         Assert.False(called.Body.GetProperty("result").TryGetProperty("isError", out var error) && error.GetBoolean(), called.Body.ToString());
+        Assert.True(Volatile.Read(ref made) > 0);
     }
 
     [Fact]
