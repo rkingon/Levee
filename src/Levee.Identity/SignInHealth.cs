@@ -1,0 +1,116 @@
+using Levee.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Options;
+using Npgsql;
+
+namespace Levee.Identity;
+
+/// <summary>
+/// Readiness of sign-in: its store reached as the identity role, with what each of its pages and endpoints writes (Unhealthy:
+/// no one signs in here), and its sweep's last turn (Degraded: upkeep every replica shares, so taking one out sweeps nothing).
+/// </summary>
+internal sealed class SignInHealthChecks : IPostConfigureOptions<HealthCheckServiceOptions>
+{
+    public void PostConfigure(string? name, HealthCheckServiceOptions options)
+    {
+        options.Registrations.Add(new HealthCheckRegistration(LeveeHealthChecks.Unique(options.Registrations.Select(r => r.Name), "Levee: sign-in's store"),
+            services => ActivatorUtilities.CreateInstance<SignInStoreCheck>(services), HealthStatus.Unhealthy, tags: null, LeveeHealthChecks.Timeout));
+        options.Registrations.Add(new HealthCheckRegistration(LeveeHealthChecks.Unique(options.Registrations.Select(r => r.Name), "Levee: sign-in's sweep"),
+            services => ActivatorUtilities.CreateInstance<SweepCheck>(services), HealthStatus.Unhealthy, tags: null, LeveeHealthChecks.Timeout));
+    }
+}
+
+internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity) : IHealthCheck
+{
+    // What a sign-in writes as it happens: an account and its logins, a token, an authorization, a client's own row. The
+    // sweep's own tables aren't among them, so a sweep that fails is its own check's to say.
+    private static readonly string[] Tables = ["AspNetUsers", "AspNetUserLogins", "OpenIddictApplications", "OpenIddictAuthorizations", "OpenIddictTokens"];
+
+    private static readonly string[] Privileges = ["SELECT", "INSERT", "UPDATE", "DELETE"];
+
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            // Each privilege apiece: Postgres answers a list by whether any one is held.
+            await using var command = identity.CreateCommand($"""
+                select case when not has_schema_privilege('{IdentitySchema.Name}', 'USAGE') then 'USAGE on schema {IdentitySchema.Name}' else
+                  (select string_agg(format('%s on %s', p, t), ', ' order by t, p)
+                   from unnest(@tables::text[]) t cross join unnest(@privileges::text[]) p
+                   where to_regclass(format('{IdentitySchema.Name}.%I', t)) is null or not has_table_privilege(format('{IdentitySchema.Name}.%I', t), p)) end
+                """);
+            command.Parameters.AddWithValue("tables", Tables);
+            command.Parameters.AddWithValue("privileges", Privileges);
+            return await command.ExecuteScalarAsync(cancellationToken) is string missing
+                ? new HealthCheckResult(context.Registration.FailureStatus,
+                    $"The identity role lacks {missing}, so no one signs in here. Fix: as the owner, LeveeIdentitySetup.Grants(<identity-role>) after sign-in's store is migrated.")
+                : HealthCheckResult.Healthy();
+        }
+        // A timeout is ASP.NET's to answer, as it answers every check's.
+        catch (Exception e) when (e is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return new HealthCheckResult(context.Registration.FailureStatus, $"Sign-in's store isn't reached as the identity role ({e.GetType().Name}).", e);
+        }
+    }
+}
+
+/// <summary>Each turn of sign-in's sweep, as its loop ends it here: what its readiness check reads.</summary>
+internal sealed class SweepTurns
+{
+    private readonly Lock _gate = new();
+
+    private DateTimeOffset? _ended;
+
+    private DateTimeOffset? _failed;
+
+    /// <param name="swept">Whether it swept: false when another replica held the sweep, which says nothing of a failure here.</param>
+    public void Returned(DateTimeOffset at, bool swept)
+    {
+        lock (_gate)
+        {
+            _ended = at;
+            if (swept)
+            {
+                _failed = null;
+            }
+        }
+    }
+
+    public void Failed(DateTimeOffset at)
+    {
+        lock (_gate)
+        {
+            _ended = at;
+            _failed = at;
+        }
+    }
+
+    public (DateTimeOffset? Ended, DateTimeOffset? Failed) Last
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return (_ended, _failed);
+            }
+        }
+    }
+}
+
+internal sealed class SweepCheck(SweepTurns turns, HostStarted started, TimeProvider time) : IHealthCheck
+{
+    // Two turns missed: one may be running long, but a sweep that has ended nothing in two periods is stuck.
+    internal static readonly TimeSpan Overdue = 2 * IdentitySweep.Every;
+
+    public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        var (ended, failed) = turns.Last;
+        var now = time.GetUtcNow();
+        return Task.FromResult(
+            failed is { } at ? HealthCheckResult.Degraded($"Sign-in's sweep failed at {at:u} and hasn't swept since; it runs again every {IdentitySweep.Every.TotalMinutes:0} minutes.")
+            : started.Past(Overdue, now) && (ended ?? started.At) is { } last && now - last >= Overdue
+                ? HealthCheckResult.Degraded($"Sign-in's sweep hasn't ended a turn in {Overdue.TotalMinutes:0} minutes.")
+            : HealthCheckResult.Healthy());
+    }
+}

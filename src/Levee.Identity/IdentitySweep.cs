@@ -14,7 +14,7 @@ namespace Levee.Identity;
 /// lifetime, promotions decided and not finished, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
 /// </summary>
 internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
-    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, ILogger<IdentitySweep> log) : BackgroundService
+    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, SweepTurns turns, ILogger<IdentitySweep> log) : BackgroundService
 {
     public static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
 
@@ -37,18 +37,28 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         {
             try
             {
-                await SweepAsync(stoppingToken);
+                await TurnAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
-            {
-                LogFailed(log, e);
-            }
         }
         while (await Next(timer, stoppingToken));
+    }
+
+    /// <summary>One turn, as the loop takes it: its end is what the sweep's readiness reads.</summary>
+    internal async Task TurnAsync(CancellationToken ct)
+    {
+        try
+        {
+            turns.Returned(time.GetUtcNow(), await SweepAsync(ct));
+        }
+        catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
+        {
+            turns.Failed(time.GetUtcNow());
+            LogFailed(log, e);
+        }
     }
 
     private static async Task<bool> Next(PeriodicTimer timer, CancellationToken ct)

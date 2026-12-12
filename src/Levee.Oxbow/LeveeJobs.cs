@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
@@ -39,6 +40,13 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             () => sp.GetService<JobEndsUsed>()?.Discarding ?? []));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
         StartChecks.Add(services, new JobsRoleAtStart());
+        if (jobs is not null)
+        {
+            // Its grace is counted from the Host's start, which AddLeveePostgres marks: every Host that enlists Oxbow has it.
+            services.AddHealthChecks();
+            services.TryAddSingleton<HostStarted>();
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Options.IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, QueueHealthChecks>());
+        }
         return services.AddOxbow(o =>
             {
                 o.RequireAmbientTransaction = true;
