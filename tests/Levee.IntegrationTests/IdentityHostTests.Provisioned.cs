@@ -454,6 +454,33 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_first_sign_in_the_apps_write_refuses_grants_nothing_signs_no_one_in_and_is_admitted_once_the_tenant_vouches()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, partition) = Provisioned();
+        var (keys, subject) = (Keys(), Guid.NewGuid().ToString("N"));
+        await using var app = await HostAsync(db, Provisioning, services: Reaching(keys, provider));
+        await FoundedAsync(app, partition);
+        // The provider answered an address outside the domains its tenant has verified.
+        ProvisionedSchemes.Outside[partition] = true;
+
+        var refused = await SignInWithAsync(app, provider, name, subject);
+        var account = (await HolderOfAsync(app, name, subject))!;
+        var members = await MembersAsync(app, partition);
+        var waiting = await RecordAsync(db, account, name);
+        ProvisionedSchemes.Outside.TryRemove(partition, out _);
+        var admitted = await SignInWithAsync(app, provider, name, subject);
+
+        Assert.Null(refused.Location);
+        Assert.Contains("That sign-in isn't admitted here, so you weren't signed in.", refused.Page, StringComparison.Ordinal);
+        Assert.DoesNotContain(members, m => m.Subject == account);
+        Assert.Equal((false, true), waiting);
+        Assert.Equal("/", admitted.Location);
+        Assert.Equal(1, Effects(partition, account));
+        Assert.Contains(new TenantMember(account, "inviter"), await MembersAsync(app, partition));
+    }
+
+    [Fact]
     public async Task Provisioning_is_held_to_a_supplied_scheme_bound_to_a_partition_and_a_write_of_its_partition()
     {
         var db = await DatabaseAsync();
@@ -490,6 +517,9 @@ public static class ProvisionedSchemes
     public static readonly ConcurrentDictionary<string, FirstSignIn> Sent = new();
 
     public static readonly ConcurrentDictionary<string, bool> FailingOnce = new();
+
+    /// <summary>Partitions whose provider answered an address outside their verified domains: their write refuses it.</summary>
+    public static readonly ConcurrentDictionary<string, bool> Outside = new();
 
     /// <summary>Partitions whose admission refuses a member's provisioning once they've been granted.</summary>
     public static readonly ConcurrentDictionary<string, bool> RefusedOnceGranted = new();
@@ -530,7 +560,7 @@ internal sealed class RefusesProvisioningOnceGranted : IAdmission
 }
 
 /// <summary>A tenant's member, granted at their login's first sign-in by the tenant's provider.</summary>
-[Operation("identity.provision_member", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+[Operation("identity.provision_member", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["tenant.outside_domains"])]
 public sealed record ProvisionMember(string Partition, string Subject, string ProviderKey) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Partition;
@@ -540,6 +570,10 @@ internal sealed class ProvisionMemberHandler(IMemberships memberships) : IOperat
 {
     public async Task<Result<Unit>> HandleAsync(ProvisionMember operation, OperationContext context, CancellationToken ct)
     {
+        if (ProvisionedSchemes.Outside.ContainsKey(operation.Partition))
+        {
+            return Error.Forbidden("tenant.outside_domains", "That address isn't at a domain the tenant has verified.");
+        }
         await ProvisionedSchemes.GrantAsync(memberships, operation.Partition, operation.Subject, ct);
         return Unit.Value;
     }

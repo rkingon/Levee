@@ -16,8 +16,10 @@ kept with no lifetime and apart from the app's operation, so two callbacks at on
 was lost, or one the app has since renamed make one effect, and a membership revoked later isn't granted again at the
 next sign-in. Identity's attaching the login and the app's write are two transactions: the attachment leaves the
 provisioning waiting in Identity's store, in the same transaction, and a write that fails leaves the person unsigned-in,
-sent again at their next sign-in or by the provider's sweep ([A first sign-in the app
-provisions](../sign-in.md#a-first-sign-in-the-app-provisions)).
+sent again at their next sign-in or by the provider's sweep. It runs before any client asks the app's decision, which
+may admit only members, so the write judges the sign-in itself (an address outside its tenant's verified domains): a
+refusal grants nothing, signs no one in, and leaves the login waiting, admitted once the tenant vouches ([A first sign-in
+the app provisions](../sign-in.md#a-first-sign-in-the-app-provisions)).
 
 `ProvisionedIn(partition, newWithoutAsking: true)` opts a scheme out of "new here, or add to an account?", sending its
 first sign-in straight down the path that makes a new account or keeps a guest's. Other schemes keep the choice. To add

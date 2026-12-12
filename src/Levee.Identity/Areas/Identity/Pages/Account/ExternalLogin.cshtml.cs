@@ -290,6 +290,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
                 {
                     SignedIn.Unpromoted or SignedIn.Lost => "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.",
                     SignedIn.Unprovisioned => "Your sign-in couldn't be finished just now, so you weren't signed in. Try again in a moment.",
+                    SignedIn.Unadmitted => "That sign-in isn't admitted here, so you weren't signed in.",
                     _ => "That account can't sign in yet.",
                 };
                 return Page();

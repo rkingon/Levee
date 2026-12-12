@@ -53,6 +53,20 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_tenants_provider_vouches_for_its_verified_domain_alone_asked_by_sign_in_alone()
+    {
+        var verified = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "ACME.example"), SignIn, Ct);
+        var outside = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "evil.example"), SignIn, Ct);
+        var noTenant = await Dispatcher.SendAsync(new SignOnVouches("sso-gone", "acme.example"), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new SignOnVouches("sso-0193", "acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+
+        Assert.True(verified.Value);
+        Assert.False(outside.Value);
+        Assert.False(noTenant.Value);
+        Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
+    }
+
+    [Fact]
     public async Task A_guests_work_becomes_its_members()
     {
         var guest = new Guest($"guest-{Guid.NewGuid():N}", "");
@@ -69,20 +83,24 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task A_first_sign_in_by_an_organizations_provider_makes_its_member_as_sign_in_alone()
+    public async Task A_first_sign_in_by_an_organizations_provider_makes_its_member_only_at_a_domain_it_verified()
     {
         var organization = $"org-{Guid.NewGuid():N}";
-        var person = new Person($"kim-{Guid.NewGuid():N}");
+        var (person, outsider) = (new Person($"kim-{Guid.NewGuid():N}"), new Person($"eve-{Guid.NewGuid():N}"));
         var founded = await Dispatcher.SendAsync(new KeepGuestWork(organization, $"owner-{Guid.NewGuid():N}"), SignIn, Ct);
 
-        var provisioned = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, person.Subject), SignIn, Ct);
-        var byPerson = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, person.Subject), person, Ct);
+        var provisioned = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, person.Subject, "sso-0193", "acme.example"), SignIn, Ct);
+        var outside = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, outsider.Subject, "sso-0193", "evil.example"), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new ProvisionSignOnMember(organization, person.Subject, "sso-0193", "acme.example"), person, Ct);
         var theirs = await Dispatcher.SendAsync(new MyTenants(), person, Ct);
+        var outsiders = await Dispatcher.SendAsync(new MyTenants(), outsider, Ct);
 
         Assert.True(founded.IsSuccess, founded.Error?.Message);
         Assert.True(provisioned.IsSuccess, provisioned.Error?.Message);
+        Outcomes.Failed(outside, ErrorKind.Forbidden, "sign_on.outside_domains");
         Assert.Equal((ErrorKind.Forbidden, "access.denied"), (byPerson.Error!.Kind, byPerson.Error.Code));
         Assert.Equal([new MyTenant(organization, "member")], theirs.Value);
+        Assert.Empty(outsiders.Value);
     }
 
     [Fact]

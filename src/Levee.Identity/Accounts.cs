@@ -45,6 +45,9 @@ internal enum SignedIn
     /// </summary>
     Unprovisioned,
 
+    /// <summary>The app's provisioning refused the login's sign-in (an address outside its tenant's domains): no one was signed in.</summary>
+    Unadmitted,
+
     /// <summary>
     /// Unpromoted, and never will be by this attempt: another's decided the guest, or it's gone. What this attempt attached is
     /// no one's, so the page takes it off; a decided attempt that only failed to finish keeps its credential for the sweep.
@@ -140,9 +143,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                 return SignedIn.Unpromoted;
             }
         }
-        if (provisions is not null && !await provisionings.SendAsync(user.Id, provisions.LoginProvider, provisions.ProviderKey, ct))
+        if (provisions is not null && await provisionings.SendAsync(user.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
         {
-            return SignedIn.Unprovisioned;
+            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var signedIn = await CookieAsync(http, user, method, login: login);
         if (existing && PendingLogin.Read(http) is { Subject: null } pending && await EstablishedAsync(user, ct))
@@ -200,9 +203,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return SignedIn.Unpromoted;
         }
         // After the promotion: a guest's credential is its own only once no other attempt can take it.
-        if (provisions is not null && !await provisionings.SendAsync(guest.Id, provisions.LoginProvider, provisions.ProviderKey, ct))
+        if (provisions is not null && await provisionings.SendAsync(guest.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
         {
-            return SignedIn.Unprovisioned;
+            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var promoted = await users.FindByIdAsync(guest.Id) ?? guest;
         await CookieAsync(http, promoted, method, login: login);

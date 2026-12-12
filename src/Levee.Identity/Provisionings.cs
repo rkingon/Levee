@@ -46,11 +46,11 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
     /// provisioned for no one, and one removed after waits for the record. A guest is provisioned only once it's promoted
     /// into itself, never while another's promotion could still take its credential.
     /// </summary>
-    public async Task<bool> SendAsync(string subject, string provider, string key, CancellationToken ct)
+    public async Task<ProvisionSent> SendAsync(string subject, string provider, string key, CancellationToken ct)
     {
         if (methods.Provisioning is not { } provisioner)
         {
-            return true;
+            return ProvisionSent.Done;
         }
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var waiting = await db.Database.SqlQuery<Waiting>($"""
@@ -59,7 +59,7 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
             """).ToListAsync(ct);
         if (waiting is not [var row])
         {
-            return true;
+            return ProvisionSent.Done;
         }
         var held = await db.Database.SqlQuery<string>($"""
             select l."UserId" as "Value" from identity."AspNetUserLogins" l
@@ -68,7 +68,7 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
             """).ToListAsync(ct);
         if (held.Count == 0 || !await EstablishedAsync(subject, ct))
         {
-            return false;
+            return ProvisionSent.Waiting;
         }
         var first = new FirstSignIn(row.Partition, subject, key, SignInEvidence.Read(row.Evidence) ?? new ExternalSignIn(provider, []));
         IOperation<Unit> operation;
@@ -78,20 +78,21 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
             if (operation.GetType() != provisioner.Operation || ((IScopedOperation)operation).ScopeKey != row.Partition)
             {
                 LogMisplaced(log, provisioner.Operation.Name, provider, row.Partition);
-                return false;
+                return ProvisionSent.Waiting;
             }
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
             // The app's own code, of one login: the rest of a sweep's still go.
             LogUnmade(log, e, provisioner.Operation.Name, subject, provider);
-            return false;
+            return ProvisionSent.Waiting;
         }
         var sent = await dispatcher.SendOnceAsync(operation, SignInCaller.Principal, row.Partition, Once(subject, provider, key), ct);
         if (sent is OnceSent.Failed failed)
         {
             LogFailed(log, provisioner.Operation.Name, subject, provider, failed.Error.Code, failed.Error.Message);
-            return false;
+            // The app's own judgment of this sign-in (an address outside its tenant's domains): it waits, sent again at the next.
+            return failed.Error.Kind == ErrorKind.Forbidden ? ProvisionSent.Refused : ProvisionSent.Waiting;
         }
         try
         {
@@ -106,9 +107,9 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
         {
             // Committed in the app and not recorded here: sent again, it's answered as done.
             LogUnrecorded(log, e, provisioner.Operation.Name, subject, provider);
-            return false;
+            return ProvisionSent.Waiting;
         }
-        return true;
+        return ProvisionSent.Done;
     }
 
     /// <summary>No guest, or one promoted into itself and not removed: a live guest's credentials are its promotion's to keep or take.</summary>
@@ -174,4 +175,17 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
 
     [LoggerMessage(LogLevel.Warning, "{Operation} for {Subject}'s {Provider} login committed and wasn't recorded here; sent again, it's answered as done.")]
     private static partial void LogUnrecorded(ILogger logger, Exception e, string operation, string subject, string provider);
+}
+
+/// <summary>What sending an account's login's provisioning came to.</summary>
+internal enum ProvisionSent
+{
+    /// <summary>Nothing waits: it's done, now or before, or the login isn't provisioned.</summary>
+    Done,
+
+    /// <summary>It waits: not sent, or not committed, or committed and not recorded here.</summary>
+    Waiting,
+
+    /// <summary>The app's write refused it (<see cref="ErrorKind.Forbidden"/>): nothing granted, and it waits for the next sign-in.</summary>
+    Refused,
 }

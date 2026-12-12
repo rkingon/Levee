@@ -397,6 +397,9 @@ sent under another, signs no one in, and the page says the sign-in didn't finish
 start made is never the source's, and a bound one is never again a scheme added at start's. A provider withdrawn between
 its callback and the person's choice (new here, or the account they confirm it on) attaches nothing.
 
+A tenant's provider vouches for the addresses at its tenant's domains where the app trusts it to
+([An invitation's first sign-in](#an-invitations-first-sign-in)).
+
 The prefix `/signin-external/` is Levee's: a name there that resolves to nothing goes back to Login, never to another
 handler. Where a source is declared, ASP.NET's scheme registry takes nothing as the app runs: a scheme added then would be
 one replica's until it restarts, so it's refused.
@@ -415,10 +418,11 @@ account, confirmed there ([An external login added to an account](#an-external-l
 <!-- snippet: provisioned-sign-in -->
 ```csharp
 // A person signing in by their organization's provider made its member: sent by Levee as the system, in the organization's
-// partition, once for each account and login, at the first sign-in after the login is theirs.
+// partition, once for each account and login, at the first sign-in after the login is theirs, before any client asks the
+// sign-in decision. So it judges the sign-in as the decision would: the domain of the address the provider answered.
 [Operation("sign_on.member", "sign-in", Summary = "Makes a person signing in by their organization's provider its member.", Internal = true,
-    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
-public sealed record ProvisionSignOnMember(string Organization, string Subject) : IOperation<Unit>, IScopedOperation
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["sign_on.outside_domains"])]
+public sealed record ProvisionSignOnMember(string Organization, string Subject, string Scheme, string? Domain) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Organization;
 }
@@ -427,11 +431,17 @@ public sealed record ProvisionSignOnMember(string Organization, string Subject) 
 
 <!-- snippet: provisioned-sign-in-handler -->
 ```csharp
-internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+internal sealed class ProvisionSignOnMemberHandler(ISignOnProviders providers, IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
 {
-    // Never sent again for the same login, so a member the organization removes later stays removed.
+    // A provider answering an address outside its organization's verified domains is refused, granting nothing: the login
+    // waits, so the organization verifying that domain admits them at their next sign-in. Never sent again once it's granted,
+    // so a member the organization removes later stays removed.
     public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
     {
+        if (operation.Domain is not { } domain || !await providers.VerifiedAsync(operation.Scheme, domain, ct))
+        {
+            return Error.Forbidden("sign_on.outside_domains", "That address isn't at a domain this organization has verified.");
+        }
         await memberships.GrantAsync(operation.Subject, "member", ct);
         return Unit.Value;
     }
@@ -442,13 +452,15 @@ internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : I
 <!-- snippet: provisioned-schemes -->
 ```csharp
 // Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
-// asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie.
+// asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, given
+// the domain of the address the provider answered.
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
     .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
     .ExternalLogins(name => new ReadSignOnProvider(name),
         (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
             .ProvisionedIn(provider.Organization, newWithoutAsking: true))
-    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
+    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject, first.Login.Provider,
+        first.Login.Claims.FirstOrDefault(c => c.Type == ClaimTypes.Email)?.Value is { } email ? email[(email.LastIndexOf('@') + 1)..] : null)));
 ```
 <!-- end-snippet -->
 
@@ -463,6 +475,13 @@ their next sign-in, or by [the provider's sweep](#the-providers-sweep) once it h
 the Logins page or confirmed on an account is provisioned too, the person already signed in. A guest's login is
 provisioned once its promotion has finished, never before, and a login removed while its write is in flight waits for it.
 The same login attached again to the same account is provisioned where it first was, or not again.
+
+It runs at the provider's sign-in, before any client asks the app's decision (`Decides` is asked as a client is signed
+into, and may admit only members, so the membership has to be there first). So the write judges the sign-in as the
+decision would: given the domain of the address the provider answered, the example above refuses one outside its
+organization's verified domains (`ErrorKind.Forbidden`), granting nothing. A refusal signs no one in, the page saying the
+sign-in isn't admitted here, and the login's provisioning waits: the organization verifying that domain admits them at
+their next sign-in. Any other failure is the "try again" above.
 
 Only a supplied scheme is provisioned: one added at start is bound to no partition. A partition holding `:` names a scope
 within one, and `ProvisionedIn` throws; a scheme answered provisioned where no `Provisions` is declared resolves to nothing,
@@ -732,11 +751,12 @@ page, plain, and the first sign-in through it lands the person in the tenant:
 - **Someone whose provider vouches for it** signs in with that login, where the app trusts that provider to: the
   invitation is theirs.
 
-A provider vouches for an email only where the app says it may, per scheme, and how its answer vouches is the app's to
-say. The address is matched by an invitation and by the platform's staff grants ([above](#staff-granted-by-the-platform)),
-an address's or its domain's, and nothing else: it never finds an account, signs anyone in by a code or links a login,
-and it isn't the account's confirmed address, which only a code makes. So a provider trusted to vouch for a domain's
-mailboxes makes staff of whoever it vouches for there, where the platform grants staff that domain.
+A provider vouches for an email only where the app says it may (per scheme added at start, once for those it supplies),
+and how its answer vouches is the app's to say. The address is matched by an invitation and by the platform's staff
+grants ([above](#staff-granted-by-the-platform)), an address's or its domain's, and nothing else: it never finds an
+account, signs anyone in by a code or links a login, and it isn't the account's confirmed address, which only a code
+makes. So a provider trusted to vouch for a domain's mailboxes makes staff of whoever it vouches for there, where the
+platform grants staff that domain.
 
 <!-- snippet: vouched-email -->
 ```csharp
@@ -769,6 +789,63 @@ attachment (a ticket's time is whole seconds) and disagrees vouches for nothing.
 names one provider for good (Identity's logins are keyed by it), so a different provider is a new scheme. Two accounts
 can each be vouched for the same address (one by a code and one by a provider, or two providers): trusting a provider is
 letting it say who an invitation is for.
+
+A tenant's own provider ([supplied as the app runs](#external-logins-the-app-supplies)) vouches as its tenant does: for
+the addresses at the domains that tenant has verified, which is the app's data. One trust covers every such scheme,
+`EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)`: the first reads the address the provider's last
+answer says, as the per-scheme delegate does; the second makes the app's internal read, which Levee sends as the system
+each time the addresses are read and which answers whether that scheme vouches for that address now:
+
+<!-- snippet: supplied-vouch-read -->
+```csharp
+// Whether a tenant's provider vouches for addresses at a domain: its tenant has verified that domain. Asked by Levee as the
+// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read. The
+// domain alone, so nothing of the mailbox is kept.
+[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true, Unscoped = true)]
+public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-vouch-handler -->
+```csharp
+internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperationHandler<SignOnVouches, bool>
+{
+    public async Task<Result<bool>> HandleAsync(SignOnVouches operation, OperationContext context, CancellationToken ct) =>
+        await providers.VerifiedAsync(operation.Scheme, operation.Domain, ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-vouched-email -->
+```csharp
+// One trust for every tenant's provider: the address its answer says is verified (the flag and the email of one
+// identity), at a domain its own tenant has verified, judged each time an invitation or a staff grant is matched.
+// It never finds or confirms an account.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .ExternalLogins(name => new ReadSignOnProvider(name),
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId))
+    .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
+        (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
+```
+<!-- end-snippet -->
+
+It's judged from the login's own scheme, the provider's last answer kept with the login and the tenant's trust as the read
+answers it then, so a domain no longer verified vouches for nothing from the next read, with no sign-in between. A scheme
+with no tenant, a read that fails, an address outside the tenant's domains, or a name that no longer resolves to the
+provider its login was made with (withdrawn, or answered by another issuer) vouches for nothing. What's vouched is
+`Vouched`, never `Confirmed`, matched as any vouched address is and by nothing else. The read is internal, a read and
+never `[Cached]`, of no one's scope or in the scope its scheme says, granted to `levee.identity`; it answers whether, never
+the address, and one that takes the whole address rather than its domain marks it `[property: Personal]`. A write at a parent's level can't send it, so a person's
+addresses read there, where a supplied login would be judged, are refused, with the fix in the log.
+
+Vouching refuses no sign-in. A scheme the app provisions has its write judge it first ([A first sign-in the app
+provisions](#a-first-sign-in-the-app-provisions)). Refusing one whose answer is outside its tenant's domains is the app's admission: its
+`Decides` ([above](#staff-and-who-signs-into-which-web)) reads the login's scheme and claims (`attempt.Login`) against that
+tenant's domains and answers `SignInAs.Refused`, so the person reaches no client and is issued no token, and the web
+answers its page for `access_denied`. A refusal of the provider's answer in its token's validation (`context.Fail` in the
+`OnTokenValidated` of every OpenID Connect handler's `Events`) is a page as well: the sign-in didn't finish, and no one is
+signed in.
 
 An app on [an external provider](#an-external-provider) reads them from its own caller instead
 ([Security](security.md#verified-addresses)).

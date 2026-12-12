@@ -73,6 +73,9 @@ internal sealed class SignedOutHandler : IOperationHandler<SignedOut, Unit>
 public interface ISignOnProviders
 {
     Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct);
+
+    /// <summary>Whether the tenant whose provider <paramref name="scheme"/> is has verified <paramref name="domain"/>; false where there's none.</summary>
+    Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct);
 }
 
 // begin-snippet: supplied-scheme-handler
@@ -83,12 +86,26 @@ internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IO
 }
 // end-snippet
 
-// begin-snippet: provisioned-sign-in-handler
-internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+// begin-snippet: supplied-vouch-handler
+internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperationHandler<SignOnVouches, bool>
 {
-    // Never sent again for the same login, so a member the organization removes later stays removed.
+    public async Task<Result<bool>> HandleAsync(SignOnVouches operation, OperationContext context, CancellationToken ct) =>
+        await providers.VerifiedAsync(operation.Scheme, operation.Domain, ct);
+}
+// end-snippet
+
+// begin-snippet: provisioned-sign-in-handler
+internal sealed class ProvisionSignOnMemberHandler(ISignOnProviders providers, IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+{
+    // A provider answering an address outside its organization's verified domains is refused, granting nothing: the login
+    // waits, so the organization verifying that domain admits them at their next sign-in. Never sent again once it's granted,
+    // so a member the organization removes later stays removed.
     public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
     {
+        if (operation.Domain is not { } domain || !await providers.VerifiedAsync(operation.Scheme, domain, ct))
+        {
+            return Error.Forbidden("sign_on.outside_domains", "That address isn't at a domain this organization has verified.");
+        }
         await memberships.GrantAsync(operation.Subject, "member", ct);
         return Unit.Value;
     }
