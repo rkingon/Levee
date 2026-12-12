@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Web;
 using Levee.Identity;
+using Levee.Testing;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
@@ -40,6 +41,14 @@ public sealed partial class IdentityHostTests
         /// <summary>Every client secret a token request carried, in its body or its Basic credential.</summary>
         public ConcurrentQueue<string> Secrets { get; } = new();
 
+        /// <summary>Where its discovery says its token endpoint is, when not under its authority.</summary>
+        public string? TokenAt { get; set; }
+
+        /// <summary>A token request's answer in place of a token: its status, and its body given what was posted.</summary>
+        public (HttpStatusCode Status, Func<string, string> Body)? TokenAnswer { get; set; }
+
+        private string TokenEndpoint => TokenAt ?? Authority + "token";
+
         /// <summary>The person signs in at the provider as <paramref name="subject"/>: where it sends the browser back.</summary>
         public string Approve(HttpResponseMessage challenged, string subject)
         {
@@ -61,7 +70,7 @@ public sealed partial class IdentityHostTests
                 {
                     ["issuer"] = issuer,
                     ["authorization_endpoint"] = Authority + "authorize",
-                    ["token_endpoint"] = Authority + "token",
+                    ["token_endpoint"] = TokenEndpoint,
                     ["jwks_uri"] = Authority + "jwks",
                     ["response_types_supported"] = new[] { "code" },
                     ["subject_types_supported"] = new[] { "public" },
@@ -73,9 +82,10 @@ public sealed partial class IdentityHostTests
                 var key = _rsa.ExportParameters(false);
                 return Json(new { keys = new[] { new { kty = "RSA", use = "sig", kid = "k1", alg = "RS256", n = Base64UrlEncoder.Encode(key.Modulus), e = Base64UrlEncoder.Encode(key.Exponent) } } });
             }
-            if (url == Authority + "token")
+            if (url == TokenEndpoint)
             {
-                var form = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(Ct));
+                var posted = await request.Content!.ReadAsStringAsync(Ct);
+                var form = HttpUtility.ParseQueryString(posted);
                 if (form["client_secret"] is { } secret)
                 {
                     Secrets.Enqueue(secret);
@@ -83,6 +93,10 @@ public sealed partial class IdentityHostTests
                 if (request.Headers.Authorization is { } basic)
                 {
                     Secrets.Enqueue(basic.ToString());
+                }
+                if (TokenAnswer is var (status, body))
+                {
+                    return new HttpResponseMessage(status) { Content = new StringContent(body(posted), System.Text.Encoding.UTF8, "application/json") };
                 }
                 if (!_codes.TryRemove(form["code"]!, out var granted))
                 {
@@ -114,11 +128,26 @@ public sealed partial class IdentityHostTests
         private static HttpResponseMessage Json(object body) => new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
     }
 
-    /// <summary>The providers' network: each answers what's under its own authority.</summary>
-    private sealed class ProviderNet(params FakeProvider[] providers) : HttpMessageHandler
+    /// <summary>
+    /// The providers' network, reached as a supplied scheme's backchannel reaches it: each destination vetted by the address the
+    /// test's resolver answers for it, as the guarded transport's connection is; each provider answering what's under its own authority.
+    /// </summary>
+    private sealed class ProviderNet(EndpointGuard guard, bool localhost, params FakeProvider[] providers) : HttpMessageHandler
     {
+        /// <summary>Every address that reached the network, past the guard.</summary>
+        public static readonly ConcurrentQueue<string> Reached = new();
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            try
+            {
+                await guard.VetAsync(request.RequestUri!.IdnHost, localhost, cancellationToken);
+            }
+            catch (DestinationRefusedException refused)
+            {
+                throw new HttpRequestException(HttpRequestError.ConnectionError, "Refused as it connected (a test's network).", refused);
+            }
+            Reached.Enqueue(request.RequestUri.AbsoluteUri);
             foreach (var provider in providers)
             {
                 if (await provider.AnswerAsync(request) is { } answered)
@@ -155,23 +184,33 @@ public sealed partial class IdentityHostTests
 
     private static string SchemeName() => "sso-" + Guid.NewGuid().ToString("N")[..12];
 
-    private static void Supply(string name, FakeProvider provider, string client = "levee-app", bool listed = false)
+    private static void Supply(string name, FakeProvider provider, string client = "levee-app", bool listed = false, bool confidential = false)
     {
-        SuppliedSchemes.Answers[name] = new SuppliedProvider(name, $"Single sign-on {name}", provider.Authority, client);
+        SuppliedSchemes.Answers[name] = new SuppliedProvider(name, $"Single sign-on {name}", provider.Authority, client, confidential);
         if (listed)
         {
             SuppliedSchemes.Listed[name] = true;
         }
     }
 
-    private static ExternalScheme Scheme(SuppliedProvider provider) => new(provider.Name, provider.DisplayName, new Uri(provider.Issuer), provider.ClientId);
+    private static ExternalScheme Scheme(SuppliedProvider provider) =>
+        new(provider.Name, provider.DisplayName, new Uri(provider.Issuer), provider.ClientId) { Confidential = provider.Confidential };
 
     private static void Supplied(SignInMethods m) => Codes(m.ExternalLogins(name => new ReadSuppliedScheme(name), (SuppliedProvider p) => Scheme(p), () => new ListedSuppliedSchemes()));
 
-    private static Action<IServiceCollection> Reaching(DirectoryInfo keys, params FakeProvider[] providers) => services =>
+    private static Action<IServiceCollection> Reaching(DirectoryInfo keys, params FakeProvider[] providers) => Reaching(keys, _ => { }, providers);
+
+    /// <summary>The providers' network, each provider's host a public address, and what else <paramref name="resolves"/> says.</summary>
+    private static Action<IServiceCollection> Reaching(DirectoryInfo keys, Action<EndpointResolver> resolves, params FakeProvider[] providers) => services =>
     {
         services.AddDataProtection().PersistKeysToFileSystem(keys);
-        services.ConfigureAll<OpenIdConnectOptions>(o => o.BackchannelHttpHandler = new ProviderNet(providers));
+        var resolver = services.AddLeveeEndpointResolver();
+        foreach (var provider in providers)
+        {
+            resolver.Resolves(new Uri(provider.Authority).IdnHost, "93.184.216.34");
+        }
+        resolves(resolver);
+        services.AddSingleton(s => new SuppliedSchemeWire(localhost => new ProviderNet(s.GetRequiredService<EndpointGuard>(), localhost, providers)));
     };
 
     private static DirectoryInfo Keys() => Directory.CreateTempSubdirectory("levee-keys-");
@@ -631,7 +670,7 @@ public static class SuppliedSchemes
 }
 
 /// <summary>A tenant's provider as the app's table keeps it, by its row's own name.</summary>
-public sealed record SuppliedProvider(string Name, string DisplayName, string Issuer, string ClientId);
+public sealed record SuppliedProvider(string Name, string DisplayName, string Issuer, string ClientId, bool Confidential = false);
 
 /// <summary>A provider read in the scope its name is a tenant's, as a module's table is.</summary>
 [Operation("identity.supplied_scheme", "sign-in", Internal = true)]

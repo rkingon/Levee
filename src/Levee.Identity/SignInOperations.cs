@@ -162,6 +162,10 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         }
         if (methods.Source is { } source)
         {
+            if (methods.Localhost && services.GetService<IHostEnvironment>() is { } environment && !environment.IsDevelopment())
+            {
+                throw new InvalidOperationException(SignInChecks.LocalhostOutsideDevelopment.Format(environment.EnvironmentName));
+            }
             // Asked wherever a scheme is needed, so a kept answer would outlive a provider withdrawn or replaced.
             Held(catalog, known, source.Operation, "o.SignIn.ExternalLogins", "an internal read, never [Cached]: of no one's scope, Unscoped = true, or an IScopedOperation in the scope its name says",
                 d => !d.Platform && !d.CallerScoped && d.ReadOnly && d.Cached is null, source.Answer);
@@ -251,6 +255,10 @@ internal static class SignInChecks
     public static readonly StartupCheck GuestsUnverifiable = new(Area,
         "AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. "
         + "Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).");
+
+    public static readonly StartupCheck LocalhostOutsideDevelopment = new(Area,
+        "AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is {0}: a tenant's provider "
+        + "reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).");
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "

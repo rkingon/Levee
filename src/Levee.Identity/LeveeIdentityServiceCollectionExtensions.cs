@@ -27,7 +27,7 @@ namespace Levee.Identity;
     Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup.",
     Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host",
     Doc = "docs/sign-in.md")]
-public static class LeveeIdentityServiceCollectionExtensions
+public static partial class LeveeIdentityServiceCollectionExtensions
 {
     /// <summary>
     /// The scheme every request authenticates with by default: Identity's own pages by its cookie, everything else (an
@@ -219,6 +219,9 @@ public static class LeveeIdentityServiceCollectionExtensions
         {
             services.Replace(ServiceDescriptor.Singleton<IAuthenticationSchemeProvider, SuppliedSchemeProvider>());
             services.TryAddSingleton<SuppliedSchemeOptions>();
+            services.TryAddSingleton<IEndpointResolver, DnsEndpointResolver>();
+            services.TryAddSingleton<EndpointGuard>();
+            services.TryAddSingleton(provider => new SuppliedSchemeWire(localhost => GuardedTransport.Make(provider.GetRequiredService<EndpointGuard>(), localhost)));
             // What AddOpenIdConnect adds at start, for handlers whose options are built as the app runs.
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
         }

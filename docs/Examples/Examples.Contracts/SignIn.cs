@@ -54,5 +54,6 @@ public sealed record SignedOut(string Subject, string Session) : IOperation<Unit
 [Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true, Unscoped = true)]
 public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>;
 
-public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId);
+// Confidential where the tenant entered its client secret, which stays sealed on the provider's row and is never answered.
+public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId, bool Confidential = false);
 // end-snippet

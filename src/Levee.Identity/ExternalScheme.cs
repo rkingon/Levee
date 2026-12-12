@@ -18,4 +18,17 @@ namespace Levee.Identity;
 /// are this issuer's for good.
 /// </param>
 /// <param name="ClientId">The app's client id at the provider.</param>
-public sealed record ExternalScheme(string Name, string DisplayName, Uri Authority, string ClientId);
+[Brief("Signing people in, in production (a password, a passkey, an external login)",
+    Shape = "A [Credential] record (string Issuer, [property: Secret] string Secret) as Sealed<T>? on the provider's root, its key the scheme's name; services.AddLeveeSchemeSecrets<YourRoot, YourCredential>(r => r.Client, c => c.Issuer, c => c.Secret) in Composition; the Host's answer new ExternalScheme(...) { Confidential = true }. Never the secret in a read's answer.",
+    Index = "a tenant's provider's secret: `AddLeveeSchemeSecrets<TRoot, TCredential>`",
+    Doc = "docs/sign-in.md#Its client secret")]
+public sealed record ExternalScheme(string Name, string DisplayName, Uri Authority, string ClientId)
+{
+    /// <summary>
+    /// Whether the app is a confidential client there: its client secret, sealed on the provider's row
+    /// (<see cref="LeveeIdentityServiceCollectionExtensions.AddLeveeSchemeSecrets{TRoot, TCredential}"/>), is sent with the code's
+    /// redemption, and nowhere else. Its <see cref="Name"/> is then that row's key, a <see cref="Guid"/> as <c>"D"</c> writes it.
+    /// False, the default: a public client, PKCE alone.
+    /// </summary>
+    public bool Confidential { get; init; }
+}

@@ -120,6 +120,9 @@ internal sealed record SealedRead(Type Root, SealedSlot Slot, byte[]? Ciphertext
 internal interface ISealedRows
 {
     Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct);
+
+    /// <summary>Why <paramref name="root"/>'s <paramref name="column"/> isn't a sealed column <see cref="ReadAsync"/> reads, or null: what a start checks a declared one against.</summary>
+    string? Unmapped(Type root, string column);
 }
 
 /// <summary>The key ring a sealed credential is opened with, outside Levee's core: Data Protection's.</summary>
