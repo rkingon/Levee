@@ -143,6 +143,7 @@ public sealed class HostPartTests
     // A collection of itself, or of one that grows with each element, holds no principal however far it's read.
     [InlineData("public sealed class Nodes : System.Collections.Generic.List<Nodes>; public sealed class InvoicesController { public int Sweep(Nodes nodes) => nodes.Count; }", false)]
     [InlineData("public class Rows<T> : System.Collections.Generic.List<Rows<T[]>>; public sealed class InvoicesController { public int Sweep(Rows<int> rows) => rows.Count; }", false)]
+    [InlineData("public delegate Next Next(); public sealed class InvoicesController { public int Sweep(System.Collections.Generic.List<Next> next) => next.Count; }", false)]
     // Not routed: a method MVC is told isn't an action or a handler, a page's method that isn't a handler, a class that isn't a controller.
     [InlineData("public sealed class InvoicesController : Microsoft.AspNetCore.Mvc.ControllerBase { [Microsoft.AspNetCore.Mvc.NonAction] public string Named(Principal caller) => caller.Subject; }", false)]
     [InlineData("[Microsoft.AspNetCore.Mvc.NonController] public sealed class InvoicesController { public string Named(Principal caller) => caller.Subject; }", false)]

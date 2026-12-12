@@ -318,39 +318,40 @@ public sealed partial class CodeRules
     /// </summary>
     private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
 
-    // Type arguments only shrink; an element type can grow (Rows<T> : List<Rows<T[]>>), so a generic definition's elements are
-    // expanded once on a path, its type arguments still read.
+    // Type arguments only shrink; what a delegate returns or a collection holds can grow (Rows<T> : List<Rows<T[]>>) or be
+    // itself (delegate Next Next()), so each generic definition is expanded once on a path, its type arguments still read.
     private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, HashSet<ISymbol> expanding)
     {
         switch (type)
         {
             case INamedTypeSymbol named when Derives(named.OriginalDefinition, "Levee.Principal"):
                 return named;
-            case INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke }:
-                return invoke.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
-                    .Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null);
+            case INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } named:
+                return Expanded(named, expanding, invoke.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType));
             case INamedTypeSymbol named:
-                if (named.TypeArguments.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null) is { } argument)
-                {
-                    return argument;
-                }
-                if (!expanding.Add(named.OriginalDefinition))
-                {
-                    return null;
-                }
-                try
-                {
-                    return named.AllInterfaces.Where(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T)
-                        .Select(i => HeldPrincipal(i.TypeArguments[0], expanding)).FirstOrDefault(p => p is not null);
-                }
-                finally
-                {
-                    expanding.Remove(named.OriginalDefinition);
-                }
+                return named.TypeArguments.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null)
+                    ?? Expanded(named, expanding, named.AllInterfaces
+                        .Where(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T).Select(i => i.TypeArguments[0]));
             case IArrayTypeSymbol array:
                 return HeldPrincipal(array.ElementType, expanding);
             default:
                 return null;
+        }
+    }
+
+    private static INamedTypeSymbol? Expanded(INamedTypeSymbol named, HashSet<ISymbol> expanding, IEnumerable<ITypeSymbol> held)
+    {
+        if (!expanding.Add(named.OriginalDefinition))
+        {
+            return null;
+        }
+        try
+        {
+            return held.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null);
+        }
+        finally
+        {
+            expanding.Remove(named.OriginalDefinition);
         }
     }
 }

@@ -81,7 +81,7 @@ internal static class WebChecks
         "{0} is a fragment ([Fragment(\"{1}\")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: {2} Fix: write "
         + "it as routing reads it, literal segments and {{name}} or {{name:constraint}} ones, each constraint one routing knows (int, guid, "
         + "alpha, min(1), length(1,64)) given the arguments it takes, or your own registered before builder.Build(): "
-        + "builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<YourConstraint>(\"your-name\")).");
+        + "builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>(\"<your-name>\")).");
 
     public static readonly StartupCheck FragmentFieldUnbound = new(Area,
         "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no field of a form "

@@ -721,6 +721,8 @@ public sealed partial class RuleTests
             public Task<Result<int>> TallyAsync(Principal caller, CancellationToken ct) => dispatcher.SendAsync(new TallyAllNotes(), caller, ct);
         }
         """, false)]
+    // A collection of a delegate that hands back itself holds no principal however far it's read.
+    [InlineData("Application", "public delegate Next Next(); internal sealed class Callbacks : System.Collections.Generic.List<Next>; internal sealed class Holder(Callbacks callbacks) { public int Count => callbacks.Count; }", false)]
     [InlineData("Kernel", "public sealed record Member(string Subject, string Tenant) : Principal(Subject);", false)]
     [InlineData("Composition", "internal sealed class Runtime(Dispatcher dispatcher, SystemPrincipal system) { public object Hold => (dispatcher, system); }", false)]
     public async Task Only_where_the_app_composes_is_a_principal_held(string role, string code, bool refused)
