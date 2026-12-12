@@ -18,9 +18,18 @@ internal static class FragmentEndpoints
 {
     private const BindingFlags Declared = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
-    public static void Map(IEndpointRouteBuilder app, Assembly web) => Map(app, Fragments(web));
+    public static void Map(IEndpointRouteBuilder app, Assembly web) => Map(app, () => Fragments(web));
 
-    internal static void Map(IEndpointRouteBuilder app, IEnumerable<Type> fragments)
+    internal static FragmentSource Map(IEndpointRouteBuilder app, IEnumerable<Type> fragments) => Map(app, () => fragments);
+
+    internal static FragmentSource Map(IEndpointRouteBuilder app, Func<IEnumerable<Type>> fragments)
+    {
+        var source = new FragmentSource(app.ServiceProvider, fragments);
+        app.DataSources.Add(source);
+        return source;
+    }
+
+    internal static void MapEach(IEndpointRouteBuilder app, IEnumerable<Type> fragments)
     {
         foreach (var type in fragments)
         {

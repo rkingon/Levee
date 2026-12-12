@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Reflection;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
@@ -20,8 +19,6 @@ namespace Levee.Web;
     Doc = "docs/web.md#Fragments")]
 public abstract class Fragment<TData> : ComponentBase where TData : notnull
 {
-    private static readonly ConcurrentDictionary<Type, bool> Posts = new();
-
     private Task? _loading;
     private TData? _data;
     private bool _loaded;
@@ -97,7 +94,7 @@ public abstract class Fragment<TData> : ComponentBase where TData : notnull
             LeveeLoad?.Loaded(GetType(), _data);
             return;
         }
-        if (loaded.Error is { Kind: ErrorKind.Validation } refused && Http is not null && Posts.GetOrAdd(GetType(), IsPost))
+        if (loaded.Error is { Kind: ErrorKind.Validation } refused && Http is not null && IsPost(GetType()))
         {
             Refused = Http.Refuse(refused);
             return;
