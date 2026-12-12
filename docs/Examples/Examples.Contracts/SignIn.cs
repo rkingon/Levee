@@ -71,3 +71,15 @@ public sealed record RouteSignInAddress([property: Personal] string Address) : I
 [Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true, Unscoped = true)]
 public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>;
 // end-snippet
+
+// begin-snippet: provisioned-sign-in
+// A person signing in by their organization's provider made its member: sent by Levee as the system, in the organization's
+// partition, once for each account and login, at the first sign-in after the login is theirs, before any client asks the
+// sign-in decision. So it judges the sign-in as the decision would: the domain of the address the provider answered.
+[Operation("sign_on.member", "sign-in", Summary = "Makes a person signing in by their organization's provider its member.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent, Errors = ["sign_on.outside_domains"])]
+public sealed record ProvisionSignOnMember(string Organization, string Subject, string Scheme, string? Domain) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Organization;
+}
+// end-snippet

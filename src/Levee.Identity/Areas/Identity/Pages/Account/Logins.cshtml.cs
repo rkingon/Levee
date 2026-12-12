@@ -11,7 +11,7 @@ namespace Levee.Identity.Pages.Account;
 /// by verifying.
 /// </summary>
 internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, LoginEvidence evidence,
-    ExternalSchemes schemes)
+    ExternalSchemes schemes, Provisionings provisionings)
     : PageModel
 {
     public IReadOnlyList<UserLoginInfo> Logins { get; private set; } = [];
@@ -63,11 +63,21 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return await ShowAsync("That provider isn't offered here now, so the login wasn't added.");
         }
+        // Taken only where it's kept: the same login attached to this account before keeps what it first said.
+        var said = provisionings.Provisioned(scheme) && !await provisionings.RecordedAsync(user.Id, scheme.Name, info.ProviderKey, HttpContext.RequestAborted)
+            ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims)
+            : null;
+        if (said is not null && SignInEvidence.TooLarge(said))
+        {
+            return await ShowAsync($"That {scheme.DisplayName} login said more than can be kept here, so it wasn't added.");
+        }
         var login = new UserLoginInfo(info.LoginProvider, info.ProviderKey, scheme.DisplayName);
-        if (!await accounts.AttachAsync(user, scheme, login, evidence.Answer(info), HttpContext.RequestAborted))
+        if (!await accounts.AttachAsync(user, scheme, login, evidence.Answer(info), HttpContext.RequestAborted, said))
         {
             return await ShowAsync($"That {scheme.DisplayName} login is another account's, so it wasn't added.");
         }
+        // Already signed in: a provisioning that fails here is sent again at the login's next sign-in, or by the sweep.
+        await provisionings.SendAsync(user.Id, login.LoginProvider, login.ProviderKey, HttpContext.RequestAborted);
         return RedirectToPage();
     }
 

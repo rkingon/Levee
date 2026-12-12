@@ -33,6 +33,8 @@ public sealed class SignInMethods
 
     internal GuestPromoter? Guest { get; private set; }
 
+    internal Provisioner? Provisioning { get; private set; }
+
     internal SignInDecider? Decider { get; private set; }
 
     internal ClientAdmitter? ClientAdmission { get; private set; }
@@ -227,6 +229,22 @@ public sealed class SignInMethods
     }
 
     /// <summary>
+    /// What a login's first sign-in makes, for a scheme the app supplies provisioned in a partition
+    /// (<see cref="ExternalScheme.ProvisionedIn"/>): <paramref name="provision"/> makes the app's internal, idempotent write in
+    /// that partition (a tenant's membership, <c>IMemberships.GrantAsync(first.Subject, ...)</c>), which Levee sends as the
+    /// system once Identity holds the account's login, before the person's cookie is issued. It's sent until it commits,
+    /// done once for that account and login for good, recorded in its own transaction: two callbacks at once, or one sent
+    /// again after the first's answer was lost, make one effect, and what the app revokes later isn't granted again at the
+    /// next sign-in.
+    /// </summary>
+    public SignInMethods Provisions<TOperation>(Func<FirstSignIn, TOperation> provision) where TOperation : IOperation<Unit>, IScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(provision);
+        Provisioning = new(typeof(TOperation), first => provision(first));
+        return this;
+    }
+
+    /// <summary>
     /// Who signs into which of the app's clients, and as what: <paramref name="decide"/> makes the app's internal, unscoped
     /// read from each attempt, which Levee sends as the system and which answers <see cref="SignInAs"/>. It's asked as a
     /// person or a guest signs into a client (authorizing, approving a device) and again for every token issued (the code
@@ -318,6 +336,8 @@ public sealed class SignInMethods
     internal sealed record AddressRouter(Type Operation, Func<string, IOperation<string?>> Make);
 
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
+
+    internal sealed record Provisioner(Type Operation, Func<FirstSignIn, IOperation<Unit>> Make);
 }
 
 /// <summary>A provider sign-in a person ended by signing out: whose, and the session (<c>sid</c>) every token of it carried.</summary>
@@ -332,6 +352,14 @@ public sealed record SignInCode(string Address, string Code, DateTimeOffset Expi
 /// verified address or credential already belonged to).
 /// </summary>
 public sealed record GuestPromotion(string Partition, string Member);
+
+/// <summary>
+/// A login's first sign-in, as the app's provisioning (<see cref="SignInMethods.Provisions{TOperation}"/>) is sent it:
+/// <see cref="Partition"/> the one its scheme is provisioned in, where the operation runs; <see cref="Subject"/> the account
+/// that holds the login; <see cref="ProviderKey"/> the provider's subject; and <see cref="Login"/> what the provider answered
+/// at the sign-in that attached it, its <c>Provider</c> the scheme's name. The same at every send for that account and login.
+/// </summary>
+public sealed record FirstSignIn(string Partition, string Subject, string ProviderKey, ExternalSignIn Login);
 
 /// <summary>
 /// A person or a guest signing into one of the app's clients, as the app's decision (<see cref="SignInMethods.Decides{TOperation}"/>)
