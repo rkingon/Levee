@@ -58,7 +58,6 @@ public static class ExamplesComposition
         services.AddTelnyxInbox(); // the platform's number on Telnyx, signed with Ed25519
         services.AddAcmeChatInbox(); // a tenant's chat, pushed over a socket held open
         services.AddRestoreLog(); // a record that outlives its operation's rollback
-        services.AddSingleton<IAccessGrants, SingleSignOnGrants>(); // a module's grants, for its own words
         services.AddOperatorAdmission(); // an operator's credential, held to the operators the platform keeps
         services.AddCredentialOpeningsLog(); // every open of a tenant's sealed credential, off the send's path
         services.AddScoped<IJobPrincipals, JobMembers>(); // a member's job runs as that member

@@ -119,6 +119,18 @@ public sealed class OnboardingTests(PipelineFixture pipeline)
         Assert.NotSame(one.ServiceProvider.GetRequiredService<DbContext>(), other.ServiceProvider.GetRequiredService<DbContext>());
     }
 
+    [Fact]
+    public async Task The_Host_maps_the_modules_Host_part_its_callers_made_as_every_requests_and_sent_through_the_pipeline()
+    {
+        using var http = pipeline.Host.CreateClient(new() { AllowAutoRedirect = false });
+
+        // Signed in as no one, the Host's mapping makes an anonymous caller, and the app's policy refuses it the module's write.
+        var started = await http.PostAsync($"/onboarding/acme/checklists/{Guid.CreateVersion7()}", null, Ct);
+
+        Assert.Equal(System.Net.HttpStatusCode.Forbidden, started.StatusCode);
+        Assert.Contains("\"code\":\"access.denied\"", await started.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
     /// <summary>The module's table as a model maps it: its name, key, each column's name and store type, and its declared isolation.</summary>
     private static string Mapping(IModel model)
     {

@@ -35,6 +35,9 @@ Projections:
 </Project>
 ```
 
+A module (billing, a tenant's sign-in) is projects of these roles, composed by one reference, its pages a Host part
+(`<LeveeRole>HostPart</LeveeRole>`) a Host alone references and maps ([A module](modules.md)).
+
 Kernel, Contracts, Domain and Application reference nothing outside the app but the BCL,
 `Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008), or a pure package (no I/O, no framework) allowed by name or
 prefix:

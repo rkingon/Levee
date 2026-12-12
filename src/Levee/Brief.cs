@@ -7,10 +7,10 @@ namespace Levee;
 /// </summary>
 /// <param name="need">What the app needs, in its own words, not Levee's: "An edit two people may make at once". Briefs
 /// naming the same need are listed together, Levee's and the app's.</param>
-[Brief("A part of the app other code uses one way (a module's entry point, its operations)",
-    Shape = "[Brief(\"<YourNeed>\", Shape = \"<YourShape>\", Doc = \"<your/page.md#Your heading>\")] on the type it's written with, Doc a file in the app; dotnet levee brief, run in the app, lists it beside Levee's.",
-    Index = "`[Brief(...)]` on the type it's written with",
-    Doc = "docs/quickstart.md#The brief")]
+[Brief("A part of the app built apart (a module), or one other code uses one way",
+    Shape = "A module: Contracts, Domain, Application and Adapters projects, composed by one reference to its Adapters (from the context's project if it has tables, else the root); its pages a HostPart project the Host maps, app.Map<YourPart>(<YourCaller>). [Brief(\"<YourNeed>\", Shape = \"<YourShape>\", Doc = \"<your/page.md#Your heading>\")] on a type others use; dotnet levee brief in the app lists it.",
+    Index = "a module's projects by one reference, its `HostPart` mapped; `[Brief(...)]` on its types",
+    Doc = "docs/modules.md#You write")]
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Interface | AttributeTargets.Struct | AttributeTargets.Enum, AllowMultiple = true, Inherited = false)]
 public sealed class BriefAttribute(string need) : Attribute
 {

@@ -43,6 +43,7 @@
     <Project Path="docs/Examples/Examples.Onboarding.Domain/Examples.Onboarding.Domain.csproj" />
     <Project Path="docs/Examples/Examples.Onboarding.Application/Examples.Onboarding.Application.csproj" />
     <Project Path="docs/Examples/Examples.Onboarding.Adapters/Examples.Onboarding.Adapters.csproj" />
+    <Project Path="docs/Examples/Examples.Onboarding.Host/Examples.Onboarding.Host.csproj" />
   </Folder>
   <Folder Name="/tests/Fixtures/">
     <Project Path="tests/Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />

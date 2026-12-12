@@ -22,7 +22,7 @@ internal sealed record OperationView(string Name, string Summary, string Access,
     JsonNode Input, JsonNode Result, IReadOnlyList<string> Errors, IReadOnlyList<string> Refusals, IReadOnlyDictionary<string, JsonObject> Metadata);
 
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token, credential-checking operation or web-written cookie.",
+    Shape = "No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token or credential-checking operation.",
     Index = "an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host",
     Doc = "docs/sign-in.md#An external provider")]
 public static class LeveeEndpointRouteBuilderExtensions

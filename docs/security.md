@@ -345,7 +345,8 @@ internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmissio
 
 A module of the app's own (a tenant's single sign-on, billing) declares its operations in access words of its own, and
 says who may run them: an `IAccessGrants` in the module's Application, beside the handlers of those operations,
-registered as a singleton by the module's entry point (`services.AddSingleton<IAccessGrants, YourGrants>()`). The
+composed with them by the project's generated registration, as they are, so it's registered by nothing else
+([A module](modules.md)). The
 dispatcher asks it for those words alone, before the app's policy, and hands its answer to the policy as
 `request.ModuleGranted`, so the app's one policy still decides every call, and composing a module never rewrites it.
 

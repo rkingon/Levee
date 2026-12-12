@@ -1217,6 +1217,28 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_Host_parts_fixes_name_their_conventional_shapes()
+    {
+        Assert.Contains("public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)",
+            Fix("LEVEE021", "in a Host part"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: {2} ", Fix("LEVEE196"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_parts_unmapped_part_is_mapped_by_the_line_its_fix_shows()
+    {
+        var part = await HostPartTests.PartAsync();
+        const string Host = "using Acme.Billing.Host;\nnamespace Acme.Host;\npublic static class Program { public static void Map(WebApplication app) { {0} } }";
+        var refused = await HostPartTests.Compile("Host", "Acme.Host", Host.Replace("{0}", "", StringComparison.Ordinal), part);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE196")), @"beside MapLeveeOperations: (?<code>app\.MapBilling\(<YourCaller>\))",
+            ("<YourCaller>", "http => null"));
+        var output = await HostPartTests.Compile("Host", "Acme.Host", Host.Replace("{0}", line + ";", StringComparison.Ordinal), part);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public void Every_rule_is_one_LEVEE006_holds_the_build_configuration_to()
     {
         var held = (string[])typeof(OperationGenerator).Assembly.GetType("Levee.Analyzers.Descriptors")!.GetField("Ids")!.GetValue(null)!;

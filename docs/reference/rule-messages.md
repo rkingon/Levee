@@ -232,6 +232,10 @@ This Tool project builds a library, but a Tool is a process, run as the database
 ```
 
 ```text wrap
+… in a Host part, deciding there who a request's caller is, apart from the Host's one mapping of who signed in. Fix: take the caller as a delegate the Host supplies, as MapLeveeOperations does: public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller), each endpoint answering Results.Unauthorized() where caller(http) is null, else sending dispatcher.SendAsync(<YourOperation>, principal, ct) as the principal it answered; the Host maps it with the delegate it gives MapLeveeOperations
+```
+
+```text wrap
 … holds a … in a … project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller your context names: OperationContext.Principal, SubscriptionContext.Principal, or a process's ProcessContext.SendAsync; a helper that sends takes the principal as an argument, never holds it. Only the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface) acts as the system, making the principal and sending through the Dispatcher there
 ```
 
@@ -1037,4 +1041,10 @@ AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters t
 
 ```text wrap
 … types a client by …'s operations alone, in a shared Web project that references … too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)
+```
+
+## LEVEE196: A Host maps each Host part it references
+
+```text wrap
+… references …, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. Fix: …
 ```

@@ -3,8 +3,8 @@ bump: minor
 ---
 
 ## Levee
-- **A module's grants, composed into the app's one policy:** an `IAccessGrants` in a module's Application answers who may
-  run its operations, for the access words they alone declare; the dispatcher asks it for those words before the app's
+- **A module's grants, composed into the app's one policy:** an `IAccessGrants` in a module's Application, composed with
+  it by its generated registration, answers who may run its operations, for the access words they alone declare; the dispatcher asks it for those words before the app's
   `IAccessPolicy`, which reads its answer as `AccessRequest.ModuleGranted` and still decides every call. The app accepts
   what its modules grant with one arm, `_ when request.ModuleGranted => null`, below what it refuses whatever a module
   grants. Resolving the dispatcher refuses a grant answering a word an operation it doesn't handle declares, one two grants

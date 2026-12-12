@@ -401,6 +401,11 @@ public sealed partial class OperationGenerator
         return ports;
     }
 
+    /// <summary>A class the pipeline asks as <paramref name="contract"/> (Levee's), registered as a handler is.</summary>
+    private static bool Asked(INamedTypeSymbol type, string contract) =>
+        type.TypeKind == TypeKind.Class && !type.IsAbstract && !type.IsGenericType && type.DeclaredAccessibility != Accessibility.Private
+        && type.AllInterfaces.Any(i => i.ToDisplayString() == contract);
+
     private static IEnumerable<HandlerModel> Handled(INamedTypeSymbol type)
     {
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsGenericType || type.DeclaredAccessibility == Accessibility.Private)

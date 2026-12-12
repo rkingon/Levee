@@ -122,7 +122,7 @@ writes against, each rule from its descriptor. So the pinned tool prints the bri
 scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
 
 Inside an app it lists the app's own shapes beside Levee's, under the same needs: each `[Brief]` in the projects and
-packages its Hosts build with (a module's entry point, its operations), marked with the project it's in, its `Doc` a file
+packages its Hosts build with (a module's operations, its Host part), marked with the project it's in, its `Doc` a file
 in the app from its root, or a rule. It builds each Host first (`--no-build` reads the last build), and a Host that doesn't
 build is named above the index with its fix, the rest still printed.
 

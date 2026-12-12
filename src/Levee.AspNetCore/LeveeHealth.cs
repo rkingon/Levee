@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Routing;
 namespace Levee.AspNetCore;
 
 [Brief("Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)",
-    Shape = "app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, each role the Host connects as, Oxbow's queue, sign-in's store and sweep; and the app's own, AddHealthChecks().AddCheck<T>(...)). Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows.",
+    Shape = "app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, and the app's own, AddHealthChecks().AddCheck<T>(...)). Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows.",
     Index = "`app.MapLeveeHealth().AllowAnonymous()` in the Host",
     Doc = "docs/deploying.md#A Host's health")]
 public static class LeveeHealthEndpointRouteBuilderExtensions

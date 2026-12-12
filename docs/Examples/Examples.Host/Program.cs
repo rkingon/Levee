@@ -1,6 +1,7 @@
 using Examples.Composition;
 using Examples.Contracts;
 using Examples.Host;
+using Examples.Onboarding.Host;
 using Examples.Projection;
 using Levee;
 using Levee.AspNetCore;
@@ -85,6 +86,9 @@ app.MapMcp("/mcp").LeveeResource("Examples", "member");
 // begin-snippet: public-api-map
 app.MapNotesApi(http => LeveeSignIn.Principal(http.User)); // the public API, as the same caller
 app.MapOpenApi();                          // /openapi/public.json
+// end-snippet
+// begin-snippet: host-part-map
+app.MapOnboarding(http => LeveeSignIn.Principal(http.User)); // a module's Host part, its callers made as every request's
 // end-snippet
 // begin-snippet: webhook-map
 app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
