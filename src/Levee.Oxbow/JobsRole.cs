@@ -260,7 +260,7 @@ internal static partial class JobsRoleChecks
 /// The jobs role, as the Host starts, on Levee's start checks (before any hosted service, Oxbow's included): a data source that
 /// isn't it never works the queue. The app's role is held on its own connection by the isolation check (OwnedRelations.Verify).
 /// </summary>
-internal sealed class JobsRoleAtStart : IStartCheck
+internal sealed class JobsRoleAtStart : ILeveeStartCheck
 {
     public async Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {

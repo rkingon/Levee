@@ -364,7 +364,7 @@ internal sealed class SealedComparer<TCredential>() : ValueComparer<Sealed<TCred
 /// The key ring a model with sealed columns needs, as a Host starts: registered, and sealing what it opens, so the first
 /// credential an operation saves isn't the first to find it missing.
 /// </summary>
-internal sealed class SealedAtStart<TContext> : IStartCheck
+internal sealed class SealedAtStart<TContext> : ILeveeStartCheck
     where TContext : DbContext
 {
     private static readonly byte[] Probe = "levee:sealed-at-start"u8.ToArray();

@@ -351,7 +351,7 @@ public sealed partial class OAuthGrantTests(OwnPostgresFixture postgres) : IClas
         Assert.Equal(DBNull.Value, await AsAppAsync($"select turn from oauth.levee_oauth_consent_begin({at}, sha256('code'::bytea))"));
     }
 
-    private static async Task<IReadOnlyList<string>> ProblemsAsync(IHost host, IStartCheck check)
+    private static async Task<IReadOnlyList<string>> ProblemsAsync(IHost host, ILeveeStartCheck check)
     {
         await using var scope = host.Services.CreateAsyncScope();
         return await check.ProblemsAsync(scope.ServiceProvider, Ct);

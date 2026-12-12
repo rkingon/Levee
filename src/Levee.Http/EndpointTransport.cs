@@ -53,7 +53,7 @@ internal static class EndpointTransport
 }
 
 /// <summary>A provider's tenants' endpoints on localhost: Development's alone, refused at start anywhere else, Testing included.</summary>
-internal sealed class EndpointsAtStart : IStartCheck
+internal sealed class EndpointsAtStart : ILeveeStartCheck
 {
     public static readonly EndpointsAtStart Instance = new();
 

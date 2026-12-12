@@ -222,13 +222,42 @@ Kept off the public address, the probes are served on a port of their own that t
 listening on it, `RequireHost("*:8081")` on what `MapLeveeHealth` answers). `RequireHost` alone matches only the request's
 `Host` header, which a caller sets.
 
+## A start check of the app's own
+
+A Host composed so that a part of the app can't work (a module without what it needs, a drain without its client) refuses
+to start the way Levee's own checks refuse, so the rollout stops on it, not the first request that finds it. The check is
+an `IStartCheck`, answering a `StartProblem` for each problem: what's wrong, then what to write, which the start says as
+`<what's wrong> Fix: <what to write>`, both required, so no refusal goes out without its fix.
+
+<!-- snippet: start-check -->
+```csharp
+// The S3 drain's client is the Composition's to register: a Host composed without it would start, look healthy, and fail at
+// its first drain.
+internal sealed class S3DrainAtStart(IServiceProviderIsService composed) : IStartCheck
+{
+    public Task<IReadOnlyList<StartProblem>> ProblemsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<StartProblem>>(composed.IsService(typeof(IAmazonS3)) ? [] :
+        [
+            new StartProblem("The workflows drain sends to S3 (Events:S3:Bucket is set), and no IAmazonS3 is composed, so its first drain would fail.",
+                "services.AddEventStorage(configuration) in the Composition, beside AddDrains."),
+        ]);
+}
+```
+<!-- end-snippet -->
+
+It's registered as any service, where the part composes (`services.AddScoped<IStartCheck, S3DrainAtStart>()`), and taken
+by constructor. The start-check runner `AddLeveePostgres` installs runs it once, before any hosted service starts, after
+Levee's checks that gate the rest (the connection's verified TLS) and beside its others (the role's reach among them,
+so a check that reads the database can't count on the role having passed), every problem in one refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
+that's built but never started (a test resolving the dispatcher).
+
 ## What holds it
 
 - [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
   refused, so a secret never reaches an image as a file the build copied.
 - The Host's start: no `Postgres:Host` or login, a connection that isn't verified TLS outside Development, a role
   row-level security doesn't bind, or a sealed credential without a key ring that seals and opens refuses to start,
-  naming the fix ([startup checks](reference/startup-checks.md)).
+  naming the fix ([startup checks](reference/startup-checks.md)); so does an app's own `IStartCheck`, in the same voice.
 - The Tool's own exit code, which the release's task reads.
 - Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
   or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).
