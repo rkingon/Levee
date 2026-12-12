@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -210,6 +211,14 @@ public static class LeveeIdentityServiceCollectionExtensions
             // An external provider's callback signs in to Identity's external cookie, which the ExternalLogin page reads.
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
+        services.AddScoped<ExternalSchemes>();
+        if (methods.Source is not null)
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAuthenticationSchemeProvider, SuppliedSchemeProvider>());
+            services.TryAddSingleton<SuppliedSchemeOptions>();
+            // What AddOpenIdConnect adds at start, for handlers whose options are built as the app runs.
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
+        }
         authentication.AddIdentityCookies(cookies =>
         {
             cookies.ApplicationCookie?.Configure(o =>

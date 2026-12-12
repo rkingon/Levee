@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using Examples.Composition;
+using Examples.Contracts;
 using Levee;
 using Levee.Identity;
 using Microsoft.AspNetCore.Authentication;
@@ -55,6 +56,20 @@ internal static class Identity
                     user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
                 google.ClaimActions.MapJsonKey("hd", "hd");
             });
+        // end-snippet
+    }
+
+    // An app whose tenants bring their own provider, read from the app's own table as it runs.
+    public static void AddTenantsSignOn(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: supplied-schemes
+        // Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
+        // restart; listed on no page, so a person reaches theirs by its name. Its provider sends them back to
+        // /signin-external/<name>, the redirect URI the tenant registers there.
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+            .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+            .ExternalLogins(name => new ReadSignOnProvider(name),
+                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)));
         // end-snippet
     }
 }

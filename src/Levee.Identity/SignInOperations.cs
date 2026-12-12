@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Levee.Identity;
 
@@ -108,7 +109,7 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 /// The operations sign-in sends, held as the Host starts: each in the catalog, the platform's own, handled, of the scope it's
 /// sent in; a code's send never carrying the code where the audit keeps it whole.
 /// </summary>
-internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IAuthenticationSchemeProvider schemes) : IHostedService
+internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IOptions<AuthenticationOptions> authentication) : IHostedService
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
@@ -125,7 +126,9 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.LifetimeTooShort.Format(lifetime, keyed, SignInCaller.ShortestLifetime));
         }
-        if (methods.ExternalDeclared && !(await schemes.GetAllSchemesAsync()).Any(s => !string.IsNullOrEmpty(s.DisplayName)))
+        // The composition's own schemes, never a registry the app could add to: the start sends none of the app's reads.
+        var offered = authentication.Value.Schemes.Where(s => !string.IsNullOrEmpty(s.DisplayName)).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        if (methods.ExternalDeclared && methods.Source is null && offered.Count == 0)
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
         }
@@ -138,7 +141,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         }
         foreach (var scheme in methods.Vouches.Keys)
         {
-            if (!methods.ExternalDeclared || await schemes.GetSchemeAsync(scheme) is not { DisplayName.Length: > 0 })
+            if (!methods.ExternalDeclared || !offered.Contains(scheme))
             {
                 throw new InvalidOperationException(SignInChecks.VouchUnoffered.Format(scheme));
             }
@@ -155,6 +158,17 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             if (Leaks(delivery, "someone@example.test", DateTimeOffset.UnixEpoch, delivery.Make(new("someone@example.test", "000000", DateTimeOffset.UnixEpoch))) is { } why)
             {
                 throw new InvalidOperationException(SignInChecks.CodeUnsealed.Format(delivery.Operation.Name, channel, why));
+            }
+        }
+        if (methods.Source is { } source)
+        {
+            // Asked wherever a scheme is needed, so a kept answer would outlive a provider withdrawn or replaced.
+            Held(catalog, known, source.Operation, "o.SignIn.ExternalLogins", "an internal read, never [Cached]: of no one's scope, Unscoped = true, or an IScopedOperation in the scope its name says",
+                d => !d.Platform && !d.CallerScoped && d.ReadOnly && d.Cached is null, source.Answer);
+            if (source.Listed is { } listed)
+            {
+                Held(catalog, known, listed, "o.SignIn.ExternalLogins", "an internal read of no one's scope, Unscoped = true, never [Cached]",
+                    d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(IReadOnlyList<string>));
             }
         }
         if (methods.Guest is { } promoter)
@@ -239,7 +253,8 @@ internal static class SignInChecks
 
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
-        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.");
+        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); "
+        + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name)); or take ExternalLogins() out.");
 
     public static readonly StartupCheck NormalizerReplaced = new(Area,
         "The Host replaces Identity's ILookupNormalizer with {0}, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. "

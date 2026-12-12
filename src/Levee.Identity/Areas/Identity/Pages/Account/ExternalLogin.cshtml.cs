@@ -13,7 +13,7 @@ namespace Levee.Identity.Pages.Account;
 /// address the provider names is never matched to an account: only a code confirms one.
 /// </summary>
 internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, SignInDecisions decisions,
-    LoginEvidence answers, ILogger<ExternalLoginModel> log) : PageModel
+    LoginEvidence answers, ExternalSchemes schemes, ILogger<ExternalLoginModel> log) : PageModel
 {
     public string? Error { get; private set; }
 
@@ -36,13 +36,19 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     public async Task<IActionResult> OnPostAsync()
     {
         ReturnUrl = Addresses.Local(ReturnUrl);
-        if (Provider is null || !(await signIn.GetExternalAuthenticationSchemesAsync()).Any(s => s.Name == Provider))
+        if (await schemes.FindAsync(Provider, HttpContext.RequestAborted) is not { } scheme)
         {
             return RedirectToPage("Login", new { returnUrl = ReturnUrl });
         }
         var back = Url.Page("ExternalLogin", "Callback", new { returnUrl = ReturnUrl });
-        return new ChallengeResult(Provider, signIn.ConfigureExternalAuthenticationProperties(Provider, back));
+        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
     }
+
+    private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
+
+    /// <summary>The authority the provider's sign-in was sent to, as the protected state carried it back; null for a scheme added at start.</summary>
+    private static string? SentTo(ExternalLoginInfo info) =>
+        info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.AuthorityItem, out var authority) == true ? authority : null;
 
     public async Task<IActionResult> OnGetCallbackAsync()
     {
@@ -55,6 +61,12 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
+        var authority = SentTo(info);
+        if (await schemes.ProvedAsync(info.LoginProvider, authority, ct) is not { } scheme)
+        {
+            Error = Withdrawn;
+            return Page();
+        }
         // What the provider said, kept with the sign-in it proves for the app's decision at every issuance, only where the app decides.
         var evidence = decisions.Declared ? SignInEvidence.Of(info.LoginProvider, info.Principal.Claims) : null;
         if (evidence is not null && SignInEvidence.TooLarge(evidence))
@@ -63,15 +75,15 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             Error = "That sign-in couldn't be held here. Start again from the app.";
             return Page();
         }
-        if (await users.FindByLoginAsync(info.LoginProvider, info.ProviderKey) is { } user)
+        if (await schemes.HolderAsync(scheme, info.ProviderKey, ct) is { } holder && await users.FindByIdAsync(holder) is { } user)
         {
             await answers.AnsweredAsync(user.Id, info, ct);
             return Done(await accounts.SignInAsync(HttpContext, user, guest, "external", Accounts.Login(info.LoginProvider, info.ProviderKey), ct, existing: true,
                 login: evidence));
         }
         // No account holds it: where it goes is the person's to say, so nothing is made yet.
-        var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, info.ProviderDisplayName ?? info.LoginProvider, info.Principal.FindFirstValue(ClaimTypes.Name),
-            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info));
+        var pending = new PendingLogin(info.LoginProvider, info.ProviderKey, scheme.DisplayName, info.Principal.FindFirstValue(ClaimTypes.Name),
+            Guid.NewGuid(), ReturnUrl, Evidence: evidence, Answer: answers.Answer(info), Authority: authority);
         var kept = pending.Keep(HttpContext);
         if (!kept && pending.Answer is { Identities: not null } answer)
         {
@@ -107,11 +119,16 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         }
         ReturnUrl = pending.ReturnUrl;
         PendingLogin.End(HttpContext);
+        if (await schemes.ProvedAsync(pending.Provider, pending.Authority, ct) is not { } scheme)
+        {
+            Error = Withdrawn;
+            return Page();
+        }
         var login = new UserLoginInfo(pending.Provider, pending.Key, pending.Display);
         var proof = Accounts.Login(pending.Provider, pending.Key);
         if (await accounts.GuestAsync(HttpContext, ct) is { } guest)
         {
-            if (!await accounts.AttachAsync(guest, login, pending.Answer, ct))
+            if (!await accounts.AttachAsync(guest, scheme, login, pending.Answer, ct))
             {
                 return Done(SignedIn.NotAllowed);
             }
@@ -126,7 +143,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return Done(SignedIn.NotAllowed);
         }
-        if (!await accounts.AttachAsync(made, login, pending.Answer, ct))
+        if (!await accounts.AttachAsync(made, scheme, login, pending.Answer, ct))
         {
             // Another account took the login first: the account made for it would have no way in.
             await users.DeleteAsync(made);
@@ -164,7 +181,12 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return LocalRedirect(ReturnUrl);
         }
         ReturnUrl = pending.ReturnUrl;
-        if (!await accounts.AttachAsync(user, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Answer, HttpContext.RequestAborted))
+        if (await schemes.ProvedAsync(pending.Provider, pending.Authority, HttpContext.RequestAborted) is not { } scheme)
+        {
+            Error = $"{pending.Display} isn't offered here now, so it wasn't added to this account.";
+            return Page();
+        }
+        if (!await accounts.AttachAsync(user, scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Answer, HttpContext.RequestAborted))
         {
             Error = $"That {pending.Display} login was just added to another account, so it wasn't added to this one.";
             return Page();

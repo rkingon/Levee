@@ -10,12 +10,13 @@ namespace Levee.Identity.Pages.Account;
 /// bound to this account; one removed only while another way in still works. A guest manages none: its credentials are made
 /// by verifying.
 /// </summary>
-internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, LoginEvidence evidence)
+internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, LoginEvidence evidence,
+    ExternalSchemes schemes)
     : PageModel
 {
     public IReadOnlyList<UserLoginInfo> Logins { get; private set; } = [];
 
-    public IReadOnlyList<AuthenticationScheme> Providers { get; private set; } = [];
+    public IReadOnlyList<OfferedScheme> Providers { get; private set; } = [];
 
     public string? Error { get; private set; }
 
@@ -37,13 +38,13 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return await ShowAsync("Sign in again first: a login is added only just after you've proved it's you.");
         }
-        if (Provider is null || !(await signIn.GetExternalAuthenticationSchemesAsync()).Any(s => s.Name == Provider))
+        if (await schemes.FindAsync(Provider, HttpContext.RequestAborted) is not { } scheme)
         {
             return await ShowAsync(null);
         }
         // Bound to this account: the provider's answer adds a login to it alone.
         var back = Url.Page("Logins", "Callback");
-        return new ChallengeResult(Provider, signIn.ConfigureExternalAuthenticationProperties(Provider, back, user.Id));
+        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back, user.Id));
     }
 
     public async Task<IActionResult> OnGetCallbackAsync()
@@ -58,9 +59,15 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         {
             return await ShowAsync("That login wasn't added. Sign in again, then add it.");
         }
-        if (!await accounts.AttachAsync(user, info, evidence.Answer(info), HttpContext.RequestAborted))
+        var authority = info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.AuthorityItem, out var sent) == true ? sent : null;
+        if (await schemes.ProvedAsync(info.LoginProvider, authority, HttpContext.RequestAborted) is not { } scheme)
         {
-            return await ShowAsync($"That {info.ProviderDisplayName ?? info.LoginProvider} login is another account's, so it wasn't added.");
+            return await ShowAsync("That provider isn't offered here now, so the login wasn't added.");
+        }
+        var login = new UserLoginInfo(info.LoginProvider, info.ProviderKey, scheme.DisplayName);
+        if (!await accounts.AttachAsync(user, scheme, login, evidence.Answer(info), HttpContext.RequestAborted))
+        {
+            return await ShowAsync($"That {scheme.DisplayName} login is another account's, so it wasn't added.");
         }
         return RedirectToPage();
     }
@@ -90,7 +97,7 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
         }
         Error = error;
         Logins = [.. await users.GetLoginsAsync(user)];
-        Providers = [.. (await signIn.GetExternalAuthenticationSchemesAsync()).Where(s => !Logins.Any(l => l.LoginProvider == s.Name))];
+        Providers = [.. (await schemes.ListedAsync(HttpContext.RequestAborted)).Where(s => !Logins.Any(l => l.LoginProvider == s.Name))];
         return Page();
     }
 }
