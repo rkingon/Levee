@@ -235,6 +235,10 @@ internal static class Descriptors
         "LEVEE021", "Who an operation runs as is decided where the app composes",
         "{0} in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: take the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: <YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct); the delegate, in Composition, makes from what the request carries (a bearer token, a link's token) a principal scoped to what it opens (<YourLinkPrincipal> for a link), never an AnonymousPrincipal with the token in the input");
 
+    public static readonly DiagnosticDescriptor HostPartCaller = Rule(
+        "LEVEE021", "Who an operation runs as is decided where the app composes",
+        "{0} in a Host part, deciding there who a request's caller is, apart from the Host's one mapping of who signed in. Fix: take the caller as a delegate the Host supplies, as MapLeveeOperations does: public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller), mapping its routes with endpoints.MapLeveeApi(\"<your-prefix>\", caller), each route returning the operation it sends, so a credential the Host refuses is answered 401 before anything is sent; the Host maps it with the delegate it gives MapLeveeOperations");
+
     public static readonly DiagnosticDescriptor PrincipalHeld = Rule(
         "LEVEE021", "Who an operation runs as is decided where the app composes",
         "{0} holds a {1} in a {2} project, so what it sends runs as that principal, in any scope, not as its caller in theirs; whatever holds it (a process, a handler) escapes the caller too. Fix: act as the caller your context names: OperationContext.Principal, SubscriptionContext.Principal, or a process's ProcessContext.SendAsync; a helper that sends takes the principal as an argument, never holds it. Only the Host's or Composition's own code (a hosted service, a scheduled trigger, a Composition class implementing a shared interface) acts as the system, making the principal and sending through the Dispatcher there");
@@ -990,6 +994,23 @@ internal static class Descriptors
         "{0} types a client by {1}'s operations alone, in a shared Web project that references {2} too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. "
         + "Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)");
 
+    public static readonly DiagnosticDescriptor HostPartUnmapped = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} references {1}, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor HostPartUncomposed = Rule(
+        "LEVEE198", "A Host part's module is composed",
+        "{0} references {1}, a Host part sending {2}'s operations, and {4}, where it composes, serves none of {3}: the module isn't composed, so each is refused operation.unknown as it's sent. "
+        + "Fix: compose the module by one reference to its Adapters, <ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context where the module has tables, else from {4}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor UnnamedPart = Rule(
+        "LEVEE197", "A grant or start check its registration can name",
+        "{0} is {1}, and its project's generated registration, which composes it, can't name it: it would never be asked, and nothing would say so. "
+        + "Fix: declare it where the registration reaches it, internal sealed class {2} in the project's namespace, or nested only in internal or public types that aren't generic");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1013,5 +1034,6 @@ internal static class Descriptors
         "LEVEE180",
         "LEVEE185", "LEVEE186",
         "LEVEE188",
+        "LEVEE196", "LEVEE197", "LEVEE198",
     ];
 }

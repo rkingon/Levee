@@ -462,13 +462,16 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         return at;
     }
 
-    // Handed to Levee's own (MapLeveeOperations, MCP's Principal): the mapping a request is made a caller by.
+    // Handed to Levee's own (MapLeveeOperations, MCP's Principal) or a Host part's mapping: the mapping a request is made a caller by.
     private static bool Installed(IOperation operation)
     {
         var at = Outer(operation);
         return at.Parent switch
         {
-            IArgumentOperation { Parameter: { } parameter } => Levee(parameter.ContainingAssembly) && Slot(parameter.OriginalDefinition.Type),
+            IArgumentOperation { Parameter: { } parameter } => (Levee(parameter.ContainingAssembly)
+                    || (Roles.Of(parameter.ContainingAssembly) == Role.HostPart && parameter.ContainingSymbol is IMethodSymbol method
+                        && HostPartAnalyzer.Mapping((method.ReducedFrom ?? method).OriginalDefinition)))
+                && Slot(parameter.OriginalDefinition.Type),
             ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property } } assigned when ReferenceEquals(assigned.Value, at) =>
                 Levee(property.ContainingAssembly) && Slot(property.OriginalDefinition.Type),
             _ => false,

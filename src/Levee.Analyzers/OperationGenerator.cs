@@ -70,6 +70,17 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             _ => [],
         };
         var setups = Setups(own, role, context);
+        // What the pipeline asks of a module, composed with it as its handlers are: its grants beside the handlers they answer
+        // for, its start checks beside what they check.
+        var grants = role == Role.Application ? own.Where(t => Asked(t, "Levee.IAccessGrants")).ToList() : [];
+        var checks = role is Role.Application or Role.Adapter ? own.Where(t => Asked(t, "Levee.IStartCheck")).ToList() : [];
+        foreach (var unnamed in grants.Concat(checks).Where(t => Unnameable(t) is not null).ToList())
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UnnamedPart, unnamed.Locations.FirstOrDefault() ?? Location.None, unnamed.ToDisplayString(),
+                Unnameable(unnamed), unnamed.Name));
+            grants.Remove(unnamed);
+            checks.Remove(unnamed);
+        }
         // The composition root is the Composition project when there is one, which every Host shares; else the Host (or a test) itself.
         var referencedRoles = compilation.SourceModule.ReferencedAssemblySymbols.Select(Roles.Of).ToList();
         var composed = referencedRoles.Contains(Role.Composition);
@@ -78,7 +89,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var settings = SettingsOf(own, role, composed, application, adapters, context);
         var credentials = CredentialsOf(own, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
-        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0;
+        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0
+            || grants.Count > 0 || checks.Count > 0;
         var refusals = Refusals(own, context);
         var words = OwnWords(context, compilation, operations);
         var events = ProductEvents(own, role, compilation, context);
@@ -180,6 +192,17 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             {
                 source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<"
                     + $"global::Levee.IProcess<{input.ToDisplayString(Global)}>, {process.ToDisplayString(Global)}>(services);");
+            }
+            // Once per type, however many roots run this: a grant registered twice is refused at start as two answering its words.
+            foreach (var grant in grants)
+            {
+                source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddEnumerable(services, "
+                    + $"global::Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Singleton<global::Levee.IAccessGrants, {grant.ToDisplayString(Global)}>());");
+            }
+            foreach (var check in checks)
+            {
+                source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddEnumerable(services, "
+                    + $"global::Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Scoped<global::Levee.IStartCheck, {check.ToDisplayString(Global)}>());");
             }
             const string Di = "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions";
             const string Resolve = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService";

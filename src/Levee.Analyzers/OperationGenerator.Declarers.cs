@@ -20,10 +20,10 @@ public sealed partial class OperationGenerator
     /// <summary>A member as an assembly that calls it names it: an extension by its declaration, a generic one unbound.</summary>
     internal static string? MemberId(IMethodSymbol method) => (method.ReducedFrom ?? method).OriginalDefinition.GetDocumentationCommentId();
 
-    /// <summary>The members the Compositions and TestSupport fixtures a project references publish as declaring under <paramref name="key"/>.</summary>
+    /// <summary>The members the Compositions, Host parts and TestSupport fixtures a project references publish as declaring under <paramref name="key"/>.</summary>
     internal static ImmutableHashSet<string> Published(Compilation compilation, string key) =>
         compilation.SourceModule.ReferencedAssemblySymbols
-            .Where(a => Roles.Of(a) is Role.Composition or Role.TestSupport)
+            .Where(a => Roles.Of(a) is Role.Composition or Role.HostPart or Role.TestSupport)
             .SelectMany(a => a.GetAttributes())
             .Where(a => a.AttributeClass?.ToDisplayString() == "System.Reflection.AssemblyMetadataAttribute" && a.ConstructorArguments.Length == 2
                 && Equals(a.ConstructorArguments[0].Value, key))
@@ -32,7 +32,7 @@ public sealed partial class OperationGenerator
             .ToImmutableHashSet(StringComparer.Ordinal);
 
     /// <summary>
-    /// In a Composition or TestSupport, the Host's or test's build can't see what its members run. So each member whose body
+    /// In a Composition, a Host part or TestSupport, the Host's or test's build can't see what its members run. So each member whose body
     /// declares guests or third-party clients, or calls a member that does (its own, or one a Composition it references
     /// publishes), or hands one on as a callback, is published: the Host or test calling it declares them, and its mapping
     /// is judged for them (LEVEE178, LEVEE180). One that does so only on a branch (a flag its caller passes) isn't: a caller
@@ -40,7 +40,7 @@ public sealed partial class OperationGenerator
     /// </summary>
     private static void PublishDeclarers(StringBuilder source, Compilation compilation, Role role)
     {
-        if (role is not (Role.Composition or Role.TestSupport))
+        if (role is not (Role.Composition or Role.HostPart or Role.TestSupport))
         {
             return;
         }

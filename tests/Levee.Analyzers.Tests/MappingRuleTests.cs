@@ -200,6 +200,40 @@ public sealed class MappingRuleTests
     }
 
     [Fact]
+    public async Task Guests_declared_by_a_Host_parts_setup_are_judged_where_the_Host_calls_it()
+    {
+        var composition = await PartAsync("Composition", GuestRecordTests.Person, "App.Composition");
+        var part = await PartAsync("HostPart", "public static class PartSetup { public static void Guests(Levee.Identity.SignInMethods m) => m.Guests(p => p.Member); }",
+            "App.Part", await IdentityAsync());
+
+        var output = await ConsumerAsync("Host", GuestRecordTests.Maps + "\npublic static class Program { public static void Compose(Levee.Identity.SignInMethods methods) => "
+            + "App.Records.PartSetup.Guests(methods); }", composition, part);
+
+        Assert.Contains(output.Errors, e => e.Id == "LEVEE178");
+    }
+
+    [Theory]
+    // A Host part's mapping takes the caller as MapLeveeOperations does: what the Host hands it is judged as the Host's mapping.
+    [InlineData("MapPart", "App.Records.Callers.OnlyAnonymous(request.User)", true)]
+    [InlineData("MapPart", "App.Records.Callers.Of(request.User)", false)]
+    // Another of its helpers taking a delegate installs no caller.
+    [InlineData("DescribePart", "App.Records.Callers.OnlyAnonymous(request.User)", false)]
+    public async Task A_mapping_handed_to_a_Host_parts_mapping_is_judged_where_its_installed(string method, string mapping, bool refused)
+    {
+        var routing = await AssemblyAsync("namespace Microsoft.AspNetCore.Routing { public interface IEndpointRouteBuilder { } }", "Microsoft.AspNetCore.Routing");
+        var composition = await PartAsync("Composition", Shared, "App.Composition");
+        var part = await PartAsync("HostPart", "public static class PartHost\n{\n"
+            + "    public static Microsoft.AspNetCore.Routing.IEndpointRouteBuilder MapPart(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, System.Func<Levee.Request, Principal?> caller) => endpoints;\n"
+            + "    public static Microsoft.AspNetCore.Routing.IEndpointRouteBuilder DescribePart(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder endpoints, System.Func<Levee.Request, Principal?> caller) => endpoints;\n"
+            + "}", "App.Part", await InstallersAsync(), routing);
+
+        var output = await ConsumerAsync("Host", $"public static class Map {{ public static object Install(Microsoft.AspNetCore.Routing.IEndpointRouteBuilder app) => App.Records.PartHost.{method}(app, request => {mapping}); }}\n"
+            + DeclaresGuests, composition, part, routing);
+
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
+    }
+
+    [Fact]
     public async Task Guests_a_Compositions_setup_declares_on_a_flag_are_left_to_its_caller()
     {
         var composition = await PartAsync("Composition", Setup, "App.Composition", await IdentityAsync());

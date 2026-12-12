@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Operations;
 
 namespace Levee.Analyzers;
 
@@ -118,9 +119,35 @@ public sealed partial class CodeRules
     {
         if (context.Operation.Type is INamedTypeSymbol type && Derives(type, "Levee.Principal"))
         {
-            context.ReportDiagnostic(role == Role.Projection
-                ? Diagnostic.Create(Descriptors.ProjectionCaller, context.Operation.Syntax.GetLocation(), $"{type.Name} is made")
-                : Diagnostic.Create(Descriptors.PrincipalMade, context.Operation.Syntax.GetLocation(), type.Name, role));
+            context.ReportDiagnostic(role switch
+            {
+                Role.Projection => Diagnostic.Create(Descriptors.ProjectionCaller, context.Operation.Syntax.GetLocation(), $"{type.Name} is made"),
+                Role.HostPart => Diagnostic.Create(Descriptors.HostPartCaller, context.Operation.Syntax.GetLocation(), $"{type.Name} is made"),
+                _ => Diagnostic.Create(Descriptors.PrincipalMade, context.Operation.Syntax.GetLocation(), type.Name, role),
+            });
+        }
+    }
+
+    /// <summary>A Host part's endpoint taking a principal as a parameter: ASP.NET binds it from the request, which so names its own caller.</summary>
+    private static void OnEndpointCaller(OperationAnalysisContext context)
+    {
+        var parameters = context.Operation switch
+        {
+            IAnonymousFunctionOperation lambda => lambda.Symbol.Parameters,
+            IMethodReferenceOperation group => group.Method.Parameters,
+            _ => [],
+        };
+        if (parameters.IsEmpty || !IsEndpointHandler(context.Operation))
+        {
+            return;
+        }
+        foreach (var parameter in parameters)
+        {
+            if (HeldPrincipal(parameter.Type) is { } principal)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostPartCaller, context.Operation.Syntax.GetLocation(),
+                    $"An endpoint's {parameter.Name}, a {principal.Name} ASP.NET binds from the request,"));
+            }
         }
     }
 
@@ -136,16 +163,19 @@ public sealed partial class CodeRules
             .Concat(type.GetMembers().OfType<IPropertySymbol>().Select(p => ((ISymbol)p, p.Type)));
         foreach (var (symbol, heldType) in held)
         {
-            // A Projection keeps the caller hook its Host or Composition supplies: a delegate asked per request, never a principal.
-            if (role == Role.Projection && heldType.TypeKind == TypeKind.Delegate)
+            // A Projection or a Host part keeps the caller hook its Host supplies: a delegate asked per request, never a principal.
+            if (role is Role.Projection or Role.HostPart && heldType.TypeKind == TypeKind.Delegate)
             {
                 continue;
             }
             if (HeldPrincipal(heldType) is { } principal && symbol.Locations.FirstOrDefault() is { IsInSource: true } location && !Known.IsLeveeGenerated(location.SourceTree))
             {
-                context.ReportDiagnostic(role == Role.Projection
-                    ? Diagnostic.Create(Descriptors.ProjectionCaller, location, $"{type.Name}.{symbol.Name} holds a {principal.Name}")
-                    : Diagnostic.Create(Descriptors.PrincipalHeld, location, $"{type.Name}.{symbol.Name}", principal.Name, role));
+                context.ReportDiagnostic(role switch
+                {
+                    Role.Projection => Diagnostic.Create(Descriptors.ProjectionCaller, location, $"{type.Name}.{symbol.Name} holds a {principal.Name}"),
+                    Role.HostPart => Diagnostic.Create(Descriptors.HostPartCaller, location, $"{type.Name}.{symbol.Name} holds a {principal.Name}"),
+                    _ => Diagnostic.Create(Descriptors.PrincipalHeld, location, $"{type.Name}.{symbol.Name}", principal.Name, role),
+                });
                 return;
             }
         }

@@ -15,6 +15,7 @@ internal enum Role
     Infrastructure,
     Composition,
     Host,
+    HostPart,
     Client,
     Web,
     Projection,
@@ -43,7 +44,9 @@ internal static class Roles
         [Role.Composition] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Client,
             Role.Projection),
         [Role.Host] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition,
-            Role.Client, Role.Projection),
+            Role.HostPart, Role.Client, Role.Projection),
+        // What a module ships for the Host to map: it sees what clients see, and reaches the module through the Dispatcher.
+        [Role.HostPart] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts),
         [Role.Client] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Client),
         // A process serving pages, beside Client: it reaches the platform over the wire, and shares plumbing with other webs.
         [Role.Web] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Client, Role.Web),
@@ -52,11 +55,11 @@ internal static class Roles
         // A process run as the database's owner (migrations, role bootstrap): it sees what a Host does, nothing sees it.
         [Role.Tool] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition),
         [Role.Test] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure, Role.Composition,
-            Role.Host, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.Test, Role.TestSupport),
+            Role.Host, Role.HostPart, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.Test, Role.TestSupport),
         // What several test projects share (fixtures, fakes, a harness): held to no code rule, as a test isn't, and
         // referenced by tests alone, so nothing that ships can carry it.
         [Role.TestSupport] = ImmutableHashSet.Create(Role.Kernel, Role.Contracts, Role.Domain, Role.Application, Role.Adapter, Role.Infrastructure,
-            Role.Composition, Role.Host, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.TestSupport),
+            Role.Composition, Role.Host, Role.HostPart, Role.Client, Role.Web, Role.Projection, Role.Tool, Role.TestSupport),
     }.ToImmutableDictionary();
 
     /// <summary>What each role holds, beside what it may reference: the roles reference page is read from both.</summary>
@@ -70,6 +73,7 @@ internal static class Roles
         [Role.Infrastructure] = "Plumbing several adapters share: a vendor transport, `DelegatingHandler`s. May do I/O; sees nothing of the application's; declares no ports or operations.",
         [Role.Composition] = "The composition root hosts share: hosted services, the settings records of what it composes, the generated catalog. Optional: without one, the Host is the root.",
         [Role.Host] = "A process: it composes (or takes the Composition project's) and drives. It names nothing of Application's or Domain's. A Host that sees no Application (it calls one through an SDK) composes nothing.",
+        [Role.HostPart] = "What a module ships for the Host to map: its pages, callbacks, endpoints and middleware, on ASP.NET Core. Sees Kernel and Contracts alone, so it reaches the module through the `Dispatcher`; referenced by a Host alone (not a Composition or a Tool, which would carry what only a Host may), which maps it (LEVEE196): `app.Map<YourPart>(...)`, an extension on `IEndpointRouteBuilder` the part declares. Makes no principal: it takes the caller as a delegate the Host supplies, as a Projection does (LEVEE021). It may not reference Levee.Http (LEVEE002): a vendor the module calls is its Adapters', behind a port.",
         [Role.Client] = "Thin consumers over the wire, through `Levee.Client`.",
         [Role.Web] = "A process serving pages, or the plumbing several webs share. Reaches the platform only through `Levee.Client`: no `Levee.Http`, `Levee.AspNetCore` or `Levee.Mcp` (LEVEE002); packages only of ASP.NET Core's, `Levee.Client`'s and OpenTelemetry's, and pure libraries allowed by name (LEVEE008); no I/O of its own but data protection's key ring (LEVEE012). Composes its own process; sees no Application, so drives none.",
         [Role.Projection] = "The app's own public API: routes it designs (resources, versions), grouped by `MapLeveeApi`, each returning the operation it sends for the `Dispatcher` to answer, documented by `AddLeveeOpenApi`; a route that sends more than one sends through the `Dispatcher` and fails through `LeveeProblems`. It can't see Application, Domain or adapters, so it holds no logic of theirs. A Host or Composition maps it, supplying the caller as a delegate (`MapSharedNote(http => ...)`, as `MapLeveeOperations` takes one): a Projection makes no principal (LEVEE021), even for a link's token, which the delegate turns into a principal scoped to what it opens.",

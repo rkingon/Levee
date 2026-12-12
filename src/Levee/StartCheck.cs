@@ -3,12 +3,13 @@ namespace Levee;
 /// <summary>
 /// A check of the app's own, or a module's, made as a Host starts: a Host set up so that the code it composes can't work (a
 /// module composed without what it needs) refuses to start, saying what's wrong and the fix, as Levee's own checks do.
-/// Registered as any service (<c>services.AddScoped&lt;IStartCheck, YourCheck&gt;()</c>) and taken by constructor; run, after
+/// Composed with its project in Application or Adapters, by its generated registration; elsewhere registered as any service
+/// (<c>services.AddScoped&lt;IStartCheck, YourCheck&gt;()</c>). Taken by constructor; run, after
 /// Levee's checks that gate the rest, by the start-check runner <c>AddLeveePostgres</c> installs, once, before any hosted
 /// service starts. A Tool runs none, nor does a Host that's built but never started.
 /// </summary>
 [Brief("A Host set up wrong refusing to start, with the fix (a module composed without what it needs)",
-    Shape = "An IStartCheck registered where the part composes (services.AddScoped<IStartCheck, <YourCheck>>()), answering a new StartProblem(\"<YourProblem>\", \"<YourFix>\") for each problem and none when the Host holds; Levee's start-check runner (AddLeveePostgres) runs it as the Host starts.",
+    Shape = "An IStartCheck, composed with its Application or Adapters project (elsewhere, services.AddScoped<IStartCheck, <YourCheck>>()), answering a new StartProblem(\"<YourProblem>\", \"<YourFix>\") per problem, none when the Host holds; run as the Host starts.",
     Index = "an `IStartCheck` answering `StartProblem`s",
     Doc = "docs/deploying.md#A start check of the app's own")]
 public interface IStartCheck

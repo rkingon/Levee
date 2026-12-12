@@ -511,12 +511,12 @@ public interface IAccessPolicy
 /// <summary>
 /// A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's
 /// <see cref="IAccessPolicy"/>, for those words only, which reads the answer as <see cref="AccessRequest.ModuleGranted"/>
-/// and still decides. Registered as a singleton, as the policy is; checked as the dispatcher is first resolved: every
+/// and still decides. A singleton, as the policy is, registered by its Application's generated registration; checked as the dispatcher is first resolved: every
 /// operation declaring one of its words is handled in its own assembly, and no other grant answers that word.
 /// </summary>
 [Brief("Who may do what",
-    Shape = "An internal IAccessGrants in the module's Application, registered as a singleton by its entry point: Words its own operations alone declare, GrantsAsync deciding by the caller and scope (request.Scope.Key) as a policy does; the app's IAccessPolicy accepts it with _ when request.ModuleGranted => null after what it refuses everyone. It decides; it sends, enqueues or calls nothing.",
-    Index = "an `IAccessGrants` in the module's Application; the app's policy accepts `request.ModuleGranted`",
+    Shape = "An internal IAccessGrants in the module's Application, composed with it: Words its operations alone declare, GrantsAsync deciding by caller and scope as a policy does; the app's policy accepts it, _ when request.ModuleGranted => null, below what it refuses everyone. It sends, enqueues or calls nothing.",
+    Index = "a module's `IAccessGrants`, accepted by `request.ModuleGranted`",
     Doc = "docs/security.md#A module's grants")]
 public interface IAccessGrants
 {

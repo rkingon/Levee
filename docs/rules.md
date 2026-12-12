@@ -711,7 +711,8 @@ internal sealed class RecountProcess : IProcess<RecountInput>
 ```
 
 A principal is made only in Composition, a Host or a Tool (and tests): constructing one (or a `with` of one) in Kernel,
-Contracts, Domain, Application, an Adapter or a Projection fails the build. Nor is one held there: a constructor's parameter, a field
+Contracts, Domain, Application, an Adapter, a Projection or a Host part fails the build, as does a Host part's endpoint
+taking one as a parameter, which ASP.NET binds from the request. Nor is one held there: a constructor's parameter, a field
 or a property of a principal type (`SystemPrincipal`, `Principal`, the app's own, or one wrapped in `Lazy<T>`, `Func<T>`
 or an array) is refused, because what holds one sends as it, and so does whatever holds the holder:
 
@@ -735,7 +736,9 @@ once whichever node it's on, never a hosted service's loop, which runs on every 
 `SystemPrincipal`, and that operation starts a process per tenant ([jobs.md](jobs.md#scheduled-work)).
 
 A Projection's routes act as the caller the app authenticates, where it authenticates them: its `Map` extension takes the
-caller as a delegate the Host or Composition supplies, as `MapLeveeOperations` does. A route whose credential is in its
+caller as a delegate the Host or Composition supplies, as `MapLeveeOperations` does. So does a module's
+[Host part](modules.md#its-host-part)'s mapping, the Host supplying the delegate it gives `MapLeveeOperations`, its routes
+mapped with `MapLeveeApi(prefix, caller)` so a credential the Host refuses is answered 401 before anything is sent. A route whose credential is in its
 URL (a note's share link) is no exception: its caller is the token, so the delegate reads the token and makes a
 principal scoped to what it opens, and the access policy grants that principal that one thing. An anonymous caller and a
 token in the input leave the operation to authenticate, which the policy never sees:
@@ -3795,8 +3798,9 @@ model alone: `dotnet ef` would write no table for them, `HoldAggregates` hold no
 as they run. So the Adapter project that declares the app's context references the module's Adapters, and each context
 it declares (but a library's `[SeparateContext]` store) calls `modelBuilder.MapModules()` on the `ModelBuilder` its
 `OnModelCreating` is given, as a statement of its body and never under a condition (one model of the context would have
-the module and another not), or inherits an `OnModelCreating` that does. `MapModules()` is generated in that project, and
-applies every module it references.
+the module and another not), or inherits an `OnModelCreating` that does. `MapModules()` is generated in every project
+that declares the app's context, applying every module it references, none before its first: `dotnet levee new`'s
+context calls it from the start, so a module's reference is the only edit its first module takes.
 
 The same holds where the app composes: wherever `AddLeveePostgres<T>()` makes `T` the unit of work, every module the
 project sees is one `T`'s project maps; and a composition root (a Composition, a Host or Tool that composes itself)
@@ -3849,3 +3853,55 @@ Only what's provably short is judged: a web referencing one catalog sends all of
 (`LeveeCatalog.Catalog.All`) types no client, and one passed through a method of the app's own (a shared project's
 `AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
 is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.
+
+## LEVEE196: A Host maps each Host part it references
+
+A module's Host part holds what only a Host may serve: its pages, the callbacks a provider or a browser comes back to,
+its endpoints and middleware. Referenced alone, none of it is mapped, and whatever comes back to it is answered 404 as
+the Host runs: at a tenant's first sign-in, not at its build. So a Host that references a Host part calls one of its
+mappings, a public `Map…` extension of the part on `IEndpointRouteBuilder` (or `IApplicationBuilder`, for middleware),
+named as ASP.NET's and Levee's are (`MapGet`, `MapLeveeOperations`). Registering its services (`AddOnboardingPages()`) or
+calling another of its helpers isn't mapping it. A part with several mappings (its public pages, an admin's) is mapped
+once the Host calls one: two Hosts may each serve some of it. A part that declares none is told the conventional one.
+
+```csharp
+// Wrong: the Host references Examples.Onboarding.Host, and maps nothing of it (LEVEE196)
+app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
+
+// Right: the part's mapping, with the caller the Host makes every request's
+app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User));
+app.MapOnboarding(http => LeveeSignIn.Principal(http.User));
+```
+
+## LEVEE197: A grant or start check its registration can name
+
+A module's `IAccessGrants` (in its Application) and its `IStartCheck`s (in its Application or Adapters) are composed by
+its project's generated registration, as its handlers are, so nothing else registers them. One the registration can't
+name (private to the type it's in, file-local, or generic with nothing to close it) would never be asked, and nothing
+would say so: a grant whose words every call is then refused, a check that never runs.
+
+```csharp
+// Wrong: private to the type it's in, so the registration can't register it (LEVEE197)
+internal static class Billing
+{
+    private sealed class CurrencyAtStart : IStartCheck { ... }
+}
+
+// Right
+internal sealed class CurrencyAtStart : IStartCheck { ... }
+```
+
+## LEVEE198: A Host part's module is composed
+
+A Host part sends its module's operations through the `Dispatcher`, which knows only what the Host's composition root
+(its Composition, or the Host itself) composed. A Host referencing the part and not the module (the one reference to its
+Adapters left out) builds, maps the part, and refuses each send as it's made (`operation.unknown`). So every public
+operation of each Contracts project a Host part sends is one the Host's root serves.
+
+```xml
+<!-- Wrong: the Host references the module's Host part, and nothing composes the module (LEVEE198) -->
+<ProjectReference Include="../Acme.Billing.Host/Acme.Billing.Host.csproj" />
+
+<!-- Right: and the module composed, from the project declaring the app's context where it has tables, else the root -->
+<ProjectReference Include="../Acme.Billing.Adapters/Acme.Billing.Adapters.csproj" />
+```

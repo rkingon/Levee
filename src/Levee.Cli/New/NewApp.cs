@@ -549,7 +549,11 @@ internal static partial class NewApp
                     /// <summary>Every aggregate root's version is Postgres's xmin, so overlapping edits of one aggregate can't both commit.</summary>
                     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
-                    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.AddLeveeAudit();
+                    protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    {
+                        modelBuilder.AddLeveeAudit();
+                        modelBuilder.MapModules(); // so a module this project comes to reference is mapped with no edit here
+                    }
                 }
 
                 """,

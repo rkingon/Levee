@@ -28,6 +28,7 @@
         "failures",
         "sign-in",
         "security",
+        "modules",
         "telemetry",
         "events",
         "testing",

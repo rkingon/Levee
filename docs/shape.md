@@ -35,6 +35,8 @@ Projections:
 </Project>
 ```
 
+A module's pages and callbacks are a `HostPart`, which only a Host references, and maps ([A module](modules.md)).
+
 Kernel, Contracts, Domain and Application reference nothing outside the app but the BCL,
 `Microsoft.Extensions.*.Abstractions` and `Levee` (LEVEE008), or a pure package (no I/O, no framework) allowed by name or
 prefix:

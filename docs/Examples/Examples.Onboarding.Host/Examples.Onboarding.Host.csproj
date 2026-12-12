@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <LeveeRole>HostPart</LeveeRole>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Examples.Onboarding.Contracts/Examples.Onboarding.Contracts.csproj" />
+    <ProjectReference Include="../../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
+  </ItemGroup>
+</Project>

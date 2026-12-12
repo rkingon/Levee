@@ -40,7 +40,8 @@ public sealed partial class OperationGenerator
         }
         var referenced = ModuleModels.Referenced(compilation);
         // Only a project that declares a context publishes what it maps: one with none would vouch for a mapping nothing makes.
-        if (role == Role.Adapter && referenced.Count > 0 && own.Any(ModuleModels.IsAppContext))
+        // Written with no module yet too, so the context calls it from the start and its first module needs no edit to it.
+        if (role == Role.Adapter && own.Any(ModuleModels.IsAppContext) && compilation.GetTypeByMetadataName("Microsoft.EntityFrameworkCore.ModelBuilder") is not null)
         {
             var space = "Levee.Generated." + ModuleModels.Named("Modules_", compilation.AssemblyName ?? "App");
             // Imported by this assembly alone: a friend that sees its internals never sees two.
