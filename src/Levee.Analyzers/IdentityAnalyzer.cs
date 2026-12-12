@@ -188,7 +188,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                     {
                         _lambdas.Add(Body.Of([lambda.Body], own));
                     }
-                    else if (target is IMethodReferenceOperation { Method: var method })
+                    else if (target is IMethodReferenceOperation { Method: var method } && AnswersGuest(method))
                     {
                         if (Generated(method))
                         {
@@ -198,7 +198,7 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
                         {
                             _groups.Add(method.OriginalDefinition);
                         }
-                        else if (AppReferenced(method.ContainingAssembly) && AnswersGuest(method))
+                        else if (AppReferenced(method.ContainingAssembly))
                         {
                             Interlocked.Exchange(ref _byHand, 1);
                         }

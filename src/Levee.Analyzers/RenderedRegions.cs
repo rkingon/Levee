@@ -175,20 +175,24 @@ internal static class RenderedRegions
         for (var i = 0; i < s.Length - 1; i++)
         {
             int open;
-            if (expressions && s[i] == '@' && s[i + 1] == '(')
+            bool blank;
+            // An expression kept is still passed whole, so a directive's shape in its strings is never read as one.
+            if (s[i] == '@' && s[i + 1] == '(')
             {
                 open = i + 1;
+                blank = expressions;
             }
             else if (s[i] == '@' && Code.Match(markup, i) is { Success: true } code && code.Index == i)
             {
                 open = i + code.Length - 1;
+                blank = true;
             }
             else
             {
                 continue;
             }
             var past = Past(markup, open);
-            for (var k = i; k < past; k++)
+            for (var k = i; blank && k < past; k++)
             {
                 if (s[k] != '\n')
                 {
