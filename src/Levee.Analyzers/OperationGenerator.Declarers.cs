@@ -100,11 +100,12 @@ public sealed partial class OperationGenerator
         _ => [],
     };
 
-    private static bool Called(SimpleNameSyntax name) =>
-        (name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : (ExpressionSyntax)name).Parent is InvocationExpressionSyntax;
+    private static bool Called(SimpleNameSyntax name) => Named(name).Parent is InvocationExpressionSyntax;
 
-    private static bool Handed(SimpleNameSyntax name) =>
-        (name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : (ExpressionSyntax)name).Parent is ArgumentSyntax;
+    private static bool Handed(SimpleNameSyntax name) => Named(name).Parent is ArgumentSyntax;
+
+    // The whole of what names it: `Setup.Guests`, not `Guests` alone.
+    private static ExpressionSyntax Named(SimpleNameSyntax name) => name.Parent is MemberAccessExpressionSyntax access && access.Name == name ? access : name;
 
     // What runs a lambda's or local function's body: the member it's written in.
     private static IMethodSymbol? Member(ISymbol? symbol)

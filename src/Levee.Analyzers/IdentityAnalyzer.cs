@@ -491,9 +491,14 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         var holds = false;
         foreach (var (syntax, value) in Assignments(body, use.Local).Where(a => a.Syntax.SpanStart < use.Syntax.SpanStart).OrderBy(a => a.Syntax.SpanStart))
         {
-            if (Unwrapped(value) is IPropertyReferenceOperation { Property.ContainingAssembly: var a } && AppReferenced(a)
-                || Unwrapped(value) is IFieldReferenceOperation { Field.ContainingAssembly: var f } && AppReferenced(f)
-                || Unwrapped(value) is IInvocationOperation { TargetMethod.ContainingAssembly: var m } && AppReferenced(m))
+            var from = Unwrapped(value) switch
+            {
+                IPropertyReferenceOperation property => property.Property.ContainingAssembly,
+                IFieldReferenceOperation field => field.Field.ContainingAssembly,
+                IInvocationOperation call => call.TargetMethod.ContainingAssembly,
+                _ => null,
+            };
+            if (AppReferenced(from))
             {
                 holds = true;
             }

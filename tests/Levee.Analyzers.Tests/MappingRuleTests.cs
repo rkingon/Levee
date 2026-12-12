@@ -135,7 +135,6 @@ public sealed class MappingRuleTests
     [InlineData("public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, AnonymousPrincipal> Anonymous = _ => new(); }", false)]
     public async Task A_Hosts_mapping_is_judged_by_what_it_can_hand_back_where_its_installed(string code, bool refused)
     {
-        var identity = await IdentityAsync();
         var composition = await PartAsync("Composition", Shared, "App.Composition");
 
         var output = await ConsumerAsync("Host", code + "\n" + DeclaresGuests, composition);
