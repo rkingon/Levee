@@ -98,6 +98,11 @@ public sealed partial class Dispatcher
         {
             return scope.Error;
         }
+        // What the caller is now may be one that couldn't open it.
+        if (HeldToParent(opened.Descriptor, now, "is kept open") is { } held)
+        {
+            return held;
+        }
         observed.Scoped(opened.Scope);
         try
         {

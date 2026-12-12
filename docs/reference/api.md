@@ -13,6 +13,7 @@ there to write it with.
 
 - `AccessRequest(Levee.Principal! Principal, Levee.OperationDescriptor! Operation, Levee.IOperation! Input, Levee.WorkScope! Scope) -> void`
 - `Input { get; init; } -> Levee.IOperation!`
+- `ModuleGranted { get; init; } -> bool`: The module's `IAccessGrants` that answers for the operation's access word granted it: the app's policy accepts it by an arm of its own, after what it refuses everyone (`_ when request.ModuleGranted => null`), or refuses it. False where no module answers the word, or it didn't grant.
 - `Operation { get; init; } -> Levee.OperationDescriptor!`
 - `Principal { get; init; } -> Levee.Principal!`
 - `Scope { get; init; } -> Levee.WorkScope!`
@@ -300,6 +301,11 @@ there to write it with.
 
 - `Connection { get; } -> string!`: The connection it's kept under, `schema.table/key`: what a send made with it names (`ProviderCredential.Bearer(handed.Connection, ...)`).
 - `Of(System.Linq.Expressions.Expression<System.Func<TCredential!, string?>!>! member) -> string!`: A member it was handed for (`c => c.Key`): one the handover selected, present and more than whitespace.
+
+**`Levee.IAccessGrants`**: A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's `IAccessPolicy`, for those words only, which reads the answer as `AccessRequest.ModuleGranted` and still decides. Registered as a singleton, as the policy is; checked as the dispatcher is first resolved: every operation declaring one of its words is handled in its own assembly, and no other grant answers that word.
+
+- `GrantsAsync(Levee.AccessRequest! request, System.Threading.CancellationToken ct) -> System.Threading.Tasks.ValueTask<bool>`: Whether it grants `request`; false leaves the app's policy to decide it as any other.
+- `Words { get; } -> System.Collections.Generic.IReadOnlyCollection<string!>!`: The access words it answers for, as the module's `[Operation(name, access)]` declare them.
 
 **`Levee.IAccessLimitedPrincipal`**: A principal its credential limits to the access words it was issued (an API key, a registered client): the dispatcher refuses an operation whose access isn't among them (`LeveeErrors.AccessNotGranted`), whatever the policy grants, and, when it's an `IScopedPrincipal`, any scope but its own key, whole.
 
@@ -864,7 +870,7 @@ there to write it with.
 - `const Cancelled = "operation.cancelled" -> string!`: The caller cancelled before the end: rolled back. What `IOperationOutcome` is told.
 - `const Conflict = "conflict" -> string!`: A duplicate the store refused: what a repeated `Idempotency.Conflicts` write gets.
 - `const ConstraintViolation = "store.constraint" -> string!`: A check, foreign key or trigger refused the change: repeating it can't help.
-- `const Contention = "store.contention" -> string!`: Transactions collided (a serialization failure, a deadlock): try again.
+- `const Contention = "store.contention" -> string!`: Transactions collided (a serialization failure, a deadlock, a lock waited on past its bound): try again.
 - `const DeviceDenied = "device.denied" -> string!`: The person denied the device's sign-in: it isn't signed in.
 - `const DeviceExpired = "device.expired" -> string!`: The sign-in code expired unanswered: start the sign-in again.
 - `const EffectInFlight = "effect.in_flight" -> string!`: Another run holds the effect's key: try again.
@@ -2098,7 +2104,7 @@ there to write it with.
 - `Expires { get; init; } -> System.DateTimeOffset`
 - `RefreshToken { get; init; } -> string?`
 
-**`Levee.Client.LeveeClient`**: A platform's operations over HTTP, typed by a Contracts project's catalog (`LeveeCatalog.Catalog`), on the contract wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's, a handler on the `HttpClient` (`AddLeveeClient(...).AddHttpMessageHandler<T>()`). Anything that isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a problem that disagrees with its status) is `ErrorKind.Unavailable``LeveeErrors.Unreachable`; the caller's cancellation is thrown, never answered.
+**`Levee.Client.LeveeClient`**: A platform's operations over HTTP, typed by a Contracts project's catalog (`LeveeCatalog.Catalog`; a web's, `LeveeWebCatalog.Catalog`, every Contracts project it references), on the contract wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's, a handler on the `HttpClient` (`AddLeveeClient(...).AddHttpMessageHandler<T>()`). Anything that isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a problem that disagrees with its status) is `ErrorKind.Unavailable``LeveeErrors.Unreachable`; the caller's cancellation is thrown, never answered.
 
 - `LeveeClient(System.Net.Http.HttpClient! http, Levee.OperationCatalog! catalog, Levee.Client.LeveeClientOptions? options = null) -> void`
 - `SendAsync<TResult>(Levee.IOperation<TResult>! operation, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.Result<TResult>>!`
@@ -2116,7 +2122,7 @@ there to write it with.
 
 **`Levee.Client.LeveeClientServiceCollectionExtensions`**
 
-- `static AddLeveeClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Client.LeveeClientOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`: A `LeveeClient` for the platform whose contract is `catalog` (a Contracts project's `LeveeCatalog.Catalog`), through `IHttpClientFactory`: set its base address in `configure`, and add the app's authentication to what this returns, as a handler.
+- `static AddLeveeClient(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<System.Net.Http.HttpClient!>! configure, System.Action<Levee.Client.LeveeClientOptions!>? options = null) -> Microsoft.Extensions.DependencyInjection.IHttpClientBuilder!`: A `LeveeClient` for the platform whose contract is `catalog` (a Contracts project's `LeveeCatalog.Catalog`; a web's `LeveeWebCatalog.Catalog`), through `IHttpClientFactory`: set its base address in `configure`, and add the app's authentication to what this returns, as a handler.
 
 **`Levee.Client.LeveeDeviceSignIn`**: A device's side of signing a person in by the device authorization grant (RFC 8628), against the Host's provider: `LeveeDeviceSignIn.StartAsync` asks for a code to show, `LeveeDeviceSignIn.WaitAsync` polls until the person answers it, and `LeveeDeviceSignIn.RefreshAsync` keeps the token going. `http.BaseAddress` is the Host; `clientId` the device client the Tool registered (`DeviceClientAsync`). It asks for `LeveeDeviceSignIn.Scope`, a refresh token; the access token is the person's, sent as the bearer of a `LeveeClient`.
 

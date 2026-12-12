@@ -389,13 +389,14 @@ public Task<PlayerView?> ShowAsync(Guid id, CancellationToken ct) =>
 ```
 <!-- end-snippet -->
 
-Right: it sends the operation through `Levee.Client`, registered with the Contracts project's catalog, the signed-in
-user's credentials forwarded by a handler, so the platform makes the caller:
+Right: it sends the operation through `Levee.Client`, registered with the web's catalog (every Contracts project it
+references, [LEVEE188](#levee188-a-webs-client-sends-every-contracts-catalog-it-references)), the signed-in user's
+credentials forwarded by a handler, so the platform makes the caller:
 
 <!-- snippet: web-client -->
 ```csharp
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```
@@ -2168,6 +2169,20 @@ never runs it across every scope ([Security](security.md#work-handed-from-a-pare
 ``` Reading it is the build's to see; comparing it rightly is the policy's, and the access
 tests'.
 
+A module's grant (`IAccessGrants`) is held the same way, by what its own `GrantsAsync` reads, or a method of its type
+that it calls: a policy beside it in the same class lends it nothing. Its refusal is `false`, and a grant true only for a
+caller held to a parent or a member (`request.Principal is IMemberPrincipal`) is credited as a policy's branch is. A
+policy's branch that holds only where a module granted (`_ when request.ModuleGranted => null`) is credited too: the
+grant was judged where it's written ([Security](security.md#a-modules-grants)).
+
+```csharp
+// Wrong: the module's system, in whatever tenant the input names
+ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "acme.sso" })
+
+// Right: the module's system, in no one's scope
+ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "acme.sso" } && request.Scope is { Unscoped: true, Key: null })
+```
+
 ## LEVEE114: A versioned operation writes
 
 An edit made against what its caller saw (`IVersionedOperation<TId>`) is held to the version of one aggregate: the root
@@ -2315,7 +2330,7 @@ The catalog holds the same where it's made, so one built from an assembly the bu
 
 ## LEVEE117: A check decides, it doesn't act
 
-An access policy or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
+An access policy, a module's grant (`IAccessGrants`) or an admission decides whether a call runs. It runs for calls that are refused, for a read retried
 freely, for every recheck of a stream, and for a write whose own transaction may roll back: what it sent, enqueued or
 asked a vendor for would be done for a call that never ran, or done again. So it holds nothing that acts: the
 dispatcher, `IJobs` (a job or a process started, or one cancelled), Oxbow's client, or a vendor's typed provider client, in its
@@ -3695,3 +3710,39 @@ renders.
 ```
 
 What each kind of region shows first is in [Fragments](web.md#fragments).
+
+## LEVEE188: A web's client sends every Contracts catalog it references
+
+A web's client finds each operation it sends in the catalog it was given, and one that isn't there is
+`operation.unknown`, refused as it's sent, never by the build. A web that references a module's Contracts beside the
+app's sends both, so a client typed by one of them (a Contracts project's `LeveeCatalog.Catalog`) compiles and then
+refuses every operation of the other. So in a Web project that references more than one Contracts catalog, one of them
+given to `AddLeveeClient` or a `LeveeClient` is refused. A web that runs is generated `LeveeWebCatalog.Catalog`
+(`using Levee.Generated;`), every public operation of every Contracts project it references, composed from the catalog
+each already publishes; a shared Web project has none, as it can't know which webs reference it, so one that registers
+the client takes the catalog as a parameter, each web passing its own.
+
+Wrong, in a web that references `Examples.Billing.Contracts` too:
+
+<!-- snippet: levee188-wrong -->
+```csharp
+// The web references Examples.Billing.Contracts too: its operations would be refused as they're sent.
+services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = platform);
+```
+<!-- end-snippet -->
+
+Right:
+
+<!-- snippet: web-client -->
+```csharp
+// The platform is reached only through its typed client, and the signed-in user's token goes with each call.
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+    .AddHttpMessageHandler<ForwardAccessToken>();
+builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+```
+<!-- end-snippet -->
+
+Only what's provably short is judged: a web referencing one catalog sends all of it, a catalog read for what it lists
+(`LeveeCatalog.Catalog.All`) types no client, and one passed through a method of the app's own (a shared project's
+`AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
+is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.

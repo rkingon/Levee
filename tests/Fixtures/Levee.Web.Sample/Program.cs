@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Levee.Client;
+using Levee.Generated;
 using Levee.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -9,7 +10,7 @@ using WebSample.Contracts;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddLeveeWeb();
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"] ?? "http://platform"))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"] ?? "http://platform"))
     .AddHttpMessageHandler<ForwardCaller>();
 builder.Services.AddTransient<ForwardCaller>().AddHttpContextAccessor();
 // The app's own sign-in, a cookie: who a page and its stream are for.

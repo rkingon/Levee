@@ -907,7 +907,15 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
    `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held
-   to its own, or refused `scope.parent`), or a parent-level read's parent.
+   to its own, or refused `scope.parent`), or a parent-level read's parent. A call sent from inside another's handler
+   or check waits on a lock at most 5s, or the session's own `lock_timeout` where that's shorter
+   ([its decision](decisions/a-fill-and-a-migration-never-wait-on-each-other.md)): its sender holds what it locked while
+   it waits on this call in-process, where Postgres sees no deadlock, so a migration's exclusive lock queued behind the
+   sender, and this call's queued behind the migration, would wait as long as the sender, which is forever. Past it,
+   the call is `store.contention`, transient; its sender's handler is answered that, and returning it ends the sender's
+   transaction, so the migration takes its lock and a retry reads past it (sent again inside the same sender, it
+   queues again). Postgres times each lock asked for, so each
+   wait is bounded, not the call. A call nothing sent waits as its session does, and the quota count keeps its own 5s.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
    the handler again; an equal request in flight is waited for, so equal requests at once make one write. After the
@@ -938,7 +946,7 @@ Postgres's refusals come back as Levee's errors:
 | A unique key taken | `conflict` |
 | Any other constraint or trigger | `store.constraint` |
 | A value its column's type refuses | `store.invalid_value` |
-| Serialization failure, deadlock, unreachable database | `Unavailable`, transient: a job retries it |
+| Serialization failure, deadlock, a lock waited on past its bound, unreachable database | `Unavailable`, transient: a job retries it |
 
 A set-based `ExecuteUpdate` or `ExecuteDelete` runs as called, past the change tracker, answering how many rows it
 changed (checked by a handler that needs one); it's rolled back and audited with the operation, but the record doesn't
@@ -1194,7 +1202,8 @@ The schema is the app's: its tables, its migrations, which tables are one scope'
 subscope of one partition shares (`EnableScopePartitionIsolation`) or only reads (`EnableScopePartitionReadOnly`), which every partition of one parent reads
 (`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`), which every scope reads
 (`ShareAcrossScopes`) and which only platform operations reach (`EnablePlatformOnly`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), what verifies the server where TLS doesn't
-(`VerifiedElsewhere`, with why), and a login's connections (`Postgres:Logins:<login>:MaxConnections`) are the deployment's. Everything else (one transaction per operation, the role, the guard,
+(`VerifiedElsewhere`, with why), a login's connections (`Postgres:Logins:<login>:MaxConnections`) and a shorter bound on a sent call's lock waits (the role's
+`lock_timeout`) are the deployment's. Everything else (one transaction per operation, the role, the guard,
 the audit, verified TLS outside Development) is Levee's, on purpose: each is what holds isolation, and none has a second
 right shape.
 
