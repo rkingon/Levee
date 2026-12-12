@@ -1534,7 +1534,8 @@ steps, in this order, each building and its tests passing:
    has both whole.
 6. **The Tool:** the store migrated and granted every deploy, and each web registered as a client of the Host
    (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
-   server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)). The
+   server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)), once it knows the web's URL
+   (`Levee:Webs:<Web>`, which `dotnet levee dev` sets for a web it has run). The
    scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
    the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
    `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),

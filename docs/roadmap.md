@@ -11,9 +11,13 @@ leave alone what does, and a stall no one sees.
 
 - **A Host's health, and what it measures:** liveness, readiness, and the measures an operator watches
   ([its decision](decisions/a-hosts-health-and-its-measures.md)).
-- **A module of the app's own:** a part of an app composed as one, its operations, tables, policy grants, start checks
-  and brief entries, so what Levee doesn't first-party an app builds without waiting
-  ([its decision](decisions/a-module-of-the-apps-own.md)).
+- **A module of the app's own:** a part of an app composed as one, its operations, tables, Host part, policy grants,
+  start checks and brief entries, a web sending its operations as the app's, so what Levee doesn't first-party an app
+  builds without waiting ([its decision](decisions/a-module-of-the-apps-own.md)).
+- **Sign-in's seams a module builds on:** external schemes an app supplies as it runs and whom each vouches for
+  ([its decision](decisions/an-apps-external-schemes-supplied-as-it-runs.md)), an address routed to its sign-in method
+  ([its decision](decisions/an-address-routed-to-its-sign-in-method.md)), and a first sign-in by a login the app
+  provisions ([its decision](decisions/a-first-sign-in-by-a-login-the-app-provisions.md)).
 
 - **Guests declared whose mapping can never make a guest, refused however the mapping is shared:** LEVEE178 judged by
   what the mapping can return ([its decision](decisions/guests-mapped-to-no-record-refused-whatever-the-fixture.md)).
