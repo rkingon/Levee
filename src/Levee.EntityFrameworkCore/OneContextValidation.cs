@@ -14,9 +14,10 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
 {
     public ValidateOptionsResult Validate(string? name, OneContext options)
     {
+        var alias = typeof(ContextAlias<>).MakeGenericType(context).GetField(nameof(ContextAlias<DbContext>.Resolve))!.GetValue(null);
         // By its options (AddDbContext, AddDbContextFactory), as itself or behind an interface (configured in OnConfiguring).
         var registered = services
-            .Where(d => !Aliased(d))
+            .Where(d => !Aliased(d, alias))
             .SelectMany(d => Contexts(d).Select(t => (Context: t, Descriptor: d)))
             .Where(r => r.Context != context)
             .ToList();
@@ -103,12 +104,8 @@ internal sealed class OneContextValidation(IServiceCollection services, Type con
     private static string? Role(DbContext db) => (db.Database.GetDbConnection() as Npgsql.NpgsqlConnection)?.UserName;
 
     /// <summary>AddLeveePostgres' own DbContext for the context, unkeyed and scoped: the context itself, as a module's repository takes it.</summary>
-    private bool Aliased(ServiceDescriptor d)
-    {
-        var alias = (Func<IServiceProvider, object>?)typeof(ContextAlias<>).MakeGenericType(context)
-            .GetField(nameof(ContextAlias<DbContext>.Resolve))!.GetValue(null);
-        return d is { IsKeyedService: false, Lifetime: ServiceLifetime.Scoped } && d.ServiceType == typeof(DbContext) && ReferenceEquals(d.ImplementationFactory, alias);
-    }
+    private static bool Aliased(ServiceDescriptor d, object? alias) =>
+        d is { IsKeyedService: false, Lifetime: ServiceLifetime.Scoped } && d.ServiceType == typeof(DbContext) && ReferenceEquals(d.ImplementationFactory, alias);
 
     /// <summary>A registration AddDbContext makes for the context itself.</summary>
     private static bool Own(ServiceDescriptor d, Type context) =>

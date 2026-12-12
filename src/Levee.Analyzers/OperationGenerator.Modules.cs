@@ -17,7 +17,7 @@ public sealed partial class OperationGenerator
         var source = new StringBuilder();
         if (ModuleMaps(own, role, context) is { Count: > 0 } maps)
         {
-            var bridge = ModuleModels.Bridge(compilation.AssemblyName ?? "App");
+            var bridge = ModuleModels.Named("LeveeModule_", compilation.AssemblyName ?? "App");
             source.AppendLine($"[assembly: global::Levee.EntityFrameworkCore.LeveeModuleModel(typeof(global::Levee.Generated.{bridge}))]")
                 .AppendLine("namespace Levee.Generated")
                 .AppendLine("{")
@@ -38,7 +38,7 @@ public sealed partial class OperationGenerator
         var referenced = ModuleModels.Referenced(compilation);
         if (role == Role.Adapter && referenced.Count > 0)
         {
-            var space = "Levee.Generated." + ModuleModels.Bridge(compilation.AssemblyName ?? "App").Replace("LeveeModule_", "Modules_");
+            var space = "Levee.Generated." + ModuleModels.Named("Modules_", compilation.AssemblyName ?? "App");
             // Imported by this assembly alone: a friend that sees its internals never sees two.
             source.AppendLine($"global using global::{space};");
             foreach (var module in referenced)
@@ -116,17 +116,17 @@ internal static class ModuleModels
     public const string MapsAttribute = "Levee.EntityFrameworkCore.LeveeMapsModuleAttribute";
 
     /// <summary>
-    /// The public type a module's model is published by, named for its assembly exactly: the identifier keeps letters and digits,
-    /// so a hash of the name tells A.B's from A_B's.
+    /// A generated name for an assembly exactly (a module's published mapping, a context's MapModules namespace): the identifier
+    /// keeps letters and digits, so a hash of the name tells A.B's from A_B's.
     /// </summary>
-    public static string Bridge(string assembly)
+    public static string Named(string prefix, string assembly)
     {
         var hash = 2166136261u;
         foreach (var c in assembly)
         {
             hash = unchecked((hash ^ c) * 16777619u);
         }
-        return $"LeveeModule_{new string(assembly.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray())}_{hash:x8}";
+        return $"{prefix}{new string(assembly.Select(c => char.IsLetterOrDigit(c) ? c : '_').ToArray())}_{hash:x8}";
     }
 
     /// <summary>Each module's published mapping among the compilation's references, by its assembly's name.</summary>

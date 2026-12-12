@@ -51,11 +51,7 @@ public static class LeveeIsolationExtensions
             throw new ArgumentException($"HasScopeIsolation takes the property its table's scope is in, as e => e.Tenant; {column} isn't one.", nameof(column));
         }
         var property = entity.Property(member.Name).Metadata;
-        var stored = property.GetValueConverter()?.ProviderClrType ?? property.ClrType;
-        if (stored != typeof(string) && stored != typeof(Guid))
-        {
-            throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(typeof(T).Name, property.Name, stored.Name));
-        }
+        DeclaredIsolation.ColumnType(property, typeof(T).Name);
         entity.Metadata.SetAnnotation(DeclaredIsolation.Annotation, property.Name);
         return entity;
     }
@@ -75,11 +71,18 @@ internal static class DeclaredIsolation
                     ?? throw new InvalidOperationException($"{e.DisplayName()} declares its scope in {e.FindAnnotation(Annotation)!.Value}, which it doesn't map.");
                 var table = StoreObjectIdentifier.Table(e.GetTableName()!, e.GetSchema());
                 var relation = e.GetSchema() is { } schema ? $"{schema}.{table.Name}" : table.Name;
-                // A string compares as text, never cast to a bounded varchar, which would truncate the scope and admit another tenant's.
-                var stored = property.GetValueConverter()?.ProviderClrType ?? property.ClrType;
-                var type = stored == typeof(string) ? "text" : stored == typeof(Guid) ? "uuid"
-                    : throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(e.DisplayName(), property.Name, stored.Name));
-                return (e, relation, property.GetColumnName(table)!, type);
+                return (e, relation, property.GetColumnName(table)!, ColumnType(property, e.DisplayName()));
             })
             .OrderBy(t => t.Item2, StringComparer.Ordinal);
+
+    /// <summary>
+    /// The type the scope is compared as: a string as text, never cast to a bounded varchar, which would truncate the scope and
+    /// admit another tenant's; a Guid as uuid; nothing else holds a scope.
+    /// </summary>
+    public static string ColumnType(IReadOnlyProperty property, string owner)
+    {
+        var stored = property.GetValueConverter()?.ProviderClrType ?? property.ClrType;
+        return stored == typeof(string) ? "text" : stored == typeof(Guid) ? "uuid"
+            : throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(owner, property.Name, stored.Name));
+    }
 }
