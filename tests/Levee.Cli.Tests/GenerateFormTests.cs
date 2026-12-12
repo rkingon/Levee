@@ -252,7 +252,10 @@ public sealed class GenerateFormTests : IDisposable
 
         Assert.Equal((0, ""), (code, error));
         Assert.Contains("if (!(EmailAddress.TryParse(Owner, out var owner)))", Read("src", "Acme.Billing.Site", "Components", "NewNote.razor"), StringComparison.Ordinal);
-        Assert.Contains("<input id=\"new-note-owner\" name=\"owner\" type=\"email\"", Read("src", "Acme.Billing.Site", "Components", "NewNoteForm.razor"), StringComparison.Ordinal);
+        var form = Read("src", "Acme.Billing.Site", "Components", "NewNoteForm.razor");
+        Assert.Contains("<input id=\"new-note-owner\" name=\"owner\" type=\"text\" inputmode=\"email\" autocomplete=\"email\" autocapitalize=\"off\" spellcheck=\"false\"", form,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("type=\"email\"", form, StringComparison.Ordinal);
         var test = Read("tests", "Acme.Billing.Tests", "Site", "NewNoteFormTests.cs");
         Assert.Contains("new(\"code\", NewNoteCode())", test, StringComparison.Ordinal);
         Assert.Contains("private static string NewNoteCode() => throw new NotImplementedException(", test, StringComparison.Ordinal);

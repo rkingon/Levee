@@ -237,6 +237,20 @@ public sealed class GuestRecordTests
 
     private const string Guest = "[SignedIn(Caller.Guest)] internal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;";
 
+    internal const string Unmarked = "internal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;";
+
+    // A mapping of the app's own in its Composition, which makes the guest itself.
+    private const string Helper = "internal static class Callers { public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => "
+        + "user.FindFirst(\"levee_caller\")?.Value == \"guest\" ? new Visitor(user.FindFirst(\"sub\")!.Value, user.FindFirst(\"sub\")!.Value) : null; "
+        + "public static System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Mapping => Of; "
+        + "public static bool TryGuest(System.Security.Claims.ClaimsPrincipal user, out Principal? guest) { guest = Of(user); return guest is not null; } }";
+
+    /// <summary>The Host's mapping, the generated one alone, as the docs' Host maps /ops and MCP.</summary>
+    internal const string Maps = "public static class Map\n{\n"
+        + "    public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = user => global::Levee.Generated.LeveeSignIn.Principal(user);\n"
+        + "    public static readonly System.Func<System.Security.Claims.ClaimsPrincipal?, System.Threading.Tasks.ValueTask<Principal?>> Mcp = "
+        + "user => System.Threading.Tasks.ValueTask.FromResult(user is { } signedIn ? global::Levee.Generated.LeveeSignIn.Principal(signedIn) : null);\n}";
+
     internal static Task<Probe.Output> Compile(string role, string code, string assembly, params MetadataReference[] references) =>
         Probe.CompileAsync(role, "using System.Collections.Generic;\nusing Levee;\n" + Identity + "\nnamespace App\n{\n" + code + "\n}\n" + Declares, assembly,
             [GeneratorTests.Levee, .. references]);
@@ -244,7 +258,9 @@ public sealed class GuestRecordTests
     /// <summary>The Composition as a Host compiles against it: its reference assembly, internal types kept and nothing else.</summary>
     internal static async Task<MetadataReference> CompositionAsync(string code)
     {
-        var composition = await Probe.CompileAsync("Composition", "using System.Collections.Generic;\nusing Levee;\nnamespace App.Records\n{\n" + code + "\n}", "App.Composition",
+        var composition = await Probe.CompileAsync("Composition", "using System.Collections.Generic;\nusing Levee;\n"
+            + "[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App.Host\")]\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App.Tests\")]\n"
+            + "namespace App.Records\n{\n" + code + "\n}", "App.Composition",
             GeneratorTests.Levee);
         Assert.DoesNotContain(composition.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal) || e.Id.StartsWith("LEVEE", StringComparison.Ordinal));
         return ReferenceAssembly(composition);
@@ -275,7 +291,8 @@ public sealed class GuestRecordTests
     [InlineData("Host", Person, "App.Host, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
     [InlineData("Test", Person, "App.Test, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
     // A guest's record left unmarked, and made nowhere: the mapping still has no guest.
-    [InlineData("Host", Person + "\npublic sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;", "App.Host, beside")]
+    [InlineData("Host", Person + "\npublic sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
+        "Visitor, the app's IGuestPrincipal in App.Host, isn't marked [SignedIn(Caller.Guest)]")]
     public async Task Guests_declared_where_the_app_has_no_guests_principal_are_refused(string role, string code, string fix)
     {
         var output = await Compile(role, code, $"App.{role}");
@@ -306,13 +323,100 @@ public sealed class GuestRecordTests
     // The same, by with.
     [InlineData(Person, "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;\n"
         + "public static class Callers { public static Principal Of(Visitor seed, string subject) => seed with { ScopeKey = subject }; }")]
-    // An unmarked guest's principal in the Composition, whose code the Host can't see.
-    [InlineData(Person + "\ninternal sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;", "")]
+    // An unmarked guest's principal in the Composition, and no mapping in the Host: it's composed where the build can't see.
+    [InlineData(Person + "\n" + Unmarked, "")]
+    // The same, the Host's mapping one of the Composition's, whose code the build can't see.
+    [InlineData(Person + "\n" + Unmarked + "\n" + Helper, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => App.Records.Callers.Of(user); }")]
+    // The same, the guest handed back through an out parameter beside the generated mapping for the rest.
+    [InlineData(Person + "\n" + Unmarked + "\n" + Helper, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => App.Records.Callers.TryGuest(user, out var guest) ? guest : global::Levee.Generated.LeveeSignIn.Principal(user); }")]
+    // The same, the guest read from what isn't a principal, set by the app's own code the build can't see.
+    [InlineData(Person + "\n" + Unmarked, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => System.AppContext.GetData(\"guest\") as Principal ?? global::Levee.Generated.LeveeSignIn.Principal(user); }")]
+    // The same, matched by a pattern.
+    [InlineData(Person + "\n" + Unmarked, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => System.AppContext.GetData(\"guest\") is Principal guest ? guest : global::Levee.Generated.LeveeSignIn.Principal(user); }")]
+    [InlineData(Person + "\n" + Unmarked, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "user => System.AppContext.GetData(\"guest\") switch { Principal guest => guest, _ => global::Levee.Generated.LeveeSignIn.Principal(user) }; }")]
+    // The same, the mapping read from the Composition whole.
+    [InlineData(Person + "\n" + Unmarked + "\n" + Helper, "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Callers = "
+        + "App.Records.Callers.Mapping; }")]
     public async Task Guests_declared_where_the_app_has_a_guests_principal_are_not(string? composition, string host)
     {
         var output = await Compile("Host", host, "App.Host", composition is null ? [] : [await CompositionAsync(composition)]);
 
         Assert.DoesNotContain(output.Errors, e => e.Id is "LEVEE178" or "LEVEE044" || e.Id.StartsWith("CS", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Guests_declared_where_the_Compositions_guest_record_is_unmarked_and_the_mapping_is_generated_are_refused()
+    {
+        var output = await Compile("Host", Maps, "App.Host", await CompositionAsync(Person + "\n" + Unmarked));
+
+        var error = Assert.Single(output.Errors, e => e.Id == "LEVEE178");
+        Assert.Equal("AddLeveeIdentity declares guests (o.SignIn.Guests), and Visitor, the app's IGuestPrincipal in App.Composition, isn't marked [SignedIn(Caller.Guest)], "
+            + "so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+            + "Fix: mark it where it is, as the app's other [SignedIn] records are, [SignedIn(Caller.Guest)] on Visitor (dotnet levee explain LEVEE178)",
+            error.GetMessage(CultureInfo.InvariantCulture));
+        Assert.Equal("Guests", error.Location.SourceTree!.GetText(TestContext.Current.CancellationToken).ToString(error.Location.SourceSpan));
+    }
+
+    [Theory]
+    // A method of the Composition's answering a principal, outside any mapping, makes no guest a caller.
+    [InlineData(Maps + "\npublic static class Elsewhere { public static Principal? Of(System.Security.Claims.ClaimsPrincipal user) => App.Records.Callers.Of(user); }")]
+    // A delegate answering a principal that reaches none of the app's code is no mapping.
+    [InlineData(Maps + "\npublic static class Other { public static readonly System.Func<Principal> Anyone = () => new AnonymousPrincipal(); }")]
+    // The same, made in a method of the project's own, followed into.
+    [InlineData(Maps + "\npublic static class Other { private static Principal Anonymous() => new AnonymousPrincipal(); public static readonly System.Func<Principal> Factory = Anonymous; }")]
+    // A mapping that calls the generated one and nothing else, a null for no one.
+    [InlineData("public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal?, Principal?> Ops = "
+        + "user => user is null ? null : global::Levee.Generated.LeveeSignIn.Principal(user); }")]
+    public async Task A_mapping_that_is_the_generated_one_alone_doesnt_make_the_unmarked_record_a_caller(string host)
+    {
+        var output = await Compile("Host", host, "App.Host", await CompositionAsync(Person + "\n" + Unmarked + "\n" + Helper));
+
+        Assert.Contains("[SignedIn(Caller.Guest)] on Visitor", Assert.Single(output.Errors, e => e.Id == "LEVEE178").GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_unmarked_guest_record_outside_where_the_others_are_is_told_to_move_there()
+    {
+        var output = await Compile("Host", "public sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;", "App.Host",
+            await CompositionAsync(Person));
+
+        Assert.EndsWith("Visitor, the app's IGuestPrincipal in App.Host, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: "
+            + "every call a guest makes is answered 401. Fix: move it into App.Composition, beside the app's other [SignedIn] records (one assembly marks them all), "
+            + "internal, and mark it [SignedIn(Caller.Guest)] (dotnet levee explain LEVEE178)",
+            Assert.Single(output.Errors, e => e.Id == "LEVEE178").GetMessage(CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // A test that maps the generated way itself is judged as its Host would be.
+    [InlineData(Maps, true)]
+    // One that maps nothing of its own uses its Host's, which the build can't see.
+    [InlineData("", false)]
+    public async Task A_test_beside_a_Composition_whose_guest_record_is_unmarked_is_judged_by_its_own_mapping(string code, bool refused)
+    {
+        var composition = await CompositionAsync(Person + "\n" + Unmarked);
+        var host = await Probe.CompileAsync("Host", "using Levee;\nnamespace App.Host\n{\npublic static class Program { }\n}", "App.Host", GeneratorTests.Levee, composition);
+
+        var output = await Compile("Test", code, "App.Tests", composition, ReferenceAssembly(host));
+
+        Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
+    }
+
+    [Fact]
+    public async Task A_test_mapping_by_its_Hosts_generated_mapping_of_its_own_namespace_is_judged()
+    {
+        var host = await Probe.CompileAsync("Host", "using Levee;\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App.Tests\")]\nnamespace App.Host\n{\n"
+            + Person + "\n" + Unmarked + "\n}", "App.Host", GeneratorTests.Levee);
+
+        var output = await Compile("Test", "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
+            + "user => global::Levee.Generated.Own_App_Host.LeveeSignIn.Principal(user); }", "App.Tests", ReferenceAssembly(host));
+
+        Assert.Contains("Visitor, the app's IGuestPrincipal in App.Host", Assert.Single(output.Errors, e => e.Id == "LEVEE178").GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal);
     }
 
     [Theory]

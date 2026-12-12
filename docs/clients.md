@@ -613,6 +613,14 @@ third-party MCP client (a connector) reaches it as a member who consented to it,
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
   the catalog a developer reads whole is the published `catalog.json`.
 
+### Third-party clients
+
+Claude's and ChatGPT's connectors, and any MCP client of someone else's, act for a member who consented to them, once the
+Host takes them with Levee.Identity (`o.ThirdPartyClients()` on `AddLeveeIdentity`). A client is known by its own metadata
+document, its client id the https URL the Host fetches it from, or registers itself where the Host turns on dynamic
+registration (`t.DynamicRegistration()`, off by default); an endpoint marked `LeveeResource` serves the resource's
+metadata, and is the only one a token is issued for. All of it is [Sign-in](sign-in.md#third-party-clients)'s.
+
 ### Options
 
 - **`Include`** narrows the tools for every caller (by an operation's effects, or its `[OperationMetadata]`:

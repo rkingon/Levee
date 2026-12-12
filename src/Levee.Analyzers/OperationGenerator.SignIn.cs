@@ -191,6 +191,9 @@ public sealed partial class OperationGenerator
     }
 
     /// <summary>Why <paramref name="type"/> can't be made from a token of its kind; null when it can.</summary>
+    /// <summary>Whether LEVEE044 takes <paramref name="type"/>, marked a guest's: LEVEE178's Fix is then the mark alone.</summary>
+    internal static bool FitsGuest(INamedTypeSymbol type, Compilation compilation) => Unfit(type, Callers.First(c => c.Kind == 3), compilation) is null;
+
     private static string? Unfit(INamedTypeSymbol type, (int Kind, string Name, string Claim, string[] Parameters, string[] Interfaces, string[] Never, bool Session, string Shape) caller,
         Compilation compilation)
     {

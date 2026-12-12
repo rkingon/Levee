@@ -3641,12 +3641,16 @@ partition. An app that declares guests (`o.SignIn.Guests(...)` on `AddLeveeIdent
 builds and starts, and its provider still issues guests their tokens; the mapping, having no record of that kind, makes
 each token no one, so every call a guest makes is answered 401. So in a Host, or a test that composes one, a `Guests(...)`
 call is refused where the app maps its tokens by its `[SignedIn]` records (its own, or its Composition's) and none is a
-guest's.
+guest's. An `IGuestPrincipal` record left unmarked is no guest's either: the message names it, and its Fix is the mark,
+where the others are (moved there if it isn't), with the guest's shape where the record hasn't it.
 
 It's judged where the build sees the mapping and the records together. A guest's principal the Host makes in a mapping of
-its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest), one in its Composition, marked or
-not, and an app that marks no record at all, mapping by hand, aren't judged; nor is `Guests(...)` called from a
-Composition, which sees neither its Host's records nor its mapping. A guest's record with guests not declared is the app
+its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest) isn't judged. Neither is an
+unmarked one in its Composition unless the Host's mappings (each delegate it writes that answers a principal: `/ops`'s,
+MCP's, followed into the Host's own methods) reach nothing but `LeveeSignIn.Principal`: a mapping of the Composition's, a
+principal read from anywhere else, or no mapping in the Host at all, may make it in code the build can't see. An app that
+marks no record at all, mapping by hand, isn't judged; nor is `Guests(...)` called from a Composition, which sees neither
+its Host's records nor its mapping. A guest's record with guests not declared is the app
 having turned them off: a token issued before still maps until it lapses, and the provider makes no more.
 
 ```csharp
@@ -3655,7 +3659,7 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
     .Passkeys()
     .Guests(guest => new KeepGuestWork(guest.Partition, guest.Member)));
 
-// Right: the guest's record, in Composition beside the others
+// Right: the guest's record, in Composition beside the others, marked
 [SignedIn(Caller.Guest)] // a visitor before it verifies: its own partition, its subject, and nothing else
 internal sealed record Guest(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
 ```

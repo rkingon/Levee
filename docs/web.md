@@ -1347,10 +1347,12 @@ app.MapPost("/try", async (HttpContext http, LeveeClient platform, TimeProvider 
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`
   (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
   as the same person), then back to `returnUrl`, a path of the web's own (else 400); a guest the web made, or no one, goes
-  straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. It checks no antiforgery
-  token, so the endpoint is the app's to protect: never a GET a link reaches, which signs out whoever follows it. Its place
-  is the app's own rule where the sign-in lands, never the sign-in decision of a web whose guests sign in
-  ([the decision](decisions/a-web-endpoint-signs-someone-out.md)):
+  straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
+  antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a
+  form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
+  asks is never a GET, which a link elsewhere reaches, signing out whoever follows it (logout CSRF); the landing below
+  signs out only someone its own rule turns away. Its place is the app's own rule where the sign-in lands, never the
+  sign-in decision of a web whose guests sign in ([the decision](decisions/a-web-endpoint-signs-someone-out.md)):
 
 <!-- snippet: web-sign-out-landing -->
 ```csharp

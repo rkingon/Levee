@@ -912,6 +912,18 @@ internal static class Descriptors
         + "Fix: mark the guest's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] {1} sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor GuestRecordUnmarked = Rule(
+        "LEVEE178", "Guests sign in as a record the app marks",
+        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor GuestRecordElsewhere = Rule(
+        "LEVEE178", "Guests sign in as a record the app marks",
+        "AddLeveeIdentity declares guests (o.SignIn.Guests), and {0}, the app's IGuestPrincipal in {1}, isn't marked [SignedIn(Caller.Guest)], so the mapping makes a guest's token no caller: every call a guest makes is answered 401. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor RegionRenderedWithContent = Rule(
         "LEVEE179", "A rendered region is its fragment alone",
         "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "
