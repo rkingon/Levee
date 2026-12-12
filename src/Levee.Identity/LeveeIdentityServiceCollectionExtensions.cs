@@ -215,6 +215,7 @@ public static class LeveeIdentityServiceCollectionExtensions
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
         services.AddScoped<ExternalSchemes>();
+        services.AddScoped<AddressRoutes>();
         if (methods.Source is not null)
         {
             services.Replace(ServiceDescriptor.Singleton<IAuthenticationSchemeProvider, SuppliedSchemeProvider>());

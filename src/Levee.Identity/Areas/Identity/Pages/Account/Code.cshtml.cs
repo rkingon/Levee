@@ -9,14 +9,16 @@ namespace Levee.Identity.Pages.Account;
 /// send failed), then verified once, here, in the browser that asked. A code signs into the account that confirmed the
 /// address, or makes one; a guest on this browser becomes it, or is merged into it.
 /// </summary>
-internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, Accounts accounts, GuestStore guests, SignInCodeStore codes,
-    CodeDeliveries deliveries, Registrations registrations) : PageModel
+internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts, GuestStore guests,
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
 {
     private const string Kept = "This address is being kept for another sign-in just now. Try again in a minute.";
 
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
     private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
+
+    private const string Unrouted = "Signing in with this address isn't possible just now. Try again in a few minutes, or sign in another way.";
 
     public CodeFlow? Flow { get; private set; }
 
@@ -26,6 +28,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     /// <summary>The address proved can't sign in here at all: the page offers the way back to sign-in, not another code to it.</summary>
     public bool Refused { get; private set; }
+
+    /// <summary>Where the way back to sign-in returns to, for a refusal with no code's flow.</summary>
+    public string Back { get; private set; } = "/";
 
     [BindProperty]
     public string? Via { get; set; }
@@ -58,6 +63,14 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
         }
         var ct = HttpContext.RequestAborted;
+        switch (await routes.AskAsync(via, address, ct))
+        {
+            case AddressRoute.To(var scheme):
+                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+            case AddressRoute.Unavailable:
+                (Error, Refused, Back) = (Unrouted, true, Addresses.Local(ReturnUrl));
+                return Page();
+        }
         var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
             methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
         if (issued is not null)
@@ -106,6 +119,21 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         {
             CodeFlow.End(HttpContext);
             return RedirectToPage("Login", new { returnUrl = flow.ReturnUrl });
+        }
+        // A code sent before its address was routed signs no one in, and isn't spent; one the route can't be read for waits for it.
+        switch (await routes.AskAsync(flow.Channel, flow.Address, ct))
+        {
+            case AddressRoute.To(var scheme):
+                CodeFlow.End(HttpContext);
+                if (flow is { Purpose: CodePurpose.SignIn, Pending: { } routed })
+                {
+                    await DiscardAsync(routed, guest, ct);
+                }
+                (Error, Refused) = ($"This address signs in with {scheme.DisplayName} now. Sign in again to go there.", true);
+                return Page();
+            case AddressRoute.Unavailable:
+                Error = "That code can't be checked just now. Try it again in a minute.";
+                return Page();
         }
         // Locked out or not, an address answers as any other: whether it has an account is never the page's to say.
         if (holder is not null && users.SupportsUserLockout && await users.IsLockedOutAsync(holder))

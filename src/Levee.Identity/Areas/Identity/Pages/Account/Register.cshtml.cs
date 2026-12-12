@@ -10,7 +10,7 @@ namespace Levee.Identity.Pages.Account;
 /// password (its address confirmed by a code before it's kept, where one is declared). A guest on this browser becomes it.
 /// </summary>
 internal sealed class RegisterModel(SignInMethods methods, SignInManager<IdentityUser> signIn, UserManager<IdentityUser> users, Accounts accounts,
-    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations) : PageModel
+    SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
 {
     public SignInMethods Methods => methods;
 
@@ -54,6 +54,16 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             Error = $"Enter a {NameLabel.ToLowerInvariant()} and a password.";
             return Page();
+        }
+        // Asked before anything is made: an address its provider holds is that provider's to sign up, and one whose route can't
+        // be read gets no code to confirm it.
+        switch (channel is { } routed ? await routes.AskAsync(routed, address, ct) : AddressRoute.Open)
+        {
+            case AddressRoute.To(var scheme):
+                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+            case AddressRoute.Unavailable:
+                Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
+                return Page();
         }
         // Where a code is declared, the address is kept only once its code proves it: until then the account is the password alone.
         var user = guest ?? new IdentityUser();

@@ -15,6 +15,7 @@ Levee.Identity.ExternalScheme.Name.init -> void
 Levee.Identity.SignInMethods.EmailVouchedBy<TOperation>(System.Func<string!, System.Security.Claims.ClaimsPrincipal!, string?>! email, System.Func<string!, string!, TOperation>! trusts) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!
 Levee.Identity.SignInMethods.ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!
+Levee.Identity.SignInMethods.RoutesAddresses<TRoute>(System.Func<string!, TRoute>! route) -> Levee.Identity.SignInMethods!
 override Levee.Identity.ExternalScheme.Equals(object? obj) -> bool
 override Levee.Identity.ExternalScheme.GetHashCode() -> int
 override Levee.Identity.ExternalScheme.ToString() -> string!
