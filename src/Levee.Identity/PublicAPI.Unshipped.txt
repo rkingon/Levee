@@ -19,3 +19,23 @@ override Levee.Identity.ExternalScheme.GetHashCode() -> int
 override Levee.Identity.ExternalScheme.ToString() -> string!
 static Levee.Identity.ExternalScheme.operator !=(Levee.Identity.ExternalScheme? left, Levee.Identity.ExternalScheme? right) -> bool
 static Levee.Identity.ExternalScheme.operator ==(Levee.Identity.ExternalScheme? left, Levee.Identity.ExternalScheme? right) -> bool
+Levee.Identity.ExternalScheme.ProvisionedIn(string! partition, bool newWithoutAsking = false) -> Levee.Identity.ExternalScheme!
+Levee.Identity.FirstSignIn
+Levee.Identity.FirstSignIn.<Clone>$() -> Levee.Identity.FirstSignIn!
+Levee.Identity.FirstSignIn.Deconstruct(out string! Partition, out string! Subject, out string! ProviderKey, out Levee.Identity.ExternalSignIn! Login) -> void
+Levee.Identity.FirstSignIn.Equals(Levee.Identity.FirstSignIn? other) -> bool
+Levee.Identity.FirstSignIn.FirstSignIn(string! Partition, string! Subject, string! ProviderKey, Levee.Identity.ExternalSignIn! Login) -> void
+Levee.Identity.FirstSignIn.Login.get -> Levee.Identity.ExternalSignIn!
+Levee.Identity.FirstSignIn.Login.init -> void
+Levee.Identity.FirstSignIn.Partition.get -> string!
+Levee.Identity.FirstSignIn.Partition.init -> void
+Levee.Identity.FirstSignIn.ProviderKey.get -> string!
+Levee.Identity.FirstSignIn.ProviderKey.init -> void
+Levee.Identity.FirstSignIn.Subject.get -> string!
+Levee.Identity.FirstSignIn.Subject.init -> void
+Levee.Identity.SignInMethods.Provisions<TOperation>(System.Func<Levee.Identity.FirstSignIn!, TOperation>! provision) -> Levee.Identity.SignInMethods!
+override Levee.Identity.FirstSignIn.Equals(object? obj) -> bool
+override Levee.Identity.FirstSignIn.GetHashCode() -> int
+override Levee.Identity.FirstSignIn.ToString() -> string!
+static Levee.Identity.FirstSignIn.operator !=(Levee.Identity.FirstSignIn? left, Levee.Identity.FirstSignIn? right) -> bool
+static Levee.Identity.FirstSignIn.operator ==(Levee.Identity.FirstSignIn? left, Levee.Identity.FirstSignIn? right) -> bool

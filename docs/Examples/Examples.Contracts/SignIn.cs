@@ -56,3 +56,14 @@ public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvid
 
 public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId);
 // end-snippet
+
+// begin-snippet: provisioned-sign-in
+// A person signing in by their organization's provider made its member: sent by Levee as the system, in the organization's
+// partition, once for each account and login, at the first sign-in after the login is theirs.
+[Operation("sign_on.member", "sign-in", Summary = "Makes a person signing in by their organization's provider its member.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ProvisionSignOnMember(string Organization, string Subject) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Organization;
+}
+// end-snippet

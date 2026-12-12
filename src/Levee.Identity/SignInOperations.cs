@@ -176,6 +176,16 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, promoter.Operation, "o.SignIn.Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
         }
+        if (methods.Provisioning is { } provisioner)
+        {
+            // Only a supplied scheme is bound to a partition.
+            if (methods.Source is null)
+            {
+                throw new InvalidOperationException(SignInChecks.ProvisionsUnsupplied.Format());
+            }
+            Held(catalog, known, provisioner.Operation, "o.SignIn.Provisions", "an internal, idempotent write in the scheme's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
+                d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+        }
         if (methods.Decider is { } decider)
         {
             // Asked at every issuance, so a kept answer would outlive the standing it read.
@@ -256,6 +266,12 @@ internal static class SignInChecks
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
         + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); "
         + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.");
+
+    public static readonly StartupCheck ProvisionsUnsupplied = new(Area,
+        "AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. "
+        + "Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => "
+        + "new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); "
+        + "or take Provisions out.");
 
     public static readonly StartupCheck NormalizerReplaced = new(Area,
         "The Host replaces Identity's ILookupNormalizer with {0}, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. "

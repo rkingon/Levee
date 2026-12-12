@@ -47,6 +47,33 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
+    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, whatever operation is made for it later:
+    /// the claim is Levee's, named apart from every operation, kept with no lifetime, and committed in the write's own
+    /// transaction, so a send after one that committed (concurrent, retried, or of an operation since renamed or reshaped)
+    /// is answered <see cref="OnceSent.DoneBefore"/> and never runs. A write only.
+    /// </summary>
+    internal async Task<OnceSent> SendOnceAsync(IOperation<Unit> operation, Principal principal, string once, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrEmpty(once);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return new OnceSent.Failed(Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."));
+        }
+        if (descriptor.ReadOnly)
+        {
+            throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
+        }
+        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        observed.Once = once;
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, once, observed, ct);
+        return observed.Claim is IdempotencyClaim.Kept or IdempotencyClaim.Replayed or IdempotencyClaim.Mismatch ? new OnceSent.DoneBefore()
+            : result.IsSuccess ? new OnceSent.Done()
+            : new OnceSent.Failed(result.Error);
+    }
+
+    /// <summary>
     /// An operation by name, its input and result as JSON, in-process: internal operations included (jobs run them).
     /// <paramref name="entry"/> is the entry point sending it, as every internal send names its own.
     /// </summary>
@@ -778,6 +805,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var claimed = step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : child is not null ? child.Claim
+                : observed.Once is { } once && !scope.ReadOnly
+                    ? new IdempotencyKey(principal.Subject, OnceSent.Operation, once, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(once)),
+                        Lifetime: null, Replayable: true)
                 : key is not null && !scope.ReadOnly
                     ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
@@ -1049,6 +1079,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 /// and the hash of the write's canonical input, which it's compared by.
 /// </summary>
 internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
+
+/// <summary>What a once-send came to (<see cref="Dispatcher.SendOnceAsync"/>), read from its claim, never from an answer.</summary>
+internal abstract record OnceSent
+{
+    /// <summary>The claims' operation: a space, which no operation's name holds, so no caller's key shares one.</summary>
+    public const string Operation = "levee once";
+
+    private OnceSent()
+    {
+    }
+
+    /// <summary>This send committed.</summary>
+    public sealed record Done : OnceSent;
+
+    /// <summary>One under the same claim committed before, so this one ran nothing.</summary>
+    public sealed record DoneBefore : OnceSent;
+
+    /// <summary>Nothing committed under the claim: what the send answered.</summary>
+    public sealed record Failed(Error Error) : OnceSent;
+}
 
 /// <summary>A send's key of its parent's, and the seal what it keeps is sealed with, as its parent's is.</summary>
 internal sealed record ChildKey(IdempotencyKey Claim, ResultSeal? Seal);

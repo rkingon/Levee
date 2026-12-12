@@ -401,6 +401,74 @@ The prefix `/signin-external/` is Levee's: a name there that resolves to nothing
 handler. Where a source is declared, ASP.NET's scheme registry takes nothing as the app runs: a scheme added then would be
 one replica's until it restarts, so it's refused.
 
+## A first sign-in the app provisions
+
+A tenant's provider vouches for its people, so a person signing in by it for the first time is the tenant's member, made
+as their account is. The app's source answers the scheme `ProvisionedIn(<the tenant's partition>)`, and
+`o.SignIn.Provisions(first => ...)` names the app's internal, idempotent write in that partition, which Levee sends as the
+system once Identity holds the account's login, before the person's cookie is written: what it makes is the app's (a
+membership, in the role the tenant configured). With `newWithoutAsking: true` a login no account holds isn't asked "new
+here, or add to an account?": its first sign-in makes the account, or keeps the guest on that browser, as "new here" does.
+Other schemes keep the question, and adding the login to an account that's there is still the person's to do from that
+account, confirmed there ([An external login added to an account](#an-external-login-added-to-an-account)).
+
+<!-- snippet: provisioned-sign-in -->
+```csharp
+// A person signing in by their organization's provider made its member: sent by Levee as the system, in the organization's
+// partition, once for each account and login, at the first sign-in after the login is theirs.
+[Operation("sign_on.member", "sign-in", Summary = "Makes a person signing in by their organization's provider its member.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ProvisionSignOnMember(string Organization, string Subject) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: provisioned-sign-in-handler -->
+```csharp
+internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+{
+    // Never sent again for the same login, so a member the organization removes later stays removed.
+    public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, "member", ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: provisioned-schemes -->
+```csharp
+// Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
+// asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .ExternalLogins(name => new ReadSignOnProvider(name),
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+            .ProvisionedIn(provider.Organization, newWithoutAsking: true))
+    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
+```
+<!-- end-snippet -->
+
+`FirstSignIn` carries the partition, the account's subject, the provider's key and what the provider answered at the
+sign-in that attached the login (`ExternalSignIn`, its `Provider` the scheme's name), the same at every send. Its write is
+done once for that account and login, for good: Levee claims it under a key of its own in the write's own transaction, kept
+with no lifetime, whatever operation the app makes for it later. So two callbacks at once make one effect, a write that
+committed while its answer was lost is answered done when it's sent again, and a membership the tenant revokes later
+isn't granted again at the next sign-in. Identity attaching the login and the app's write are two transactions: a write
+that fails leaves the person unsigned-in, the page asking them to try again, the login theirs, and it's sent again at
+their next sign-in, or by [the provider's sweep](#the-providers-sweep) once it has waited five minutes. A login added on
+the Logins page or confirmed on an account is provisioned too, the person already signed in. A guest's login is
+provisioned once its promotion has finished, never before, and a login removed while its write is in flight waits for it.
+The same login attached again to the same account is provisioned where it first was, or not again.
+
+Only a supplied scheme is provisioned: one added at start is bound to no partition. A partition holding `:` names a scope
+within one, and `ProvisionedIn` throws; a scheme answered provisioned where no `Provisions` is declared resolves to nothing,
+logged. What the provider answered is kept for its provisioning only until the write commits, held to what a sign-in's
+cookie keeps (2 KB).
+
 ## Guests
 
 A visitor builds something before signing in. A web makes its visitor a guest on its own server, the first time the visitor
@@ -732,8 +800,8 @@ Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has n
 
 Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
 whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
-none, and is kept), guests unused past their lifetime, promotions decided and not finished, tokens still held by guests that
-are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
+none, and is kept), guests unused past their lifetime, promotions decided and not finished, provisionings whose write didn't commit, tokens
+still held by guests that are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
 (EF's `Microsoft.EntityFrameworkCore.Database.Command`), so the sweep stays out of a Host's Information log; a command that
 fails logs as any does.
 
@@ -1741,7 +1809,7 @@ first token, as any client is, and read only by this release's Hosts.
   code declared, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
-  scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
+  scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a provisioning declared with no supplied scheme, or that isn't an idempotent write in its partition; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
   none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
@@ -1760,7 +1828,9 @@ first token, as any client is, and read only by this release's Hosts.
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
   its login's row, attached with it in one transaction and removed with it, never older than the one it replaces; a
-  supplied scheme's name bound to its issuer by its first login, under a lock per name, never moved or freed.
+  supplied scheme's name bound to its issuer by its first login, under a lock per name, never moved or freed; a
+  provisioning waiting from its login's attachment, in the same transaction, until the app's write is recorded, and that
+  write claimed once for good in its own transaction.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build where the operation says it signs in (`SignsIn = true`); any other operation carrying a secret, sent from the Host
   as a principal made there, is refused ([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)),
@@ -1794,7 +1864,8 @@ first token, as any client is, and read only by this release's Hosts.
   browser; when the app makes one is its own, on one action that needs a caller.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
 - **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
-  them the pages list, if any.
+  them the pages list, if any; which are provisioned in their tenant's partition, what that makes (`Provisions`), and
+  whether a first sign-in by one skips "new here?".
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).
 

@@ -72,6 +72,21 @@ internal static class Identity
                 (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)));
         // end-snippet
     }
+
+    // An app whose tenants' providers vouch for their people: a first sign-in is a member of the tenant, with no question asked.
+    public static void AddTenantsProvisionedSignOn(this WebApplicationBuilder builder)
+    {
+        // begin-snippet: provisioned-schemes
+        // Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
+        // asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie.
+        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+            .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+            .ExternalLogins(name => new ReadSignOnProvider(name),
+                (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+                    .ProvisionedIn(provider.Organization, newWithoutAsking: true))
+            .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
+        // end-snippet
+    }
 }
 
 // begin-snippet: guest-attestation

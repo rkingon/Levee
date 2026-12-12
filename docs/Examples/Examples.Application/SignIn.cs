@@ -82,3 +82,15 @@ internal sealed class ReadSignOnProviderHandler(ISignOnProviders providers) : IO
         Result<SignOnProvider?>.Success(await providers.FindAsync(operation.Scheme, ct));
 }
 // end-snippet
+
+// begin-snippet: provisioned-sign-in-handler
+internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+{
+    // Never sent again for the same login, so a member the organization removes later stays removed.
+    public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, "member", ct);
+        return Unit.Value;
+    }
+}
+// end-snippet

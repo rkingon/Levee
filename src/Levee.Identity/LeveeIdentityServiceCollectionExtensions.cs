@@ -24,8 +24,8 @@ namespace Levee.Identity;
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup.",
-    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host",
+    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and o.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host.",
+    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`",
     Doc = "docs/sign-in.md")]
 public static class LeveeIdentityServiceCollectionExtensions
 {
@@ -96,6 +96,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
         services.AddScoped<SessionEnds>();
+        services.AddScoped<Provisionings>();
         services.AddScoped<ClientAdmissions>();
         services.AddSingleton<IPostConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ClientScopes>();
         services.TryAddSingleton<RegisteredClientUnit>();
