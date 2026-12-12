@@ -39,8 +39,12 @@ public sealed class GenerateWebTests : IDisposable
         var (code, _, error) = await Run(App, "generate", "web", "Admin");
 
         Assert.Equal((0, ""), (code, error));
+        var program = Read("src", "Acme.Billing.Admin", "Program.cs");
+        // Typed by every Contracts project the web references: a module's, once it references one, beside the app's.
+        Assert.Contains("using Levee.Generated;\n", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();", program, StringComparison.Ordinal);
         Assert.Contains("authentication.AddLeveeDevelopmentSignIn(new DevelopmentSignInField(\"sub\", \"Subject\", \"ada\"), new DevelopmentSignInField(\"tenant\", \"Tenant\", \"acme\"));",
-            Read("src", "Acme.Billing.Admin", "Program.cs"), StringComparison.Ordinal);
+            program, StringComparison.Ordinal);
         Assert.Contains("[new(\"sub\", \"ada\"), new(\"tenant\", \"acme\"), new(\"returnUrl\", \"/\")", Read("tests", "Acme.Billing.Tests", "Admin", "AdminPagesTests.cs"), StringComparison.Ordinal);
     }
 
@@ -208,7 +212,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("create  src/Acme.Billing.Web/Brand.cs", output, StringComparison.Ordinal);
         Assert.False(File.Exists(Path.Combine(App, "src", "Acme.Billing.Site", "ForwardCredentials.cs")));
         var program = Read("src", "Acme.Billing.Site", "Program.cs");
-        Assert.Contains("options => options.IdempotencyKeys = false", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform, options => options.IdempotencyKeys = false);", program, StringComparison.Ordinal);
         Assert.DoesNotContain("ForwardCredentials", program, StringComparison.Ordinal);
     }
 
@@ -352,6 +356,8 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Equal((0, ""), (code, error));
         Assert.Equal(0, publicCode);
         var program = Read("src", "Acme.Billing.Portal", "Program.cs");
+        Assert.Contains("using Levee.Generated;\n", program, StringComparison.Ordinal);
+        Assert.Contains("builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardCredentials>();", program, StringComparison.Ordinal);
         Assert.Contains("builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration);", program, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeSignIn();", program, StringComparison.Ordinal);
         Assert.DoesNotContain("DevelopmentSignIn", program, StringComparison.Ordinal);

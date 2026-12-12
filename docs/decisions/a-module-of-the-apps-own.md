@@ -29,9 +29,12 @@ writes today:
   module a holder for the app's context, ran `LeveeSchema.HoldAggregates` from the Tool and the fixture by hand, and
   wrote the module's isolation into the app's migration. A module's model and isolation declared in its Adapters,
   applied by the app's context, its design-time model, `HoldAggregates` and its migrations in one conventional step.
-- **A web sending its operations:** `AddLeveeClient` takes one catalog, the app's or the module's, and a catalog merged
-  by hand is refused (LEVEE020), so a web can't send both the app's operations and a module's; the trial seeded its
-  tenants' settings as the owner. A web's client over the public operations of every Contracts catalog it references.
+- **A web sending its operations:** built. A web that runs is generated `LeveeWebCatalog.Catalog` (`using
+  Levee.Generated;`): the public operations of every Contracts project it references, the app's and each module's,
+  composed from the catalog each already publishes, so one `AddLeveeClient(LeveeWebCatalog.Catalog, ...)` sends both, and
+  an operation two of them name fails the web's build (LEVEE103). A client given one Contracts project's catalog where
+  the web references several is refused (LEVEE188); a shared Web project, which can't know its webs, has none, and takes
+  the catalog from each. `generate web` registers it ([Webs](../web.md#a-modules-operations)).
 - **Its Host-side part:** a module's sign-in pages, callbacks and middleware have no project role: a Host may not
   reference another Host, so they live in the app's Host and don't move with the module. A Host part a module ships and
   the Host maps, so neither Composition nor the Tool references what only a Host may.

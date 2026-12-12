@@ -370,7 +370,7 @@ what's still missing as Levee's gap.
 
 ### Another service, a CLI or a web calling the platform
 
-- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
+- `LeveeClient`: Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog (in a web, LeveeWebCatalog: every Contracts project it references, a module's too), then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops. ([Clients, catalog & MCP: You write](../clients.md#you-write))
 - `LeveeDeviceSignIn`: new LeveeDeviceSignIn(http, "&lt;your-device-client>") (http.BaseAddress the Host): StartAsync, show UserCode and VerificationUri, WaitAsync for the person's tokens, RefreshAsync before they expire. ([Sign-in: A device](../sign-in.md#a-device))
 
 ### Data about a person (a name, a phone number, an email)
@@ -396,7 +396,7 @@ what's still missing as Levee's gap.
 
 ### Pages a browser shows (a marketing site, the app, an admin)
 
-- `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb&lt;App>(); &lt;Picture>, never &lt;img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
+- `LeveeWebServiceCollectionExtensions`: A Web project (&lt;LeveeRole>Web&lt;/LeveeRole>): AddLeveeWeb(), AddLeveeClient(LeveeWebCatalog.Catalog, ...) forwarding the browser's credentials, MapLeveeWeb&lt;App>(); &lt;Picture>, never &lt;img src> (LEVEE042). No handler, DbContext, HttpClient or vendor of its own. ([Webs: You write](../web.md#you-write))
 
 ### Product analytics: what every caller did, without instrumenting each screen
 

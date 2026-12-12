@@ -87,9 +87,30 @@ public sealed class MessageTests
 
         Assert.StartsWith("Fix: ", fix, StringComparison.Ordinal);
         Assert.Contains("through the LeveeClient", fix, StringComparison.Ordinal);
-        Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)", fix, StringComparison.Ordinal);
-        Assert.Contains("a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
+        Assert.Contains("({1}, a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(true, "Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler")]
+    [InlineData(false, "(services.AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>) in a method taking OperationCatalog catalog, each web passing its LeveeWebCatalog.Catalog, a DelegatingHandler")]
+    public async Task A_webs_client_is_registered_with_its_own_catalog_and_a_shared_projects_with_the_one_its_web_passes(bool exe, string registration)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Web", Exe: exe), """
+            public static class Calls
+            {
+                public static object Go() => new System.Net.Http.HttpClient();
+                public static void Main() { }
+            }
+            """, "App.Site", GeneratorTests.Levee, MetadataReference.CreateFromFile(typeof(global::Levee.Client.LeveeClient).Assembly.Location));
+
+        Assert.Contains(registration, Shown(Assert.Single(output.Errors, d => d.Id == "LEVEE012")), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("LEVEE002", "projects the catalog through an in-process Dispatcher")]
+    [InlineData("LEVEE008", "which reaches the database or the queue")]
+    public void A_webs_reference_is_told_its_clients_registration_as_the_web_it_is(string id, string saying) =>
+        Assert.Contains("{1}", Fix(id, saying), StringComparison.Ordinal);
 
     [Fact]
     public void A_webs_package_is_told_where_a_vendor_a_pure_library_and_a_browser_script_go()
