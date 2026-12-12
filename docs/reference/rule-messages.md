@@ -970,3 +970,9 @@ The access word '…' is described in …, and no operation of … declares it: 
 ```text wrap
 … answers …, which is [Cached], but it reads …, and what verifies an address (a code redeemed, a provider's word) commits in no partition a kept answer is dropped by, so the answer would outlive it. Fix: take [Cached] off …; or read the address in an operation of its own that isn't [Cached]
 ```
+
+## LEVEE178: Guests sign in as a record the app marks
+
+```text wrap
+AddLeveeIdentity declares guests (o.SignIn.Guests), and none of the app's [SignedIn] records is a guest's, so the mapping makes a guest's token no caller: every call a guest makes is answered 401. Fix: mark the guest's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] … sealed record <YourGuest>(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;
+```

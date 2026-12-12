@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,12 +11,14 @@ namespace Levee.Analyzers;
 /// LEVEE043: nothing that runs as an operation's handler, or under it, holds ASP.NET Core Identity's or OpenIddict's own
 /// managers and stores. Sign-in is the Host's (<c>AddLeveeIdentity</c>): an operation sees only the principal made from the
 /// token, and who belongs where is the scope's membership. LEVEE045: a Host sends no operation carrying a secret as a
-/// principal it makes there, unless the operation is the sign-in that establishes who its caller is.
+/// principal it makes there, unless the operation is the sign-in that establishes who its caller is. LEVEE178: guests are
+/// declared only where the app has a guest's principal for their tokens to become.
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IdentityAnalyzer : DiagnosticAnalyzer
 {
-    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IdentityHeld, Descriptors.LinkCheckedByHandler);
+    public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => ImmutableArray.Create(Descriptors.IdentityHeld, Descriptors.LinkCheckedByHandler,
+        Descriptors.GuestsWithoutRecord);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -24,6 +27,33 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             var role = Roles.Of(start.Options);
+            if (role is Role.Host or Role.Test && Roles.UsesLevee(start.Compilation))
+            {
+                // Judged once the whole project is seen: a guest made anywhere in its own code, however, is a mapping of its own.
+                var declared = new ConcurrentBag<Location>();
+                var made = 0;
+                start.RegisterOperationAction(c => Known.Unless(c, () =>
+                {
+                    if (c.Operation is IInvocationOperation call && DeclaresGuests(call))
+                    {
+                        declared.Add(call.Syntax is InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access } ? access.Name.GetLocation() : call.Syntax.GetLocation());
+                    }
+                    else if (NamesGuest(c.Operation))
+                    {
+                        Interlocked.Exchange(ref made, 1);
+                    }
+                }), OperationKind.Invocation, OperationKind.ObjectCreation, OperationKind.With, OperationKind.TypeOf);
+                start.RegisterCompilationEndAction(end =>
+                {
+                    if (!declared.IsEmpty && GuestlessFix(end.Compilation, Volatile.Read(ref made) == 1) is var (home, visibility))
+                    {
+                        foreach (var at in declared)
+                        {
+                            end.ReportDiagnostic(Diagnostic.Create(Descriptors.GuestsWithoutRecord, at, home, visibility));
+                        }
+                    }
+                });
+            }
             if (role == Role.Host && Roles.UsesLevee(start.Compilation))
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnSentAsMade(c)), OperationKind.Invocation);
@@ -67,6 +97,69 @@ public sealed class IdentityAnalyzer : DiagnosticAnalyzer
             ? $"{owner.Name}.{method.Name}" : context.ContainingSymbol.ContainingType?.Name ?? "The Host";
         context.ReportDiagnostic(Diagnostic.Create(Descriptors.LinkCheckedByHandler, send.Syntax.GetLocation(), where, operation.Name, secret, made));
     }
+
+    private static bool DeclaresGuests(IInvocationOperation call) =>
+        call.TargetMethod is { Name: "Guests", ContainingType: { Name: "SignInMethods", ContainingNamespace: { Name: "Identity", ContainingNamespace: { Name: "Levee", ContainingNamespace.IsGlobalNamespace: true } } } };
+
+    /// <summary>
+    /// Where the guest's record goes and its visibility, when the app maps tokens by its [SignedIn] records (its own and those
+    /// of the Composition or Host it references) and none is a guest's, and nothing could make a guest by hand: no
+    /// IGuestPrincipal made in its own code (<paramref name="makesGuest"/>), none unmarked in what it references, whose code
+    /// it can't see. Null otherwise.
+    /// </summary>
+    private static (string Home, string Visibility)? GuestlessFix(Compilation compilation, bool makesGuest)
+    {
+        var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) is Role.Composition or Role.Host).ToList();
+        var theirs = referenced.SelectMany(a => TypesOf(a.GlobalNamespace)).ToList();
+        var own = TypesOf(compilation.Assembly.GlobalNamespace).ToList();
+        var kinds = own.Concat(theirs).Select(SignedInKind).Where(k => k is not null).ToList();
+        if (kinds.Count == 0 || kinds.Contains(GuestKind)
+            || theirs.Any(Guest) || makesGuest)
+        {
+            return null;
+        }
+        // Beside the others, in the one assembly LEVEE044 lets mark them.
+        if (own.Any(t => SignedInKind(t) is not null))
+        {
+            return (compilation.AssemblyName ?? "this project", "public");
+        }
+        var home = referenced.First(a => TypesOf(a.GlobalNamespace).Any(t => SignedInKind(t) is not null));
+        return (home.Name, Roles.Of(home) == Role.Composition ? "internal" : "public");
+    }
+
+    /// <summary>A guest's principal made or named by the project's own code: <c>new</c>, <c>with</c>, a factory's call, a <c>typeof</c>.</summary>
+    private static bool NamesGuest(IOperation operation) => operation switch
+    {
+        IInvocationOperation call => call.Type is INamedTypeSymbol made && Guest(made) || call.TargetMethod.TypeArguments.OfType<INamedTypeSymbol>().Any(Guest),
+        ITypeOfOperation named => named.TypeOperand is INamedTypeSymbol type && Guest(type),
+        _ => operation.Type is INamedTypeSymbol made && Guest(made),
+    };
+
+    private static bool Guest(INamedTypeSymbol type) => type.AllInterfaces.Any(i => i.ToDisplayString() == "Levee.IGuestPrincipal");
+
+    private const int GuestKind = 3;
+
+    private static int? SignedInKind(INamedTypeSymbol type) =>
+        type.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Levee.SignedInAttribute") is { ConstructorArguments.Length: 1 } a && a.ConstructorArguments[0].Value is int kind ? kind : null;
+
+    private static IEnumerable<INamedTypeSymbol> TypesOf(INamespaceSymbol space)
+    {
+        foreach (var member in space.GetMembers())
+        {
+            var nested = member switch
+            {
+                INamespaceSymbol inner => TypesOf(inner),
+                INamedTypeSymbol type => Nested(type),
+                _ => [],
+            };
+            foreach (var type in nested)
+            {
+                yield return type;
+            }
+        }
+    }
+
+    private static IEnumerable<INamedTypeSymbol> Nested(INamedTypeSymbol type) => type.GetTypeMembers().SelectMany(Nested).Prepend(type);
 
     private static bool SignsIn(INamedTypeSymbol operation) =>
         operation.GetAttributes().FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == Known.OperationAttribute) is { } declared

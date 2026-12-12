@@ -718,6 +718,19 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
+    [Fact]
+    public async Task Guests_with_no_guests_record_are_told_the_record_that_makes_their_Host_build_clean()
+    {
+        var refused = await GuestRecordTests.Compile("Host", "", "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person));
+
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE178")),
+            @"in App\.Composition, beside the app's other \[SignedIn\] records, (?<code>\[SignedIn\(Caller\.Guest\)\] internal sealed record <YourGuest>\(string Subject, string ScopeKey\) : Principal\(Subject\), IGuestPrincipal;)",
+            ("<YourGuest>", "Visitor"));
+        var output = await GuestRecordTests.Compile("Host", "", "App.Host", await GuestRecordTests.CompositionAsync(GuestRecordTests.Person + "\n" + record));
+
+        Assert.Empty(output.Errors);
+    }
+
     private const string Events = """
         namespace App;
         [Operation("orders.create", "member", Unscoped = true)] public sealed record CreateOrder : IOperation<int>;
