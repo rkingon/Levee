@@ -6,6 +6,7 @@ using Levee.Generated;
 using Levee.Oxbow;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -205,6 +206,15 @@ public sealed class HostHealthTests(PostgresFixture postgres) : IClassFixture<Po
         time.Advance(TimeSpan.FromSeconds(31));
 
         Assert.Equal(HealthStatus.Degraded, (await host.Checks.CheckHealthAsync(Ct)).Entries["Levee: Oxbow's queue"].Status);
+
+        // A leader that resigns deletes its row: until the next is elected, the table is empty, which is a handoff for a lease's grace.
+        await OwnerAsync(host, "insert into oxbow_leader (leader_id, elected_at, expires_at) values ('resigning', now(), now() + interval '1 hour')");
+        Assert.Equal(HealthStatus.Healthy, (await host.Checks.CheckHealthAsync(Ct)).Entries["Levee: Oxbow's queue"].Status);
+        await OwnerAsync(host, "delete from oxbow_leader");
+        time.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal(HealthStatus.Healthy, (await host.Checks.CheckHealthAsync(Ct)).Entries["Levee: Oxbow's queue"].Status);
+        time.Advance(TimeSpan.FromSeconds(21));
+        Assert.Equal(HealthStatus.Degraded, (await host.Checks.CheckHealthAsync(Ct)).Entries["Levee: Oxbow's queue"].Status);
     }
 
     [Fact]
@@ -242,8 +252,16 @@ public sealed class HostHealthTests(PostgresFixture postgres) : IClassFixture<Po
     public async Task An_apps_own_check_runs_in_readiness_not_liveness_and_a_name_it_shares_with_levees_is_kept_as_the_apps()
     {
         var (app, _, owner) = await DatabaseAsync(oxbow: false);
-        await using var host = await StartAsync(app, owner, services: s => s.AddHealthChecks()
-            .AddCheck("Levee: SampleDbContext, the app's role", () => HealthCheckResult.Unhealthy("the app's own")));
+        await using var host = await StartAsync(app, owner, services: s =>
+        {
+            s.AddHealthChecks().AddCheck("Levee: SampleDbContext, the app's role", () => HealthCheckResult.Unhealthy("the app's own"));
+            // An app's own endpoint's options, set for every MapHealthChecks that names none: readiness names its own.
+            s.Configure<Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions>(o =>
+            {
+                o.Predicate = _ => false;
+                o.ResponseWriter = (http, report) => http.Response.WriteAsync(string.Join(", ", report.Entries.Keys));
+            });
+        });
 
         var report = await host.Checks.CheckHealthAsync(Ct);
 

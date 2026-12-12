@@ -23,6 +23,6 @@ and failing, quota pressure, kept reads' hits and fills, billed sends), emitted 
 **Why:** every deploy asks a Host whether it's ready before sending it traffic, and every operator asks what it's doing;
 the start's checks answer only once, as it starts. Readiness is ASP.NET Core's own, so an app's checks and Levee's are one
 answer, and the orchestrator reads the one convention it already knows. Liveness asks nothing, since a database that's
-down would otherwise restart every replica. A leader's lapse or a failed sweep leaves every replica degraded alike, so
+down would otherwise restart every replica. A leader's lapse or a failed sweep is upkeep every replica shares, so
 taking one out of rotation would turn upkeep into an outage. Oxbow says nothing of its producers per process: a queue
 nothing has refreshed says this replica's have stopped, but a fresh one doesn't prove they run.

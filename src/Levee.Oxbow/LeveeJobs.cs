@@ -45,6 +45,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             // Its grace is counted from the Host's start, which AddLeveePostgres marks: every Host that enlists Oxbow has it.
             services.AddHealthChecks();
             services.TryAddSingleton<HostStarted>();
+            services.TryAddSingleton<LeaseSeen>();
             services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Options.IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, QueueHealthChecks>());
         }
         return services.AddOxbow(o =>

@@ -22,7 +22,8 @@ public static class LeveeHealthEndpointRouteBuilderExtensions
         ArgumentNullException.ThrowIfNull(endpoints);
         var group = endpoints.MapGroup(prefix);
         group.MapHealthChecks("/live", new HealthCheckOptions { Predicate = _ => false });
-        group.MapHealthChecks("/ready");
+        // Its own options, never the app's global ones: a predicate there could leave Levee's checks out, a writer name them.
+        group.MapHealthChecks("/ready", new HealthCheckOptions());
         return group;
     }
 }

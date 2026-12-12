@@ -49,19 +49,21 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HealthStatus.Healthy, (await checks.CheckHealthAsync(Ct)).Status);
     }
 
-    [Fact]
-    public async Task A_grant_of_the_store_revoked_fails_readiness_and_its_return_recovers_it()
+    [Theory]
+    [InlineData("insert", "\"OpenIddictTokens\"", "INSERT on OpenIddictTokens")]
+    [InlineData("insert", "levee_sign_in_codes", "INSERT on levee_sign_in_codes")]
+    public async Task A_grant_of_the_store_revoked_fails_readiness_and_its_return_recovers_it(string privilege, string table, string lacks)
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db);
         var checks = app.Services.GetRequiredService<HealthCheckService>();
 
-        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke insert on identity.\"OpenIddictTokens\" from identity");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"revoke {privilege} on identity.{table} from identity");
         var refused = (await checks.CheckHealthAsync(Ct)).Entries["Levee: sign-in's store"];
 
         Assert.Equal(HealthStatus.Unhealthy, refused.Status);
-        Assert.StartsWith("The identity role lacks INSERT on OpenIddictTokens", refused.Description, StringComparison.Ordinal);
-        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant insert on identity.\"OpenIddictTokens\" to identity");
+        Assert.StartsWith($"The identity role lacks {lacks}", refused.Description, StringComparison.Ordinal);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"grant {privilege} on identity.{table} to identity");
         Assert.Equal(HealthStatus.Healthy, (await checks.CheckHealthAsync(Ct)).Entries["Levee: sign-in's store"].Status);
     }
 }

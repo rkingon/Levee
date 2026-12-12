@@ -19,8 +19,21 @@ internal sealed class QueueHealthChecks : IPostConfigureOptions<HealthCheckServi
             services => ActivatorUtilities.CreateInstance<QueueCheck>(services), HealthStatus.Unhealthy, tags: null, LeveeHealthChecks.Timeout));
 }
 
+/// <summary>
+/// When this process's probes last saw a leader's lease held: a leader that resigns deletes its row, so an empty table is a
+/// handoff until a lease's grace has passed since one was last seen.
+/// </summary>
+internal sealed class LeaseSeen
+{
+    private long _ticks = long.MinValue;
+
+    public DateTimeOffset? At => Interlocked.Read(ref _ticks) is var ticks && ticks == long.MinValue ? null : new DateTimeOffset(ticks, TimeSpan.Zero);
+
+    public void Mark(DateTimeOffset now) => Interlocked.Exchange(ref _ticks, now.UtcTicks);
+}
+
 internal sealed class QueueCheck([FromKeyedServices(LeveeOxbow.JobsDataSource)] NpgsqlDataSource jobs, IOptions<OxbowOptions> oxbow, HostStarted started,
-    IServiceProvider services) : IHealthCheck
+    LeaseSeen seen, IServiceProvider services) : IHealthCheck
 {
     // Oxbow's lease: its ElectInterval (internal, 5 s, which Levee never changes) and the 10 s it adds. A leader re-elects
     // within it, and a lapsed one is replaced by the next candidate's attempt, within an interval.
@@ -96,7 +109,11 @@ internal sealed class QueueCheck([FromKeyedServices(LeveeOxbow.JobsDataSource)] 
             return new HealthCheckResult(context.Registration.FailureStatus,
                 $"No producer has refreshed {string.Join(", ", stale)} in {Refreshed.TotalMinutes:0} minutes, and this process works {(stale.Length == 1 ? "it" : "them")}: its producers have stopped.");
         }
-        if (led == false || led is null && started.Past(2 * Lease, now))
+        if (led == true)
+        {
+            seen.Mark(now);
+        }
+        if (led == false || led is null && started.Past(2 * Lease, now) && !(seen.At is { } held && now - held < 2 * Lease))
         {
             return HealthCheckResult.Degraded(
                 $"The queue has had no leader for over {Lease.TotalSeconds:0} seconds: scheduled jobs, retries and periodic jobs wait until one is elected.");

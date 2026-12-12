@@ -52,7 +52,8 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
     {
         try
         {
-            turns.Returned(time.GetUtcNow(), await SweepAsync(ct));
+            var swept = await SweepAsync(ct);
+            turns.Returned(time.GetUtcNow(), swept);
         }
         catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
         {

@@ -23,11 +23,14 @@ internal sealed class SignInHealthChecks : IPostConfigureOptions<HealthCheckServ
 
 internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity) : IHealthCheck
 {
-    // What a sign-in writes as it happens: an account and its logins, a token, an authorization, a client's own row. The
-    // sweep's own tables aren't among them, so a sweep that fails is its own check's to say.
-    private static readonly string[] Tables = ["AspNetUsers", "AspNetUserLogins", "OpenIddictApplications", "OpenIddictAuthorizations", "OpenIddictTokens"];
-
-    private static readonly string[] Privileges = ["SELECT", "INSERT", "UPDATE", "DELETE"];
+    // What a sign-in does as it happens: an account and its logins, a token, an authorization, a client's own row, a code
+    // issued and redeemed. A code's DELETE is the sweep's alone, so a sweep that fails on it is its own check's to say.
+    private static readonly (string Table, string[] Privileges)[] Needed =
+    [
+        .. new[] { "AspNetUsers", "AspNetUserLogins", "OpenIddictApplications", "OpenIddictAuthorizations", "OpenIddictTokens" }
+            .Select(t => (t, new[] { "SELECT", "INSERT", "UPDATE", "DELETE" })),
+        ("levee_sign_in_codes", ["SELECT", "INSERT", "UPDATE"]),
+    ];
 
     public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
@@ -37,11 +40,11 @@ internal sealed class SignInStoreCheck([FromKeyedServices(IdentitySchema.Login)]
             await using var command = identity.CreateCommand($"""
                 select case when not has_schema_privilege('{IdentitySchema.Name}', 'USAGE') then 'USAGE on schema {IdentitySchema.Name}' else
                   (select string_agg(format('%s on %s', p, t), ', ' order by t, p)
-                   from unnest(@tables::text[]) t cross join unnest(@privileges::text[]) p
+                   from unnest(@tables::text[], @privileges::text[]) g(t, p)
                    where to_regclass(format('{IdentitySchema.Name}.%I', t)) is null or not has_table_privilege(format('{IdentitySchema.Name}.%I', t), p)) end
                 """);
-            command.Parameters.AddWithValue("tables", Tables);
-            command.Parameters.AddWithValue("privileges", Privileges);
+            command.Parameters.AddWithValue("tables", Needed.SelectMany(n => n.Privileges.Select(_ => n.Table)).ToArray());
+            command.Parameters.AddWithValue("privileges", Needed.SelectMany(n => n.Privileges).ToArray());
             return await command.ExecuteScalarAsync(cancellationToken) is string missing
                 ? new HealthCheckResult(context.Registration.FailureStatus,
                     $"The identity role lacks {missing}, so no one signs in here. Fix: as the owner, LeveeIdentitySetup.Grants(<identity-role>) after sign-in's store is migrated.")
