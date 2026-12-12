@@ -990,3 +990,17 @@ AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPri
 ```text wrap
 … is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). Fix: give it no content, <HxRegion Get="…" Rendered="true" />; or drop Rendered, and the content is its first paint
 ```
+
+## LEVEE180: Third-party clients act as a record the app marks
+
+```text wrap
+AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: mark the delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] … sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+```
+
+```text wrap
+AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: …
+```
+
+```text wrap
+AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```

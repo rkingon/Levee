@@ -3644,15 +3644,21 @@ call is refused where the app maps its tokens by its `[SignedIn]` records (its o
 guest's. An `IGuestPrincipal` record left unmarked is no guest's either: the message names it, and its Fix is the mark,
 where the others are (moved there if it isn't), with the guest's shape where the record hasn't it.
 
-It's judged where the build sees the mapping and the records together. A guest's principal the Host makes in a mapping of
-its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest) isn't judged. Neither is an
-unmarked one in its Composition unless the Host's mappings (each delegate it writes that answers a principal: `/ops`'s,
-MCP's, followed into the Host's own methods) reach nothing but `LeveeSignIn.Principal`: a mapping of the Composition's, a
-principal read from anywhere else, or no mapping in the Host at all, may make it in code the build can't see. A test's
-fixtures in TestSupport are the app's own as its Composition is: a mapping taken from them may make a guest's record
-there. An app that marks no record at all, mapping by hand, isn't judged; nor is `Guests(...)` called from a Composition,
-which sees neither its Host's records nor its mapping. A guest's record with guests not declared is the app
-having turned them off: a token issued before still maps until it lapses, and the provider makes no more.
+It's judged where the build sees the mapping and the records together, by what the mapping can hand back. A guest's
+principal the Host makes in a mapping of its own (a `new` of an `IGuestPrincipal`, a cast or a pattern to one, beside
+`LeveeSignIn.Principal` for the rest) isn't judged, and neither is a mapping that may make one in code the build can't
+see: a mapping of the Composition's or a TestSupport fixture's handed on as the Host's, a principal read from anywhere
+else, a user-defined conversion. A mapping that can hand back nothing a guest's could be is: one returning only
+`AnonymousPrincipal`, a person's record, or `LeveeSignIn.Principal(user) as Member`, judged as the generated mapping is
+wherever it's installed (`MapLeveeOperations`, MCP's `Principal`) or reaches `LeveeSignIn.Principal`. A fixture's mapping
+read and only discarded, asked about, or replaced before it's handed on maps nothing. With no mapping in the Host at all,
+an unmarked record in its Composition may be made where the build can't see, so that isn't judged either.
+
+`Guests(...)` called in a Composition or a TestSupport fixture is judged in the Host or test that calls it: the
+generator publishes each member there that declares guests (directly, through another of its own, or handing a setup on
+as a callback), and the refusal is at the Host's call. An app that marks no record at all, mapping by hand, isn't judged.
+A guest's record with guests not declared is the app having turned them off: a token issued before still maps until it
+lapses, and the provider makes no more.
 
 ```csharp
 // Wrong: guests declared in the Host, and its Composition marks a person, never a guest
@@ -3695,3 +3701,33 @@ renders.
 ```
 
 What each kind of region shows first is in [Fragments](web.md#fragments).
+
+## LEVEE180: Third-party clients act as a record the app marks
+
+A token a member consents to a third-party client names its caller a delegate (`levee_caller` = `delegate`), and the
+generated mapping (`LeveeSignIn.Principal`) makes it the app's `[SignedIn(Caller.Delegate)]` record, an
+`IDelegatePrincipal` held to the partition and the access words the member chose. An app that takes third-party clients
+(`o.ThirdPartyClients()` on `AddLeveeIdentity`) and marks no delegate's record still builds and starts, and a client
+still gets its consent and its token; the mapping, having no record of that kind, makes each token no one, so the client
+is listed tools and refused every call, which looks like a broken consent rather than a missing line. So in a Host, or a
+test that composes one, `ThirdPartyClients(...)` is refused where the app maps its tokens by its `[SignedIn]` records
+and none is a delegate's.
+
+It's judged as [LEVEE178](#levee178-guests-sign-in-as-a-record-the-app-marks) judges guests, by what the mapping can hand
+back: a delegate's principal the Host makes in a mapping of its own, or a mapping that may make one where the build
+can't see, isn't judged; an `IDelegatePrincipal` left unmarked is named, its Fix the mark where the others are; a
+Composition's setup that takes them is judged where the Host calls it. The Host's start doesn't judge it: it can't see
+the mapping, so it would refuse a Host that makes its delegates itself.
+
+```csharp
+// Wrong: third-party clients taken, and the Composition marks a person, never a delegate
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.ThirdPartyClients());
+
+// Right: the delegate's record, in Composition beside the others, marked
+[SignedIn(Caller.Delegate)] // a client a member consented to: their partition, the words they chose
+internal sealed record ConnectedApp(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access)
+    : Principal(Subject), IDelegatePrincipal;
+```
+
+The record's shape is [LEVEE044](#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)'s, and
+what a client may do, [Third-party clients](sign-in.md#third-party-clients).

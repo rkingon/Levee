@@ -924,6 +924,24 @@ internal static class Descriptors
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor DelegatesWithoutRecord = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: mark the delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] {1} sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor DelegateRecordUnmarked = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor DelegateRecordElsewhere = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor RegionRenderedWithContent = Rule(
         "LEVEE179", "A rendered region is its fragment alone",
         "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "
@@ -949,5 +967,6 @@ internal static class Descriptors
         "LEVEE162",
         "LEVEE178",
         "LEVEE179",
+        "LEVEE180",
     ];
 }
