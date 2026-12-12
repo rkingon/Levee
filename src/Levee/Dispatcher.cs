@@ -47,15 +47,16 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
-    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, whatever operation is made for it later:
-    /// the claim is Levee's, named apart from every operation, kept with no lifetime, and committed in the write's own
-    /// transaction, so a send after one that committed (concurrent, retried, or of an operation since renamed or reshaped)
-    /// is answered <see cref="OnceSent.DoneBefore"/> and never runs. A write only.
+    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone,
+    /// whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
+    /// and committed in the write's own transaction, so a send after one that committed (concurrent, retried, or of an
+    /// operation since renamed or reshaped) is answered <see cref="OnceSent.DoneBefore"/> and never runs. A write only.
     /// </summary>
-    internal async Task<OnceSent> SendOnceAsync(IOperation<Unit> operation, Principal principal, string once, CancellationToken ct)
+    internal async Task<OnceSent> SendOnceAsync(IOperation<Unit> operation, Principal principal, string partition, string once, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrEmpty(partition);
         ArgumentException.ThrowIfNullOrEmpty(once);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
@@ -66,11 +67,31 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
-        observed.Once = once;
+        var claim = new SentOnce(once, partition);
+        observed.Once = claim;
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, once, observed, ct);
-        return observed.Claim is IdempotencyClaim.Kept or IdempotencyClaim.Replayed or IdempotencyClaim.Mismatch ? new OnceSent.DoneBefore()
-            : result.IsSuccess ? new OnceSent.Done()
+        if (observed.Claim is IdempotencyClaim.Kept or IdempotencyClaim.Replayed or IdempotencyClaim.Mismatch)
+        {
+            return new OnceSent.DoneBefore();
+        }
+        if (result.IsSuccess)
+        {
+            return new OnceSent.Done();
+        }
+        // Refused before its claim was read (an admission that reads what the first send made): whether one committed is the
+        // claim's to say, never the refusal's.
+        return observed.Claim is null && observed.Scope is { Key: var key } scope && key == partition && await ClaimedAsync(scope, principal, claim, ct)
+            ? new OnceSent.DoneBefore()
             : new OnceSent.Failed(result.Error);
+    }
+
+    /// <summary>Whether <paramref name="claim"/> was committed in <paramref name="scope"/>: asked in a transaction that commits nothing.</summary>
+    private async Task<bool> ClaimedAsync(WorkScope scope, Principal principal, SentOnce claim, CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, OnceSent.Operation);
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        await using var unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+        return await unit.ClaimAsync(claim.Key(principal), ct) is not IdempotencyClaim.Claimed;
     }
 
     /// <summary>
@@ -499,6 +520,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             observed.Scoped(scoped.Value);
             ReadsIn(observed.PartOf, scoped.Value);
+            // Judged on the operation as it runs, read back from its wire: a claim kept in another partition would be another claim.
+            if (observed.Once is { } sentOnce && scoped.Value.Key != sentOnce.Partition)
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent once in {sentOnce.Partition}, would run in {scoped.Value.Key ?? "no partition"}.");
+            }
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -806,8 +832,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : child is not null ? child.Claim
                 : observed.Once is { } once && !scope.ReadOnly
-                    ? new IdempotencyKey(principal.Subject, OnceSent.Operation, once, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(once)),
-                        Lifetime: null, Replayable: true)
+                    ? once.Key(principal)
                 : key is not null && !scope.ReadOnly
                     ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
@@ -1079,6 +1104,13 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 /// and the hash of the write's canonical input, which it's compared by.
 /// </summary>
 internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
+
+/// <summary>The claim a once-send takes, kept for good, and the partition it's held to.</summary>
+internal sealed record SentOnce(string Once, string Partition)
+{
+    public IdempotencyKey Key(Principal principal) =>
+        new(principal.Subject, OnceSent.Operation, Once, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Once)), Lifetime: null, Replayable: true);
+}
 
 /// <summary>What a once-send came to (<see cref="Dispatcher.SendOnceAsync"/>), read from its claim, never from an answer.</summary>
 internal abstract record OnceSent

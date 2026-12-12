@@ -411,13 +411,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>
     /// <paramref name="login"/> of <paramref name="scheme"/> added to <paramref name="user"/> with the provider's
     /// <paramref name="answer"/> it came with, and for a scheme the app provisions, its provisioning waiting with what the
-    /// provider said (<paramref name="said"/>, which such a scheme's attachment always has): all or none. False when the
-    /// login is another account's, or its scheme's name another provider's.
+    /// provider said (<paramref name="said"/>, which such a scheme's attachment has unless the account's login was recorded
+    /// before): all or none. False when the login is another account's, or its scheme's name another provider's.
     /// </summary>
     public async Task<bool> AttachAsync(IdentityUser user, OfferedScheme scheme, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct, string? said = null)
     {
         var provisioned = provisionings.Provisioned(scheme);
-        if (provisioned && said is null)
+        if (provisioned && said is null && !await provisionings.RecordedAsync(user.Id, scheme.Name, login.ProviderKey, ct))
         {
             throw new InvalidOperationException($"{scheme.Name} is provisioned, and its login was attached with nothing the provider said to provision it with.");
         }
@@ -429,7 +429,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         await evidence.AttachedAsync(user.Id, login, answer, ct);
         if (provisioned)
         {
-            await provisionings.HoldAsync(user.Id, scheme, login.ProviderKey, said!, ct);
+            await provisionings.HoldAsync(user.Id, scheme, login.ProviderKey, said, ct);
         }
         await transaction.CommitAsync(ct);
         return true;

@@ -80,13 +80,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         if (holder is not null)
         {
             await answers.AnsweredAsync(holder.Id, info, ct);
-            if (evidence is not null && provisionings.Provisioned(scheme))
-            {
-                // A login attached before its scheme was provisioned: provisioned from this sign-in.
-                await provisionings.HoldAsync(holder.Id, scheme, info.ProviderKey, evidence, ct);
-            }
-            return Done(await accounts.SignInAsync(HttpContext, holder, guest, "external", Accounts.Login(info.LoginProvider, info.ProviderKey), ct, existing: true,
-                login: Decided(evidence), provisions: login));
+            return await HeldAsync(holder, scheme, login, evidence, guest, ct);
         }
         if (scheme.Supplied is { NewWithoutAsking: true } && provisionings.Provisioned(scheme))
         {
@@ -110,6 +104,30 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         }
         Pending = pending;
         return Page();
+    }
+
+    /// <summary>
+    /// Signs into the account that holds the login, provisioned first. The guest on this browser holding it (its promotion
+    /// stopped after the login was attached) is promoted now, as it would have been.
+    /// </summary>
+    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, IdentityUser? guest, CancellationToken ct)
+    {
+        if (evidence is not null && provisionings.Provisioned(scheme))
+        {
+            // Attached before its scheme was provisioned, or by an attachment that saw it unprovisioned: provisioned from this sign-in.
+            await provisionings.HoldAsync(holder.Id, scheme, login.ProviderKey, evidence, ct);
+        }
+        var proof = Accounts.Login(login.LoginProvider, login.ProviderKey);
+        if (guest is not null && guest.Id == holder.Id)
+        {
+            var promoted = await accounts.PromoteAsync(HttpContext, guest, "external", proof, ct, login: Decided(evidence), provisions: login);
+            if (promoted == SignedIn.Lost)
+            {
+                await accounts.UndoAsync(guest.Id, proof);
+            }
+            return Done(promoted);
+        }
+        return Done(await accounts.SignInAsync(HttpContext, holder, guest, "external", proof, ct, existing: true, login: Decided(evidence), provisions: login));
     }
 
     /// <summary>The evidence a sign-in's cookie carries: only where the app decides.</summary>
@@ -182,7 +200,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             await users.DeleteAsync(made);
             if (direct && await schemes.HolderAsync(scheme, login.ProviderKey, ct) is { } held && await users.FindByIdAsync(held) is { } holder)
             {
-                return Done(await accounts.SignInAsync(HttpContext, holder, guest: null, "external", proof, ct, existing: true, login: Decided(evidence), provisions: login));
+                return await HeldAsync(holder, scheme, login, evidence, guest: null, ct);
             }
             Error = "That login was just added to another account. Sign in with it.";
             return Page();

@@ -60,7 +60,11 @@ public sealed partial class IdentityHostTests
 
     private static async Task<int> LockWaitsAsync(NpgsqlConnection connection, string kind)
     {
-        await using var command = new NpgsqlCommand("select count(*)::int from pg_locks where not granted and (@kind = '' or locktype = @kind)", connection);
+        // This test's database alone: another's waits say nothing of the overlap this one stages.
+        await using var command = new NpgsqlCommand("""
+            select count(*)::int from pg_locks l join pg_stat_activity a on a.pid = l.pid
+            where not l.granted and a.datname = current_database() and (@kind = '' or l.locktype = @kind)
+            """, connection);
         command.Parameters.AddWithValue("kind", kind);
         return (int)(await command.ExecuteScalarAsync(Ct))!;
     }
@@ -392,6 +396,64 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_guests_login_attached_and_its_promotion_never_begun_signs_no_one_else_in_and_its_own_browser_finishes_it()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, partition) = Provisioned();
+        var (keys, subject) = (Keys(), Guid.NewGuid().ToString("N"));
+        await using var app = await HostAsync(db, m => Provisioning(m.Guests(p => new KeepGuestWork(p.Partition, p.Member))), services: Reaching(keys, provider));
+        await FoundedAsync(app, partition);
+        using var http = Client(app);
+        var guest = await GuestAsync(http);
+        var who = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
+        // The login attached to the guest, and the Host stopped before its promotion was decided.
+        using (var scope = app.Services.CreateScope())
+        {
+            var schemes = scope.ServiceProvider.GetRequiredService<ExternalSchemes>();
+            var offered = (await schemes.FindAsync(name, Ct))!;
+            var user = (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(who))!;
+            Assert.True(await scope.ServiceProvider.GetRequiredService<Accounts>().AttachAsync(user, offered, new UserLoginInfo(name, subject, offered.DisplayName), null, Ct,
+                SignInEvidence.Of(name, [new System.Security.Claims.Claim("name", "Kim")])));
+        }
+
+        var elsewhere = await SignInWithAsync(app, provider, name, subject);
+        var own = await SignInWithAsync(http, provider, name, subject);
+
+        Assert.Null(elsewhere.Location);
+        Assert.Contains("Your sign-in couldn't be finished just now", elsewhere.Page, StringComparison.Ordinal);
+        Assert.Equal("/", own.Location);
+        Assert.Equal(1, Outbox.Promotions.GetValueOrDefault($"{who}->{who}"));
+        Assert.Equal(1, Effects(partition, who));
+        Assert.Equal((true, false), await RecordAsync(db, who, name));
+    }
+
+    [Fact]
+    public async Task A_committed_write_whose_acknowledgement_was_lost_is_answered_done_though_its_admission_now_refuses_it()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, partition) = Provisioned();
+        var (keys, subject) = (Keys(), Guid.NewGuid().ToString("N"));
+        ProvisionedSchemes.RefusedOnceGranted[partition] = true;
+        await using var app = await HostAsync(db, Provisioning, services: s =>
+        {
+            Reaching(keys, provider)(s);
+            s.AddScoped<IAdmission, RefusesProvisioningOnceGranted>();
+        });
+        await FoundedAsync(app, partition);
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "revoke update on identity.levee_provisionings from identity;");
+        var lost = await SignInWithAsync(app, provider, name, subject);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "grant update on identity.levee_provisionings to identity;");
+        var account = (await HolderOfAsync(app, name, subject))!;
+        var again = await SignInWithAsync(app, provider, name, subject);
+
+        Assert.Contains("Your sign-in couldn't be finished just now", lost.Page, StringComparison.Ordinal);
+        Assert.Equal("/", again.Location);
+        Assert.Equal(1, Effects(partition, account));
+        Assert.Equal((true, false), await RecordAsync(db, account, name));
+    }
+
+    [Fact]
     public async Task Provisioning_is_held_to_a_supplied_scheme_bound_to_a_partition_and_a_write_of_its_partition()
     {
         var db = await DatabaseAsync();
@@ -429,6 +491,9 @@ public static class ProvisionedSchemes
 
     public static readonly ConcurrentDictionary<string, bool> FailingOnce = new();
 
+    /// <summary>Partitions whose admission refuses a member's provisioning once they've been granted.</summary>
+    public static readonly ConcurrentDictionary<string, bool> RefusedOnceGranted = new();
+
     /// <summary>A partition's provisioning, told once its handler is in, and held there until it's let go.</summary>
     public static readonly ConcurrentDictionary<string, TaskCompletionSource> Entered = new();
 
@@ -451,6 +516,17 @@ public static class ProvisionedSchemes
         await memberships.GrantAsync(subject, "inviter", ct);
         Effects.AddOrUpdate($"{partition}->{subject}", 1, (_, n) => n + 1);
     }
+}
+
+/// <summary>An admission reading what the provisioning made: a member already granted is refused it again.</summary>
+[Refuses("tenant.member")]
+internal sealed class RefusesProvisioningOnceGranted : IAdmission
+{
+    public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(operation is ProvisionMember p && ProvisionedSchemes.RefusedOnceGranted.ContainsKey(p.Partition)
+            && ProvisionedSchemes.Effects.GetValueOrDefault($"{p.Partition}->{p.Subject}") > 0
+                ? Error.Conflict("tenant.member", "Already the tenant's member.")
+                : null);
 }
 
 /// <summary>A tenant's member, granted at their login's first sign-in by the tenant's provider.</summary>

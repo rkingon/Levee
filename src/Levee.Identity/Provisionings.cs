@@ -26,7 +26,7 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
     /// The account's login waiting on its provisioning, unless it was recorded before: in the caller's transaction where it
     /// has one (the attachment's), so the row is there exactly when the login is.
     /// </summary>
-    public Task HoldAsync(string subject, OfferedScheme scheme, string key, string evidence, CancellationToken ct) =>
+    public Task HoldAsync(string subject, OfferedScheme scheme, string key, string? evidence, CancellationToken ct) =>
         db.Database.ExecuteSqlAsync($"""
             insert into identity.levee_provisionings (subject, provider, provider_key, partition, evidence, attached_at)
             values ({subject}, {scheme.Name}, {key}, {scheme.Supplied!.Partition!}, {evidence}, {time.GetUtcNow()})
@@ -71,13 +71,23 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
             return false;
         }
         var first = new FirstSignIn(row.Partition, subject, key, SignInEvidence.Read(row.Evidence) ?? new ExternalSignIn(provider, []));
-        var operation = provisioner.Make(first);
-        if (operation.GetType() != provisioner.Operation || ((IScopedOperation)operation).ScopeKey != row.Partition)
+        IOperation<Unit> operation;
+        try
         {
-            LogMisplaced(log, provisioner.Operation.Name, provider, row.Partition);
+            operation = provisioner.Make(first);
+            if (operation.GetType() != provisioner.Operation || ((IScopedOperation)operation).ScopeKey != row.Partition)
+            {
+                LogMisplaced(log, provisioner.Operation.Name, provider, row.Partition);
+                return false;
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The app's own code, of one login: the rest of a sweep's still go.
+            LogUnmade(log, e, provisioner.Operation.Name, subject, provider);
             return false;
         }
-        var sent = await dispatcher.SendOnceAsync(operation, SignInCaller.Principal, Once(subject, provider, key), ct);
+        var sent = await dispatcher.SendOnceAsync(operation, SignInCaller.Principal, row.Partition, Once(subject, provider, key), ct);
         if (sent is OnceSent.Failed failed)
         {
             LogFailed(log, provisioner.Operation.Name, subject, provider, failed.Error.Code, failed.Error.Message);
@@ -154,6 +164,10 @@ internal sealed partial class Provisionings(SignInMethods methods, Dispatcher di
     [LoggerMessage(LogLevel.Error, "{Operation}, made for a {Provider} login's provisioning, isn't the declared operation in its partition {Partition}, so it isn't sent: "
         + "no one with that login is signed in until it is. Fix: make the declared operation, its ScopeKey first.Partition, o.SignIn.Provisions(first => new <YourProvision>(first.Partition, first.Subject)).")]
     private static partial void LogMisplaced(ILogger logger, string operation, string provider, string partition);
+
+    [LoggerMessage(LogLevel.Error, "{Operation} for {Subject}'s {Provider} login couldn't be made from its first sign-in: o.SignIn.Provisions threw, so it isn't sent "
+        + "and no one with that login is signed in until it is. Fix: make it from what every first sign-in carries, reading a claim the provider may leave out as optional.")]
+    private static partial void LogUnmade(ILogger logger, Exception e, string operation, string subject, string provider);
 
     [LoggerMessage(LogLevel.Warning, "{Operation} for {Subject}'s {Provider} login answered {Code}: {Message}; it's sent again at their next sign-in and by the provider's sweep.")]
     private static partial void LogFailed(ILogger logger, string operation, string subject, string provider, string code, string message);
