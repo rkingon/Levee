@@ -52,6 +52,22 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task An_address_at_a_verified_domain_is_routed_to_its_tenants_provider_as_sign_in_alone()
+    {
+        var routed = await Dispatcher.SendAsync(new RouteSignInAddress("kim@acme.example"), SignIn, Ct);
+        var open = await Dispatcher.SendAsync(new RouteSignInAddress("kim@elsewhere.example"), SignIn, Ct);
+        var phone = await Dispatcher.SendAsync(new RouteSignInAddress("+15550100100"), SignIn, Ct);
+        var byPerson = await Dispatcher.SendAsync(new RouteSignInAddress("kim@acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
+
+        Assert.Equal("sso-0193", routed.Value);
+        Assert.True(open.IsSuccess, open.Error?.Message);
+        Assert.Null(open.Value);
+        Assert.Null(phone.Value);
+        // Every tenant's domains are the platform's to read: a person, a member of some, is refused before the policy asks.
+        Assert.Equal((ErrorKind.Forbidden, "scope.member"), (byPerson.Error!.Kind, byPerson.Error.Code));
+    }
+
+    [Fact]
     public async Task A_guests_work_becomes_its_members()
     {
         var guest = new Guest($"guest-{Guid.NewGuid():N}", "");
