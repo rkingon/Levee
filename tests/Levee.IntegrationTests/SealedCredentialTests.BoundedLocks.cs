@@ -22,8 +22,14 @@ public sealed partial class SealedCredentialTests
         var reading = dispatcher.SendAsync(new ReadSharedRate(point, connection, SharedRateVia.NestedPlatform), Platform, Ct);
         await held.Reached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         var migrating = OwnerAsync(fill.Owner, $"alter table {MeterConnectionsDb.PlatformTable} add column migrated integer");
-        await StepHosts.EventuallyAsync(async () => await QueuedExclusiveAsync(fill) > 0);
-        held.Go.SetResult();
+        try
+        {
+            await StepHosts.EventuallyAsync(async () => await QueuedExclusiveAsync(fill) > 0);
+        }
+        finally
+        {
+            held.Go.SetResult();
+        }
         // Unbounded, Npgsql's command timeout ends the wait instead, as store.unavailable.
         var read = await reading.WaitAsync(TimeSpan.FromSeconds(60), Ct);
         await migrating.WaitAsync(TimeSpan.FromSeconds(30), Ct);
@@ -35,24 +41,34 @@ public sealed partial class SealedCredentialTests
     }
 
     /// <summary>
-    /// The bound is a read sent from inside another's alone, the session's own where it's shorter; a call nothing sent waits as
-    /// the session does.
+    /// The bound is a read's sent from inside another's handler or check alone, the session's own where it's shorter; a call
+    /// nothing sent keeps the session's setting as it was, untouched.
     /// </summary>
     [Theory]
-    [InlineData(null, "0", "5s")]
-    [InlineData("1s", "1s", "1s")]
-    [InlineData("1min", "1min", "5s")]
-    public async Task A_read_sent_from_inside_another_waits_on_a_lock_at_most_5s_or_the_sessions_shorter_bound(string? session, string fills, string sent)
+    [InlineData(null, false, "0 default", "5000 session")]
+    [InlineData("250ms", false, "250 client", "250 session")]
+    [InlineData("1min", false, "60000 client", "5000 session")]
+    [InlineData(null, true, "0 default", "5000 session")]
+    public async Task A_read_sent_from_inside_another_waits_on_a_lock_at_most_5s_or_the_sessions_shorter_bound(string? session, bool admitted, string fills,
+        string sent)
     {
         var fill = await FillDatabaseAsync($"t{Guid.CreateVersion7():N}");
         var app = session is null ? fill.App : new NpgsqlConnectionStringBuilder(fill.App) { Options = $"-c lock_timeout={session}" }.ConnectionString;
-        using var host = PinnedFillHost(fill with { App = app });
+        using var host = Build(app: app, levee: o => o.Membership(m => m.Role("reader", "member")), more: s =>
+        {
+            s.AddSingleton<IAccessPolicy, PinnedFillAccess>();
+            s.AddScoped<IAdmission, SendsAsItAdmits>();
+        });
         var dispatcher = host.Services.GetRequiredService<Dispatcher>();
         var connection = await ConnectPlatformOnAsync(dispatcher, elsewhere: false);
         var point = $"zip-{Guid.CreateVersion7():N}";
         _wire.Answers(point, 7m);
+        if (admitted)
+        {
+            _wire.Answers(point, 7m);
+        }
 
-        var read = await dispatcher.SendAsync(new ReadSharedRate(point, connection, SharedRateVia.NestedPlatform), Platform, Ct);
+        var read = await dispatcher.SendAsync(new ReadSharedRate(point, connection, admitted ? SharedRateVia.Admitted : SharedRateVia.NestedPlatform), Platform, Ct);
 
         Assert.Equal(7m, read.Value);
         Assert.Equal((fills, sent), (LockWaits.Seen[(point, false)], LockWaits.Seen[(point, true)]));

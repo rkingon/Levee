@@ -313,7 +313,7 @@ internal sealed class EfConnections(MeterConnectionsDb db) : IConnections
         (await db.Database.SqlQueryRaw<string>("select current_setting('transaction_isolation') as \"Value\"").ToListAsync(ct)).Single();
 
     public async Task<string> LockTimeoutAsync(CancellationToken ct) =>
-        (await db.Database.SqlQueryRaw<string>("select current_setting('lock_timeout') as \"Value\"").ToListAsync(ct)).Single();
+        (await db.Database.SqlQueryRaw<string>("select setting || ' ' || source as \"Value\" from pg_settings where name = 'lock_timeout'").ToListAsync(ct)).Single();
 }
 
 /// <summary>The meter, read with a tenant's own account: its credential opened only as it's sent.</summary>

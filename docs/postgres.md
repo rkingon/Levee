@@ -913,7 +913,8 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
    it waits on this call in-process, where Postgres sees no deadlock, so a migration's exclusive lock queued behind the
    sender, and this call's queued behind the migration, would wait as long as the sender, which is forever. Past it,
    the call is `store.contention`, transient; its sender's handler is answered that, and returning it ends the sender's
-   transaction, so the migration takes its lock and a retry reads past it. Postgres times each lock asked for, so each
+   transaction, so the migration takes its lock and a retry reads past it (sent again inside the same sender, it
+   queues again). Postgres times each lock asked for, so each
    wait is bounded, not the call. A call nothing sent waits as its session does, and the quota count keeps its own 5s.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
