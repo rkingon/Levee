@@ -21,8 +21,8 @@ an account that exists, the person signs into that account by one of its own way
 linked](an-external-login-linked-to-an-account-that-exists.md) is. A provider's address never picks the account.
 
 **Why:** nothing runs when an account is made: `Decides` is a read, and granting a partition's membership needs that
-partition's write. A trial, whose tenant's provider said who's a member of which
-partition in what role, sealed the provider's answer into a cookie in the handler's events, and put a middleware
+partition's write. A trial, granting a membership in the tenant its scheme names, in
+the role the tenant configured, sealed the provider's answer into a cookie in the handler's events, and put a middleware
 in front of `/connect/authorize` that checked the login through `UserManager` and sent its own provisioning as the
 system. That's a hook in front of Levee's endpoint and Identity's store in the app's Host code, both of which Levee's
 shape keeps out. And the person still clicked through "new here?" for a provider their tenant had already vouched for.
