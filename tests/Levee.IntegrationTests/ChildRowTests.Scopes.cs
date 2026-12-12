@@ -55,7 +55,7 @@ public sealed partial class ChildRowTests
         using var host = builder.Build();
 
         var problems = new List<string>();
-        foreach (var check in host.Services.GetServices<IStartCheck>())
+        foreach (var check in host.Services.GetServices<ILeveeStartCheck>())
         {
             problems.AddRange(await check.ProblemsAsync(host.Services, Ct));
         }
