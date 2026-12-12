@@ -779,6 +779,7 @@ internal static class OnboardingModel
         {
             e.ToTable("onboarding_checklists");
             e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedNever(); // the id the module assigns: a row keeping a sealed credential refuses a key the store generates
             e.HasScopeIsolation(c => c.Tenant); // installed by the app's migration, held to at the Host's start
         });
 }
@@ -806,7 +807,9 @@ admits that reference, and holds the app's code to naming nothing of them), and 
 above](#you-write)). So every model of the context has the module: the Host's, the Tool's owner context, `dotnet ef`'s as
 it writes a migration, and `HoldAggregates<AppDbContext>()`'s, built by the same design-time factory. Then a migration is
 written as any is, `dotnet ef migrations add Onboarding` (with `--context AppDbContext` where the project has a library's
-store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`:
+store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`. An app with no
+migration yet (the scaffold has none, nor `dotnet ef` or the design-time factory) sets them up first, as
+[Migrations](#migrations) says, its first migration calling `AddLeveeSchema()` too:
 
 <!-- snippet: module-migration -->
 ```csharp

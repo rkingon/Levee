@@ -531,7 +531,6 @@ namespace Examples.Adapters.Migrations
             modelBuilder.Entity("Examples.Onboarding.Domain.Checklist", b =>
                 {
                     b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
                     b.Property<bool>("Done")

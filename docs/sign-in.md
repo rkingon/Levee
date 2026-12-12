@@ -506,6 +506,10 @@ public sealed class TenantSignOn : IAggregateRoot
 ```
 <!-- end-snippet -->
 
+Its mapping keys it by the id the app assigns, `e.Property(p => p.Id).ValueGeneratedNever()`, as
+[a connection's](connections.md) is: the secret is sealed to the row's key, so a key the store generates is refused as
+the migration holds the root.
+
 The Composition says where it's sealed, since it names the Domain root:
 
 <!-- snippet: scheme-secrets-registration -->
@@ -1933,6 +1937,11 @@ steps, in this order, each building and its tests passing:
    still the app's to set.
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
+
+Sign-in's own store is migrated by the Tool and `dev`; what the app keeps for it (a tenant's provider and its sealed
+client secret, [Its client secret](#its-client-secret); a module's tables, [A module](modules.md#its-parts)) is a
+migration of the app's context, which the scaffold hasn't set up: no migration, no `dotnet ef` and no design-time
+factory. Set up all three first, its first migration calling `AddLeveeSchema()` ([Migrations](postgres.md#migrations)).
 
 ## An external provider
 
