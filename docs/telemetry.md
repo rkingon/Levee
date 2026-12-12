@@ -126,8 +126,8 @@ measurement, is logged as a warning, and the call ends as it would have, its res
 recorders included, since the caller waits for them), with OpenTelemetry's advised boundaries for a request's duration.
 Its count is the outcomes, by `levee.operation`, `levee.call`, `levee.entry` (how the call came: `http`, `mcp`, `app`,
 `job`, `process`, `operation` for one sent from another's handler, `subscription`, `check`), `levee.transaction.outcome`,
-`levee.error.kind`, `levee.error.code` and `error.type`; a `[Cached]` read's carries `levee.read_cache` too (`hit`, or
-`miss` with `levee.handler.ran`). Every one is bounded by the catalog: a code is one the operation, Levee or a refusal
+`levee.error.kind`, `levee.error.code` and `error.type`; a `[Cached]` read's that looked for a kept result carries
+`levee.read_cache` too (`hit`, or `miss` with `levee.handler.ran`). Every one is bounded by the catalog: a code is one the operation, Levee or a refusal
 declares, or `_OTHER` (a code built at run time stays on its span, and in the log that names it undeclared); a kind is
 one of `ErrorKind`'s. Nothing that grows with callers is ever a dimension. It's recorded while the call's span is
 current, so an exemplar can point at its trace (as sampling and exemplar collection allow).
@@ -237,11 +237,11 @@ set; a tenant, a caller, a connection, a key or an input is never one.
 | Asks | Instrument | Tags | What it says |
 |---|---|---|---|
 | Operations by outcome | `levee.operation.duration` (histogram, `s`) | [above](#the-metric) | Its count: each call by how it came and how it ended. A bug is `error.type` `internal`; a refusal is its code, and no error. |
-| Jobs failing | `levee.operation.duration` with `levee.entry` `job` | as above | The operation calls a job sent and how each ended, its discard's included: which operation's runs fail. How the attempt itself ended (retried, discarded, cancelled), and a run that never reached its operation (a deadline passed), is Oxbow's `oxbow.jobs.attempts`. |
+| Jobs failing | `levee.operation.duration` with `levee.entry` `job` | as above | The operation calls a job sent and how each ended, its discard's included: which operation's runs fail. How the attempt itself ended (Oxbow's `errored`, `snoozed`, `discarded`, `cancelled`), and a run that never reached its operation (a deadline passed), is Oxbow's `oxbow.jobs.attempts`. |
 | Jobs waiting | `oxbow.queue.depth`, `oxbow.job.queue_wait` | `queue`, `state` / `kind` | [The queue's metrics](#the-queues-metrics): its backlog and how far behind it runs. |
 | Quota pressure | `levee.quota.calls` (counter, `{call}`) | `levee.quota`, `levee.operation`, `levee.quota.outcome` | Each take of a quota: `counted`, `exceeded` (answered `quota.exceeded`), `uncounted` (a read let through, as it declares `WhenUncounted = Uncounted.Allow`), or `failed` (the store couldn't count it, and the call failed). A write's take its rollback gives back stays `counted`: it was taken. |
-| Kept reads' hits and fills | `levee.operation.duration`'s `levee.read_cache` | `hit`, `miss` | A `hit` answered what was kept, its handler not run, a waiter on another caller's fill included; a `miss` found nothing usable, and is a fill where `levee.handler.ran` is true. |
-| What the read cache took | `levee.read_cache.writes` (counter, `{write}`) | `levee.operation`, `levee.read_cache.write` | Each fill's result handed to the store: `stored`, or `failed` where the store threw (logged, the read stands). That it's still there when asked is the store's. |
+| Kept reads' hits and fills | `levee.operation.duration`'s `levee.read_cache` | `hit`, `miss` | A `hit` answered what was kept, its handler not run, a waiter on another caller's fill included; a `miss` found nothing usable, and is a fill's attempt where `levee.handler.ran` is true: refused, or reading beyond its partition, it hands the store nothing. |
+| What the read cache took | `levee.read_cache.writes` (counter, `{write}`) | `levee.operation`, `levee.read_cache.write` | Each fill's result handed to the store, what a fill attempt kept: `stored`, or `failed` where the store threw (logged, the read stands). That it's still there when asked is the store's. |
 | Billed sends | `levee.billed.sends` (counter, `{send}`) | `levee.provider`, `levee.provider.action`, `levee.billed.outcome`, `levee.billed.reached` | Each billed send's end as Levee.Http hands it to its record: `answered`, `failed` or `unsent`, and whether the vendor may have received it. A send whose process stopped before its end measures nothing, and its record reads `Unknown`; the invoice's own account is [`IBilledSends`](providers.md#a-send-the-vendor-bills-for). |
 
 A count is told as it's decided, under the call's span where there is one, so an exemplar can point at its trace. Like

@@ -92,12 +92,12 @@ public sealed class MeasureTests
         var tag = Tag();
 
         _kept.Refusing = true;
-        await dispatcher.SendAsync(new Board(tag), Ada, Ct);
+        var unkept = await dispatcher.SendAsync(new Board(tag), Ada, Ct);
         _kept.Refusing = false;
         await dispatcher.SendAsync(new Board(tag), Ada, Ct);
         var hit = await dispatcher.SendAsync(new Board(tag), Ada, Ct);
 
-        Assert.Equal(2, hit.Value.Run);
+        Assert.Equal((1, 2), (unkept.Value.Run, hit.Value.Run));
         Assert.Equal([("miss", true), ("miss", true), ("hit", null)],
             traced.Measurements.Select(m => (m.Tags["levee.read_cache"], m.Tags.GetValueOrDefault("levee.handler.ran"))));
         Assert.Equal([

@@ -77,7 +77,12 @@ internal sealed class Traced : IDisposable
     public IReadOnlyList<Measured> Measurements => [.. _measured];
 
     /// <summary>The tag sets a counter added under, in order: kept apart from <see cref="Measurements"/>, so a call's duration is still its one measurement.</summary>
-    public IReadOnlyList<IReadOnlyDictionary<string, object?>> Counts(string instrument) => [.. _counted.Where(c => c.Instrument == instrument).Select(c => c.Tags)];
+    public IReadOnlyList<IReadOnlyDictionary<string, object?>> Counts(string instrument)
+    {
+        var counted = _counted.Where(c => c.Instrument == instrument).ToList();
+        Assert.All(counted, c => Assert.Equal(1, c.Value));
+        return [.. counted.Select(c => c.Tags)];
+    }
 
     private static Dictionary<string, object?> Named(ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {

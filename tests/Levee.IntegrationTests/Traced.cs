@@ -41,7 +41,7 @@ internal sealed class Traced : IDisposable
     public IReadOnlyList<Measured> MeasuredIn(ActivityTraceId trace, string instrument) => [.. _measured.Where(m => m.Trace == trace && m.Instrument == instrument)];
 
     /// <summary>What Levee's meter recorded while <paramref name="span"/> was current: a job's run, whose trace is its own.</summary>
-    public IReadOnlyList<Measured> MeasuredUnder(Activity span, string instrument) => [.. _measured.Where(m => m.Span == span.SpanId && m.Instrument == instrument)];
+    public IReadOnlyList<Measured> MeasuredUnder(Activity span, string instrument) => [.. _measured.Where(m => m.Trace == span.TraceId && m.Span == span.SpanId && m.Instrument == instrument)];
 
     private static Measured Measure(Instrument instrument, double value, ReadOnlySpan<KeyValuePair<string, object?>> tags)
     {

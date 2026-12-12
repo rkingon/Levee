@@ -17,42 +17,6 @@ public sealed class TelemetryTests
     private static object? Tag(Activity span, string name) => span.GetTagItem(name);
 
     [Fact]
-    public void A_listener_that_throws_as_the_meter_publishes_its_instrument_never_breaks_the_dispatcher()
-    {
-        // Levee loaded afresh, so its types are made again here, as they are once in an app's life; the listener is the
-        // process's, as an app's exporter is.
-        var fresh = new System.Runtime.Loader.AssemblyLoadContext("levee-fresh", isCollectible: true);
-        var armed = 0;
-        using var throwing = new System.Diagnostics.Metrics.MeterListener
-        {
-            InstrumentPublished = (instrument, _) =>
-            {
-                if (Volatile.Read(ref armed) == 1 && instrument.Meter.Name == LeveeTelemetry.MeterName)
-                {
-                    throw new InvalidOperationException("a listener, failing");
-                }
-            },
-        };
-        throwing.Start();
-        Interlocked.Exchange(ref armed, 1);
-        try
-        {
-            var levee = fresh.LoadFromAssemblyPath(typeof(Dispatcher).Assembly.Location);
-
-            var source = levee.GetType("Levee.Dispatcher")!.GetField("Source")!.GetValue(null);
-            var measure = levee.GetType("Levee.Telemetry")!.GetMethod("Measure", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
-            measure.Invoke(null, [0.1, new TagList(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "probe.echo"]);
-            measure.Invoke(null, [0.1, new TagList(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "probe.echo"]);
-
-            Assert.NotNull(source);
-        }
-        finally
-        {
-            fresh.Unload();
-        }
-    }
-
-    [Fact]
     public async Task A_committed_write_says_its_handler_ran_and_its_transaction_committed_and_names_no_one()
     {
         using var traced = Traced.Start();
@@ -458,6 +422,43 @@ public sealed class MetricsAlone;
 [Collection(nameof(MetricsAlone))]
 public sealed class MetricsAloneTests
 {
+    // Alone: armed, its listener throws as any instrument of Levee's meter is published, whichever test made it.
+    [Fact]
+    public void A_listener_that_throws_as_the_meter_publishes_its_instrument_never_breaks_the_dispatcher()
+    {
+        // Levee loaded afresh, so its types are made again here, as they are once in an app's life; the listener is the
+        // process's, as an app's exporter is.
+        var fresh = new System.Runtime.Loader.AssemblyLoadContext("levee-fresh", isCollectible: true);
+        var armed = 0;
+        using var throwing = new System.Diagnostics.Metrics.MeterListener
+        {
+            InstrumentPublished = (instrument, _) =>
+            {
+                if (Volatile.Read(ref armed) == 1 && instrument.Meter.Name == LeveeTelemetry.MeterName)
+                {
+                    throw new InvalidOperationException("a listener, failing");
+                }
+            },
+        };
+        throwing.Start();
+        Interlocked.Exchange(ref armed, 1);
+        try
+        {
+            var levee = fresh.LoadFromAssemblyPath(typeof(Dispatcher).Assembly.Location);
+
+            var source = levee.GetType("Levee.Dispatcher")!.GetField("Source")!.GetValue(null);
+            var measure = levee.GetType("Levee.Telemetry")!.GetMethod("Measure", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+            measure.Invoke(null, [0.1, new TagList(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "probe.echo"]);
+            measure.Invoke(null, [0.1, new TagList(), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, "probe.echo"]);
+
+            Assert.NotNull(source);
+        }
+        finally
+        {
+            fresh.Unload();
+        }
+    }
+
     [Fact]
     public async Task An_app_collecting_metrics_but_no_traces_gets_every_measurement()
     {

@@ -592,7 +592,15 @@ internal static partial class Telemetry
         }
         catch (Exception e)
         {
-            LogListenerFailed(log, e, name);
+            // Told where a call's answer is already decided (a send the vendor answered, a quota's refusal): a logger that
+            // throws too mustn't replace it.
+            try
+            {
+                LogListenerFailed(log, e, name);
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 
