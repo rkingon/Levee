@@ -92,7 +92,7 @@ internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
 
 internal sealed class FixedSignOnProviders : ISignOnProviders
 {
-    public static readonly string Acme = SchemeName.Of("acme", Guid.Parse("0193a5c2-7b1e-7cc0-9d2e-4f1a2b3c4d5e"));
+    private static readonly string Acme = SchemeName.Of("acme", Guid.Parse("0193a5c2-7b1e-7cc0-9d2e-4f1a2b3c4d5e"));
 
     public Task<string?> RoutedAsync(string domain, CancellationToken ct) => Task.FromResult(domain == "acme.example" ? Acme : null);
 
