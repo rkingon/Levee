@@ -627,7 +627,7 @@ internal static class OAuthGrantChecks
 }
 
 /// <summary>A Host whose providers authenticate by connections' grants has a ledger that keeps them between nodes, and across restarts.</summary>
-internal sealed class OAuthGrantStoreAtStart : IStartCheck
+internal sealed class OAuthGrantStoreAtStart : ILeveeStartCheck
 {
     public static readonly OAuthGrantStoreAtStart Instance = new();
 

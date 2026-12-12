@@ -229,6 +229,20 @@ public sealed class BriefTests
     }
 
     [Fact]
+    public void An_apps_shape_names_its_project_and_points_to_its_own_file_or_a_rule_never_to_Levees_docs()
+    {
+        var brief = Brief.Render([
+            new("A need", "IOurs", "Ours.", "docs/ours.md#Our heading", "`IOurs`", From: "Acme.Billing.Contracts"),
+            new("A need", "IRuled", "Ruled.", "LEVEE021", "`IRuled`", From: "Acme.Billing.Contracts"),
+            new("A need", "ILevees", "Levee's.", "docs/jobs.md#Scheduled work", "`ILevees`"),
+        ], [], "");
+
+        Assert.Contains("- `IOurs` (Acme.Billing.Contracts): Ours. (`docs/ours.md#Our heading`)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("- `IRuled` (Acme.Billing.Contracts): Ruled. (`LEVEE021`)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("- `ILevees`: Levee's. (`jobs#scheduled-work`)\n", brief, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_identifier_with_a_fixed_format_is_briefed_as_a_value_object_with_its_pattern()
     {
         // In each alpha.5 trial an identifier with a fixed format was a bare string checked in a handler: the need
