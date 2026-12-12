@@ -226,6 +226,12 @@ Every dispatched call is also a product event, from one of two sources: a commit
 record, and every other call's is observed, from the same observation its span and the metric are written from
 ([Product events](events.md)).
 
+## A Host's readiness
+
+What a Host's readiness probe found is logged, never a span or the metric: ASP.NET Core's health checks log each check
+that isn't healthy, by name, with its reason (a role that doesn't reach the database, the queue's leader lapsed), at
+Warning for Degraded and Error for Unhealthy. What each check asks is in [a Host's health](deploying.md#a-hosts-health).
+
 ## What holds it
 
 - **No rule:** the app writes nothing against Levee's telemetry that could compile wrong. ASP.NET Core's server spans

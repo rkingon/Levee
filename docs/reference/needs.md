@@ -102,6 +102,7 @@ what's still missing as Levee's gap.
 - [The platform administering an organization's people, its first owner included](#the-platform-administering-an-organizations-people-its-first-owner-included) → `IInvitations.InviteAsync(organization, ...)`, `IMemberships.GrantAsync(organization, ...)` in a platform write; `ParentInvitations`; a back office registered for the top role's words
 - [Third-party apps (an MCP connector) acting for a member, with their consent](#third-party-apps-an-mcp-connector-acting-for-a-member-with-their-consent) → `o.ThirdPartyClients()`, `.LeveeResource(...)`, `IConsents`
 - [What an access word lets an app do, said to the person consenting](#what-an-access-word-lets-an-app-do-said-to-the-person-consenting) → `[assembly: AccessWord(word, description)]` in Contracts
+- [Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)](#whether-a-host-is-up-and-ready-for-traffic-an-orchestrators-probes-a-load-balancers-health-check) → `app.MapLeveeHealth().AllowAnonymous()` in the Host
 - [Who changed a record, and when](#who-changed-a-record-and-when) → `IAggregateHistory.OfAsync(id, ct)` in a handler
 - [Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)](#who-holds-an-email-or-phone-number-for-the-platforms-own-work-suppression-by-address-a-support-lookup) → `IAddressHolders.HolderAsync` in a platform operation
 - [Who may do what](#who-may-do-what) → the app's one `IAccessPolicy`, in Composition; `IInvitations` in the partition's write, `Joins = Join.Invited` on the invitee's; an `IMemberPrincipal`, its roles in `LeveeOptions.Membership`; `IMemberships` in the partition's write; an `IParentScopedOperation`, `Level = ScopeLevel.Parent`; `[Operation(..., Joins = Join.Found)]` on the founding write; `AddLeveeVerifiedAddresses` in the Host, off Levee.Identity
@@ -475,6 +476,10 @@ what's still missing as Levee's gap.
 ### What an access word lets an app do, said to the person consenting
 
 - `[AccessWord]`: [assembly: AccessWord("&lt;your.access>", "&lt;YourLine>")] in Contracts, once per word, one line written to the person consenting; every word a .LeveeResource(...) offers needs one. ([Sign-in: Third-party clients](../sign-in.md#third-party-clients))
+
+### Whether a Host is up and ready for traffic (an orchestrator's probes, a load balancer's health check)
+
+- `LeveeHealthEndpointRouteBuilderExtensions`: app.MapLeveeHealth().AllowAnonymous() in the Host: GET /health/live answers while the process does, GET /health/ready runs every health check (Levee's, each role the Host connects as, Oxbow's queue, sign-in's store and sweep; and the app's own, AddHealthChecks().AddCheck&lt;T>(...)). Never a hand-mapped MapHealthChecks, nor a check that reads the app's rows. ([Deploying: A Host's health](../deploying.md#a-hosts-health))
 
 ### Who changed a record, and when
 

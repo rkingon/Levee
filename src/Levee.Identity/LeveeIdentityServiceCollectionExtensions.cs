@@ -105,6 +105,9 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddScoped<IAddressHolders, IdentityAddressHolders>();
         services.AddHostedService<IdentitySweep>();
+        services.TryAddSingleton<SweepTurns>();
+        LeveePostgresServiceCollectionExtensions.HostStartedAt(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, SignInHealthChecks>());
         services.AddHostedService<SignInMethodsAtStart>();
         services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>
         {

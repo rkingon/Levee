@@ -81,7 +81,18 @@ public static class LeveePostgresServiceCollectionExtensions
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
         StartChecks.Add(services, OAuthKeyRingAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
+        // Readiness, as the Host runs: each connection held above, and every one another package holds, probed as its role.
+        HostStartedAt(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, HeldConnectionChecks>());
         return services;
+    }
+
+    /// <summary>ASP.NET's health checks, and when the Host started, which a check's grace is counted from.</summary>
+    internal static void HostStartedAt(IServiceCollection services)
+    {
+        services.AddHealthChecks();
+        services.TryAddSingleton<HostStarted>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, HostStartedMark>());
     }
 
     internal static HeldDatabase Held<TContext>(IServiceProvider services) where TContext : DbContext =>
