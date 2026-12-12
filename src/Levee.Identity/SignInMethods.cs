@@ -156,9 +156,9 @@ public sealed class SignInMethods
     /// Trusts each scheme the app supplies (<see cref="ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>)
     /// to vouch for an email as its tenant does, matched as <see cref="EmailVouchedBy(string, Func{ClaimsPrincipal, string?})"/>'s
     /// is and never more. <paramref name="email"/> reads the provider's last answer for a login of the scheme it names (its
-    /// claims, as its handler made them) and answers the address it says, or null; <paramref name="trusts"/> makes the app's internal read from the login's scheme and that address (as
-    /// sign-in keeps it, lower case), which Levee sends as the system and which answers whether that scheme vouches for it now
-    /// ("its tenant has verified the domain"). Both are asked each time the addresses are read, only while the scheme still
+    /// claims, as its handler made them) and answers the address it says, or null; <paramref name="trusts"/> makes the app's
+    /// internal read from the login's scheme and that address (as sign-in keeps it, lower case), which Levee sends as the
+    /// system and which answers whether that scheme vouches for it now ("its tenant has verified the domain"). Both are asked each time the addresses are read, only while the scheme still
     /// resolves to the provider the login was made with, so a domain's trust withdrawn holds at once, with no sign-in between.
     /// </summary>
     public SignInMethods EmailVouchedBy<TOperation>(Func<string, ClaimsPrincipal, string?> email, Func<string, string, TOperation> trusts)

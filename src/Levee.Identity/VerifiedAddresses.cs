@@ -191,7 +191,7 @@ internal sealed partial class LoginEvidence(LeveeUsersDb db, SignInMethods metho
         {
             var email = row.Supplied
                 ? methods.SuppliedVouches is { } supplied ? await SuppliedAsync(supplied, row, ct) : null
-                : methods.Vouches.TryGetValue(row.Provider, out var vouch) ? Said(answer => vouch(answer), row) : null;
+                : methods.Vouches.TryGetValue(row.Provider, out var vouch) ? Said(vouch, row) : null;
             if (email is not null)
             {
                 vouched.Add(email);
