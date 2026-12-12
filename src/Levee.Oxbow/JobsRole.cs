@@ -228,7 +228,7 @@ internal static partial class JobsRoleChecks
     /// What Oxbow's worker needs, read from Oxbow's own grants (<c>OxbowSchema.GetGrants</c>) rather than listed here, so a
     /// release of Oxbow that needs more is checked for it.
     /// </summary>
-    private static (string Kind, string Object, string Privilege)[] WorkerGrants(string prefix) => [.. OxbowSchema.GetGrants("levee_jobs", "public", prefix)
+    internal static (string Kind, string Object, string Privilege)[] WorkerGrants(string prefix) => [.. OxbowSchema.GetGrants("levee_jobs", "public", prefix)
         .Split(';').Select(g => GrantStatement().Match(g)).Where(m => m.Success)
         .SelectMany(m => (m.Groups["kind"].Value.ToLowerInvariant() switch { "" => "table", var kind => kind }, m.Groups["objects"].Value) switch
         {

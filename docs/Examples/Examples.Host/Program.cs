@@ -73,6 +73,11 @@ app.UseAuthorization();                                     // after it, so Iden
 app.MapLeveeIdentity();                                     // Identity's pages and the token endpoints
 app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller, made from the token by generated code
 // end-snippet
+// begin-snippet: host-health
+// The orchestrator's probes, which carry no credential: /health/live while the process answers, /health/ready while every
+// role the Host connects as reaches the database, and every check the app adds passes. Each answers its status alone.
+app.MapLeveeHealth().AllowAnonymous();
+// end-snippet
 // begin-snippet: mcp-http-resource
 // A resource third-party clients may be consented to, for what a member may do: its metadata served, a token for it taken here alone.
 app.MapMcp("/mcp").LeveeResource("Examples", "member");

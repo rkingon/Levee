@@ -16,10 +16,8 @@ internal static partial class NewApp
         {
             packages.Add("Levee.Oxbow");
         }
-        if (shape.Http)
-        {
-            packages.Add("Levee.AspNetCore");
-        }
+        // Every Host answers its orchestrator's probes, whatever surface it serves.
+        packages.Add("Levee.AspNetCore");
         if (shape.Mcp)
         {
             packages.AddRange(["Levee.Mcp", "ModelContextProtocol.AspNetCore"]);
@@ -33,7 +31,7 @@ internal static partial class NewApp
         string[] usings =
         [
             "Levee",
-            .. shape.Http ? ["Levee.AspNetCore"] : Array.Empty<string>(),
+            "Levee.AspNetCore",
             .. shape.Mcp ? ["Levee.Mcp"] : Array.Empty<string>(),
             .. shape.Composition ? [$"{name}.Composition"] : Registration(name, shape).Usings,
             "OpenTelemetry",
@@ -61,7 +59,9 @@ internal static partial class NewApp
 
             var app = builder.Build();
             {{string.Join("\n", (string[])[.. shape.Http ? ["app.UseAuthentication();", "app.MapLeveeOperations(http => Authentication.Principal(http.User));"] : Array.Empty<string>(),
-                .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>()])}}
+                .. shape.Mcp ? ["app.MapMcp(\"/mcp\");"] : Array.Empty<string>(),
+                "// /health/live and /health/ready, for the orchestrator's probes, which carry no credential: each answers its status alone.",
+                "app.MapLeveeHealth().AllowAnonymous();"])}}
             app.Run();
 
             """;
