@@ -900,7 +900,7 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### External without scheme
 
 ```text wrap
-AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.
+AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
 ```
 
 ### Guests unverifiable

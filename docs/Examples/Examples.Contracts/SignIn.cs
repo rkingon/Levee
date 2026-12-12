@@ -47,3 +47,12 @@ public sealed record StaffGranted(Guid Grant);
     Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
 public sealed record SignedOut(string Subject, string Session) : IOperation<Unit>;
 // end-snippet
+
+// begin-snippet: supplied-scheme-read
+// A tenant's single sign-on provider, read by its scheme's name (the provider row's own id, never the tenant's) wherever
+// Levee needs it: its challenge, its callback, a login added, a way in counted. Null when there's none, or it was withdrawn.
+[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true, Unscoped = true)]
+public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>;
+
+public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId);
+// end-snippet

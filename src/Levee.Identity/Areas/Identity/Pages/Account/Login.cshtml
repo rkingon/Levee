@@ -65,7 +65,7 @@ else if (Model.Guest)
     <form method="post" asp-page="ExternalLogin">
         <input type="hidden" name="Provider" value="@scheme.Name" />
         <input type="hidden" name="ReturnUrl" value="@Model.ReturnUrl" />
-        <button type="submit">Continue with @(scheme.DisplayName ?? scheme.Name)</button>
+        <button type="submit">Continue with @scheme.DisplayName</button>
     </form>
 }
 @if (Model.Methods.PasswordsDeclared || Model.Methods.PasskeysDeclared)

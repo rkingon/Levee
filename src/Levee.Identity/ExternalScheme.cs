@@ -1,0 +1,21 @@
+namespace Levee.Identity;
+
+/// <summary>
+/// An OpenID Connect provider the app supplies as it runs (a tenant's, from its own table), as the Host makes it from what the
+/// app's read answered (<see cref="SignInMethods.ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>):
+/// signed in with by the authorization code flow and PKCE, its logins kept under <see cref="Name"/>, its provider sending the
+/// browser back to <c>/signin-external/{Name}</c> under the Host's address, the redirect URI registered there.
+/// </summary>
+/// <param name="Name">
+/// The scheme's name, one provider's for good: a login is found by it and the provider's subject, so a provider replaced, or
+/// one deleted and added again, takes a new name (the provider's own row id, never the tenant's). Lower-case letters, digits,
+/// <c>-</c> and <c>_</c>, starting with a letter or a digit, at most 64: it's a segment of its callback's path.
+/// </param>
+/// <param name="DisplayName">What the sign-in pages call it: "Acme's single sign-on".</param>
+/// <param name="Authority">
+/// The provider's issuer, written exactly as its tokens name it (<c>iss</c>), trailing slash and all: its discovery document is
+/// at <c>.well-known/openid-configuration</c> under it, and a token naming any other issuer is refused. https. A name's logins
+/// are this issuer's for good.
+/// </param>
+/// <param name="ClientId">The app's client id at the provider.</param>
+public sealed record ExternalScheme(string Name, string DisplayName, Uri Authority, string ClientId);

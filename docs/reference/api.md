@@ -1724,6 +1724,14 @@ there to write it with.
 - `ClientAttempt(string! Client, string! ScopeKey, System.Collections.Generic.IReadOnlySet<string!>! Access) -> void`
 - `ScopeKey { get; init; } -> string!`
 
+**`Levee.Identity.ExternalScheme`**: An OpenID Connect provider the app supplies as it runs (a tenant's, from its own table), as the Host makes it from what the app's read answered (`SignInMethods.ExternalLogins`): signed in with by the authorization code flow and PKCE, its logins kept under `ExternalScheme.Name`, its provider sending the browser back to `/signin-external/{Name}` under the Host's address, the redirect URI registered there.
+
+- `Authority { get; init; } -> System.Uri!`: The provider's issuer, written exactly as its tokens name it (`iss`), trailing slash and all: its discovery document is at `.well-known/openid-configuration` under it, and a token naming any other issuer is refused. https. A name's logins are this issuer's for good.
+- `ClientId { get; init; } -> string!`: The app's client id at the provider.
+- `DisplayName { get; init; } -> string!`: What the sign-in pages call it: "Acme's single sign-on".
+- `ExternalScheme(string! Name, string! DisplayName, System.Uri! Authority, string! ClientId) -> void`
+- `Name { get; init; } -> string!`: The scheme's name, one provider's for good: a login is found by it and the provider's subject, so a provider replaced, or one deleted and added again, takes a new name (the provider's own row id, never the tenant's). Lower-case letters, digits, `-` and `_`, starting with a letter or a digit, at most 64: it's a segment of its callback's path.
+
 **`Levee.Identity.ExternalSignIn`**: The external login the provider's sign-in was proved by: its scheme, and the claims its handler made, each its type and value alone, issued by the scheme, as they were at that sign-in.
 
 - `Claims { get; init; } -> System.Collections.Generic.IReadOnlyList<System.Security.Claims.Claim!>!`
@@ -1843,6 +1851,8 @@ there to write it with.
 - `EmailCodes<TOperation>(System.Func<Levee.Identity.SignInCode!, TOperation>! send) -> Levee.Identity.SignInMethods!`
 - `EmailVouchedBy(string! scheme, System.Func<System.Security.Claims.ClaimsPrincipal!, string?>! email) -> Levee.Identity.SignInMethods!`: Trusts the external login `scheme` to vouch for an email (`IVerifiedAddresses`) that an invitation and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds, signs into or links an account, since only a code confirms one. `email` reads the provider's last answer for a login (its claims, as its handler made them) and answers the address it vouches for, or null; it's asked each time the addresses are read, so trust withdrawn or narrowed holds at once, and what the provider says is learned at each sign-in with the login.
 - `ExternalLogins() -> Levee.Identity.SignInMethods!`: The external logins (`.AddGoogle()` on what `AddLeveeIdentity` answers), each offered on the sign-in page.
+- `ExternalLogins<TScheme, TAnswer, TListed>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer, System.Func<TListed>! listed) -> Levee.Identity.SignInMethods!`
+- `ExternalLogins<TScheme, TAnswer>(System.Func<string!, TScheme>! scheme, System.Func<TAnswer!, Levee.Identity.ExternalScheme!>! answer) -> Levee.Identity.SignInMethods!`
 - `GuestLifetime { get; set; } -> System.TimeSpan`: How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it made is the app's to keep or sweep.
 - `Guests<TOperation>(System.Func<Levee.Identity.GuestPromotion!, TOperation>! promote) -> Levee.Identity.SignInMethods!`
 - `GuestsPerAddressPerHour { get; set; } -> int`: How many guests one client address may start in an hour: for a web's server, the visitor's address it names.

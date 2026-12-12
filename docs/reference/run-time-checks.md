@@ -1307,6 +1307,12 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
 ```
 
+### Scheme added as it runs
+
+```text wrap
+The sign-in scheme … was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start on what AddLeveeIdentity answers.
+```
+
 ### Scoped
 
 ```text wrap

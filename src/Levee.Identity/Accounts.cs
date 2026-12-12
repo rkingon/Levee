@@ -53,7 +53,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, IAuthenticationSchemeProvider schemes, LoginEvidence evidence)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -346,7 +346,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
-    /// a scheme still added, a password a declared second factor can follow): the count and the removal under one lock per
+    /// a scheme still offered, a password a declared second factor can follow): the count and the removal under one lock per
     /// account, so two pages removing the last two at once leave one. False when it stays.
     /// </summary>
     public async Task<bool> RemoveAsync(IdentityUser user, Way way, CancellationToken ct)
@@ -360,10 +360,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         var passkeys = methods.PasskeysDeclared
             ? (await users.GetPasskeysAsync(current)).Count(p => way is not Way.Passkey removed || !p.CredentialId.AsSpan().SequenceEqual(removed.CredentialId))
             : 0;
-        var added = (await schemes.GetAllSchemesAsync()).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var logins = methods.ExternalDeclared
-            ? (await users.GetLoginsAsync(current)).Count(l => added.Contains(l.LoginProvider) && (way is not Way.External gone || (l.LoginProvider, l.ProviderKey) != (gone.Provider, gone.Key)))
-            : 0;
+        var logins = 0;
+        if (methods.ExternalDeclared)
+        {
+            // Resolved under the lock, as the rest is counted: a provider withdrawn while this waited is no way in.
+            foreach (var login in await users.GetLoginsAsync(current))
+            {
+                if ((way is not Way.External gone || (login.LoginProvider, login.ProviderKey) != (gone.Provider, gone.Key))
+                    && await schemes.FindAsync(login.LoginProvider, ct) is not null)
+                {
+                    logins++;
+                }
+            }
+        }
         var addressed = methods.Email is not null && current.EmailConfirmed || methods.Sms is not null && current.PhoneNumberConfirmed;
         var password = methods.PasswordsDeclared && await users.HasPasswordAsync(current) && (!methods.SecondFactor || addressed);
         if (passkeys + logins == 0 && !addressed && !password)
@@ -385,13 +394,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>
-    /// <paramref name="login"/> added to <paramref name="user"/> with the provider's <paramref name="answer"/> it came with,
-    /// both or neither; false when the login is another account's.
+    /// <paramref name="login"/> of <paramref name="scheme"/> added to <paramref name="user"/> with the provider's
+    /// <paramref name="answer"/> it came with, both or neither; false when the login is another account's, or its scheme's name
+    /// another provider's.
     /// </summary>
-    public async Task<bool> AttachAsync(IdentityUser user, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct)
+    public async Task<bool> AttachAsync(IdentityUser user, OfferedScheme scheme, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        if (!(await users.AddLoginAsync(user, login)).Succeeded)
+        if (!await schemes.HoldAsync(scheme, login.ProviderKey, ct) || !(await users.AddLoginAsync(user, login)).Succeeded)
         {
             return false;
         }

@@ -88,6 +88,12 @@ internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
     public Task<int> CountAsync(CancellationToken ct) => db.Notes.CountAsync(ct);
 }
 
+internal sealed class FixedSignOnProviders : ISignOnProviders
+{
+    public Task<SignOnProvider?> FindAsync(string scheme, CancellationToken ct) =>
+        Task.FromResult(scheme == "sso-0193" ? new SignOnProvider(scheme, "Acme", "https://login.acme.example/", "levee-app") : null);
+}
+
 internal sealed class FixedTenants : ITenants
 {
     public Task<IReadOnlyList<TenantView>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<TenantView>>([new("acme", "Acme")]);
