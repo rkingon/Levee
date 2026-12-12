@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Text;
 using Levee.EntityFrameworkCore;
@@ -132,6 +133,35 @@ public sealed partial class IdentityHostTests
 
         Assert.Contains("didn't finish", await TextAsync(landed), StringComparison.Ordinal);
         Assert.Empty(provider.Secrets);
+    }
+
+    [Fact]
+    public async Task A_confidential_schemes_secret_is_read_in_the_scope_its_read_ran_in_never_one_taken_again()
+    {
+        var db = await DatabaseAsync();
+        await SignOnTableAsync(db);
+        var (provider, name, keys) = (Provider(), ConfidentialName(), Keys());
+        Supply(name, provider, confidential: true);
+        // Each read made in its own scope; its handler's answer moves the next taking of its scope elsewhere.
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins(n =>
+            {
+                DriftingSchemes.Answered.TryRemove(n, out _);
+                return new ReadDriftingScheme(n);
+            }, (SuppliedProvider p) => Scheme(p))),
+            context: SignOnContext, services: Reaching(keys, provider));
+        var secret = $"secret-{Guid.NewGuid():N}";
+        await KeepAsync(app, name, provider.Authority, secret);
+
+        OfferedScheme? offered;
+        await using (var scope = app.Services.CreateAsyncScope())
+        {
+            offered = await scope.ServiceProvider.GetRequiredService<ExternalSchemes>().FindAsync(name, Ct);
+        }
+        using var landed = await CalledBackFromAsync(app, provider, name);
+
+        Assert.Equal(($"sso:{name}", true), (offered?.Scope?.Key, offered?.Scope?.ReadOnly == true));
+        Assert.DoesNotContain("didn't finish", await TextAsync(landed), StringComparison.Ordinal);
+        Assert.Equal([secret], provider.Secrets);
     }
 
     [Fact]
@@ -462,5 +492,29 @@ internal sealed class KeepSignOnClientHandler(ISignOnRows rows) : IOperationHand
         }
         row.Enter(new SignOnClient(operation.Issuer, operation.Secret));
         return Unit.Value;
+    }
+}
+
+/// <summary>
+/// A provider read whose scope comes out another tenant's when it's taken a second time: once its handler has answered,
+/// the next evaluation of its key is someone else's. A tenant's provider row could compute its scope as changeably.
+/// </summary>
+[Operation("identity.drifting_scheme", "sign-in", Internal = true)]
+public sealed record ReadDriftingScheme(string Name) : IOperation<SuppliedProvider?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => DriftingSchemes.Answered.TryRemove(Name, out _) ? "sso:someone-else" : "sso:" + Name;
+}
+
+public static class DriftingSchemes
+{
+    public static readonly ConcurrentDictionary<string, bool> Answered = new();
+}
+
+internal sealed class ReadDriftingSchemeHandler : IOperationHandler<ReadDriftingScheme, SuppliedProvider?>
+{
+    public Task<Result<SuppliedProvider?>> HandleAsync(ReadDriftingScheme operation, OperationContext context, CancellationToken ct)
+    {
+        DriftingSchemes.Answered[operation.Name] = true;
+        return Task.FromResult<Result<SuppliedProvider?>>(SuppliedSchemes.Answers.GetValueOrDefault(operation.Name));
     }
 }

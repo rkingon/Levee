@@ -182,15 +182,16 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
 
     private async Task<OfferedScheme?> SuppliedAsync(SignInMethods.SchemeSource source, string name, CancellationToken ct)
     {
-        var read = source.Make(name);
-        if (read.Operation.GetType() != source.Operation)
-        {
-            LogUnresolved(log, name, $"{source.Operation.Name} is made as {read.Operation.GetType().Name}");
-            return null;
-        }
-        Result<ExternalScheme?> answered;
+        Result<(ExternalScheme? Scheme, WorkScope Scope)> answered;
         try
         {
+            // The app's factory too: one that parses the name refuses a name it can't, as a source answering none does.
+            var read = source.Make(name);
+            if (read.Operation.GetType() != source.Operation)
+            {
+                LogUnresolved(log, name, $"{source.Operation.Name} is made as {read.Operation.GetType().Name}");
+                return null;
+            }
             answered = await read.SendAsync(dispatcher, SignInCaller.Principal, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -203,7 +204,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             LogUnresolved(log, name, $"{source.Operation.Name} answered {answered.Error.Code}: {answered.Error.Message}");
             return null;
         }
-        if (answered.Value is not { } scheme)
+        if (answered.Value is not ({ } scheme, var ran))
         {
             return null;
         }
@@ -215,14 +216,13 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         WorkScope? scope = null;
         if (scheme.Confidential)
         {
-            // As the send just took it: the secret's row is read where the scheme's own was, never across every scope.
-            var taken = dispatcher.ScopeOf((IOperation)read.Operation, SignInCaller.Principal);
-            if (!taken.IsSuccess || taken.Value.Platform)
+            // The secret's row is read where the scheme's own was, never across every scope.
+            if (ran.Platform)
             {
-                LogMisshapen(log, name, source.Operation.Name, "its read's scope couldn't be taken again for its secret");
+                LogMisshapen(log, name, source.Operation.Name, "its read runs across every scope, where no one tenant's secret is");
                 return null;
             }
-            scope = taken.Value with { ReadOnly = true };
+            scope = ran with { ReadOnly = true };
         }
         var held = await db.Database.SqlQuery<Holding>($"""
             select (select issuer from identity.levee_external_schemes where name = {name}) as "Bound",
@@ -273,7 +273,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         + "Fix: answer it from the declared read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), granted to the system principal \"levee.identity\".")]
     private static partial void LogUnresolved(ILogger logger, string name, string why);
 
-    [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Operation}, or making the scheme from its answer, threw.")]
+    [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: making {Operation} for it, sending it, or making the scheme from its answer, threw.")]
     private static partial void LogUnread(ILogger logger, Exception e, string name, string operation);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Operation}'s answer isn't a scheme, as {Why}. "

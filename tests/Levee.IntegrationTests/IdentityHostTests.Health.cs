@@ -1,4 +1,5 @@
 using Levee.Identity;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
@@ -65,5 +66,34 @@ public sealed partial class IdentityHostTests
         Assert.StartsWith($"The identity role lacks {lacks}", refused.Description, StringComparison.Ordinal);
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"grant {privilege} on identity.{table} to identity");
         Assert.Equal(HealthStatus.Healthy, (await checks.CheckHealthAsync(Ct)).Entries["Levee: sign-in's store"].Status);
+    }
+
+    /// <summary>Each privilege a declared feature needs, revoked alone: the host declaring it fails, the nearest without it doesn't.</summary>
+    [Theory]
+    [InlineData("select", "levee_external_schemes", "start", "codes")]
+    [InlineData("insert", "levee_external_schemes", "supplied", "start")]
+    [InlineData("select", "levee_provisionings", "provisioned", "supplied")]
+    [InlineData("insert", "levee_provisionings", "provisioned", "supplied")]
+    [InlineData("update", "levee_provisionings", "provisioned", "supplied")]
+    public async Task A_grant_a_declared_sign_in_feature_needs_revoked_fails_readiness_only_where_its_declared(string privilege, string table, string needs, string without)
+    {
+        var db = await DatabaseAsync();
+        Task<WebApplication> Composed(string methods) => methods switch
+        {
+            "codes" => HostAsync(db, Codes),
+            "start" => HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded),
+            "supplied" => HostAsync(db, Supplied),
+            _ => HostAsync(db, Provisioning),
+        };
+        await using var needing = await Composed(needs);
+        await using var holding = await Composed(without);
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"revoke {privilege} on identity.{table} from identity");
+        var refused = (await needing.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(Ct)).Entries["Levee: sign-in's store"];
+        var held = (await holding.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(Ct)).Entries["Levee: sign-in's store"];
+
+        Assert.Equal(HealthStatus.Unhealthy, refused.Status);
+        Assert.StartsWith($"The identity role lacks {privilege.ToUpperInvariant()} on {table}", refused.Description, StringComparison.Ordinal);
+        Assert.Equal(HealthStatus.Healthy, held.Status);
     }
 }
