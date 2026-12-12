@@ -204,10 +204,10 @@ Levee.Web's components wire htmx to a fragment and to the page's stream, and own
 
 | Component | Writes | For |
 |---|---|---|
-| `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
+| `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load, levee:refresh consume"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it; again when it's [refreshed on purpose](#a-region-refreshed-on-purpose) |
 | `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its first paint (`Rendered="true"`, or its content) is pushed again as the stream opens only if it changed since, and without one its stream fills it as it opens |
-| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without a first paint) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
-| `<HxRegion ... Rendered="true" />` | `hx-swap="morph:innerHTML"`, its marker; no `hx-get` of its own | a region whose first paint is its fragment itself, rendered with the page, which it never fetches as it's shown; with `Push` or `Live`, that live region's first paint ([below](#what-a-region-shows-first)) |
+| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes, levee:refresh consume"` (and `load` without a first paint) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
+| `<HxRegion ... Rendered="true" />` | `hx-get`, `hx-trigger="levee:refresh consume"` | a region whose first paint is its fragment itself, rendered with the page, which it never fetches as it's shown, only when it's refreshed; with `Push` or `Live`, that live region's first paint ([below](#what-a-region-shows-first)) |
 | `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows; its URL says what each pushed region's first paint loaded (`levee-seen`) |
 | `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
 | `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
@@ -234,8 +234,10 @@ One of three, which Levee can't tell apart, so the page says which:
 
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Overview</h1>
-    @* The chart is the first paint, rendered with the page; the region fetches nothing once it's shown. *@
+    @* The chart is the first paint, rendered with the page: the region fetches itself again only when it's refreshed. *@
     <HxRegion Get="@NoteActivity.For(Tenant)" Rendered="true" class="rounded-card bg-card p-4 text-card-foreground" />
+    @* A save's answer refreshes the chart. *@
+    <NoteForm Tenant="@Tenant" />
 </main>
 
 @code {
@@ -247,11 +249,47 @@ One of three, which Levee can't tell apart, so the page says which:
 A rendered region renders `Get`'s component itself, given the values its `For` was given, so the page never writes the
 fragment twice. It loads inside the page's request, as the page's caller, before the page is sent: a failed load is the
 page's failure (the status alone to a navigation, the problem to htmx), the fragment sees the page's route and htmx
-headers, and a response header it sets is the page's. A plain one writes no `hx-get`, so it never asks for itself (htmx
-would fetch a `<div>` with no trigger on a click, which bubbles from every button inside); it stays the region an
-`<HxButton>` inside morphs. With `Push` or `Live` it's that live region's first paint, as a live page writes it
+headers, and a response header it sets is the page's. A plain one's one trigger is Levee's own event, so it asks for
+itself only when it's [refreshed on purpose](#a-region-refreshed-on-purpose), never on a click (htmx fetches a `<div>`
+with no trigger on a click, which bubbles from every button inside); it stays the region an `<HxButton>` inside morphs.
+With `Push` or `Live` it's that live region's first paint, as a live page writes it
 ([Live pages](#live-pages)). Content beside it would never show, so the region refuses it as it renders, and the build
 refuses it first ([LEVEE179](rules.md#levee179-a-rendered-region-is-its-fragment-alone)).
+
+### A region refreshed on purpose
+
+A region fetches itself again on Levee's own event, `levee:refresh`, the nearest region only: a write's answer names
+the regions it changed, wherever the page shows them, and the page fires it on a region or anything inside it.
+
+<!-- snippet: web-region-refreshed-by-a-write -->
+```razor
+// The overview's chart counts what was just written: its region, wherever the page shows it, fetches itself again.
+Http.Response.RefreshRegion(NoteActivity.For(Tenant));
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-region-refreshed-from-the-page -->
+```ts
+// Back on the tab, the region the chart is in fetches what changed while it was hidden, morphing in newer points.
+this.on(document, 'visibilitychange', () => {
+  if (document.visibilityState === 'visible') htmx.trigger(this, 'levee:refresh');
+});
+```
+<!-- end-snippet -->
+
+- **A write's answer** names a region by the fragment it shows, `Http.Response.RefreshRegion(NoteActivity.For(Tenant))`:
+  each region showing that URL refreshes once the answer arrives, whatever the answer swaps (a 204's included), and
+  even if what sent it is gone by then. A page that doesn't show it does nothing, so a fragment answering on several
+  pages names it on all of them. Calls add up, with `Trigger`'s; the app's own events still fire where the request
+  came from. A post fragment's URL is refused as it's named: no region fetches one.
+- **The page** fires it with `htmx.trigger(element, 'levee:refresh')` (`import { htmx } from 'levee'`), on the region
+  or inside it: the nearest region around it refreshes, and one around that doesn't.
+- **A pushed region doesn't refresh,** since what it fetched could land after a newer push: its stream keeps it. A
+  refresh fired inside one is the refreshing region's around it, if there is one.
+- **What overlaps a write is read again.** A refresh in flight as a button inside posts, or two buttons' answers, can
+  land in any order; once the last write into the region ends, a region whose requests overlapped it fetches itself
+  once more, so it ends as the platform is now. A write alone answers with the region as it is after it, and nothing
+  else is fetched.
 
 ## Events a response raises
 
@@ -566,7 +604,7 @@ changes through an attribute the element observes:
 <!-- snippet: web-chart -->
 ```ts
 import { BarController, BarElement, CategoryScale, Chart, LinearScale } from 'chart.js';
-import { LeveeElement } from 'levee';
+import { htmx, LeveeElement } from 'levee';
 
 interface Point {
   readonly label: string;
@@ -600,6 +638,10 @@ export default class XChart extends LeveeElement {
     signal.addEventListener('abort', () => {
       chart.destroy();
       this.#chart = null;
+    });
+    // Back on the tab, the region the chart is in fetches what changed while it was hidden, morphing in newer points.
+    this.on(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'visible') htmx.trigger(this, 'levee:refresh');
     });
   }
 
@@ -1136,6 +1178,8 @@ else
         {
             Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
                 .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+            // The overview's chart counts what was just written: its region, wherever the page shows it, fetches itself again.
+            Http.Response.RefreshRegion(NoteActivity.For(Tenant));
         }
         return created;
     }

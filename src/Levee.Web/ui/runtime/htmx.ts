@@ -26,6 +26,58 @@ export function configureHtmx(): void {
   holdMorphs();
   sendAntiforgery();
   followLive();
+  refreshRegions();
+}
+
+const regions = '[data-levee-region]';
+
+/** Whether a region fetches itself again on `levee:refresh`: every one but a pushed one, which its stream keeps. */
+const refreshes = (region: Element): boolean => /(^|[\s,])levee:refresh(\s|,|$)/.test(region.getAttribute('hx-trigger') ?? '');
+
+/**
+ * A region refreshed on purpose: a write's answer names the regions it changed (`RefreshRegion`), each refreshed wherever
+ * the page shows it. And a region whose requests overlapped a write into it (a refresh in flight as a button posts, two
+ * buttons' answers) is refreshed once more after the last write ends: answers land in any order, and one asked for after
+ * every write is at least as new as all of them.
+ */
+function refreshRegions(): void {
+  document.addEventListener('levee/refresh-regions', (event) => {
+    const urls = (event as CustomEvent<{ urls?: unknown }>).detail?.urls;
+    if (!Array.isArray(urls)) return;
+    for (const region of document.querySelectorAll(regions)) {
+      if (refreshes(region) && urls.includes(region.getAttribute('hx-get'))) htmx.trigger(region, 'levee:refresh');
+    }
+  });
+  const held = new WeakMap<Element, { reads: number; writes: number; overlapped: boolean }>();
+  document.addEventListener('htmx:beforeRequest', (event) => {
+    const { elt, target, xhr, requestConfig } = (event as CustomEvent<RequestDetail>).detail;
+    if (!target.matches(regions) || !refreshes(target)) return;
+    const read = requestConfig.verb === 'get';
+    if (read && elt !== target) return;
+    const region = held.get(target) ?? { reads: 0, writes: 0, overlapped: false };
+    held.set(target, region);
+    if (region.writes > 0 || (!read && region.reads > 0)) region.overlapped = true;
+    if (read) region.reads++;
+    else region.writes++;
+    // The request's own end, which a requester removed from the page as it waited still reaches.
+    xhr.addEventListener('loadend', () => {
+      if (read) {
+        region.reads--;
+        return;
+      }
+      region.writes--;
+      if (region.writes > 0 || !region.overlapped) return;
+      region.overlapped = false;
+      if (target.isConnected) htmx.trigger(target, 'levee:refresh');
+    });
+  });
+}
+
+interface RequestDetail {
+  readonly elt: Element;
+  readonly target: Element;
+  readonly xhr: XMLHttpRequest;
+  readonly requestConfig: { readonly verb: string };
 }
 
 /** The page's token, on every request htmx sends that isn't a GET; replaced when a sign-in mid-page rotates it. */

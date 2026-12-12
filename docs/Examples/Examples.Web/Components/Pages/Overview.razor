@@ -3,8 +3,10 @@
 
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Overview</h1>
-    @* The chart is the first paint, rendered with the page; the region fetches nothing once it's shown. *@
+    @* The chart is the first paint, rendered with the page: the region fetches itself again only when it's refreshed. *@
     <HxRegion Get="@NoteActivity.For(Tenant)" Rendered="true" class="rounded-card bg-card p-4 text-card-foreground" />
+    @* A save's answer refreshes the chart. *@
+    <NoteForm Tenant="@Tenant" />
 </main>
 
 @code {

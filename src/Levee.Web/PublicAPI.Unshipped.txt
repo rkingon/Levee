@@ -1,3 +1,4 @@
 #nullable enable
 Levee.Web.HxRegion.Rendered.get -> bool
 Levee.Web.HxRegion.Rendered.set -> void
+static Levee.Web.HtmxResponseExtensions.RefreshRegion(this Microsoft.AspNetCore.Http.HttpResponse! response, Levee.Web.FragmentUrl region) -> Microsoft.AspNetCore.Http.HttpResponse!

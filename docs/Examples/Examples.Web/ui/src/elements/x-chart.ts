@@ -1,6 +1,6 @@
 // begin-snippet: web-chart
 import { BarController, BarElement, CategoryScale, Chart, LinearScale } from 'chart.js';
-import { LeveeElement } from 'levee';
+import { htmx, LeveeElement } from 'levee';
 
 interface Point {
   readonly label: string;
@@ -35,6 +35,12 @@ export default class XChart extends LeveeElement {
       chart.destroy();
       this.#chart = null;
     });
+    // begin-snippet: web-region-refreshed-from-the-page
+    // Back on the tab, the region the chart is in fetches what changed while it was hidden, morphing in newer points.
+    this.on(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'visible') htmx.trigger(this, 'levee:refresh');
+    });
+    // end-snippet
   }
 
   /** The server's newer points, from a morph: the same chart, redrawn. */

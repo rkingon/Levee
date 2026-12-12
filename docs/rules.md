@@ -3581,6 +3581,8 @@ else
         {
             Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
                 .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+            // The overview's chart counts what was just written: its region, wherever the page shows it, fetches itself again.
+            Http.Response.RefreshRegion(NoteActivity.For(Tenant));
         }
         return created;
     }
