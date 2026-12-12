@@ -6,7 +6,7 @@ namespace Levee.Analyzers;
 /// LEVEE179's reading of a web's markup: an <c>&lt;HxRegion&gt;</c> written <c>Rendered="true"</c> with content between its
 /// tags, which it would never show. Only what the markup proves is judged: a value other than a literal true, content given
 /// as a <c>ChildContent</c> expression (which may be null), and markup C# makes (an <c>@(...)</c> expression, an
-/// <c>@code</c> block) are left to the region's own refusal as it renders.
+/// <c>@code</c> block, a string) are left to the region's own refusal as it renders.
 /// </summary>
 internal static class RenderedRegions
 {
@@ -18,7 +18,7 @@ internal static class RenderedRegions
     public static IEnumerable<(int Start, int Length, string? Get)> Find(string markup)
     {
         var s = Blanked(markup);
-        var tags = Tag.Matches(s).Cast<Match>().ToList();
+        var tags = Tag.Matches(s).Cast<Match>().Where(m => !InString(s, m.Index)).ToList();
         for (var t = 0; t < tags.Count; t++)
         {
             if (tags[t].Groups["close"].Success)
@@ -37,6 +37,23 @@ internal static class RenderedRegions
                 yield return (rendered.Start, rendered.Length, get is { } g ? markup.Substring(g.Start, g.Length).Trim() : null);
             }
         }
+    }
+
+    /// <summary>
+    /// Whether <paramref name="at"/> is inside a C# string (<c>var example = "&lt;HxRegion ..."</c>): an odd count of quotes
+    /// before it on its line, where markup's attribute values come in pairs and a C# string never spans a line.
+    /// </summary>
+    private static bool InString(string s, int at)
+    {
+        var quotes = 0;
+        for (var k = at - 1; k >= 0 && s[k] != '\n'; k--)
+        {
+            if (s[k] == '"')
+            {
+                quotes++;
+            }
+        }
+        return quotes % 2 == 1;
     }
 
     /// <summary>Where the region opened by <paramref name="tags"/>[<paramref name="at"/>] closes, the regions nested in it counted; null if it never does.</summary>
@@ -116,7 +133,8 @@ internal static class RenderedRegions
                     var from = k;
                     while (k < s.Length && s[k] != quote)
                     {
-                        k++;
+                        // An implicit expression's arguments hold quotes of their own: Get="@NoteList.For("acme")".
+                        k = s[k] == '@' && k + 1 < s.Length && (char.IsLetter(s[k + 1]) || s[k + 1] == '_') ? Implicit(s, k + 1) : k + 1;
                     }
                     value = new Span(from, k - from);
                     k = Math.Min(k + 1, s.Length);
@@ -172,10 +190,36 @@ internal static class RenderedRegions
         return new string(s);
     }
 
-    /// <summary>The index past the bracket that closes the one at <paramref name="open"/>, C#'s strings and characters skipped.</summary>
+    /// <summary>The index past an implicit expression starting at <paramref name="i"/>: names, dots, and the calls and indexes between them.</summary>
+    private static int Implicit(string s, int i)
+    {
+        while (i < s.Length)
+        {
+            if (char.IsLetterOrDigit(s[i]) || s[i] is '_' or '.')
+            {
+                i++;
+            }
+            else if (s[i] is '(' or '[')
+            {
+                i = Past(s, i);
+            }
+            else
+            {
+                break;
+            }
+        }
+        return i;
+    }
+
+    /// <summary>The index past the bracket that closes the one at <paramref name="open"/>, C#'s strings, characters and comments skipped.</summary>
     private static int Past(string s, int open)
     {
-        var (opens, closes) = s[open] == '(' ? ('(', ')') : ('{', '}');
+        var (opens, closes) = s[open] switch
+        {
+            '(' => ('(', ')'),
+            '[' => ('[', ']'),
+            _ => ('{', '}'),
+        };
         var depth = 0;
         for (var k = open; k < s.Length; k++)
         {
@@ -189,6 +233,11 @@ internal static class RenderedRegions
                 {
                     return k + 1;
                 }
+            }
+            else if (s[k] == '/' && k + 1 < s.Length && s[k + 1] is '/' or '*')
+            {
+                var end = s[k + 1] == '/' ? s.IndexOf('\n', k) : s.IndexOf("*/", k + 2, StringComparison.Ordinal) + 1;
+                k = end <= 0 ? s.Length : end;
             }
             else if (s[k] is '"' or '\'')
             {

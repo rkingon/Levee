@@ -93,6 +93,7 @@ public sealed class FragmentRulesTests
     [InlineData("<HxRegion Rendered=\"@true\" Get=\"@(NoteList.For(Tenant))\">\n    <NoteList Tenant=\"@Tenant\" />\n</HxRegion>", "@(NoteList.For(Tenant))")]
     [InlineData("<Levee.Web.HxRegion Rendered=\"@(true)\" Get=\"@NoteList.For(Tenant)\"><HxRegion Get=\"@Tally.For(Tenant)\"><p>Counting</p></HxRegion></Levee.Web.HxRegion>", "@NoteList.For(Tenant)")]
     [InlineData("<HxRegion Rendered=\"true\">@Tenant</HxRegion>", "@<YourFragment>.For(<YourRouteValues>)")]
+    [InlineData("<HxRegion Get=\"@NoteList.For(\"acme\")\" Rendered=\"true\"><p>Loading</p></HxRegion>", "@NoteList.For(\"acme\")")]
     public async Task A_rendered_region_given_content_is_refused_where_its_rendered(string markup, string get)
     {
         var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n<p>Notes</p>\n" + markup)));
@@ -119,6 +120,8 @@ public sealed class FragmentRulesTests
     [InlineData("<HxRegion Get=\"@NoteList.For(Tenant)\" Rendered=\"true\"></HxRegion><HxRegion Get=\"@Tally.For(Tenant)\"><p>Counting</p></HxRegion>")]
     [InlineData("@(\"<HxRegion Rendered=\\\"true\\\">An example</HxRegion>\")")]
     [InlineData("@code { private const string Example = \"<HxRegion Rendered=\\\"true\\\">An example</HxRegion>\"; }")]
+    [InlineData("@code {\n    // Ends nothing: }\n    private const string Example = \"<HxRegion Rendered=\\\"true\\\">An example</HxRegion>\";\n}")]
+    [InlineData("@{ var example = \"<HxRegion Rendered='true'>An example</HxRegion>\"; }\n<pre>@example</pre>")]
     public async Task A_rendered_region_the_markup_doesnt_prove_was_given_content_builds_clean(string markup)
     {
         var output = await Web(Files(("Components/Pages/Home.razor", "@page \"/\"\n" + markup)));

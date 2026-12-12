@@ -7,17 +7,13 @@ namespace Levee.Web;
 /// <summary>
 /// An element that shows a fragment (<see cref="Get"/>) and morphs what comes for it into its children
 /// (<c>morph:innerHTML</c>), so it stays the element that fetches and follows, and the one an <see cref="HxButton"/> inside
-/// answers into; what the client owns inside survives the morph. What it shows first is one of three:
-/// <list type="bullet">
-/// <item>a placeholder, its content (<see cref="ChildContent"/>), until the fragment it fetches once it's shown arrives;</item>
-/// <item>
-/// on a live region, what the page already has, its content: the HTML its page's stream pushes for <see cref="Push"/>
-/// replaces it, sent again as the stream opens only when what it loaded changed since; a region following the signal
-/// <see cref="Live"/> names fetches itself again on it, once as the stream follows and on each change;
-/// </item>
-/// <item>the fragment itself (<see cref="Rendered"/>), rendered with the page, which it never fetches again as it's shown.</item>
-/// </list>
-/// With none, it fetches its fragment once it's shown, but for a pushed region, which its stream fills as it opens.
+/// answers into; what the client owns inside survives the morph. What it shows first is one of three. A placeholder, its
+/// content (<see cref="ChildContent"/>), until the fragment it fetches once it's shown arrives. On a live region, what the
+/// page already has, its content: the HTML its page's stream pushes for <see cref="Push"/> replaces it, sent again as the
+/// stream opens only when what it loaded changed since, and a region following the signal <see cref="Live"/> names fetches
+/// itself again on it, once as the stream follows and on each change. Or the fragment itself (<see cref="Rendered"/>),
+/// rendered with the page, which it never fetches again as it's shown. With none, it fetches its fragment once it's shown,
+/// but for a pushed region, which its stream fills as it opens.
 /// </summary>
 public sealed class HxRegion : ComponentBase
 {
