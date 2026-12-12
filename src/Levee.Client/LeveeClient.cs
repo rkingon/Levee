@@ -549,8 +549,8 @@ public static class LeveeClientServiceCollectionExtensions
 {
     /// <summary>
     /// A <see cref="LeveeClient"/> for the platform whose contract is <paramref name="catalog"/> (a Contracts project's
-    /// <c>LeveeCatalog.Catalog</c>; a web's <c>LeveeWebCatalog.Catalog</c>), through <c>IHttpClientFactory</c>: set its base address in <paramref name="configure"/>,
-    /// and add the app's authentication to what this returns, as a handler.
+    /// <c>LeveeCatalog.Catalog</c>; a web's <c>LeveeWebCatalog.Catalog</c>), through <c>IHttpClientFactory</c>: set its base
+    /// address in <paramref name="configure"/>, and add the app's authentication to what this returns, as a handler.
     /// </summary>
     public static IHttpClientBuilder AddLeveeClient(this IServiceCollection services, OperationCatalog catalog, Action<HttpClient> configure,
         Action<LeveeClientOptions>? options = null)

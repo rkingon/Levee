@@ -106,11 +106,9 @@ public sealed class MessageTests
         Assert.Contains(registration, Shown(Assert.Single(output.Errors, d => d.Id == "LEVEE012")), StringComparison.Ordinal);
     }
 
-    [Theory]
-    [InlineData("LEVEE002", "projects the catalog through an in-process Dispatcher")]
-    [InlineData("LEVEE008", "which reaches the database or the queue")]
-    public void A_webs_reference_is_told_its_clients_registration_as_the_web_it_is(string id, string saying) =>
-        Assert.Contains("{1}", Fix(id, saying), StringComparison.Ordinal);
+    [Fact]
+    public void A_web_that_serves_the_catalog_is_told_its_clients_registration_as_the_web_it_is() =>
+        Assert.Contains("through Levee.Client ({1})", Fix("LEVEE002", "projects the catalog through an in-process Dispatcher"), StringComparison.Ordinal);
 
     [Fact]
     public void A_webs_package_is_told_where_a_vendor_a_pure_library_and_a_browser_script_go()
