@@ -401,9 +401,16 @@ public sealed partial class OperationGenerator
         return ports;
     }
 
-    /// <summary>A class the pipeline asks as <paramref name="contract"/> (Levee's).</summary>
+    /// <summary>
+    /// A concrete implementation of <paramref name="contract"/> (Levee's), a struct among them: one the registration can't
+    /// compose is told so (<see cref="Uncomposable"/>), never left out unsaid.
+    /// </summary>
     private static bool Asked(INamedTypeSymbol type, string contract) =>
-        type.TypeKind == TypeKind.Class && !type.IsAbstract && type.AllInterfaces.Any(i => i.ToDisplayString() == contract);
+        type.TypeKind is TypeKind.Class or TypeKind.Struct && !type.IsAbstract && type.AllInterfaces.Any(i => i.ToDisplayString() == contract);
+
+    /// <summary>Why the generated registration can't compose <paramref name="type"/>; null where it can.</summary>
+    private static string? Uncomposable(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Struct ? "a struct, which the container composes only as a class" : Unnameable(type);
 
     /// <summary>Why the generated registration can't name <paramref name="type"/>; null where it can.</summary>
     private static string? Unnameable(INamedTypeSymbol type) =>

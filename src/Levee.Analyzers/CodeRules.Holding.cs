@@ -143,12 +143,142 @@ public sealed partial class CodeRules
         }
         foreach (var parameter in parameters)
         {
-            if (HeldPrincipal(parameter.Type) is { } principal)
+            if (BoundPrincipal(parameter, parameter.Type) is { } principal)
             {
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostPartCaller, context.Operation.Syntax.GetLocation(),
                     $"An endpoint's {parameter.Name}, a {principal.Name} ASP.NET binds from the request,"));
             }
         }
+    }
+
+    /// <summary>
+    /// A Host part's controller action or Razor Page handler taking a principal as a parameter, or its type a property of one:
+    /// MVC finds both by convention, never through a Map* call, and binds them from the request as an endpoint's parameter.
+    /// Judged on each type MVC routes to, over every method and property it exposes there, an inherited one too.
+    /// </summary>
+    private static void OnHandlerCaller(SymbolAnalysisContext context)
+    {
+        var type = (INamedTypeSymbol)context.Symbol;
+        if (Known.IsLeveeGenerated(type.Locations.FirstOrDefault()?.SourceTree))
+        {
+            return;
+        }
+        // A type both conventions route to is judged by each, and each member told once.
+        var told = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        if (Controller(type))
+        {
+            JudgeRouted(context, told, type, type, "action", Action);
+        }
+        if (PageHandlers(type))
+        {
+            JudgeRouted(context, told, type, type, "handler", Handler);
+        }
+        // A page whose model (@model) is another assembly's: Razor routes to that model's handlers, which no type here declares.
+        if (Derives(type, "Microsoft.AspNetCore.Mvc.RazorPages.Page")
+            && type.GetMembers("Model").OfType<IPropertySymbol>().FirstOrDefault()?.Type is INamedTypeSymbol model
+            && !model.Locations.Any(l => l.IsInSource) && PageHandlers(model))
+        {
+            JudgeRouted(context, told, type, model, "handler", Handler);
+        }
+    }
+
+    private static void JudgeRouted(SymbolAnalysisContext context, HashSet<ISymbol> told, INamedTypeSymbol at, INamedTypeSymbol routed, string kind,
+        Func<IMethodSymbol, bool> routes)
+    {
+        // Where its own source can't be pointed at (another assembly's member), the type that exposes it.
+        void Report(ISymbol member, string what, INamedTypeSymbol principal)
+        {
+            if (told.Add(member) && (member.Locations.FirstOrDefault(l => l.IsInSource) ?? at.Locations.FirstOrDefault(l => l.IsInSource)) is { } location)
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.HostPartCaller, location, $"{what}, a {principal.Name} ASP.NET binds from the request,"));
+            }
+        }
+        var overridden = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
+        // A base of another assembly's included, as MVC lists its members; what ASP.NET's own bases declare is no action or handler.
+        for (var type = routed; type is not null && type.SpecialType != SpecialType.System_Object && !FrameworkBases.Contains(type.ToDisplayString()); type = type.BaseType)
+        {
+            foreach (var member in type.GetMembers().Where(m => !m.IsStatic))
+            {
+                for (var over = member switch { IMethodSymbol m => m.OverriddenMethod, IPropertySymbol p => p.OverriddenProperty, _ => (ISymbol?)null };
+                     over is not null; over = over switch { IMethodSymbol m => m.OverriddenMethod, IPropertySymbol p => p.OverriddenProperty, _ => null })
+                {
+                    overridden.Add(over.OriginalDefinition);
+                }
+                if (overridden.Contains(member.OriginalDefinition))
+                {
+                    continue;
+                }
+                if (member is IMethodSymbol method && routes(method))
+                {
+                    foreach (var parameter in method.Parameters)
+                    {
+                        if (BoundPrincipal(parameter, parameter.Type) is { } principal)
+                        {
+                            Report(parameter, $"The {kind} {routed.Name}.{method.Name}'s {parameter.Name}", principal);
+                        }
+                    }
+                }
+                // OnPrincipalHeld refuses a principal property the app declares; this, one it inherits closed over one, of another
+                // assembly's, or a delegate a binder of its own makes from the request.
+                else if (member is IPropertySymbol property && BoundPrincipal(property, property.Type) is { } principal
+                    && (property.Type.TypeKind == TypeKind.Delegate || HeldPrincipal(property.OriginalDefinition.Type) is null || !property.Locations.Any(l => l.IsInSource)))
+                {
+                    Report(property, $"{routed.Name}.{property.Name}", principal);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// A principal a request can name. A delegate isn't bound from one, but by a binder of its own: otherwise it's the caller
+    /// hook the Host supplies.
+    /// </summary>
+    private static INamedTypeSymbol? BoundPrincipal(ISymbol symbol, ITypeSymbol type) =>
+        type.TypeKind == TypeKind.Delegate && !symbol.GetAttributes().Any(a => a.AttributeClass?.AllInterfaces.Any(i =>
+            i.ToDisplayString() == "Microsoft.AspNetCore.Mvc.ModelBinding.IBinderTypeProviderMetadata") == true)
+            ? null
+            : HeldPrincipal(type);
+
+    private static readonly HashSet<string> FrameworkBases =
+    [
+        "Microsoft.AspNetCore.Mvc.ControllerBase", "Microsoft.AspNetCore.Mvc.Controller", "Microsoft.AspNetCore.Mvc.RazorPages.PageModel",
+        "Microsoft.AspNetCore.Mvc.RazorPages.Page", "Microsoft.AspNetCore.Mvc.RazorPages.PageBase", "Microsoft.AspNetCore.Mvc.Razor.RazorPageBase",
+    ];
+
+    /// <summary>A type MVC routes to as a controller: public, top-level, concrete, and named or marked one.</summary>
+    private static bool Controller(INamedTypeSymbol type) =>
+        type is { TypeKind: TypeKind.Class, ContainingType: null, DeclaredAccessibility: Accessibility.Public, IsAbstract: false, IsGenericType: false }
+        && !Marked(type, "Microsoft.AspNetCore.Mvc.NonControllerAttribute")
+        && (type.Name.EndsWith("Controller", StringComparison.OrdinalIgnoreCase) || Marked(type, "Microsoft.AspNetCore.Mvc.ControllerAttribute"));
+
+    /// <summary>A type Razor Pages takes a page's handlers from: its model, or the page itself.</summary>
+    private static bool PageHandlers(INamedTypeSymbol type) =>
+        type is { TypeKind: TypeKind.Class, IsAbstract: false }
+        && (Derives(type, "Microsoft.AspNetCore.Mvc.RazorPages.PageModel") || Derives(type, "Microsoft.AspNetCore.Mvc.RazorPages.Page")
+            || Marked(type, "Microsoft.AspNetCore.Mvc.RazorPages.Infrastructure.PageModelAttribute"));
+
+    private static bool Action(IMethodSymbol method) => Routed(method) && !Marked(method, "Microsoft.AspNetCore.Mvc.NonActionAttribute");
+
+    /// <summary>On, then the verb it answers (OnPost, OnGetAsync, OnPostSweep): On or OnAsync alone names none.</summary>
+    private static bool Handler(IMethodSymbol method) =>
+        Routed(method) && !Marked(method, "Microsoft.AspNetCore.Mvc.RazorPages.NonHandlerAttribute")
+        && method.Name.StartsWith("On", StringComparison.Ordinal)
+        && method.Name.Length - (method.Name.EndsWith("Async", StringComparison.Ordinal) ? "Async".Length : 0) > "On".Length;
+
+    private static bool Routed(IMethodSymbol method) =>
+        method is { MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Public, IsStatic: false, IsAbstract: false, IsGenericMethod: false };
+
+    /// <summary>Carries <paramref name="attribute"/>, its own or, as MVC reads one, inherited from a base.</summary>
+    private static bool Marked(ISymbol symbol, string attribute)
+    {
+        for (ISymbol? at = symbol; at is not null; at = at is INamedTypeSymbol type ? type.BaseType : (at as IMethodSymbol)?.OverriddenMethod)
+        {
+            if (at.GetAttributes().Any(a => Derives(a.AttributeClass, attribute)))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>

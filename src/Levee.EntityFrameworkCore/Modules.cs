@@ -19,7 +19,7 @@ public sealed class ModuleModelAttribute : Attribute;
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed class LeveeModuleModelAttribute(Type model) : Attribute
 {
-    public Type Model { get; } = model;
+    internal Type Model { get; } = model;
 }
 
 /// <summary>Generated: one per module the assembly's <c>MapModules()</c> applies, naming that module's mapping type.</summary>
@@ -27,7 +27,7 @@ public sealed class LeveeModuleModelAttribute(Type model) : Attribute
 [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
 public sealed class LeveeMapsModuleAttribute(Type model) : Attribute
 {
-    public Type Model { get; } = model;
+    internal Type Model { get; } = model;
 }
 
 public static class LeveeIsolationExtensions
@@ -77,7 +77,8 @@ internal static class DeclaredIsolation
     /// </summary>
     public static string ColumnType(IReadOnlyProperty property, string owner)
     {
-        var stored = property.GetValueConverter()?.ProviderClrType ?? property.ClrType;
+        // HasConversion<T>() names the provider's type alone, its converter found only once the store's mapping is.
+        var stored = property.GetValueConverter()?.ProviderClrType ?? property.GetProviderClrType() ?? property.ClrType;
         return stored == typeof(string) ? "text" : stored == typeof(Guid) ? "uuid"
             : throw new InvalidOperationException(PostgresChecks.ScopeColumnType.Format(owner, property.Name, stored.Name));
     }

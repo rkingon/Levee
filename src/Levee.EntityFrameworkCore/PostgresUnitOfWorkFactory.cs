@@ -860,21 +860,24 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// <summary>
     /// Each table the model declares one scope's (HasScopeIsolation, a module's mapping among them) held by exactly that policy
     /// on that column, wherever the context reaches it: another policy beside it, or one the app wrote of its own, would read
-    /// the table's rows as its mapping didn't say.
+    /// the table's rows as its mapping didn't say; a Guid's, by anything but its uuid compared as its text, under two spellings of a key.
     /// </summary>
     private async Task<List<string>> DeclaredIsolationUnheldAsync(CancellationToken ct)
     {
         static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
         var problems = new List<string>();
-        foreach (var (declared, table, column, _) in DeclaredIsolation.Of(db.Model))
+        foreach (var (declared, table, column, columnType) in DeclaredIsolation.Of(db.Model))
         {
             // The table the mapping declares, as the migration isolated it: not its hierarchy's root's.
             var relation = string.Join(".", table.Split('.').Select(Quote));
             var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
-            if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column)
+            if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column || (columnType == "uuid" && !isolation.Exact))
             {
                 problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(declared.ClrType.Name, table, column,
-                    isolation is null ? problem : $"its policy isn't scope isolation on {column}"));
+                    isolation is null ? problem
+                    : isolation is { Level: RootLevel.Scope } && isolation.Column == column
+                        ? "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)"
+                    : $"its policy isn't scope isolation on {column}"));
             }
         }
         return problems;

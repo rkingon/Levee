@@ -20,8 +20,8 @@ public sealed class ModuleModelTests
         namespace Levee.EntityFrameworkCore
         {
             [AttributeUsage(AttributeTargets.Method)] public sealed class ModuleModelAttribute : Attribute { }
-            [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)] public sealed class LeveeModuleModelAttribute(Type model) : Attribute { public Type Model { get; } = model; }
-            [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)] public sealed class LeveeMapsModuleAttribute(Type model) : Attribute { public Type Model { get; } = model; }
+            [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)] public sealed class LeveeModuleModelAttribute(Type model) : Attribute { internal Type Model { get; } = model; }
+            [AttributeUsage(AttributeTargets.Assembly, AllowMultiple = true)] public sealed class LeveeMapsModuleAttribute(Type model) : Attribute { internal Type Model { get; } = model; }
             [AttributeUsage(AttributeTargets.Class)] public sealed class SeparateContextAttribute(string library) : Attribute { public string Library { get; } = library; }
             public static class LeveePostgresServiceCollectionExtensions
             {

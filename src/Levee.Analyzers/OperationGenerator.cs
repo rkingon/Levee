@@ -74,10 +74,10 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         // for, its start checks beside what they check.
         var grants = role == Role.Application ? own.Where(t => Asked(t, "Levee.IAccessGrants")).ToList() : [];
         var checks = role is Role.Application or Role.Adapter ? own.Where(t => Asked(t, "Levee.IStartCheck")).ToList() : [];
-        foreach (var unnamed in grants.Concat(checks).Where(t => Unnameable(t) is not null).ToList())
+        foreach (var unnamed in grants.Concat(checks).Where(t => Uncomposable(t) is not null).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToList())
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.UnnamedPart, unnamed.Locations.FirstOrDefault() ?? Location.None, unnamed.ToDisplayString(),
-                Unnameable(unnamed), unnamed.Name));
+                Uncomposable(unnamed), unnamed.Name));
             grants.Remove(unnamed);
             checks.Remove(unnamed);
         }

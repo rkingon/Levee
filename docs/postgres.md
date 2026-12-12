@@ -818,9 +818,11 @@ migrationBuilder.HoldAggregates<AppDbContext>(); // the module's aggregate held,
 `EnableDeclaredIsolation(TargetModel)` reads the model `dotnet ef` wrote beside the migration (its Designer), so a
 migration replayed later installs what was declared when it was written: on each table declaring its scope, the scope's
 policy on that column, in place of any isolation of Levee's it had (a policy of the app's own beside it fails the
-migration), and cached reads move on. A string column is compared whole, as text, whatever its length. A migration
-written by hand has no Designer, and is told to name each table instead (`EnableScopeIsolation`). The Host's start holds
-each declaring table to exactly that policy, on that column.
+migration), and cached reads move on. A string column is compared whole, as text, whatever its length; a Guid's as its
+own text, so its scope's key is the Guid as `ToString()` spells it, and another spelling (upper case, braces) reads and
+writes none of its rows. A migration written by hand has no Designer, and is told to name each table whose scope is a
+string instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
+column; a child table of a declaring root declares its scope too, so its policy is its root's.
 
 ## The runtime role
 
