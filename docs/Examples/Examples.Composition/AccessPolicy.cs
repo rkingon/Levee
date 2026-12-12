@@ -50,6 +50,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
             ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
+            _ when request.ModuleGranted => null, // a module's own words, as its grant decided them: an arm above refuses what it grants
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 

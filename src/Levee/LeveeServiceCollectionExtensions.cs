@@ -33,7 +33,8 @@ public static class LeveeServiceCollectionExtensions
         services.AddSingleton(provider => Configured.Problems(provider, System.Reflection.Assembly.GetEntryAssembly()) is { Count: > 0 } problems
             ? throw new InvalidOperationException(string.Join(" ", problems))
             : Observing(ActivatorUtilities.CreateInstance<Dispatcher>(provider), ObservedEvents.In(provider),
-                provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true));
+                provider.GetService<IServiceProviderIsService>()?.IsService(typeof(IOperationOutcome)) == true,
+                AccessGrants.Compose(provider, provider.GetRequiredService<OperationCatalog>())));
         services.TryAddSingleton<CredentialOpeningsTold>();
         services.TryAddSingleton<ICredentialHandover, CredentialHandover>();
         services.TryAddScoped<IExternalEffects, ExternalEffects>();
@@ -43,8 +44,9 @@ public static class LeveeServiceCollectionExtensions
         return services;
     }
 
-    private static Dispatcher Observing(Dispatcher dispatcher, ObservedEvents? events, bool outcomes)
+    private static Dispatcher Observing(Dispatcher dispatcher, ObservedEvents? events, bool outcomes, AccessGrants grants)
     {
+        dispatcher.Grants = grants;
         dispatcher.Events = events;
         dispatcher.KeepsResults = outcomes;
         return dispatcher;

@@ -41,7 +41,8 @@ public sealed class LeveeClientOptions
 }
 
 /// <summary>
-/// A platform's operations over HTTP, typed by a Contracts project's catalog (<c>LeveeCatalog.Catalog</c>), on the contract
+/// A platform's operations over HTTP, typed by a Contracts project's catalog (<c>LeveeCatalog.Catalog</c>; a web's,
+/// <c>LeveeWebCatalog.Catalog</c>, every Contracts project it references), on the contract
 /// wire the platform itself reads and writes, so what it refuses is refused here the same way. Authentication is the app's,
 /// a handler on the <see cref="HttpClient"/> (<c>AddLeveeClient(...).AddHttpMessageHandler&lt;T&gt;()</c>). Anything that
 /// isn't the platform's own answer (a connection refused, a body cut off, a sign-in page, what the contract doesn't read, a
@@ -49,7 +50,7 @@ public sealed class LeveeClientOptions
 /// caller's cancellation is thrown, never answered.
 /// </summary>
 [Brief("Another service, a CLI or a web calling the platform",
-    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog, then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops.",
+    Shape = "Levee.Client in a Client project: AddLeveeClient with a Contracts project's LeveeCatalog (in a web, LeveeWebCatalog: every Contracts project it references, a module's too), then SendAsync(operation) for a typed Result; resending a lost write, SendAsync(operation, key, ct). Never its own HttpClient aimed at /ops.",
     Index = "`AddLeveeClient(...)`, then `LeveeClient.SendAsync(operation)`",
     Doc = "docs/clients.md#You write")]
 public sealed class LeveeClient(HttpClient http, OperationCatalog catalog, LeveeClientOptions? options = null)
@@ -548,8 +549,8 @@ public static class LeveeClientServiceCollectionExtensions
 {
     /// <summary>
     /// A <see cref="LeveeClient"/> for the platform whose contract is <paramref name="catalog"/> (a Contracts project's
-    /// <c>LeveeCatalog.Catalog</c>), through <c>IHttpClientFactory</c>: set its base address in <paramref name="configure"/>,
-    /// and add the app's authentication to what this returns, as a handler.
+    /// <c>LeveeCatalog.Catalog</c>; a web's <c>LeveeWebCatalog.Catalog</c>), through <c>IHttpClientFactory</c>: set its base
+    /// address in <paramref name="configure"/>, and add the app's authentication to what this returns, as a handler.
     /// </summary>
     public static IHttpClientBuilder AddLeveeClient(this IServiceCollection services, OperationCatalog catalog, Action<HttpClient> configure,
         Action<LeveeClientOptions>? options = null)

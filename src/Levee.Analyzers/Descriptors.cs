@@ -19,6 +19,12 @@ internal static class Descriptors
         new(id, title, $"{message} (dotnet levee explain {id})", Category, DiagnosticSeverity.Error, isEnabledByDefault: true,
             helpLinkUri: $"{Docs}rules/{id.ToLowerInvariant()}/", customTags: tags);
 
+    /// <summary>A web's client registration, as a Fix writes it: a shared Web project has no catalog of its own to give.</summary>
+    public static string WebClientRegistration(Compilation compilation) =>
+        compilation.Options.OutputKind == OutputKind.DynamicallyLinkedLibrary
+            ? "services.AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>) in a method taking OperationCatalog catalog, each web passing its LeveeWebCatalog.Catalog"
+            : "using Levee.Generated; then services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)";
+
     public static readonly DiagnosticDescriptor NoRole = Rule(
         "LEVEE001", "Every Levee project declares its role",
         "This project uses Levee but {1} Fix: set <LeveeRole> in the project file to the layer it is, one of: {0}",
@@ -42,12 +48,12 @@ internal static class Descriptors
     /// <summary>Levee.AspNetCore and Levee.Mcp serve the catalog through an in-process Dispatcher: what references them is a Host.</summary>
     public static readonly DiagnosticDescriptor WebHosts = Rule(
         "LEVEE002", "A role references only what it may",
-        "A Web project may not reference {0}, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)); a process that serves /ops or MCP is a Host",
+        "A Web project may not reference {0}, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client ({1}); a process that serves /ops or MCP is a Host",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor WebData = Rule(
         "LEVEE008", "The core and a web reference only the packages they may",
-        "A Web project may not reference {0}, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs",
+        "A Web project may not reference {0}, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient ({1}, a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor WebPackage = Rule(
@@ -140,7 +146,7 @@ internal static class Descriptors
     /// <summary>A web composes its process, so it isn't the core, but what it shows comes from the platform alone.</summary>
     public static readonly DiagnosticDescriptor WebIo = Rule(
         "LEVEE012", "The core and a web do no I/O of their own",
-        "{0} does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)");
+        "{0} does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers ({1}, a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)");
 
     /// <summary>Levee's own ports do I/O (a job's insert, a flush, a signal, the audit), so they're the application's alone.</summary>
     public static readonly DiagnosticDescriptor CoreIoPort = Rule(
@@ -343,7 +349,7 @@ internal static class Descriptors
 
     public static readonly DiagnosticDescriptor CheckActs = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and it holds {2} ({3}): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
+        "{0} is {1}, and it holds {2} ({3}): an access policy, a module's grant or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it");
 
     public static readonly DiagnosticDescriptor CheckLooksUp = Rule(
         "LEVEE117", "A check decides, it doesn't act",
@@ -352,7 +358,7 @@ internal static class Descriptors
     /// <summary>At a composition root, for a check of a project it references, reached through an adapter only the root sees.</summary>
     public static readonly DiagnosticDescriptor CheckActsThrough = Rule(
         "LEVEE117", "A check decides, it doesn't act",
-        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
+        "{0} is {1}, and what it holds as {2} reaches, through a port's adapter its own project doesn't see, what acts or resolves services ({3}): an access policy, a module's grant or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor ScopeUndeclared = Rule(
@@ -924,10 +930,39 @@ internal static class Descriptors
         + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
         WellKnownDiagnosticTags.CompilationEnd);
 
+    public static readonly DiagnosticDescriptor DelegatesWithoutRecord = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: mark the delegate's record in {0}, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] {1} sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor DelegateRecordUnmarked = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor DelegateRecordElsewhere = Rule(
+        "LEVEE180", "Third-party clients act as a record the app marks",
+        "AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and {0}, the app's IDelegatePrincipal in {1}, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. "
+        + "Fix: move it into {2}, beside the app's other [SignedIn] records (one assembly marks them all), {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
     public static readonly DiagnosticDescriptor RegionRenderedWithContent = Rule(
         "LEVEE179", "A rendered region is its fragment alone",
         "{0} is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). "
         + "Fix: give it no content, <HxRegion Get=\"{1}\" Rendered=\"true\" />; or drop Rendered, and the content is its first paint");
+
+    public static readonly DiagnosticDescriptor WebClientShort = Rule(
+        "LEVEE188", "A web's client sends every Contracts catalog it references",
+        "{0} types this web's client by {1}'s operations alone, and the web references {2} too: an operation of theirs is refused as it's sent (operation.unknown), not by the build. "
+        + "Fix: write LeveeWebCatalog.Catalog in its place (using Levee.Generated;), the catalog generated in this web over every Contracts project it references");
+
+    /// <summary>A shared Web project can't know which webs reference it, so it gets no catalog of its own to give.</summary>
+    public static readonly DiagnosticDescriptor SharedWebClientShort = Rule(
+        "LEVEE188", "A web's client sends every Contracts catalog it references",
+        "{0} types a client by {1}'s operations alone, in a shared Web project that references {2} too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. "
+        + "Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)");
 
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
@@ -949,5 +984,7 @@ internal static class Descriptors
         "LEVEE162",
         "LEVEE178",
         "LEVEE179",
+        "LEVEE180",
+        "LEVEE188",
     ];
 }

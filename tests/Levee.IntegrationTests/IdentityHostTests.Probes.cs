@@ -55,7 +55,7 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
             (_, Person) => null,
             // A member's own reach, which the dispatcher narrows to the partition and the words they consented to.
-            (_, Connector) => null,
+            (_, Connector or MappedConnector) => null,
             _ => Error.Forbidden("access.denied", "No."),
         });
 
@@ -395,6 +395,9 @@ internal sealed class SignedInMembershipsHandler(IMemberships memberships) : IOp
 /// <summary>A third-party client acting for a member: the partition and the words the member consented to, and the client.</summary>
 [SignedIn(Caller.Delegate)]
 public sealed record Connector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+
+/// <summary>A delegate a Host's own mapping makes, unmarked: the start doesn't refuse a Host whose mapping it can't see.</summary>
+public sealed record MappedConnector(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
 
 /// <summary>A tenant's write, audited as whoever sent it.</summary>
 [Operation("identity.touch", "integration", Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]

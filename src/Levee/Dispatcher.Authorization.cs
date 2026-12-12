@@ -5,6 +5,9 @@ namespace Levee;
 
 public sealed partial class Dispatcher
 {
+    /// <summary>Every module's grants, by the word each answers for: composed as the dispatcher is first resolved.</summary>
+    internal AccessGrants Grants { get; set; } = AccessGrants.None;
+
     /// <summary>
     /// Whether <paramref name="principal"/> may run <paramref name="operation"/>, without running it: its scope, then the
     /// access policy. What every call is checked by first, and what a job's enqueue is checked by, as its caller. Asked alone
@@ -237,11 +240,20 @@ public sealed partial class Dispatcher
         Observation? observed, CancellationToken ct)
     {
         Error? denied;
+        var request = new AccessRequest(principal, descriptor, operation, scope);
         // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
         AmbientOperation.CheckedFor = observed?.PartOf;
+        if (Grants.Of(descriptor.Access) is { } grant)
+        {
+            // Its own holder, ended as it answers: what it left running acts for no call while the policy decides.
+            using (AmbientOperation.Check())
+            {
+                request = request with { ModuleGranted = await grant.GrantsAsync(request, ct) };
+            }
+        }
         using (AmbientOperation.Check())
         {
-            denied = await access.AuthorizeAsync(new AccessRequest(principal, descriptor, operation, scope), ct);
+            denied = await access.AuthorizeAsync(request, ct);
         }
         // A credential's limit holds whatever the policy grants: Levee's, so no policy can forget it.
         denied ??= CredentialLimits.Refuses(descriptor, principal, scope);

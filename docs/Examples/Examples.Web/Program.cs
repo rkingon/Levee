@@ -2,6 +2,7 @@ using Examples.Contracts;
 using Examples.Web;
 using Examples.Web.Components;
 using Levee.Client;
+using Levee.Generated;
 using Levee.Web;
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Authentication;
@@ -17,7 +18,7 @@ builder.Services.AddLeveeWeb();
 
 // begin-snippet: web-client
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 // end-snippet

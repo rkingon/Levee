@@ -88,7 +88,8 @@ and the role it's in:
 
 `SnippetTests` (in `Levee.Analyzers.Tests`) compiles it in that role and fails unless exactly that rule is raised,
 inside its snippet, against the references of its role's example project: the lines the page shows are the lines the
-build refuses, and nothing else. A wrong-shape file has exactly one snippet. A wrong shape no rule can judge (where an invariant
+build refuses, and nothing else. A shape wrong only beside another Contracts project (a web referencing a module's) adds a
+third line, `// beside: <Its.Assembly.Name>`, and is compiled with one of a single public operation. A wrong-shape file has exactly one snippet. A wrong shape no rule can judge (where an invariant
 lives, a lock where an aggregate would hold the rule) opens `// fires: nothing`: `SnippetTests` holds it to compiling
 clean in its role, nullable on and every warning an error as the solution builds, so the page shows code that runs, and
 the page says why it's wrong. Code that isn't C# an app compiles (a shell

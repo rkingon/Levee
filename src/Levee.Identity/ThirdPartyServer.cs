@@ -33,7 +33,6 @@ internal static class ThirdPartyComposition
         services.AddScoped<PartitionNames>();
         services.AddScoped<IConsents, IdentityConsents>();
         services.AddHostedService<ThirdPartyAtStart>();
-        services.TryAddSingleton(provider => SignedInCallers.Of(provider.GetRequiredService<IHostEnvironment>().ApplicationName));
         // Once the Host has mapped its endpoints, which OpenIddict's options are first read after: the marks are the resources.
         services.AddSingleton<IPostConfigureOptions<OpenIddictServerOptions>, RegisteredResources>();
         server.AddEventHandler(ResolveClientMetadata.Descriptor);
@@ -177,7 +176,7 @@ internal sealed class DelegateConsents(ThirdPartyStore store) : IOpenIddictValid
 }
 
 /// <summary>Third-party clients as the Host starts: an issuer to tell them, words some operation declares, and marks only where they're taken.</summary>
-internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, SignedInCallers callers, IServiceProvider services) : IHostedLifecycleService
+internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, IServiceProvider services) : IHostedLifecycleService
 {
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -205,10 +204,6 @@ internal sealed class ThirdPartyAtStart(LeveeIdentityOptions options, SignedInCa
                 throw new InvalidOperationException(ThirdPartyChecks.LocalhostOutsideDevelopment.Format(environment,
                     string.Join(", ", listens.Where(a => !Loopback(a)).Prepend(issuer.AbsoluteUri))));
             }
-        }
-        if (!callers.Declares(Caller.Delegate))
-        {
-            throw new InvalidOperationException(ThirdPartyChecks.NoDelegate.Format());
         }
         if (options.ThirdParty?.Names is { } namer)
         {
@@ -269,12 +264,6 @@ internal static class ThirdPartyChecks
         + "its issuer and what it listens on {1}: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. "
         + "Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.");
 
-    public static readonly StartupCheck NoDelegate = new("Security",
-        "AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no "
-        + "caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, "
-        + "[SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) "
-        + ": Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.");
-
     public static readonly StartupCheck UnknownWord = new("Security",
         "The resource {0} is marked for '{1}', which no operation declares, so a client consented to it could do nothing it names. "
         + "Fix: mark it for the access words its operations declare, .LeveeResource(\"{0}\", \"<your.access>\").");
@@ -287,56 +276,4 @@ internal static class ThirdPartyChecks
     public static readonly StartupCheck Untaken = new("Security",
         "The resource {0} is marked (.LeveeResource), and AddLeveeIdentity takes no third-party clients, so no client could be issued a token for it. "
         + "Fix: take them where sign-in composes, AddLeveeIdentity(configuration, environment, o => o.ThirdPartyClients()), or take the mark off.");
-}
-
-/// <summary>
-/// The kinds of caller the app marks a <c>[SignedIn]</c> record for, read where LEVEE044 puts them: the Host's own assembly, or
-/// the project it references that marks them (its Composition).
-/// </summary>
-internal sealed class SignedInCallers(IReadOnlySet<Caller> declared)
-{
-    public bool Declares(Caller caller) => declared.Contains(caller);
-
-    public static SignedInCallers Of(string host)
-    {
-        var levee = typeof(SignedInAttribute).Assembly.GetName().Name;
-        System.Reflection.Assembly? Load(System.Reflection.AssemblyName name)
-        {
-            try
-            {
-                return System.Reflection.Assembly.Load(name);
-            }
-            catch (Exception e) when (e is FileNotFoundException or FileLoadException or BadImageFormatException)
-            {
-                return null;
-            }
-        }
-        if (Load(new System.Reflection.AssemblyName(host)) is not { } own)
-        {
-            return new(new HashSet<Caller>());
-        }
-        // One mapping is the Host's: its own records where it marks any, else its Composition's, never another Host's it references.
-        if (Declared(own).ToHashSet() is { Count: > 0 } mine)
-        {
-            return new(mine);
-        }
-        var composition = own.GetReferencedAssemblies().Where(r => r.Name != levee).Select(Load).OfType<System.Reflection.Assembly>()
-            .Where(a => a.GetReferencedAssemblies().Any(r => r.Name == levee))
-            .Select(a => Declared(a).ToHashSet()).FirstOrDefault(d => d.Count > 0);
-        return new(composition ?? []);
-    }
-
-    internal static IEnumerable<Caller> Declared(System.Reflection.Assembly assembly)
-    {
-        Type?[] types;
-        try
-        {
-            types = assembly.GetTypes();
-        }
-        catch (System.Reflection.ReflectionTypeLoadException e)
-        {
-            types = e.Types;
-        }
-        return types.OfType<Type>().SelectMany(t => t.GetCustomAttributes(typeof(SignedInAttribute), inherit: false).Cast<SignedInAttribute>()).Select(a => a.Caller);
-    }
 }
