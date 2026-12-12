@@ -68,7 +68,6 @@ public sealed class HostPartAnalyzer : DiagnosticAnalyzer
     private static string Fix(IAssemblySymbol part)
     {
         var mappings = OperationGenerator.AllTypes(part.GlobalNamespace)
-            .Where(t => t is { IsStatic: true, ContainingType: null })
             .SelectMany(t => t.GetMembers().OfType<IMethodSymbol>())
             .Where(m => !m.IsGenericMethod && Mapping(m))
             .OrderBy(m => m.Name, StringComparer.Ordinal)
