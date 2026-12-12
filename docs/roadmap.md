@@ -4,4 +4,19 @@ What's planned for the next releases; each item becomes a decision in `docs/deci
 section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md), its earlier releases in
 [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog), and the decisions.
 
-Nothing is planned past 0.13.0 yet: a consumer's next request lands here, and in `docs/decisions/` as it's decided.
+## 0.14.0
+
+Whether a Host is ready and what it's doing, and what 0.13's releases left open: rules that refuse what can't work and
+leave alone what does, and a stall no one sees.
+
+- **A Host's health, and what it measures:** liveness, readiness, and the measures an operator watches
+  ([its decision](decisions/a-hosts-health-and-its-measures.md)).
+
+- **Guests declared whose mapping can never make a guest, refused however the mapping is shared:** LEVEE178 judged by
+  what the mapping can return ([its decision](decisions/guests-mapped-to-no-record-refused-whatever-the-fixture.md)).
+- **A Host's delegate record judged by its mapping, at build,** where the start refuses a Host that makes its delegates
+  itself ([its decision](decisions/a-delegate-record-judged-by-the-mapping.md)).
+- **A kept read's fill and a migration never wait on each other forever:** Levee's lock waits bounded
+  ([its decision](decisions/a-fill-and-a-migration-never-wait-on-each-other.md)).
+- **A rendered region refreshed on purpose:** a Levee-owned event for `HxRegion Rendered`
+  ([its decision](decisions/a-rendered-region-refreshed-on-purpose.md)).
