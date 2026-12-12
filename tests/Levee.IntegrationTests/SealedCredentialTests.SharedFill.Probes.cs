@@ -112,6 +112,7 @@ internal sealed class ReadSharedRateHandler(IConnections db, MeteredApi meter, T
 
     public async Task<Result<decimal>> HandleAsync(ReadSharedRate operation, OperationContext context, CancellationToken ct)
     {
+        await LockWaits.AtAsync(db, operation.Point, sent: false, ct);
         switch (operation.Via)
         {
             case SharedRateVia.Platform:
@@ -149,6 +150,7 @@ internal sealed class ReadMeterAsPlatformHandler(IConnections db, MeteredApi met
 {
     public async Task<Result<decimal>> HandleAsync(ReadMeterAsPlatform operation, OperationContext context, CancellationToken ct)
     {
+        await LockWaits.AtAsync(db, operation.Point, sent: true, ct);
         if (operation.Via == SharedRateVia.NestedHeldThroughPlatformElsewhere)
         {
             return await PinnedFill.SendAsync(dispatcher, operation.Point, operation.Connection, operation.Via, operation.Tenant!, ct);
@@ -200,6 +202,24 @@ internal static class ConnectionRoute
     private sealed class Restore(bool was) : IDisposable
     {
         public void Dispose() => Routed.Value = was;
+    }
+}
+
+/// <summary>How long a fill, and a read it sends, wait on a lock, by its point; and the fill's hold before it sends, where a test holds one.</summary>
+internal static class LockWaits
+{
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (TaskCompletionSource Reached, TaskCompletionSource Go)> Held = new();
+
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<(string Point, bool Sent), string> Seen = new();
+
+    public static async Task AtAsync(IConnections db, string point, bool sent, CancellationToken ct)
+    {
+        Seen[(point, sent)] = await db.LockTimeoutAsync(ct);
+        if (!sent && Held.TryGetValue(point, out var held))
+        {
+            held.Reached.TrySetResult();
+            await held.Go.Task.WaitAsync(ct);
+        }
     }
 }
 

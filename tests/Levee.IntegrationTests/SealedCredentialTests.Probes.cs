@@ -287,6 +287,8 @@ internal interface IConnections
     void SetKey(MeterConnection connection, Sealed<MeterKey> key);
 
     Task<string> IsolationAsync(CancellationToken ct);
+
+    Task<string> LockTimeoutAsync(CancellationToken ct);
 }
 
 internal sealed class EfConnections(MeterConnectionsDb db) : IConnections
@@ -309,6 +311,9 @@ internal sealed class EfConnections(MeterConnectionsDb db) : IConnections
 
     public async Task<string> IsolationAsync(CancellationToken ct) =>
         (await db.Database.SqlQueryRaw<string>("select current_setting('transaction_isolation') as \"Value\"").ToListAsync(ct)).Single();
+
+    public async Task<string> LockTimeoutAsync(CancellationToken ct) =>
+        (await db.Database.SqlQueryRaw<string>("select current_setting('lock_timeout') as \"Value\"").ToListAsync(ct)).Single();
 }
 
 /// <summary>The meter, read with a tenant's own account: its credential opened only as it's sent.</summary>
