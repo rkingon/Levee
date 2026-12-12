@@ -3646,8 +3646,8 @@ where the others are (moved there if it isn't), with the guest's shape where the
 
 It's judged where the build sees the mapping and the records together. A guest's principal the Host makes in a mapping of
 its own (a `new` of an `IGuestPrincipal`, beside `LeveeSignIn.Principal` for the rest) isn't judged. Neither is an
-unmarked one in its Composition unless the Host's mappings (each delegate it writes that answers a principal a guest's
-could be: `/ops`'s, MCP's, followed into the Host's own methods) reach nothing but `LeveeSignIn.Principal`: a mapping of the Composition's, a
+unmarked one in its Composition unless the Host's mappings (each delegate it writes that answers a principal: `/ops`'s,
+MCP's, followed into the Host's own methods) reach nothing but `LeveeSignIn.Principal`: a mapping of the Composition's, a
 principal read from anywhere else, or no mapping in the Host at all, may make it in code the build can't see. A test's
 fixtures in TestSupport are the app's own as its Composition is: a mapping taken from them may make a guest's record
 there. An app that marks no record at all, mapping by hand, isn't judged; nor is `Guests(...)` called from a Composition,
