@@ -474,7 +474,7 @@ internal static partial class InboundLogs
 }
 
 /// <summary>A Host with a source needs Levee's jobs, sealing, to keep and process what it accepts.</summary>
-internal sealed class InboundAtStart : IStartCheck
+internal sealed class InboundAtStart : ILeveeStartCheck
 {
     public static readonly InboundAtStart Instance = new();
 

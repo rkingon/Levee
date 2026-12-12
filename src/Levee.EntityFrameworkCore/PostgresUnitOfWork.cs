@@ -29,7 +29,7 @@ internal sealed class StartChecksHost(IServiceProvider services) : Microsoft.Ext
 }
 
 /// <summary>The isolation check of the target the context's configured connection reaches, as the Host starts.</summary>
-internal sealed class IsolationAtStart<TContext> : IStartCheck
+internal sealed class IsolationAtStart<TContext> : ILeveeStartCheck
     where TContext : DbContext
 {
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
