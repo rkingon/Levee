@@ -327,9 +327,9 @@ public sealed partial class Dispatcher
         // Each enumeration's own: whose read it's part of is its reader's alone, however many read one opened stream.
         var context = new SubscriptionContext(authorized.Principal, authorized.Descriptor, authorized.Scope);
         var opened = time.GetTimestamp();
-        // This enumeration's own refusal, which another of the same stream doesn't end with.
-        Error? refused = null;
-        await using var closed = new Closing(() => Close(context, facts, opened, refused ?? end.Error));
+        // This enumeration's own end once a pull of it was refused, which another of the same stream doesn't end with.
+        Error? ended = null;
+        await using var closed = new Closing(() => Close(context, facts, opened, ended ?? end.Error));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var current = services.ServiceProvider.GetRequiredService<CurrentSubscription>();
         current.Context = context;
@@ -361,7 +361,7 @@ public sealed partial class Dispatcher
                 }
                 if (away is not null)
                 {
-                    refused = away;
+                    ended = away;
                     throw new OperationFailedException(away);
                 }
                 try
@@ -431,10 +431,20 @@ public sealed partial class Dispatcher
                 }
                 // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so, and
                 // left to propagate.
-                catch (Exception e) when (end.Failed(() => Unexpected(e, descriptor)))
+                catch (Exception e) when (CleanupFailed(e))
                 {
                 }
             }
+        }
+
+        bool CleanupFailed(Exception e)
+        {
+            if (ended is null)
+            {
+                return end.Failed(() => Unexpected(e, descriptor));
+            }
+            ended = Unexpected(e, descriptor);
+            return false;
         }
     }
 

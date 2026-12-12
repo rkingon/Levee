@@ -86,6 +86,39 @@ public sealed class HeldReadTests
     }
 
     [Fact]
+    public async Task A_refused_enumeration_closes_refused_alone_and_failed_where_its_cleanup_then_throws()
+    {
+        var buffer = new ObservedBuffer("test", 100);
+        var dispatcher = Build(s => s.AddSingleton(new ObservedEvents([buffer], "9.9.9")));
+        var (refused, cleanup) = (Tag(), Tag());
+        var stream = (await dispatcher.SubscribeAsync(new Constant("acme", Count: 2), Root, Ct)).Value;
+        var begun = Opened.Handed[refused] = stream.GetAsyncEnumerator(Ct);
+        await begun.MoveNextAsync();
+        var failing = Opened.Handed[cleanup] = (await dispatcher.SubscribeAsync(new CleanupFails(), Root, Ct)).Value
+            .Select(t => t.Number).GetAsyncEnumerator(Ct);
+        await failing.MoveNextAsync();
+
+        Refused(await HeldAsync(dispatcher, new HeldPulls("acme", refused, Handed: true)));
+        // Refused, its cleanup runs as it ends, and what that throws is what its reader is told.
+        var failed = await HeldAsync(dispatcher, new HeldPulls("acme", cleanup, Handed: true));
+        await foreach (var _ in stream.WithCancellation(Ct))
+        {
+        }
+
+        var closed = new List<ProductEvent>();
+        while (buffer.Reader.TryRead(out var each))
+        {
+            if (each.Kind == "subscription.close")
+            {
+                closed.Add(each);
+            }
+        }
+        Assert.Equal(ErrorKind.Internal, failed.Error!.Kind);
+        Assert.Equal([("failed", "internal"), ("ok", null), ("refused", LeveeErrors.ScopeViolation)],
+            closed.Select(e => (e.Outcome, e.ErrorCode)).Order());
+    }
+
+    [Fact]
     public async Task What_a_stream_a_held_read_opens_sends_as_it_admits_it_is_held_too()
     {
         var tag = Tag();
