@@ -27,6 +27,18 @@ internal enum ClaimOutcome
 /// <summary>What claiming an address came to, and the account it names (<see cref="ClaimOutcome.Made"/>, <see cref="ClaimOutcome.Held"/>).</summary>
 internal sealed record Claimed(ClaimOutcome Outcome, IdentityUser? User = null);
 
+/// <summary>Whether an account's external login signs it in now (<see cref="Accounts.StandingAsync"/>).</summary>
+internal enum LoginStanding
+{
+    WayIn,
+
+    /// <summary>Its scheme isn't offered now: withdrawn, or answered by another provider than the one its logins are.</summary>
+    Unoffered,
+
+    /// <summary>Its provisioning hasn't committed: waiting, or refused by the app's judgment of its sign-in.</summary>
+    Unadmitted,
+}
+
 /// <summary>What a sign-in came to.</summary>
 internal enum SignedIn
 {
@@ -388,8 +400,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             foreach (var login in await users.GetLoginsAsync(current))
             {
                 if ((way is not Way.External gone || (login.LoginProvider, login.ProviderKey) != (gone.Provider, gone.Key))
-                    && await schemes.FindAsync(login.LoginProvider, ct) is { } scheme
-                    && await provisionings.SatisfiedAsync(current.Id, scheme, login.ProviderKey, ct))
+                    && await StandingAsync(current.Id, login, ct) == LoginStanding.WayIn)
                 {
                     logins++;
                 }
@@ -418,6 +429,15 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         await transaction.CommitAsync(ct);
         return true;
     }
+
+    /// <summary>
+    /// Whether <paramref name="login"/> signs <paramref name="subject"/> in now: its scheme still offered, and nothing of its
+    /// provisioning waiting. What <see cref="RemoveAsync"/> counts, and what the Logins page shows beside each login.
+    /// </summary>
+    public async Task<LoginStanding> StandingAsync(string subject, UserLoginInfo login, CancellationToken ct) =>
+        await schemes.FindAsync(login.LoginProvider, ct) is not { } scheme ? LoginStanding.Unoffered
+        : await provisionings.SatisfiedAsync(subject, scheme, login.ProviderKey, ct) ? LoginStanding.WayIn
+        : LoginStanding.Unadmitted;
 
     /// <summary>
     /// <paramref name="login"/> of <paramref name="scheme"/> added to <paramref name="user"/> with the provider's

@@ -52,23 +52,31 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition.
     /// </summary>
     internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct,
-        string? within = null)
+        string? within = null) =>
+        (await SendTakingScopeAsync(operation, principal, ct, within)).Answer;
+
+    /// <summary>
+    /// As <see cref="SendScopedAsync"/>, and whether it took a scope at all: false where it was refused before, so a
+    /// <see cref="LeveeErrors.ScopeMissing"/> is its own input's, never one a read its handler sent answered.
+    /// </summary>
+    internal async Task<(Result<(TResult Value, WorkScope Scope)> Answer, bool Scoped)> SendTakingScopeAsync<TResult>(IOperation<TResult> operation, Principal principal,
+        CancellationToken ct, string? within = null)
     {
         ArgumentNullException.ThrowIfNull(operation);
         ArgumentNullException.ThrowIfNull(principal);
         if (catalog.Find(operation.GetType()) is not { } descriptor)
         {
-            return Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog.");
+            return (Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."), false);
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
         observed.Within = within;
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key: null, observed, ct);
         if (!result.IsSuccess)
         {
-            return result.Error;
+            return (result.Error, observed.Scope is not null);
         }
         return observed.Scope is { } scope
-            ? ((TResult)result.Value!, scope)
+            ? (((TResult)result.Value!, scope), true)
             : throw new InvalidOperationException($"{descriptor.Name} answered with no scope taken.");
     }
 

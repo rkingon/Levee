@@ -77,6 +77,25 @@ public interface ITenantSignOns : IRepository<TenantSignOn>
     Task<TenantSignOn?> FindAsync(Guid id, CancellationToken ct);
 }
 
+/// <summary>A tenant's claims on domains, each its row in the tenant's scope.</summary>
+public interface ISignOnDomains : IRepository<SignOnDomain>
+{
+    void Add(SignOnDomain domain);
+
+    /// <summary>The tenant's own claim on <paramref name="name"/>, or null.</summary>
+    Task<SignOnDomain?> FindAsync(string name, CancellationToken ct);
+
+    /// <summary>Writes <paramref name="domain"/>'s verification now: false where another tenant's claim on it is verified.</summary>
+    Task<bool> KeepVerifiedAsync(SignOnDomain domain, CancellationToken ct);
+}
+
+/// <summary>Whether a domain's DNS publishes a claim's proof: a TXT record at the domain.</summary>
+[Port]
+public interface IDomainProofs
+{
+    Task<bool> PublishedAsync(string domain, string proof, CancellationToken ct);
+}
+
 /// <summary>The domains the tenants verified, which route an address to a tenant's provider and which it vouches for.</summary>
 [Port]
 public interface ISignOnProviders
@@ -171,6 +190,63 @@ internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : I
     {
         await memberships.GrantAsync(operation.Subject, "member", ct);
         return Unit.Value;
+    }
+}
+// end-snippet
+
+internal static class SignOnDomains
+{
+    public static SignOnDomainClaim View(SignOnDomain domain) => new(domain.Name, domain.Proof, domain.Verified);
+}
+
+internal sealed class ClaimSignOnDomainHandler(ITenantSignOns providers, ISignOnDomains domains) : IOperationHandler<ClaimSignOnDomain, SignOnDomainClaim>
+{
+    public async Task<Result<SignOnDomainClaim>> HandleAsync(ClaimSignOnDomain operation, OperationContext context, CancellationToken ct)
+    {
+        if (SignOnDomain.Canonical(operation.Domain) is not { } name)
+        {
+            return Error.Validation("sign_on.domain_invalid", "That isn't a domain name.");
+        }
+        if (await providers.FindAsync(operation.Provider, ct) is null)
+        {
+            return Error.NotFound("sign_on.provider_missing", "Configure the provider before claiming a domain for it.");
+        }
+        if (await domains.FindAsync(name, ct) is not { } claim)
+        {
+            claim = SignOnDomain.Claim(context.NewId(), operation.Tenant, operation.Provider, name);
+            domains.Add(claim);
+        }
+        else if (claim.Provider != operation.Provider)
+        {
+            return Error.Conflict("sign_on.domain_claimed", "The tenant claimed that domain for another of its providers.");
+        }
+        return SignOnDomains.View(claim);
+    }
+}
+
+// begin-snippet: sign-on-domain-verify-handler
+internal sealed class VerifySignOnDomainHandler(ISignOnDomains domains, IDomainProofs proofs) : IOperationHandler<VerifySignOnDomain, SignOnDomainClaim>
+{
+    public async Task<Result<SignOnDomainClaim>> HandleAsync(VerifySignOnDomain operation, OperationContext context, CancellationToken ct)
+    {
+        if (SignOnDomain.Canonical(operation.Domain) is not { } name || await domains.FindAsync(name, ct) is not { } claim)
+        {
+            return Error.NotFound("sign_on.domain_unclaimed", "Claim the domain first.");
+        }
+        if (!claim.Verified)
+        {
+            if (!await proofs.PublishedAsync(name, claim.Proof, ct))
+            {
+                return Error.Validation("sign_on.domain_unproven", "The domain's DNS doesn't publish the claim's proof yet.");
+            }
+            claim.Verify();
+            // Another tenant's verified claim is a row this tenant can't read, so the index answers, as the claim is written.
+            if (!await domains.KeepVerifiedAsync(claim, ct))
+            {
+                return Error.Conflict("sign_on.domain_taken", "That domain is already verified.");
+            }
+        }
+        return SignOnDomains.View(claim);
     }
 }
 // end-snippet

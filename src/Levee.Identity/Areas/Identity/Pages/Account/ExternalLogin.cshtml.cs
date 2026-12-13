@@ -23,6 +23,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     public bool Confirming { get; private set; }
 
+    /// <summary>Where a person signed in goes on to, once a login added to their account is shown not to sign them in yet.</summary>
+    public string? Continue { get; private set; }
+
     [BindProperty(SupportsGet = true)]
     public string? ReturnUrl { get; set; }
 
@@ -257,8 +260,18 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         // Already signed in: a provisioning that fails here is sent again at the login's next sign-in, or by the sweep.
-        await provisionings.SendAsync(user.Id, pending.Provider, pending.Key, HttpContext.RequestAborted);
-        return LocalRedirect(ReturnUrl);
+        Error = await provisionings.SendAsync(user.Id, pending.Provider, pending.Key, HttpContext.RequestAborted) switch
+        {
+            ProvisionSent.Refused => AddedLogin.Unadmitted(pending.Display),
+            ProvisionSent.Waiting => AddedLogin.Unprovisioned(pending.Display),
+            _ => null,
+        };
+        if (Error is null)
+        {
+            return LocalRedirect(ReturnUrl);
+        }
+        Continue = Addresses.Local(ReturnUrl);
+        return Page();
     }
 
     public IActionResult OnPostDecline()

@@ -3,6 +3,7 @@ using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Levee.IntegrationTests;
 
@@ -82,6 +83,61 @@ public sealed partial class IdentityHostTests
 
         Assert.StartsWith("/Identity/Account/Login", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.False(SuppliedSchemes.Reads.ContainsKey(name));
+    }
+
+    [Theory]
+    [InlineData("guid")]
+    [InlineData("acme-sso")]
+    public async Task A_name_saying_no_partition_posted_to_a_tenant_named_source_is_offered_nowhere_and_blames_no_read(string shape)
+    {
+        var db = await DatabaseAsync();
+        var (provider, keys, logs) = (Provider(), Keys(), new LevelledLogs());
+        var bare = shape == "guid" ? Guid.NewGuid().ToString("D") : $"{shape}-{Guid.NewGuid():N}";
+        Supply(bare, provider);
+        await using var app = await HostAsync(db, TenantNamed, services: s =>
+        {
+            Reaching(keys, provider)(s);
+            s.AddSingleton<ILoggerProvider>(logs);
+        });
+        using var http = Client(app);
+
+        using var challenged = await ChallengeAsync(http, bare);
+        using var called = await http.GetAsync($"signin-external/{bare}?code=x&state=y", Ct);
+
+        Assert.StartsWith("/Identity/Account/Login", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.StartsWith("/Identity/Account/Login", called.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(logs.Entries, e => e.Level >= LogLevel.Warning
+            && (e.Message.Contains(bare, StringComparison.Ordinal) || e.Message.Contains(LeveeErrors.ScopeMissing, StringComparison.Ordinal)));
+        Assert.DoesNotContain(TenantSchemes.Ran, r => r.Name == bare);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_scope_missing_that_isnt_the_names_is_the_apps_read_to_fix(bool partitioned)
+    {
+        var db = await DatabaseAsync();
+        var (provider, keys, logs) = (Provider(), Keys(), new LevelledLogs());
+        // A name saying its partition, read by a read naming no scope; or a bare one, read in a scope of its own by a read whose
+        // handler's own read names none.
+        var name = partitioned ? Levee.SchemeName.Of(TenantKey(), Guid.NewGuid()) : $"acme-sso-{Guid.NewGuid():N}";
+        Supply(name, provider);
+        await using var app = await HostAsync(db, m => Codes(partitioned
+            ? m.ExternalLogins(n => new ReadScopelessScheme(n), (SuppliedProvider p) => Scheme(p))
+            : m.ExternalLogins(n => new ReadForwardingScheme(n), (SuppliedProvider p) => Scheme(p))), services: s =>
+        {
+            Reaching(keys, provider)(s);
+            s.AddSingleton<ILoggerProvider>(logs);
+        });
+        using var http = Client(app);
+
+        using var challenged = await ChallengeAsync(http, name);
+
+        Assert.StartsWith("/Identity/Account/Login", challenged.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Contains(logs.Entries, e => e.Level == LogLevel.Error
+            && e.Message.StartsWith($"The external scheme {name} wasn't resolved: {(partitioned ? nameof(ReadScopelessScheme) : nameof(ReadForwardingScheme))} answered {LeveeErrors.ScopeMissing}",
+                StringComparison.Ordinal)
+            && e.Message.Contains("Fix:", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -344,6 +400,32 @@ internal sealed class ReadTenantSchemeHandler : IOperationHandler<ReadTenantSche
         TenantSchemes.Ran.Enqueue((operation.Name, context.Scope.Key));
         return Task.FromResult<Result<SuppliedProvider?>>(SuppliedSchemes.Answers.GetValueOrDefault(operation.Name));
     }
+}
+
+/// <summary>A tenant's provider read in no scope at all, whatever its name says: the app's read gone wrong.</summary>
+[Operation("identity.scopeless_scheme", "sign-in", Internal = true)]
+public sealed record ReadScopelessScheme(string Name) : IOperation<SuppliedProvider?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => "";
+}
+
+internal sealed class ReadScopelessSchemeHandler : IOperationHandler<ReadScopelessScheme, SuppliedProvider?>
+{
+    public Task<Result<SuppliedProvider?>> HandleAsync(ReadScopelessScheme operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<SuppliedProvider?>>(SuppliedSchemes.Answers.GetValueOrDefault(operation.Name));
+}
+
+/// <summary>A provider read in a scope of its own, through a tenant's read its handler sends, whose answer it passes on.</summary>
+[Operation("identity.forwarding_scheme", "sign-in", Internal = true)]
+public sealed record ReadForwardingScheme(string Name) : IOperation<SuppliedProvider?>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => "sso:" + Name;
+}
+
+internal sealed class ReadForwardingSchemeHandler(Dispatcher dispatcher) : IOperationHandler<ReadForwardingScheme, SuppliedProvider?>
+{
+    public async Task<Result<SuppliedProvider?>> HandleAsync(ReadForwardingScheme operation, OperationContext context, CancellationToken ct) =>
+        await dispatcher.SendAsync(new ReadTenantScheme(operation.Name), context.Principal, ct);
 }
 
 /// <summary>A tenant's provider read through another read its handler sends, as a handler reaching another module's would.</summary>

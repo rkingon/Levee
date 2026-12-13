@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using Examples.Adapters;
 using Examples.Composition;
 using Examples.Contracts;
 using Levee;
@@ -142,18 +144,20 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.Equal(0L, rows);
     }
 
-    [Fact]
-    public async Task The_migration_isolated_the_providers_by_their_tenant_and_held_their_aggregate()
+    [Theory]
+    [InlineData("sign_on_providers")]
+    [InlineData("sign_on_domains")]
+    public async Task The_migration_isolated_the_sign_on_tables_by_their_tenant_and_held_their_aggregates(string table)
     {
-        var policy = await AsAppAsync("acme", "select string_agg(polname, ',') from pg_policy where polrelid = 'sign_on_providers'::regclass");
-        var held = await AsAppAsync("acme", "select count(*) from pg_trigger where tgrelid = 'sign_on_providers'::regclass and tgname = 'levee_aggregate_root'");
+        var policy = await AsAppAsync("acme", $"select string_agg(polname, ',') from pg_policy where polrelid = '{table}'::regclass");
+        var held = await AsAppAsync("acme", $"select count(*) from pg_trigger where tgrelid = '{table}'::regclass and tgname = 'levee_aggregate_root'");
 
         Assert.Equal("levee_scope", policy);
         Assert.Equal(1L, held);
     }
 
-    [Fact]
-    public async Task An_address_at_a_verified_domain_is_routed_to_the_provider_its_tenants_owner_configured()
+    /// <summary>acme's owner configured its provider and verified acme.example for it; idempotent, so any test may ask first.</summary>
+    private async Task AcmeVerifiedAsync()
     {
         var ada = new Person($"ada-{Guid.NewGuid():N}");
         await using (var owner = new NpgsqlConnection(pipeline.Owner))
@@ -163,7 +167,73 @@ public sealed class SignInTests(PipelineFixture pipeline)
             await LeveeOwner.GrantMembershipAsync(transaction, "acme", ada.Subject, "owner", Ct);
             await transaction.CommitAsync(Ct);
         }
-        var configured = await Dispatcher.SendAsync(new ConfigureSignOn("acme", SchemeName.ProviderOf(Acme)!.Value, "https://login.acme.example/", "levee-app", "acme-secret"), ada, Ct);
+        var provider = SchemeName.ProviderOf(Acme)!.Value;
+        var configured = await Dispatcher.SendAsync(new ConfigureSignOn("acme", provider, "https://login.acme.example/", "levee-app", "acme-secret"), ada, Ct);
+        var claimed = await Dispatcher.SendAsync(new ClaimSignOnDomain("acme", provider, "acme.example"), ada, Ct);
+        ExampleDns.Published[("acme.example", claimed.Value.Proof)] = true;
+        var verified = await Dispatcher.SendAsync(new VerifySignOnDomain("acme", "acme.example"), ada, Ct);
+        Assert.True(configured.IsSuccess && claimed.IsSuccess && verified.IsSuccess, (configured.Error ?? claimed.Error ?? verified.Error)?.Message);
+    }
+
+    [Fact]
+    public async Task A_domain_is_verified_by_one_tenant_and_another_tenants_claim_on_it_is_refused_as_taken()
+    {
+        var (ada, eve) = (new Person($"ada-{Guid.NewGuid():N}"), new Person($"eve-{Guid.NewGuid():N}"));
+        var (acme, globex, acmes, globexes) = ($"acme-{Guid.NewGuid():N}", $"globex-{Guid.NewGuid():N}", Guid.NewGuid(), Guid.NewGuid());
+        // One domain, spelled its Unicode way and its ASCII way: one key to the index.
+        var label = $"bücher-{Guid.NewGuid():N}"[..20];
+        var (unicode, domain) = ($"{label}.example", new IdnMapping().GetAscii($"{label}.example"));
+        await Dispatcher.SendAsync(new FoundTenant(acme, "Core"), ada, Ct);
+        await Dispatcher.SendAsync(new FoundTenant(globex, "Core"), eve, Ct);
+        await Dispatcher.SendAsync(new ConfigureSignOn(acme, acmes, "https://login.acme.example/", "levee-app"), ada, Ct);
+        await Dispatcher.SendAsync(new ConfigureSignOn(globex, globexes, "https://login.globex.example/", "levee-app"), eve, Ct);
+
+        // Both claim it, each publishing its own proof: claims are each tenant's own, and only a verified one is held to one
+        // per domain.
+        var acmeClaim = await Dispatcher.SendAsync(new ClaimSignOnDomain(acme, acmes, unicode.ToUpperInvariant() + "."), ada, Ct);
+        var globexClaim = await Dispatcher.SendAsync(new ClaimSignOnDomain(globex, globexes, domain), eve, Ct);
+        // acme's proof alone: globex's claim isn't proved by another tenant's record.
+        ExampleDns.Published[(domain, acmeClaim.Value.Proof)] = true;
+        var unproven = await Dispatcher.SendAsync(new VerifySignOnDomain(globex, domain), eve, Ct);
+        ExampleDns.Published[(domain, globexClaim.Value.Proof)] = true;
+        var verified = await Dispatcher.SendAsync(new VerifySignOnDomain(acme, unicode), ada, Ct);
+        var taken = await Dispatcher.SendAsync(new VerifySignOnDomain(globex, domain), eve, Ct);
+        var again = await Dispatcher.SendAsync(new VerifySignOnDomain(acme, domain), ada, Ct);
+        var routed = await Dispatcher.SendAsync(new RouteSignInAddress($"kim@{unicode}"), SignIn, Ct);
+        var routedAscii = await Dispatcher.SendAsync(new RouteSignInAddress($"kim@{domain.ToUpperInvariant()}."), SignIn, Ct);
+        var vouched = await Dispatcher.SendAsync(new SignOnVouches(SchemeName.Of(acme, acmes), unicode), SignIn, Ct);
+        var notGlobex = await Dispatcher.SendAsync(new SignOnVouches(SchemeName.Of(globex, globexes), domain), SignIn, Ct);
+        var globexVerified = await AsAppAsync(globex, $"select \"Verified\" from sign_on_domains where \"Name\" = '{domain}'");
+        // acme's second provider, claiming the domain acme claimed for its first: refused, the route left as it was.
+        var second = Guid.NewGuid();
+        await Dispatcher.SendAsync(new ConfigureSignOn(acme, second, "https://login.acme-2.example/", "levee-app"), ada, Ct);
+        var reclaimed = await Dispatcher.SendAsync(new ClaimSignOnDomain(acme, second, domain), ada, Ct);
+        var stillRouted = await Dispatcher.SendAsync(new RouteSignInAddress($"kim@{domain}"), SignIn, Ct);
+        var unclaimed = await Dispatcher.SendAsync(new VerifySignOnDomain(globex, $"other-{domain}"), eve, Ct);
+        var unnamed = await Dispatcher.SendAsync(new ClaimSignOnDomain(acme, acmes, "not a domain"), ada, Ct);
+        var unconfigured = await Dispatcher.SendAsync(new ClaimSignOnDomain(globex, acmes, $"other-{domain}"), eve, Ct);
+
+        Assert.Equal((domain, false), (acmeClaim.Value.Domain, acmeClaim.Value.Verified));
+        Assert.Equal((domain, false), (globexClaim.Value.Domain, globexClaim.Value.Verified));
+        Assert.NotEqual(acmeClaim.Value.Proof, globexClaim.Value.Proof);
+        Outcomes.Failed(unproven, ErrorKind.Validation, "sign_on.domain_unproven");
+        Assert.True(verified.Value.Verified);
+        Outcomes.Failed(taken, ErrorKind.Conflict, "sign_on.domain_taken");
+        Assert.True(again.Value.Verified);
+        Assert.Equal((SchemeName.Of(acme, acmes), SchemeName.Of(acme, acmes)), (routed.Value, routedAscii.Value));
+        Assert.Equal((true, false), (vouched.Value, notGlobex.Value));
+        Assert.Equal(false, globexVerified);
+        Outcomes.Failed(reclaimed, ErrorKind.Conflict, "sign_on.domain_claimed");
+        Assert.Equal(SchemeName.Of(acme, acmes), stillRouted.Value);
+        Outcomes.Failed(unclaimed, ErrorKind.NotFound, "sign_on.domain_unclaimed");
+        Outcomes.Failed(unnamed, ErrorKind.Validation, "sign_on.domain_invalid");
+        Outcomes.Failed(unconfigured, ErrorKind.NotFound, "sign_on.provider_missing");
+    }
+
+    [Fact]
+    public async Task An_address_at_a_verified_domain_is_routed_to_the_provider_its_tenants_owner_configured()
+    {
+        await AcmeVerifiedAsync();
 
         var routed = await Dispatcher.SendAsync(new RouteSignInAddress("kim@acme.example"), SignIn, Ct);
         var provider = await Dispatcher.SendAsync(new ReadSignOnProvider(routed.Value!), SignIn, Ct);
@@ -171,7 +241,6 @@ public sealed class SignInTests(PipelineFixture pipeline)
         var phone = await Dispatcher.SendAsync(new RouteSignInAddress("+15550100100"), SignIn, Ct);
         var byPerson = await Dispatcher.SendAsync(new RouteSignInAddress("kim@acme.example"), new Person($"ada-{Guid.NewGuid():N}"), Ct);
 
-        Assert.Equal(new SignOnConfigured(Acme), configured.Value);
         Assert.Equal(Acme, routed.Value);
         Assert.Equal(new SignOnProvider(Acme, "acme", "https://login.acme.example/", "levee-app", Confidential: true), provider.Value);
         Assert.True(open.IsSuccess, open.Error?.Message);
@@ -184,6 +253,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
     [Fact]
     public async Task A_tenants_provider_vouches_for_its_verified_domain_alone_asked_by_sign_in_alone()
     {
+        await AcmeVerifiedAsync();
         var verified = await Dispatcher.SendAsync(new SignOnVouches(Acme, "ACME.example"), SignIn, Ct);
         var outside = await Dispatcher.SendAsync(new SignOnVouches(Acme, "evil.example"), SignIn, Ct);
         var noTenant = await Dispatcher.SendAsync(new SignOnVouches("sso-gone", "acme.example"), SignIn, Ct);

@@ -14,7 +14,7 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
     ExternalSchemes schemes, Provisionings provisionings)
     : PageModel
 {
-    public IReadOnlyList<UserLoginInfo> Logins { get; private set; } = [];
+    public IReadOnlyList<(UserLoginInfo Login, LoginStanding Standing)> Logins { get; private set; } = [];
 
     public IReadOnlyList<OfferedScheme> Providers { get; private set; } = [];
 
@@ -77,8 +77,12 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
             return await ShowAsync($"That {scheme.DisplayName} login is another account's, so it wasn't added.");
         }
         // Already signed in: a provisioning that fails here is sent again at the login's next sign-in, or by the sweep.
-        await provisionings.SendAsync(user.Id, login.LoginProvider, login.ProviderKey, HttpContext.RequestAborted);
-        return RedirectToPage();
+        return await provisionings.SendAsync(user.Id, login.LoginProvider, login.ProviderKey, HttpContext.RequestAborted) switch
+        {
+            ProvisionSent.Refused => await ShowAsync(AddedLogin.Unadmitted(scheme.DisplayName)),
+            ProvisionSent.Waiting => await ShowAsync(AddedLogin.Unprovisioned(scheme.DisplayName)),
+            _ => RedirectToPage(),
+        };
     }
 
     public async Task<IActionResult> OnPostRemoveAsync()
@@ -105,8 +109,22 @@ internal sealed class LoginsModel(SignInManager<IdentityUser> signIn, UserManage
             return Challenge();
         }
         Error = error;
-        Logins = [.. await users.GetLoginsAsync(user)];
-        Providers = [.. (await schemes.ListedAsync(HttpContext.RequestAborted)).Where(s => !Logins.Any(l => l.LoginProvider == s.Name))];
+        List<(UserLoginInfo Login, LoginStanding Standing)> logins = [];
+        foreach (var login in await users.GetLoginsAsync(user))
+        {
+            logins.Add((login, await accounts.StandingAsync(user.Id, login, HttpContext.RequestAborted)));
+        }
+        Logins = logins;
+        Providers = [.. (await schemes.ListedAsync(HttpContext.RequestAborted)).Where(s => !logins.Any(l => l.Login.LoginProvider == s.Name))];
         return Page();
     }
+}
+
+/// <summary>What a person adding a login is told when its provisioning didn't commit, so it isn't a way in yet.</summary>
+internal static class AddedLogin
+{
+    public static string Unadmitted(string display) => $"Your {display} login was added, and it isn't admitted here, so it doesn't sign you in.";
+
+    public static string Unprovisioned(string display) =>
+        $"Your {display} login was added, and couldn't be finished just now, so it doesn't sign you in yet: signing in with it tries again.";
 }

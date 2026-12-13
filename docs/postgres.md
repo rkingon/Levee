@@ -60,6 +60,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
         modelBuilder.MapSignOn();
+        modelBuilder.MapSignOnDomains();
         modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));

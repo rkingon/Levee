@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Examples.Application;
 using Examples.Contracts;
 using Examples.Domain;
@@ -34,6 +35,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
         modelBuilder.MapSignOn();
+        modelBuilder.MapSignOnDomains();
         modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
@@ -90,14 +92,12 @@ internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
     public Task<int> CountAsync(CancellationToken ct) => db.Notes.CountAsync(ct);
 }
 
-internal sealed class FixedSignOnProviders : ISignOnProviders
+// The example's DNS: the proofs published at each domain, none until one is. A deployment's reads the domain's TXT records.
+internal sealed class ExampleDns : IDomainProofs
 {
-    private static readonly string Acme = SchemeName.Of("acme", Guid.Parse("0193a5c2-7b1e-7cc0-9d2e-4f1a2b3c4d5e"));
+    public static readonly ConcurrentDictionary<(string Domain, string Proof), bool> Published = new();
 
-    public Task<string?> RoutedAsync(string domain, CancellationToken ct) => Task.FromResult(domain == "acme.example" ? Acme : null);
-
-    public Task<bool> VerifiedAsync(string scheme, string domain, CancellationToken ct) =>
-        Task.FromResult(scheme == Acme && string.Equals(domain, "acme.example", StringComparison.OrdinalIgnoreCase));
+    public Task<bool> PublishedAsync(string domain, string proof, CancellationToken ct) => Task.FromResult(Published.ContainsKey((domain, proof)));
 }
 
 internal sealed class FixedTenants : ITenants

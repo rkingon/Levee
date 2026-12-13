@@ -183,6 +183,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     private async Task<OfferedScheme?> SuppliedAsync(SignInMethods.SchemeSource source, string name, CancellationToken ct)
     {
         Result<(ExternalScheme? Scheme, WorkScope Scope)> answered;
+        bool scoped;
         try
         {
             // The app's factory too: one that parses the name refuses a name it can't, as a source answering none does.
@@ -194,7 +195,7 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
             }
             // Read in the partition the name says, so a name forged with another tenant's row id finds no row where a table
             // is isolated by it; a read the app makes for any other scope, or sends from its handler, is refused before it runs.
-            answered = await read.SendAsync(dispatcher, SignInCaller.Principal, SchemeName.PartitionOf(name), ct);
+            (answered, scoped) = await read.SendAsync(dispatcher, SignInCaller.Principal, SchemeName.PartitionOf(name), ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -203,6 +204,13 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
         }
         if (!answered.IsSuccess)
         {
+            // Whoever posted it chose the name: one saying no partition, made into a read whose own scope is the partition a
+            // name says, is offered nowhere, never the app's read to fix. A scope missing further in is still the app's.
+            if (answered.Error.Code == LeveeErrors.ScopeMissing && !scoped && SchemeName.PartitionOf(name) is null)
+            {
+                LogUnscoped(log, name, source.Operation.Name);
+                return null;
+            }
             LogUnresolved(log, name, $"{source.Operation.Name} answered {answered.Error.Code}: {answered.Error.Message}");
             return null;
         }
@@ -278,6 +286,9 @@ internal sealed partial class ExternalSchemes(SignInMethods methods, IOptions<Au
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: {Why}. "
         + "Fix: answer it from the declared read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), granted to the system principal \"levee.identity\".")]
     private static partial void LogUnresolved(ILogger logger, string name, string why);
+
+    [LoggerMessage(LogLevel.Debug, "The external scheme {Name} isn't offered: its name says no partition, and {Operation} reads in the one a name says.")]
+    private static partial void LogUnscoped(ILogger logger, string name, string operation);
 
     [LoggerMessage(LogLevel.Error, "The external scheme {Name} wasn't resolved: making {Operation} for it, sending it, or making the scheme from its answer, threw.")]
     private static partial void LogUnread(ILogger logger, Exception e, string name, string operation);

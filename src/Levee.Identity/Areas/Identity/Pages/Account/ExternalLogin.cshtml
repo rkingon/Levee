@@ -32,4 +32,11 @@ else if (Model.Pending is { } unknown)
         <button type="submit">I have an account: sign in to add @unknown.Display to it</button>
     </form>
 }
-<p><a asp-page="Login" asp-route-returnUrl="@Model.ReturnUrl">Back to sign in</a></p>
+@if (Model.Continue is { } next)
+{
+    <p><a href="@next">Continue</a></p>
+}
+else
+{
+    <p><a asp-page="Login" asp-route-returnUrl="@Model.ReturnUrl">Back to sign in</a></p>
+}

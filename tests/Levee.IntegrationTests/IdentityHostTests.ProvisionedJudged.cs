@@ -162,6 +162,9 @@ public sealed partial class IdentityHostTests
         Assert.Equal((false, true), await RecordAsync(db, account, name));
     }
 
+    /// <summary>How many logins the Logins page marks as waiting on their provisioning.</summary>
+    private static int Marks(string page) => page.Split("waiting to be admitted here: it doesn't sign you in yet").Length - 1;
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -182,11 +185,14 @@ public sealed partial class IdentityHostTests
             ProvisionedSchemes.FailingOnce[addedPartition] = true;
         }
 
+        string attachedPage;
         using (var add = await PostAsync(http, "Identity/Account/Logins", "Add", ("Provider", addedName)))
         {
             using var callback = await http.GetAsync(added.Approve(add, addedSubject, said), Ct);
             using var attached = await http.GetAsync(callback.Headers.Location!.ToString().TrimStart('/'), Ct);
+            attachedPage = await attached.Content.ReadAsStringAsync(Ct);
         }
+        var listed = await http.GetStringAsync("Identity/Account/Logins", Ct);
         var account = (await HolderOfAsync(app, firstName, firstSubject))!;
         var holder = await HolderOfAsync(app, addedName, addedSubject);
         using var kept = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", firstName), ("Key", firstSubject));
@@ -197,10 +203,15 @@ public sealed partial class IdentityHostTests
             SuppliedTrust.Domains[addedName] = [ProvisionedSchemes.Domains[addedName], outside];
         }
         var committed = await SignInWithAsync(app, added, addedName, addedSubject, said);
+        var admitted = await http.GetStringAsync("Identity/Account/Logins", Ct);
         using var removed = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", firstName), ("Key", firstSubject));
 
         Assert.Equal("/", signedIn.Location);
         Assert.Equal(account, holder);
+        Assert.Contains(refused ? "login was added, and it isn&#x27;t admitted here, so it doesn&#x27;t sign you in." : "login was added, and couldn&#x27;t be finished just now",
+            attachedPage, StringComparison.Ordinal);
+        Assert.Equal(1, Marks(listed));
+        Assert.Equal(0, Marks(admitted));
         Assert.Contains("This is the only way you have to sign in, so it stays.", keptPage, StringComparison.Ordinal);
         Assert.Equal(account, stillHeld);
         Assert.Equal("/", committed.Location);
@@ -322,7 +333,7 @@ public sealed partial class IdentityHostTests
         }
         using var http = Client(app);
 
-        using var challenged = await ChallengeAsync(http, name);
+        using var challenged = await ChallengeAsync(http, name, "/after");
         using var asked = await BackAsync(http, provider.Approve(challenged, subject, vouched ? At(name, subject) : $"{subject}@{Domain()}"));
         using var link = await PostAsync(http, "Identity/Account/ExternalLogin", "Link", ("Nonce", Nonce(await TextAsync(asked))));
         await SendCodeAsync(http, address);
@@ -331,7 +342,10 @@ public sealed partial class IdentityHostTests
         using var added = await PostAsync(http, "Identity/Account/ExternalLogin", "Confirm", ("Nonce", Nonce(await TextAsync(confirm))));
         var account = await AccountOfAsync(app, address);
 
-        Assert.Equal("/", added.Headers.Location?.ToString());
+        var page = await TextAsync(added);
+        Assert.Equal(vouched ? "/after" : null, added.Headers.Location?.ToString());
+        Assert.Equal(!vouched, page.Contains("login was added, and it isn't admitted here, so it doesn't sign you in.", StringComparison.Ordinal));
+        Assert.Equal(!vouched, page.Contains("<a href=\"/after\">Continue</a>", StringComparison.Ordinal));
         Assert.Equal(account, await HolderOfAsync(app, name, subject));
         Assert.Equal(vouched ? 1 : 0, Effects(partition, account));
         Assert.Equal(vouched ? (true, false) : (false, true), await RecordAsync(db, account, name));
