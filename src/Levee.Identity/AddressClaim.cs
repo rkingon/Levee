@@ -8,8 +8,9 @@ namespace Levee.Identity;
 /// equality compares it (an email by Identity's normalized form, a phone by its <c>+</c> and digits), the confirmed holder and a
 /// guest's pending reservation read again, then the change committed before the lock goes. The confirmed-address indexes are on
 /// <c>AspNetUsers</c> and a reservation's on <c>levee_guests</c>, so neither alone keeps a new account from a reserved address:
-/// everything that confirms one (the Tool's person, a code's new account, a registration's confirmation, a guest's decision to
-/// become one) takes this lock first. A decided guest's promotion confirms it later under the reservation its decision holds.
+/// everything that confirms one (the Tool's person, a code's new account, a registration's confirmation, an earlier release's
+/// decision that a guest becomes one) takes this lock first. Such a guest's promotion confirms it later under the reservation
+/// its decision holds.
 /// </summary>
 internal sealed class AddressClaim
 {

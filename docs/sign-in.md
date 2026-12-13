@@ -242,7 +242,7 @@ internal sealed class ForwardAccessToken(IHttpContextAccessor accessor) : Delega
   `levee_access` for each access word they were registered for. A person's, staff's and guest's token carries `sid`, the
   provider's sign-in it came from ([below](#staff-and-who-signs-into-which-web)). Their identity token carries
   `levee_caller` and `sid` too, so a web tells a guest, a person and staff apart from its own cookie (`User.LeveeCaller()`). A refresh is refused once its user can't sign in: removed, locked out, or their
-  security stamp moved (a password changed, signed out everywhere, a guest promoted). Revoking a session's refresh token
+  security stamp moved (a password changed, signed out everywhere). Revoking a session's refresh token
   revokes the session, and a guest's token is refused once it's no guest.
 - **The stores:** two contexts of Levee's, Identity's and OpenIddict's, in the `identity` schema, connecting as the identity
   role. `LeveeIdentitySetup.Grants` holds that role to the schema's tables, never their migrations' history and nothing of
@@ -317,8 +317,8 @@ if (args is ["persona", { } address, { } workspace])
 
 `LeveeIdentitySetup.PersonAsync` answers the same subject however the address is written (`+1 (555) 010-0100` and
 `+15550100100` are one person), however many Tools run at once, and beside live sign-in: whatever confirms an address takes
-one claim on it, so a code's sign-in racing the Tool signs into the persona, and an address a guest is confirming for itself
-just now is refused the Tool until it's the guest's, when the Tool answers the guest. An email another account holds spelled
+one claim on it, so a code's sign-in racing the Tool signs into the persona, and an address an earlier release's guest
+promotion is confirming for itself just now is refused the Tool until it's the guest's, when the Tool answers the guest. An email another account holds spelled
 otherwise (two spellings Identity normalizes alike) is refused, not answered as that account, as a code to it signs into no
 one ([One-time codes](#one-time-codes)), and a Host that replaces Identity's normalizer doesn't start, so the Tool and sign-in compare alike. The address's form is its method, and
 the persona signs in by a code to it, so the Host declares that method (`SmsCodes` for a phone number, `EmailCodes` for an
@@ -336,8 +336,8 @@ it. Signed in within the last ten minutes, a person adds a login on the Logins p
 account, and removes one there or a passkey on the Passkeys page, never the last way in that still works (a method still
 declared, a scheme still added, a login whose provisioning has committed). Beside a login that isn't a way in now, the
 Logins page says why: its provider isn't offered here now, or it's waiting to be admitted here
-([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)). A guest manages neither: its credentials come
-from verifying.
+([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)). A guest manages neither: it holds none, and signing up
+makes an account of its own.
 
 ## External logins the app supplies
 
@@ -1028,9 +1028,9 @@ cookie, it asks the provider, server-to-server (`connect/guest/merge`), to merge
 guest's token it alone holds, and the person's, issued to it for a sign-in made after its challenge began. The app's
 operation `Guests(...)` names is sent once, in the guest's partition, as the system, with the member's subject, and the
 member's cookie is written only once it commits, so what the guest made never goes unkept. Its usual body is
-`IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's. A web's
-guest is always merged, never promoted in place: a person who verifies for the first time is a new account, and the
-guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
+`IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's. A guest,
+a web's or any other, is always merged, never promoted in place: a person who verifies for the first time is a new
+account, and the guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
 
 A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one
 decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
@@ -1065,15 +1065,16 @@ its partition is the app's to keep or sweep. So the app makes the guest on one a
 
 **Or a link, made in the browser.** A web may still start a guest from a link to `/_levee/guest?returnUrl=/<your-path>`:
 the provider makes it on its own page, signs the provider's cookie in as it, and the browser comes back; verifying through
-the provider's pages promotes or merges it there. Such a guest isn't held to one browser: a web links it to
+the provider's pages merges it there. Such a guest isn't held to one browser: a web links it to
 `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's page makes a link back to it, on request. Opened on another
 device, or here after the cookie is cleared, the link signs that browser in as the same guest and returns it to the web,
 which takes that guest (`/_levee/guest?resume=1`) and never starts another. Its key rides after the `#`, which no server,
 proxy, log or referrer sees: the page's script posts it and takes it out of the address and the history. A new link ends
 the last, and the link ends with the guest. Using it is using the guest, so it lasts another `GuestLifetime`. A browser a
 person is signed into is refused the link. Anyone holding it is that guest, just as anyone holding its cookie is, so the
-page tells the guest to keep it to themselves. A credential one browser's attempt attached to the guest (a password set
-before its code) ends when the guest becomes a person by another.
+page tells the guest to keep it to themselves. Nothing a browser's attempt makes is attached to the guest (a password set
+before its code is its registration's), so two browsers' attempts meet only at the guest's merge: the first admitted
+takes it, and the other signs in without it.
 
 **A sign-in refused keeps the guest.** The guest's work moves last, once nothing else can refuse the sign-in that carries
 it: the account's provisioning committed ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)),
@@ -1082,13 +1083,12 @@ person to the client the sign-in goes back to, asked as that authorization reque
 before the guest's work is theirs. A sign-in one of them refuses, or that fails, signs no one in and leaves the guest as it
 was: its cookie, its tokens and its work, with nothing decided for the sweep to finish; signed in again once admitted, the
 guest moves then. A sign-in on the provider's own pages goes back to no client, so no decision is asked there; one for a
-client that isn't registered is refused. An external login is never attached to a guest: a guest signing in with one for
-the first time is merged into the login's own account, as a web's guest is, and a refusal leaves that account signed out
-for the login's next sign-in. The decision is asked once before the move, so one that answers otherwise at the
-authorization a moment later (unanswered just then, or reading the membership the move granted) is past it, and the
-guest's work is the person's. A guest promoted in place, by a password, a passkey or a code confirming an address, still
-has its promotion decided before the client's decision is asked
-([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
+client that isn't registered is refused. Nothing is attached to a guest: a guest signing up, by a password, a passkey, a
+code or an external login, is merged into the account that sign-up makes, made as it is with no guest on the browser, and
+a refusal leaves that account signed out for its next sign-in. The decision is asked once before the move, so one that
+answers otherwise at the authorization a moment later (unanswered just then, or reading the membership the move granted)
+is past it, and the guest's work is the person's. A merge an admitted sign-in decided and couldn't finish is finished by
+the browser's next page or the sweep, below ([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
@@ -1179,8 +1179,8 @@ Staff are their own kind, `[SignedIn(Caller.Staff)]`, never a member: no `IMembe
 (`Kind => SubjectKind.Operator`), so what they do is left out of a drain of what customers did
 ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)).
 
-`sid` is the provider's sign-in: a new one each time anyone signs in (a guest started, a guest promoted, a person signing
-in again), the same across a session's refreshes, and shared by the webs one sign-in reaches, as OpenID Connect means it.
+`sid` is the provider's sign-in: a new one each time anyone signs in (a guest started, a person signing in,
+with a guest or not), the same across a session's refreshes, and shared by the webs one sign-in reaches, as OpenID Connect means it.
 Ending it ends it for every one of them ([Signing out](#signing-out)).
 A device's approval is a session of its own, and so is each native app's guest grant. A delegate's token carries none: its
 session is the member's consent. A person's, staff's or guest's record takes it as a positional
@@ -1274,8 +1274,8 @@ page, plain, and the first sign-in through it lands the person in the tenant:
 - **Someone new** signs in with a code sent to that address, which makes their account with it confirmed, and the page,
   now theirs, lists the invitations to it (the app's unscoped read, `IInvitations.MineAsync`) and sends the app's
   accepting write (`Joins = Join.Invited`): they're a member of the tenant, with its role, as it opens.
-- **A guest** verifies with a code to that address, and becomes a person keeping its subject (and its own partition, which
-  `Guests(...)` keeps for it); then the same page, the same accept. A guest can't accept before it verifies: only a person
+- **A guest** verifies with a code to that address, which makes their account, the guest merged into it (its partition
+  the person's, by `Guests(...)`); then the same page, the same accept. A guest can't accept before it verifies: only a person
   joins a partition.
 - **Someone with an account** signs into it as they always do; if it holds the address confirmed, the invitation is theirs.
 - **Someone whose provider vouches for it** signs in with that login, where the app trusts that provider to: the
@@ -1871,10 +1871,9 @@ When the person signs in, the app mints a proof with the guest's access token (`
 `guest_proof`, honored five minutes, once, for this client and the session its token holds; a new one ends the last), and
 opens the system browser at `/Identity/Account/GuestHandoff?<its authorization request's query>#<the proof>`. The proof rides
 after the `#`, so no server, log or referrer sees it: the page posts it, signs the browser in as the guest for fifteen
-minutes at most, and goes on to the authorization request, where the sign-in pages promote it as they promote a web's guest
-(a new address, password or passkey keeps its subject; an account it signs into, or an external login's own, takes it in) and send the code to the app. A
-browser a person is signed into is asked first, naming the app. The guest's tokens end with the promotion; the person's
-come from the code.
+minutes at most, and goes on to the authorization request, where the sign-in pages merge it as they merge a web's guest
+(into the account the sign-in makes, or the one it signs into) and send the code to the app. A browser a person is
+signed into is asked first, naming the app. The guest's tokens end with the merge; the person's come from the code.
 
 **Abuse.** A guest grant is counted by its client address, `GuestsPerAddressPerHour`, as a web's guest is, and a carrier
 shares one address among many phones. An app that attests its devices (App Attest, Play Integrity) registers an
@@ -2089,14 +2088,14 @@ used (below):
   kept going is revoked. One (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is
   refused at its next use, and so is the session or the device it kept going, every refresh token of that session with it,
   and the provider's sign-in it came from for every client it reached ([Signing out](#signing-out)); so is
-  every refresh once the person's security stamp moves (a password changed, signed out everywhere, a guest promoted) or
+  every refresh once the person's security stamp moves (a password changed, signed out everywhere) or
   they're locked out.
 - **An access token** revoked on its own is `active: false` at introspection at once, and accepted by the Host until it
   expires (`AccessTokenLifetime`, 15 minutes by default): the lever for a faster cut-off is a shorter lifetime, or ending
   its sign-in. Client credentials
   issue no refresh token, so a server's access is its access token's lifetime at most once it's removed.
 - **A delegate's token** is read against its consent as it's used, so a consent revoked ends it at once.
-- **A guest's token** is read against its guest as it's used: once the guest is promoted or merged away, a token still
+- **A guest's token** is read against its guest as it's used: once the guest is merged away, a token still
   claiming it's a guest is refused at once, so the partition it handed over takes no more of its writes.
 - **A sign-in ended** (its web revoked it, or its person signed out) is read as each token carrying its `sid` is used, so
   every client it reached stops at once ([Signing out](#signing-out)); so is **a staff grant revoked**, for the staff
@@ -2456,7 +2455,7 @@ first token, as any client is, and read only by this release's Hosts.
   merged only by the web that made it, for a person signed in after its sign-in began; a password set where none is declared, keys or clients asked for outside a
   scope's write, and staff granted outside the platform's write or undeclared, throw ([run-time checks](reference/run-time-checks.md#security)).
 - **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
-  account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a guest merged
+  account; a promotion decided once, before its operation is sent; no credential ever attached to a guest, which is merged
   only once its sign-in's provisioning has committed and the app's decision admits the person to its client; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
   its login's row, attached with it in one transaction and removed with it, never older than the one it replaces; a

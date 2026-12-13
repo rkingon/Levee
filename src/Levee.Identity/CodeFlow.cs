@@ -15,12 +15,18 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
 {
     private const string Cookie = ".Levee.Identity.Code";
 
-    private static ITimeLimitedDataProtector Protector(HttpContext http) =>
-        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector("Levee.Identity.CodeFlow").ToTimeLimitedDataProtector();
+    // Sealed under a purpose an earlier release can't open: its verifier would sign a registration in with no guest, where this
+    // one merges the guest into it. Read under the earlier purpose too, for a flow an earlier release began.
+    private const string Sealing = "Levee.Identity.CodeFlow.Merging";
+
+    private const string EarlierSealing = "Levee.Identity.CodeFlow";
+
+    private static ITimeLimitedDataProtector Protector(HttpContext http, string purpose) =>
+        http.RequestServices.GetRequiredService<IDataProtectionProvider>().CreateProtector(purpose).ToTimeLimitedDataProtector();
 
     public void Keep(HttpContext http)
     {
-        var sealedFlow = Protector(http).Protect(JsonSerializer.Serialize(this), SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
+        var sealedFlow = Protector(http, Sealing).Protect(JsonSerializer.Serialize(this), SignInCodeStore.Lifetime + TimeSpan.FromMinutes(5));
         http.Response.Cookies.Append(Cookie, sealedFlow, new CookieOptions
         {
             HttpOnly = true,
@@ -37,9 +43,14 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
         {
             return null;
         }
+        return Open(http, Sealing, kept) ?? Open(http, EarlierSealing, kept);
+    }
+
+    private static CodeFlow? Open(HttpContext http, string purpose, string kept)
+    {
         try
         {
-            return JsonSerializer.Deserialize<CodeFlow>(Protector(http).Unprotect(kept));
+            return JsonSerializer.Deserialize<CodeFlow>(Protector(http, purpose).Unprotect(kept));
         }
         catch (Exception e) when (e is System.Security.Cryptography.CryptographicException or JsonException)
         {

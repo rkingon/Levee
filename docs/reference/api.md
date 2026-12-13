@@ -1790,7 +1790,7 @@ there to write it with.
 - `static Refused { get; } -> Levee.Identity.GuestAttestation!`: No guest: the grant answers `invalid_grant`.
 - `static Unattested { get; } -> Levee.Identity.GuestAttestation!`: Not attested, and allowed: counted against `SignInMethods.GuestsPerAddressPerHour`.
 
-**`Levee.Identity.GuestPromotion`**: A guest becoming a member: `GuestPromotion.Partition` is the guest's own (its subject), where the operation runs; `GuestPromotion.Member` the subject who now keeps what it made (the guest itself, promoted in place, or the account the verified address or credential already belonged to).
+**`Levee.Identity.GuestPromotion`**: A guest becoming a member: `GuestPromotion.Partition` is the guest's own (its subject), where the operation runs; `GuestPromotion.Member` the subject who now keeps what it made: the account the sign-in proved, made by it or there before; the guest itself only for a promotion an earlier release decided in place, finished by this one.
 
 - `GuestPromotion(string! Partition, string! Member) -> void`
 - `Member { get; init; } -> string!`
