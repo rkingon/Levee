@@ -624,7 +624,8 @@ registers its redirect URI under:
 // is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
 // what the tenant registers its redirect URI under, /signin-external/<scheme>.
 [Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
-    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.provider_taken",
+        "sign_on.tenant_unnamed"])]
 public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
     : IOperation<SignOnConfigured>, IScopedOperation
 {
@@ -664,19 +665,21 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
         {
             return Error.Validation("sign_on.client_invalid", "The client id, and a secret where one is entered, are what the provider issued the app: neither is blank.");
         }
-        if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
-        {
-            provider = TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
-            providers.Add(provider);
-        }
-        else if (provider.Issuer != operation.Issuer)
+        var found = await providers.FindConfiguringAsync(operation.Tenant, operation.Provider, ct);
+        if (found is not null && found.Issuer != operation.Issuer)
         {
             return Error.Conflict("sign_on.issuer_changed", "That provider signs in at another issuer: configure the new one as a provider of its own.");
         }
+        var provider = found ?? TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
         provider.UseClient(operation.ClientId);
         if (operation.ClientSecret is { } secret)
         {
             provider.EnterSecret(secret);
+        }
+        // Another tenant's provider is a row this tenant can't read, so its key answers, as the row is written.
+        if (found is null && !await providers.TryAddAsync(provider, ct))
+        {
+            return Error.Conflict("sign_on.provider_taken", "Another tenant's provider has that id: configure yours under an id of its own.");
         }
         return new SignOnConfigured(scheme);
     }
@@ -684,7 +687,47 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
 ```
 <!-- end-snippet -->
 
-The Composition says where it's sealed, since it names the Domain root:
+The provider's id is the one the tenant's write picks, so a write may name an id another tenant's provider already
+holds: a row this tenant can't read, so nothing finds it first, and the table's key refuses it as it's written. Left to
+the commit's save, that's `conflict`, Levee's answer for any unique key taken, which tells the owner nothing they can act on; so the repository
+writes a new provider at once, through `IFlush`, and answers whether its key refused it, and the handler answers its
+declared `sign_on.provider_taken`. A save that failed fails the operation, whatever the handler does next, so nothing it
+wrote commits; any other key taken is still `conflict`. A provider is found in turn with the tenant's other configurings
+of its id (`FindConfiguringAsync`, a lock on the tenant and the id until the write commits), so of two first
+configurings at once the second finds the first's row, never its key:
+
+<!-- snippet: tenant-sign-on-kept -->
+```csharp
+internal sealed class EfTenantSignOns(AppDbContext db, IFlush flush) : ITenantSignOns
+{
+    public Task<TenantSignOn?> FindAsync(Guid id, CancellationToken ct) => db.Set<TenantSignOn>().SingleOrDefaultAsync(p => p.Id == id, ct);
+
+    // Read committed, so the read after the lock sees a provider committed while it waited.
+    public async Task<TenantSignOn?> FindConfiguringAsync(string tenant, Guid id, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('sign_on_providers:' || {tenant} || ':' || {id}, 0))", ct);
+        return await FindAsync(id, ct);
+    }
+
+    // Written now, so the key judges it here: refused, the operation fails, and nothing it wrote commits.
+    public async Task<bool> TryAddAsync(TenantSignOn provider, CancellationToken ct)
+    {
+        db.Set<TenantSignOn>().Add(provider);
+        try
+        {
+            await flush.FlushAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: SignOnModel.ProviderKey })
+        {
+            return false;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The Composition says where the secret is sealed, since it names the Domain root:
 
 <!-- snippet: scheme-secrets-registration -->
 ```csharp
