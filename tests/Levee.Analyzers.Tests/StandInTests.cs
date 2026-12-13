@@ -92,6 +92,32 @@ public sealed class StandInTests
     }
 
     [Fact]
+    public async Task A_stand_in_registered_by_hand_is_refused()
+    {
+        var output = await Compile(Zip + "\n" + ZipStandIn + """
+
+            public static class Wiring
+            {
+                public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services) =>
+                    StandInRegistry.Add<ZipApi>(services, typeof(ZipStandIn), null, (standIn, action, request) => null);
+            }
+            """);
+
+        var refused = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE020", refused.Id);
+        Assert.Contains("StandInRegistry.Add registers a stand-in by hand", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_stand_in_its_generated_registration_adds_is_no_stand_in_by_hand()
+    {
+        var output = await Compile(Zip + "\n" + ZipStandIn);
+
+        Assert.Contains("StandInRegistry.Add<", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE020");
+    }
+
+    [Fact]
     public async Task An_action_without_an_answer_doesnt_build()
     {
         var output = await Compile(Zip + """

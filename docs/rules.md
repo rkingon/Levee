@@ -645,7 +645,9 @@ And so does writing what the generator writes on an assembly (`[assembly: LeveeH
 `dotnet levee catalog` publishes what a host serves, and each operation's contract, from them. Settings are bound the same
 way: `SettingsBinding.Add`, `new SettingsRecord` and `[assembly: LeveeSettings]` are the generated registration's, and
 by hand they're refused with a fix of their own, a `[Settings]` record
-([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)).
+([LEVEE120](#levee120-settings-are-a-record-the-apps-composition-binds)). So are stand-ins: `StandInRegistry.Add` is the
+generated registration's, which adds only a `[StandIn]` class implementing the interface generated from its provider's
+actions; by hand it's refused, its fix that declaration ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)).
 
 What a reference assembly hides (a private `[JsonInclude, Secret]` member) its own generator publishes (`LeveeHeldSecret`),
 with the type parameters in its scope those members are typed by (an enclosing type's included: `Outer<T>.Slot`'s

@@ -23,3 +23,5 @@ bump: minor
 ## Levee.Analyzers
 - **LEVEE205, LEVEE206, LEVEE207:** a provider declares what it uses in dev; `Drop` only where every action answers
   nothing; `Real` says why.
+- **LEVEE020 refuses a stand-in registered by hand** (`StandInRegistry.Add`): the generated registration adds each
+  `[StandIn]` class.

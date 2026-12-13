@@ -1273,6 +1273,12 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_stand_in_by_hands_fix_names_its_declaration()
+    {
+        Assert.Contains("[StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action", Fix("LEVEE020", "registers a stand-in by hand"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_deliverys_fixes_name_their_conventional_shapes()
     {
         Assert.Contains("[Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction]", Fix("LEVEE208"), StringComparison.Ordinal);

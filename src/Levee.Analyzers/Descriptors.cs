@@ -215,6 +215,10 @@ internal static class Descriptors
         "LEVEE020", "The catalog is the generator's",
         "{0} binds settings by hand, where nothing holds the record to its keys or checks them as the Host starts. Fix: mark the sealed record [Settings(\"<YourSection>\")] and let its project's generated registration bind it; whatever needs it takes it by constructor");
 
+    public static readonly DiagnosticDescriptor StandInByHand = Rule(
+        "LEVEE020", "The catalog is the generator's",
+        "{0} registers a stand-in by hand, where nothing holds it to answering every action of its provider's, or to the provider it names. Fix: declare it beside the provider, [StandIn(typeof(<YourApi>))] internal sealed class <YourApi>StandIn : I<YourApi>StandIn, a member per action, and let its project's generated registration add it");
+
     public static readonly DiagnosticDescriptor ByName = Rule(
         "LEVEE020", "The catalog is the generator's",
         "{0}: a surface of the app's own that sends operations by name, beside Levee's, holds none of what Levee's does (the strict wire, the catalog's refusals, problem responses, rechecks). Fix: MapLeveeOperations (HTTP) and WithLeveeOperations (MCP) are the by-name surface; an API of the app's own design is a Projection project, its routes typed, each sending its operation through the Dispatcher");
