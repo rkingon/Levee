@@ -81,7 +81,7 @@ public sealed partial class IdentityHostTests
             misdiscovered = await Record.ExceptionAsync(async () => { using var _ = await ChallengeAsync(http, legacy); });
         }
         var reachedMisdiscovered = ProviderNet.Reached.Skip(reachedBefore).ToList();
-        (tenants.MetadataIssuer, tenants.TokenAt) = (null, null);
+        tenants.TokenAt = null;
         // Its discovery as it was, its tokens naming another issuer, for the same key: never the old account's.
         (tenants.MetadataIssuer, tenants.TokenIssuer) = (tenants.Authority, "https://elsewhere.test/");
         Exception? drifted;
