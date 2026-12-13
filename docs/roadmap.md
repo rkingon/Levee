@@ -3,3 +3,27 @@
 What's planned for the next releases; each item becomes a decision in `docs/decisions/` once it ships. A release's
 section leaves once it ships: what shipped is in [the changelog](../CHANGELOG.md), its earlier releases in
 [docs/changelog](https://github.com/rkingon/Levee/tree/main/docs/changelog), and the decisions.
+
+## 0.15.0
+
+Hardening before a release candidate, and the docs written for who reads them: isolation that holds by construction
+everywhere, what 0.14's trials and review left, and an agent's way in that grows with Levee.
+
+- **A scope key compared exactly in every isolation,** with the upgrade that moves installed policies
+  ([its decision](decisions/scope-keys-compared-exactly-in-every-isolation.md)).
+- **A guest kept when the sign-in it promotes into is refused**
+  ([its decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
+- **A return address judged local as the browser reads it,** never a 500
+  ([its decision](decisions/a-return-address-the-browser-reads-as-local.md)).
+- **A provider id another tenant holds, answered by its own code**
+  ([its decision](decisions/a-provider-id-another-tenant-holds-answered-by-its-code.md)).
+- **A queue's readiness from its own status,** Oxbow answering for this replica
+  ([its decision](decisions/a-queues-readiness-from-its-own-status.md)).
+- **The docs written for the agent that writes the app:** for each need, the shape an agent writes and what a reviewer
+  needn't check ([its decision](decisions/the-docs-written-for-the-agent-that-writes-the-app.md)).
+- **The brief grown without a ceiling:** a short index read first, each need's entry fetched when reached for
+  ([its decision](decisions/the-brief-grows-without-a-ceiling.md)).
+- **The README and the front page say who Levee is for, and show what it holds:** built for agents, governed by
+  architecture, each guarantee with how it's held ([its decision](decisions/the-docs-front-page-says-who-it-is-for.md)).
+- **An Examples test's schema made as the app makes it**
+  ([its decision](decisions/an-examples-test-schema-made-as-the-app-makes-it.md)).
