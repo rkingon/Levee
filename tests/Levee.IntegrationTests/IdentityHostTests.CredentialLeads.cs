@@ -87,6 +87,9 @@ public sealed partial class IdentityHostTests
         Assert.Contains(PostgresChecks.CredentialLeadsDiffer.Format(Moved.Declared(), "public", Sample.Adapters.SampleCredentials.Leads.Declared()),
             differ.Message, StringComparison.Ordinal);
         Assert.Contains($"migrationBuilder.Sql(LeveeSchema.CredentialLeads({Moved.Declared()}, \"public\"))", differ.Message, StringComparison.Ordinal);
+        // A Tool writing a copy of its own puts the old ones back on every run: following the Fix never loops.
+        Assert.Contains("where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own",
+            differ.Message, StringComparison.Ordinal);
 
         // Retired in another order is the same leads.
         await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads
@@ -249,7 +252,7 @@ public sealed partial class IdentityHostTests
         {
             var keys = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new IssueUndeclaredCredential("acme:live", Key: true), ada, Ct)).Value;
             Assert.Equal(CredentialLeadChecks.Undeclared.Format("IApiKeys", "api_key", "ApiKeys"), keys);
-            Assert.Contains("o.CredentialLeads(new CredentialLeads { ApiKeys = new(\"<your-lead>_\") })", keys, StringComparison.Ordinal);
+            Assert.Contains("o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { ApiKeys = new(\"<your-lead>_\") }", keys, StringComparison.Ordinal);
             Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))", keys, StringComparison.Ordinal);
         }
 
@@ -259,7 +262,7 @@ public sealed partial class IdentityHostTests
         {
             var clients = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new IssueUndeclaredCredential("acme:live", Key: false), ada, Ct)).Value;
             Assert.Equal(CredentialLeadChecks.Undeclared.Format("IRegisteredClients", "registered_client", "RegisteredClients"), clients);
-            Assert.Contains("o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\") })", clients, StringComparison.Ordinal);
+            Assert.Contains("o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"<your-lead>_\") }", clients, StringComparison.Ordinal);
             Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))", clients, StringComparison.Ordinal);
         }
         Assert.Equal(0L, await OwnerScalarAsync(db, "select (select count(*) from levee_api_key) + (select count(*) from levee_registered_client)"));

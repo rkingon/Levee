@@ -1491,7 +1491,10 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   failure page's fallback) is `/_levee/sign-in` unless the app names its own, `AddLeveeSignIn(builder.Configuration, o =>
   o.SignInPath = "/login")`, under the web's path base; `MapLeveeSignIn` maps it there, so it's answered by construction,
   and a path the web answers already (the provider's callbacks, Levee's own) is refused as it maps. A person signed in goes
-  straight back; a guest signs in from it, carrying what it made. An app's own route may still challenge itself
+  straight back to its `returnUrl`; a guest signs in from it, carrying what it made. A `returnUrl` that isn't a
+  root-relative path of the web's own (another host, `//`, `/\`, `~/`, a control character) is the web's root, `/`, never
+  refused: it's the caller's input, and a link carrying a bad one still signs in
+  ([the decision](decisions/a-return-address-the-browser-reads-as-local.md)). An app's own route may still challenge itself
   (`Results.Challenge(...)`) ([the decision](decisions/the-apps-sign-in-path.md)).
 - **A guest is made on the web's server.** The first time a visitor does something that needs a caller (the funnel's first
   answer), the endpoint calls `await HttpContext.SignInAsGuestAsync(ct)`: the web asks the provider for a guest with its own
@@ -1525,16 +1528,17 @@ app.MapPost("/try", async (HttpContext http, LeveeClient platform, TimeProvider 
 
 - **Or a guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
   provider makes a guest on its own page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
-  `returnUrl` that isn't a path of the web's own is refused, 400; someone already signed in stays who they are. An
+  `returnUrl` that isn't a path of the web's own is its root, `/`, as at the sign-in path; someone already signed in stays
+  who they are. An
   endpoint of the app's own returns `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so
   it's the endpoint's result, never awaited ahead of a result of the endpoint's own.
 - **A link's guest has a way back, a link too.** A guest's page links to `GET /_levee/guest/link?returnUrl=/<your-path>`
   (`LeveeSignIn.GuestLinkPath`): the provider's page makes the guest a link back to itself, for another device or a cleared
-  cookie ([Sign-in](sign-in.md#guests)). Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
+  cookie ([Sign-in](sign-in.md#guests)), and comes back to the path, or to `/` for one that isn't the web's own. Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
   replaces the session's guest, and none is started where there's none to take; a person's session stays theirs.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`
   (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
-  as the same person), then back to `returnUrl`, a path of the web's own (else 400); a guest the web made, or no one, goes
+  as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest the web made, or no one, goes
   straight back; htmx is answered `HX-Redirect`; under Development's sign-in its cookie is cleared. The result checks no
   antiforgery token itself; the web checks it on the app's endpoint as on any post ([Antiforgery](#antiforgery)), so a
   form posting to it carries the page's (`<AntiforgeryToken />`, or htmx's header). An endpoint that signs out whoever
@@ -1602,7 +1606,7 @@ public static async Task SignInAsync(HttpRequestMessage request, IServiceProvide
   credentials and registers no sign-in.
 
 **Held:** an http provider outside Development refuses the first sign-in; its sign-out checks the page's antiforgery
-token, and a `returnUrl` that isn't a path of the web's own is never followed; a session whose refresh is refused ends,
+token, and a `returnUrl` that isn't a path of the web's own is never followed, on any path that takes one: it's `/`; a session whose refresh is refused ends,
 its cookie cleared, before anything of the app's runs. No web decides who anyone is: the Host makes the principal from
 the token ([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)). **You decide:**
 the provider and the web's client (`Identity:Authority`, `ClientId`, `ClientSecret`), the sign-in path, whether and

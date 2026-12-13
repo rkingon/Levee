@@ -69,9 +69,9 @@ public static partial class LeveeSchema
 
     /// <summary>
     /// Writes <paramref name="leads"/> as the app's credential leads, in place of what was there: run by the schema's owner after
-    /// <see cref="Create"/> or <see cref="Upgrade"/>, in a migration (<c>migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))</c>,
-    /// the leads written there as literals) or a Tool, with the leads the app declares (<c>o.CredentialLeads(...)</c>), whose
-    /// Host doesn't start where they differ. Refused, in a transaction at read committed, while a client Levee made is under a
+    /// <see cref="Create"/> or <see cref="Upgrade"/>, by a Tool after its migrations, from the one declaration the Host composes
+    /// with (<c>o.CredentialLeads(...)</c>), or in a migration (<c>migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))</c>, the
+    /// leads written there as literals); the Host doesn't start where they differ. Refused, in a transaction at read committed, while a client Levee made is under a
     /// registered client's lead these drop, or a live key under a key's (keep it in <see cref="CredentialLead.Retired"/>), or an
     /// adopted client's id, in any schema of the database, starts with one of them. Safe to run again.
     /// </summary>

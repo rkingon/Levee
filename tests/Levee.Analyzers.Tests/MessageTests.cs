@@ -1195,6 +1195,18 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void An_isolation_given_a_type_no_key_is_moves_out_of_the_migration_that_made_the_column()
+    {
+        var fix = Fix("LEVEE189");
+
+        Assert.StartsWith("Fix: drop it, {0}(\"<your_table>\", \"<YourScopeColumn>\")", fix, StringComparison.Ordinal);
+        Assert.Contains("Where the column is of a type no key is (numeric), it moves first: take the call out of this migration", fix, StringComparison.Ordinal);
+        Assert.Contains("drop Levee's policy on the table if one exists, alter the column to bigint where every owner is a whole number in its range, "
+            + "else to text, one spelling per owner, then the call", fix, StringComparison.Ordinal);
+        Assert.Contains("so a new database replaying this one never installs on the old type", fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_modules_model_and_its_mapping_name_their_conventional_shapes()
     {
         Assert.Contains("[ModuleModel] internal static void {2}(ModelBuilder modelBuilder)", Fix("LEVEE185"), StringComparison.Ordinal);

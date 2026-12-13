@@ -339,7 +339,8 @@ public static partial class LeveeSchema
               if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname in ('{{partitionColumn}}', '{{parentColumn}}')
                          and a.atttypid not in ({{KeyTypeList}})) then
                 raise exception '%''s {{partitionColumn}} and {{parentColumn}} must each hold a key in one spelling', v_table
-                  using hint = 'Fix: text, varchar, uuid, smallint, integer or bigint: the mapping holds each as its own text.';
+                  using hint = 'Fix: text, varchar, uuid, smallint, integer or bigint: the mapping holds each as its own text. An earlier migration replayed on a new '
+                    || 'database: its call moves to the migration that moves the columns, after the move.';
               end if;
               if not exists (select 1 from pg_catalog.pg_index i
                              where i.indrelid = v_table and i.indisunique and i.indnatts = 1 and i.indpred is null

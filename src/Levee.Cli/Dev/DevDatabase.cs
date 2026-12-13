@@ -147,8 +147,15 @@ internal static partial class DevDatabase
         var owned = string.Concat(tools.SelectMany(Owned).Select(File.ReadAllText));
         var sources = projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f)))).ToList();
         var composing = Files.ProjectsOf(root, "Composition").Concat(Files.ProjectsOf(root, "Host")).ToHashSet(StringComparer.Ordinal);
-        // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it.
-        var leads = ComposedLeads.Read(sources.Where(f => composing.Contains(f.Project)).Select(f => f.Text));
+        // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it; what
+        // it names may be declared in a project it references.
+        var leads = composing.Any(p => Referenced([p]).Any(r => CompilesOtherwise(r, root))) ? (Leads: (Levee.CredentialLeads?)null, Conditional: false)
+            : ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
+            {
+                var reached = Referenced([p]);
+                return new ComposedLeads.Composer([.. sources.Where(f => f.Project == p).Select(f => f.Text)],
+                    [.. sources.Where(f => f.Project != p && reached.Contains(f.Project)).Select(f => f.Text)]);
+            }));
         return new(Path.GetFileNameWithoutExtension(solution),
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
             tools,
@@ -173,8 +180,64 @@ internal static partial class DevDatabase
             LeadsConditional: leads.Conditional);
     }
 
+    private static readonly string[] BuildFiles = ["Directory.Build.props", "Directory.Build.targets"];
+
+    /// <summary>
+    /// Whether <paramref name="project"/> compiles anything but the sources under it (a <c>Compile</c> item removed, linked or
+    /// added, or the defaults turned off), in its file or a <c>Directory.Build</c> file above it up to <paramref name="root"/>: dev
+    /// reads its directory, so it reads no leads through such a project rather than the wrong ones.
+    /// </summary>
+    private static bool CompilesOtherwise(string project, string root)
+    {
+        var top = Path.GetFullPath(root);
+        IEnumerable<string> Files()
+        {
+            yield return project;
+            for (var dir = Path.GetDirectoryName(project); dir is not null && dir.StartsWith(top, StringComparison.Ordinal); dir = Path.GetDirectoryName(dir))
+            {
+                foreach (var build in BuildFiles.Select(f => Path.Combine(dir, f)).Where(File.Exists))
+                {
+                    yield return build;
+                }
+            }
+        }
+        return File.Exists(project) && Files().Select(File.ReadAllText)
+            .Any(text => text.Contains("<Compile ", StringComparison.Ordinal) || text.Contains("EnableDefaultCompileItems", StringComparison.Ordinal));
+    }
+
     /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>
     internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources).Leads;
+
+    /// <summary>
+    /// The projects <paramref name="project"/> compiles against: a reference that's built only (<c>ReferenceOutputAssembly</c>
+    /// false) is none, and one under a condition, which may be off, is left out rather than guessed.
+    /// </summary>
+    private static IEnumerable<string> Compiled(string project) =>
+        System.Xml.Linq.XDocument.Load(project).Descendants()
+            .Where(e => e.Name.LocalName == "ProjectReference" && e.AncestorsAndSelf().All(a => a.Attribute("Condition") is null)
+                && !string.Equals((string?)e.Attribute("ReferenceOutputAssembly") ?? e.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly")?.Value,
+                    "false", StringComparison.OrdinalIgnoreCase))
+            .Select(e => (string?)e.Attribute("Include"))
+            .OfType<string>()
+            .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include.Replace('\\', Path.DirectorySeparatorChar))));
+
+    /// <summary><paramref name="projects"/> and every project they reference, directly or through another, by full path.</summary>
+    private static HashSet<string> Referenced(IEnumerable<string> projects)
+    {
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var next = new Queue<string>(projects);
+        while (next.TryDequeue(out var project))
+        {
+            if (reached.Add(project) && File.Exists(project))
+            {
+                foreach (var reference in Compiled(project))
+                {
+                    next.Enqueue(reference);
+                }
+            }
+        }
+        return reached;
+    }
 
     private static bool InstallsJobs(string code) =>
         code.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal) || code.Contains("LeveeJobsSchema.Create(", StringComparison.Ordinal);

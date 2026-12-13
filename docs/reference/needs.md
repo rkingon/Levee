@@ -31,7 +31,7 @@ what's still missing as Levee's gap.
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
-- [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `o.CredentialLeads(...)`, and `LeveeSchema.CredentialLeads(...)` in a migration
+- [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(...)`
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job a later write makes pointless (a newer request, an undo, a stop)](#a-job-a-later-write-makes-pointless-a-newer-request-an-undo-a-stop) → `IJobs.CancelAsync(jobId, ct)` from the write
@@ -163,7 +163,7 @@ what's still missing as Levee's gap.
 
 ### A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix
 
-- `CredentialLeads`: o.CredentialLeads(new CredentialLeads { RegisteredClients = new("&lt;yourapp>_"), ThirdPartyClients = new("&lt;yourapp>c_"), ApiKeys = new("&lt;yourapp>k_") }) where the app composes, and the same leads in an owner's migration: migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)). A lead moved off stays in Retired. ([Sign-in: Your credentials' prefix](../sign-in.md#your-credentials-prefix))
+- `CredentialLeads`: Declared once, in Contracts as levee new writes it: public static class &lt;YourApp>Credentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("&lt;yourapp>_"), ThirdPartyClients = new("&lt;yourapp>c_"), ApiKeys = new("&lt;yourapp>k_") }; }. The app composes with it, o.CredentialLeads(&lt;YourApp>Credentials.Leads); the Tool writes it after migrating, every run, LeveeSchema.CredentialLeads(&lt;YourApp>Credentials.Leads), and the pipeline fixture the same (an app whose migrations write the leads instead writes them as literals in a migration per change). Moving off a lead is an edit there: new("&lt;new>_", "&lt;old>_"), the old one retired. ([Sign-in: Your credentials' prefix](../sign-in.md#your-credentials-prefix))
 
 ### A fact no operation says (a trial converted, a quota crossed)
 

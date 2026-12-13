@@ -165,6 +165,7 @@ internal static partial class NewApp
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.Hosting;
                 using {{name}}.Adapters;
+                using {{name}}.Contracts;
 
                 // Run as the database's owner (Postgres:Logins:owner), never the app's role: it creates and alters what the app's role
                 // may only use. Its host gives it the settings and the environment: verified TLS everywhere but Development. Its content
@@ -176,8 +177,9 @@ internal static partial class NewApp
                 {
                     await db.Database.MigrateAsync();
                 }
-                // The prefixes of the credentials the app hands out, as its Host declares them, which doesn't start where they differ.
-                await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Leads(name)}})))
+                // The prefixes of the credentials the app hands out, from the declaration the Host composes with, every run: moving a
+                // lead is an edit there alone, and the Host doesn't start where the database's differ.
+                await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Credentials(name)}}.Leads)))
                 {
                     await leads.ExecuteNonQueryAsync();
                 }
@@ -199,6 +201,7 @@ internal static partial class NewApp
             "Npgsql",
             .. shape.Jobs ? ["Oxbow"] : Array.Empty<string>(),
             $"{name}.Adapters",
+            $"{name}.Contracts",
         ],
         (services, configuration, environment, indent) => string.Join("\n", ((string[])
         [
@@ -210,10 +213,9 @@ internal static partial class NewApp
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
             "// A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access",
             "// words it grants, the first the top one, which no change leaves a tenant without. The prefixes of the credentials it",
-            "// hands out (API keys, clients) are its own: the owner writes the same into the database, and the Host doesn't start",
-            "// where they differ. A lead it moves off stays retired, new(\"<new>_\", \"<old>_\"), so what it issued keeps working.",
+            $"// hands out (API keys, clients) are its own, declared once in {NewApp.Credentials(name)}.",
             $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
-            $"    .CredentialLeads({NewApp.Leads(name)}));",
+            $"    .CredentialLeads({NewApp.Credentials(name)}.Leads));",
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",

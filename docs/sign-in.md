@@ -1043,8 +1043,9 @@ await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deploymen
 ```
 <!-- end-snippet -->
 
-**Signing in keeps what it made.** The person signs in at the provider as anyone does, asked afresh (`prompt=login`, so a
-person the provider already had signed in on a shared computer never takes a visitor's work). Before the web writes their
+**Signing in keeps what it made.** The person signs in at the provider as anyone does, asked afresh, so a person the
+provider already had signed in on a shared computer never takes a visitor's work: the web's challenge carries
+`prompt=login`, and the provider's sign-in page, once answered, returns to the authorization without it. Before the web writes their
 cookie, it asks the provider, server-to-server (`connect/guest/merge`), to merge the guest into them, proving both: the
 guest's token it alone holds, and the person's, issued to it for a sign-in made after its challenge began. The app's
 operation `Guests(...)` names is sent once, in the guest's partition, as the system, with the member's subject, and the
@@ -2438,7 +2439,8 @@ steps, in this order, each building and its tests passing:
    (`WebClientAsync`, its id and secret in the Tool's settings; `guests: true` for a web that makes its guests on its
    server, [Guests](#guests)) ([You write](#you-write), [Clients](#clients)), once it knows the web's URL
    (`Levee:Webs:<Web>`, which `dotnet levee dev` sets when it knows it). The
-   scaffold's Tool migrates the app alone and leaves the rest to `dotnet levee dev`; a production deploy's Tool also makes
+   scaffold's Tool migrates the app and writes its [credential leads](#your-credentials-prefix), and leaves the rest to
+   `dotnet levee dev`; a production deploy's Tool also makes
    the roles, the queue's tables and the runtime roles' grants (`LeveeSchema.Roles`, `LeveeJobsSchema.Create`,
    `LeveeSchema.Grants`, `LeveeJobsSchema.Grants`; `LeveeJobsSchema` is `Levee.Oxbow`'s, which the Tool then references),
    as [the Tool, whole](postgres.md#the-tool-whole) does, in [the owner's order](postgres.md#setup-as-the-owner).
@@ -2563,9 +2565,17 @@ private static CredentialLeads Leads { get; } = new CredentialLeads
 ```
 <!-- end-snippet -->
 
-`o.CredentialLeads(Leads)` beside `Membership`. The owner writes the same leads into the database, in a migration of their
-own, after Levee's schema and before its grants run again; the database registers a client under them, and the Host
-doesn't start where its leads differ from what's written there:
+`o.CredentialLeads(Leads)` beside `Membership`. That declaration is the one place the leads live. The owner writes the same
+into the database after migrating, before the grants run again; the database registers a client under them, and the Host
+doesn't start where its leads differ from what's written there.
+
+`levee new` declares them once, from the app's name (`acme_`, `acmec_`, `acmek_`): `AcmeCredentials.Leads` in the
+Contracts project, since a Host that composes itself reads nothing of an Adapter's. The composition passes it, the Tool
+writes it after its migrations on every run, `LeveeSchema.CredentialLeads(AcmeCredentials.Leads)`, and the pipeline
+fixture writes it as the Tool does. Nothing else holds the leads: a second copy, in the Tool or a test, puts back what it
+says on every run, and the Host doesn't start. An app may have its migrations write them instead, its Tool none (these
+docs' examples do): a migration of their own, each lead written there as it is, never read from the composition, since a
+migration is what the database was at its time, and a later change of the leads is a migration of its own:
 
 <!-- snippet: credential-leads-migration -->
 ```csharp
@@ -2582,21 +2592,23 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 ```
 <!-- end-snippet -->
 
-`levee new` writes both from the app's name (`acme_`, `acmec_`, `acmek_`), and `dotnet levee dev` writes the leads an app
-declares where neither its migrations nor its Tool do; `dotnet levee db leads` prints the owner's SQL that writes them.
-Both read the composition's declaration alone (written in the call or in the property it names, each lead a plain
-literal, in the lambda `AddLeveeOperations` is passed), never a migration's, and write nothing where they can't read it
-whole, nor where it's declared on a condition (`if (builder.Environment.IsDevelopment())`, `#if`, an earlier `return`): the
-database holds one set of leads, the same however the Host runs.
+`dotnet levee dev` writes the leads an app declares where neither its migrations nor its Tool do; `dotnet levee db leads`
+prints the owner's SQL that writes them. Both read the composition's declaration alone (written in the call, or in the
+property it names, declared in its project or one it references, each lead a plain literal, in the lambda
+`AddLeveeOperations` is passed), never a migration's, and write nothing where they can't read it whole, nor where it's
+declared on a condition (`if (builder.Environment.IsDevelopment())`, `#if`, an earlier `return`): the database holds one
+set of leads, the same however the Host runs. A scaffold with no Tool keeps its fixture's write only until a migration
+writes the leads: then it goes, so a migration missing fails the pipeline tests as it would the Host's start.
 
 - **What carries it:** an API key is `<keys' lead><public id>_<secret>`; a registered client's id is `<clients' lead><public id>`
   and its secret `<clients' lead><secret>`; a client a third party registers at `connect/register` is `<third parties' lead><id>`.
   A public id is 16 of `abcdefghijkmnpqrstuvwxyz23456789`; a secret 43 of base64url.
 - **A lead:** 3 to 16 of `a-z`, `0-9` and `_`, a letter first and `_` last; none another kind's, nor the start of
   another's, retired ones included.
-- **Moving off one:** the new lead issued, the old one retired, `new("acmenext_", "acme_")`, in the composition and a
-  migration of its own: one deploy. A Host still on the leads before isn't restarted while the deploy rolls (it doesn't
-  start), and reads nothing under the new lead until it's replaced. A lead a client was made under stays retired for good:
+- **Moving off one:** the new lead issued, the old one retired, `new("acmenext_", "acme_")`, in the one declaration: one
+  deploy, whose Tool writes it before the Hosts roll (where the app's migrations write them, the same leads in a migration
+  of its own too). A Host still on the leads before isn't restarted while the deploy rolls (it doesn't start), and reads
+  nothing under the new lead until it's replaced. A lead a client was made under stays retired for good:
   the owner's write refuses to drop it, the client revoked or not, so its id is never read as another's. A key is read
   under the lead it was issued under alone, kept on its row: its public id and secret under another lead the app lists
   are no key, and the owner's write refuses to drop a lead a live key was issued under (revoked or expired, it may go).

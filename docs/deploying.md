@@ -156,7 +156,12 @@ column is under a nondeterministic collation moves to a deterministic one. Its m
 none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
 installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). A policy
 under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
-place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first. A key
+place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first:
+Levee's policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else
+`text`, one spelling per owner), then the installer; for a parent's rows, its mapping's column and every table that reads
+it move before any installer runs, and `EnableScopeParents` follows once. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
+new database replaying every migration (a pipeline test's, a new developer's) installs nothing on the old type before
+the later one moves it; the upgraded database ran them long ago and is unchanged by the edit. A key
 is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
 rows: `Guid.ToString()`, an integer's digits, text as stored.
 
@@ -170,9 +175,9 @@ from the moment the Tool commits. In order:
    leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
    processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
    which the upgrade lists nowhere: the leads keep each retired behind the app's own,
-   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, written in a migration of their own,
-   `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`, and declared the same where the app composes,
-   `o.CredentialLeads(...)` ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
+   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
+   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
+   their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
 3. **Then start 0.15:** its Hosts and workers, each checked as it starts.

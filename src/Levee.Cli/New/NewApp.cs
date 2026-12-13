@@ -368,6 +368,12 @@ internal static partial class NewApp
         return $"new CredentialLeads {{ RegisteredClients = new(\"{stem}_\"), ThirdPartyClients = new(\"{stem}c_\"), ApiKeys = new(\"{stem}k_\") }}";
     }
 
+    /// <summary>
+    /// The Contracts class whose <c>Leads</c> declares the app's credential leads once, for the Host, the Tool and the tests: Contracts,
+    /// since a Host composing itself may read nothing of an Adapter's (LEVEE013).
+    /// </summary>
+    internal static string Credentials(string name) => $"{name.Replace(".", "", StringComparison.Ordinal)}Credentials";
+
     internal static Dictionary<string, string> Templates(string name, string version, string? packageSource, NewAppShape? shape = null)
     {
         shape ??= new NewAppShape();
@@ -528,6 +534,23 @@ internal static partial class NewApp
                 """,
 
             [$"src/{name}.Contracts/{name}.Contracts.csproj"] = Project("Contracts"),
+            [$"src/{name}.Contracts/{Credentials(name)}.cs"] = $$"""
+                using Levee;
+
+                namespace {{name}}.Contracts;
+
+                /// <summary>
+                /// The prefixes of the credentials the app hands out (API keys, clients), what a client sees on each, declared once: the
+                /// Host composes with them, and the owner writes the same into the database, so they never differ. A lead the app moves
+                /// off stays retired behind the new one, new("next_", "prior_"), so what it issued keeps working.
+                /// </summary>
+                public static class {{Credentials(name)}}
+                {
+                    public static CredentialLeads Leads { get; } = {{Leads(name)}};
+                }
+
+                """,
+
             [$"src/{name}.Contracts/Health/Ping.cs"] = $$"""
                 using Levee;
 
@@ -640,6 +663,7 @@ internal static partial class NewApp
                 using Microsoft.Extensions.Logging;
                 using Npgsql;
                 using {{name}}.Adapters;
+                using {{name}}.Contracts;
                 using {{name}}.Host;
                 using {{name}}.PipelineTests;
 
@@ -690,8 +714,9 @@ internal static partial class NewApp
                                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                                 await db.Database.MigrateAsync(ct);
                             },
-                            // The app's credential leads, as the owner writes them: the Host doesn't start where they differ.
-                            Sql = LeveeSchema.CredentialLeads({{Leads(name)}}),{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            {{(shape.Tool ? "// The app's credential leads, as its Tool writes them after migrating: the declaration the Host composes with."
+                                : "// The app's credential leads, the declaration the Host composes with, as dev writes them until a migration of the\n            // app's does; then this goes, so a migration missing fails here as the Host's start would.")}}
+                            Sql = LeveeSchema.CredentialLeads({{Credentials(name)}}.Leads),{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>

@@ -374,6 +374,68 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = new(\"acmek_\"), RegisteredClients = Clients }"]));
     }
 
+    [Theory]
+    [InlineData("referenced", "acme_ acmek_")]
+    [InlineData("named whole", "acme_ acmek_")]
+    [InlineData("unreferenced", null)]
+    [InlineData("not imported", null)]
+    [InlineData("another Host's", null)]
+    [InlineData("aliased", null)]
+    [InlineData("imported under #if", null)]
+    [InlineData("built only", null)]
+    [InlineData("under a condition", null)]
+    [InlineData("aliased in its namespace", null)]
+    [InlineData("its file removed from the compile", null)]
+    public void Leads_the_composition_names_are_read_where_its_own_compile_finds_them_and_nowhere_else(string shape, string? read)
+    {
+        var root = Path.Combine(_dir, shape.Replace(' ', '-').Replace("'", "", StringComparison.Ordinal));
+        void Write(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, path))!);
+            File.WriteAllText(Path.Combine(root, path), text);
+        }
+        var reference = shape switch
+        {
+            "built only" => "<ItemGroup><ProjectReference Include=\"../Acme.Contracts/Acme.Contracts.csproj\" ReferenceOutputAssembly=\"false\" /></ItemGroup>",
+            "under a condition" => "<ItemGroup Condition=\"'$(Configuration)' == 'Never'\"><ProjectReference Include=\"../Acme.Contracts/Acme.Contracts.csproj\" /></ItemGroup>",
+            _ => "<ItemGroup><ProjectReference Include=\"../Acme.Contracts/Acme.Contracts.csproj\" /></ItemGroup>",
+        };
+        Write("Acme.slnx", "<Solution><Project Path=\"src/Acme.Host/Acme.Host.csproj\" /><Project Path=\"src/Acme.Admin/Acme.Admin.csproj\" />"
+            + "<Project Path=\"src/Acme.Contracts/Acme.Contracts.csproj\" /><Project Path=\"src/Acme.Other/Acme.Other.csproj\" /></Solution>");
+        Write("src/Acme.Host/Acme.Host.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup>"
+            + (shape is "unreferenced" or "another Host's" ? "" : reference) + "</Project>");
+        Write("src/Acme.Host/Program.cs", shape switch
+            {
+                "not imported" => "using Vendor;\n",
+                // The compiler takes the alias's type; dev follows no alias, so it reads nothing.
+                "aliased" => "using Acme.Contracts;\nusing AcmeCredentials = Vendor.Settings;\n",
+                "imported under #if" => "#if NEVER\nusing Acme.Contracts;\n#endif\n",
+                "aliased in its namespace" => "using Acme.Contracts;\nnamespace Acme.Host\n{\nusing AcmeCredentials = Vendor.Settings;\n",
+                _ => "using Acme.Contracts;\n",
+            }
+            + "builder.Services.AddLeveeOperations(builder.Configuration, o => o.CredentialLeads("
+            + (shape == "named whole" ? "Acme.Contracts.AcmeCredentials" : "AcmeCredentials") + ".Leads));"
+            + (shape == "aliased in its namespace" ? "\n}" : ""));
+        // A second Host that composes with no leads of its own, and reaches the holder the first doesn't.
+        Write("src/Acme.Admin/Acme.Admin.csproj", "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><LeveeRole>Host</LeveeRole></PropertyGroup>"
+            + (shape == "another Host's" ? reference : "") + "</Project>");
+        Write("src/Acme.Admin/Program.cs", "var builder = WebApplication.CreateBuilder(args);");
+        // The compiler reads what the project's items say, which may not be the file under it dev would read.
+        Write("src/Acme.Contracts/Acme.Contracts.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><LeveeRole>Contracts</LeveeRole></PropertyGroup>"
+            + (shape == "its file removed from the compile" ? "<ItemGroup><Compile Remove=\"AcmeCredentials.cs\" /><Compile Include=\"../Shared/AcmeCredentials.cs\" /></ItemGroup>" : "")
+            + "</Project>");
+        Write("src/Acme.Contracts/AcmeCredentials.cs", "namespace Acme.Contracts;\n"
+            + "public static class AcmeCredentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"acme_\"), ApiKeys = new(\"acmek_\") }; }");
+        // The same name in a project no Host reaches is no declaration of theirs.
+        Write("src/Acme.Other/Acme.Other.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+        Write("src/Acme.Other/AcmeCredentials.cs", "namespace Acme.Contracts;\n"
+            + "public static class AcmeCredentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"other_\") }; }");
+
+        var leads = DevDatabase.Read(root).Leads;
+
+        Assert.Equal(read, leads is null ? null : $"{leads.RegisteredClients!.Current} {leads.ApiKeys!.Current}");
+    }
+
     [Fact]
     public void A_migration_whose_Up_writes_the_leads_apart_from_its_attribute_is_the_owners_writing_them()
     {

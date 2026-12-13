@@ -20,13 +20,13 @@ internal static partial class Db
                     throw new CliException("The app's composition declares its credential leads on a condition (#if, a branch, a loop, ?, &&, a catch, an earlier "
                         + "return), so they depend on how the Host runs, while the database holds one set and a Host with others doesn't start; db leads prints "
                         + "none rather than one environment's. Fix: declare them unconditionally, the same in every environment, in the lambda AddLeveeOperations "
-                        + "is passed: o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }).");
+                        + "is passed: o.CredentialLeads(<YourApp>Credentials.Leads).");
                 }
                 var leads = app.Leads
                     ?? throw new CliException("The app's composition declares no credential leads dev can read, so it prints none rather than a guess: one "
-                        + "o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }) in AddLeveeOperations where it composes, each lead a plain literal "
-                        + "(a migration's LeveeSchema.CredentialLeads is never read as the app's). Fix: declare them so, or write them in an owner's migration, "
-                        + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).");
+                        + "o.CredentialLeads(<YourApp>Credentials.Leads) in AddLeveeOperations where it composes, its property in a project the composition references, or the leads "
+                        + "in the call, each a plain literal (a migration's LeveeSchema.CredentialLeads is never read as the app's). Fix: declare them so, or write "
+                        + "them in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).");
                 try
                 {
                     output.WriteLine(LeveeSchema.CredentialLeads(leads, schema));

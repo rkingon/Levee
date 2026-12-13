@@ -98,7 +98,7 @@ public static partial class LeveeSignIn
     /// as does a browser with no one signed in). It's the app's decision on its own check, after the sign-in callback's landing
     /// page finds someone it doesn't sign in (a verified person with no household, say); it checks no antiforgery token, so the
     /// endpoint that returns it is the app's to protect: a GET a link reaches signs anyone out who follows the link. htmx is
-    /// answered with <c>HX-Redirect</c>. A <paramref name="returnUrl"/> that isn't a path of this web's is refused, 400.
+    /// answered with <c>HX-Redirect</c>. A <paramref name="returnUrl"/> that isn't a path of this web's is its root.
     /// Under Development's sign-in, its cookie is cleared and the browser goes straight back.
     /// </summary>
     public static IResult SignOut(string? returnUrl = null) => new SignOutResult(returnUrl);
@@ -107,11 +107,6 @@ public static partial class LeveeSignIn
     {
         public async Task ExecuteAsync(HttpContext httpContext)
         {
-            if (returnUrl is { Length: > 0 } && !IsLocal(returnUrl))
-            {
-                await Results.BadRequest().ExecuteAsync(httpContext);
-                return;
-            }
             var back = Local(returnUrl);
             IResult ended;
             if (httpContext.RequestServices.GetService<LeveeSignInOptions>() is not null)

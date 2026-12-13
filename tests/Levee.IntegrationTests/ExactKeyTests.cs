@@ -14,7 +14,7 @@ namespace Levee.IntegrationTests;
 /// takes as one) reads and writes none of the other's rows, as the app's role. A child stays held to its root, the start
 /// refuses what compares less exactly, and founding judges a partition by the same key.
 /// </summary>
-public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
+public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixture<PostgresFixture>
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -318,7 +318,7 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
 
         var named = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed by a column whose text isn't one spelling", StringComparison.Ordinal));
 
-        Assert.Contains("weighed.owner numeric (levee_scope): drop policy levee_scope on weighed; alter table weighed alter column owner type bigint using "
+        Assert.Contains("weighed.owner numeric (levee_scope): drop policy if exists levee_scope on weighed; alter table weighed alter column owner type bigint using "
             + "owner::bigint where every value is a whole number in its range (else text, one spelling per owner); "
             + "migrationBuilder.EnableScopeIsolation(\"weighed\", \"owner\")", named, StringComparison.Ordinal);
         Assert.DoesNotContain(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
@@ -352,10 +352,12 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
 
         var named = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed by a column whose text isn't one spelling", StringComparison.Ordinal));
 
-        Assert.Contains("weighed_members.org numeric (levee_parent_read): drop policy levee_parent_read on weighed_members; alter table weighed_members "
+        Assert.Contains("weighed_members.org numeric (levee_parent_read): drop policy if exists levee_parent_read on weighed_members; alter table weighed_members "
             + "alter column org type bigint using org::bigint where every value is a whole number in its range (else text, one spelling per owner), and the "
-            + "parent mapping's parent column, where one is declared, to the same type; migrationBuilder.EnableScopeParentIsolation(\"weighed_members\", \"org\"), "
-            + "then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\") again", named, StringComparison.Ordinal);
+            + "parent mapping's parent column, where one is declared, to the same type, with every other table named here that reads it, each policy dropped and "
+            + "each column moved before any installer runs; migrationBuilder.EnableScopeParentIsolation(\"weighed_members\", \"org\"), then, once for them all, "
+            + "migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\"), each call taken out of the migration "
+            + "that made it before", named, StringComparison.Ordinal);
 
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
             drop policy levee_parent_read on weighed_members;

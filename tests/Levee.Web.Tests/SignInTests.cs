@@ -482,6 +482,41 @@ public sealed partial class SignInTests : IAsyncDisposable
     [InlineData("notes", false)]
     public void A_return_url_is_a_path_of_the_webs_own(string url, bool local) => Assert.Equal(local, LeveeSignIn.IsLocal(url));
 
+    /// <summary>Where the OpenID Connect challenge <paramref name="challenge"/> sends the browser once it's signed in, read from its state.</summary>
+    private string? ComesBackTo(HttpResponseMessage challenge)
+    {
+        var state = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(challenge.Headers.Location!.Query)["state"].ToString();
+        var oidc = _web!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme);
+        return oidc.StateDataFormat.Unprotect(state)?.RedirectUri;
+    }
+
+    public static TheoryData<string> Elsewhere { get; } = new("/\t/evil.test", "~/notes", "//evil.test", "/\\evil.test", "https://evil.test/", "notes");
+
+    [Theory]
+    [MemberData(nameof(Elsewhere))]
+    public async Task A_return_address_that_isnt_the_webs_own_is_its_root_on_every_path_that_takes_one_never_refused(string returnUrl)
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var person = await LeveeWebSession.CookieAsync(_web!.Services, "the-callers-token", ("sub", "ada"), ("levee_caller", "person"));
+        var asked = Uri.EscapeDataString(returnUrl);
+
+        using var signIn = await SendAsync($"{LeveeSignIn.SignInPath}?returnUrl={asked}", cookie: null);
+        using var signedIn = await SendAsync($"{LeveeSignIn.SignInPath}?returnUrl={asked}", person);
+        using var guest = await SendAsync($"{LeveeSignIn.GuestPath}?returnUrl={asked}", cookie: null);
+        using var guestSignedIn = await SendAsync($"{LeveeSignIn.GuestPath}?returnUrl={asked}", person);
+        using var link = await SendAsync($"{LeveeSignIn.GuestLinkPath}?returnUrl={asked}", cookie: null);
+        using var signOut = await SendAsync($"/leave?returnUrl={asked}", cookie: null, method: HttpMethod.Post);
+
+        Assert.Equal("/", ComesBackTo(signIn));
+        Assert.Equal("/", signedIn.Headers.Location!.ToString());
+        Assert.Equal("/", ComesBackTo(guest));
+        Assert.Equal("/", guestSignedIn.Headers.Location!.ToString());
+        Assert.EndsWith("&returnUrl=%2F", link.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("/", signOut.Headers.Location!.ToString());
+        Assert.All(new[] { signIn, signedIn, guest, guestSignedIn, link, signOut }, r => Assert.Equal(HttpStatusCode.Redirect, r.StatusCode));
+    }
+
     [Fact]
     public async Task A_guest_link_starts_a_guest_for_no_one_and_leaves_someone_signed_in_who_they_are()
     {
@@ -495,7 +530,7 @@ public sealed partial class SignInTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, stranger.StatusCode);
         Assert.Contains("levee_guest=1", stranger.Headers.Location!.Query, StringComparison.Ordinal);
         Assert.Equal(("/notes", HttpStatusCode.Redirect), (signedIn.Headers.Location!.ToString(), signedIn.StatusCode));
-        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.Equal("/", ComesBackTo(elsewhere));
     }
 
     [Fact]
@@ -526,7 +561,7 @@ public sealed partial class SignInTests : IAsyncDisposable
 
         Assert.Equal(HttpStatusCode.Redirect, link.StatusCode);
         Assert.EndsWith("/Identity/Account/Guest?client_id=web&returnUrl=%2Fdrafts%3Ftab%3D2", link.Headers.Location!.ToString(), StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.EndsWith("/Identity/Account/Guest?client_id=web&returnUrl=%2F", elsewhere.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

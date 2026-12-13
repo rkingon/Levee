@@ -397,7 +397,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_is_started_by_a_link_back_to_a_path_of_the_webs_own()
+    public async Task A_guest_is_started_by_a_link_back_to_a_path_of_the_webs_own_or_to_its_root()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -411,8 +411,13 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(HttpStatusCode.Redirect, started.StatusCode);
         Assert.Contains("levee_guest=1", started.Headers.Location!.Query, StringComparison.Ordinal);
-        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, protocolRelative.StatusCode);
+        // A return address that isn't the web's own starts the guest all the same, back to the web's root.
+        var state = web.Services.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<OpenIdConnectOptions>>().Get(OpenIdConnectDefaults.AuthenticationScheme).StateDataFormat;
+        foreach (var refused in new[] { elsewhere, protocolRelative })
+        {
+            Assert.Contains("levee_guest=1", refused.Headers.Location!.Query, StringComparison.Ordinal);
+            Assert.Equal("/", state.Unprotect(Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(refused.Headers.Location.Query)["state"])?.RedirectUri);
+        }
     }
 
     [Fact]
