@@ -83,17 +83,24 @@ public sealed partial class IdentityHostTests
         var differ = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, levee: o => o.CredentialLeads(Moved)));
         Assert.Contains(PostgresChecks.CredentialLeadsDiffer.Format(Moved.Declared(), "public", Sample.Adapters.SampleCredentials.Leads.Declared()),
             differ.Message, StringComparison.Ordinal);
-        Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"fresh_\", \"sample_\")",
-            differ.Message, StringComparison.Ordinal);
+        Assert.Contains($"migrationBuilder.Sql(LeveeSchema.CredentialLeads({Moved.Declared()}, \"public\"))", differ.Message, StringComparison.Ordinal);
 
         // Retired in another order is the same leads.
-        await OwnerAsync(db, LeveeSchema.CredentialLeads(Moved));
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads
+        {
+            RegisteredClients = new("fresh_", "sample_", "older_"), ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_"),
+        }));
         await using (await HostAsync(db, levee: o => o.CredentialLeads(new CredentialLeads
         {
-            RegisteredClients = new("fresh_", "sample_"), ThirdPartyClients = new("freshc_", "samplec_"), ApiKeys = new("freshk_", "samplek_"),
+            RegisteredClients = new("fresh_", "older_", "sample_"), ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_"),
         })))
         {
         }
+        // Declared on one side alone, either way, differs.
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("fresh_", "sample_", "older_"), ApiKeys = new("samplek_") }));
+        Assert.Contains("ThirdPartyClients = new(\"samplec_\")", (await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, levee: o => o.CredentialLeads(
+            new CredentialLeads { RegisteredClients = new("fresh_", "older_", "sample_"), ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_") })))).Message,
+            StringComparison.Ordinal);
 
         // A database with none, and a Host reading keys that declares none: each refused, with the declaration it lacks.
         await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads()));
@@ -103,6 +110,30 @@ public sealed partial class IdentityHostTests
         await OwnerAsync(db, "revoke execute on function levee_credential_leads() from app");
         var unread = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db));
         Assert.Contains(PostgresChecks.CredentialLeadsNotInstalled.Format("public"), unread.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lead_that_starts_the_one_a_client_was_made_under_doesnt_keep_it()
+    {
+        var db = await DatabaseAsync();
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        var live = new CredentialLeads { RegisteredClients = new("sample_live_"), ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_") };
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(live));
+        await using (var app = await HostAsync(db, levee: o => o.CredentialLeads(live)))
+        {
+            Assert.StartsWith("sample_live_", (await RegisterAsync(app, ada, "acme:live", "integration")).ClientId, StringComparison.Ordinal);
+        }
+
+        // sample_ starts sample_live_, so the client's id is shaped under neither: it's refused, and so is sample_ beside it.
+        var shorter = await OwnerRefusedAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads
+        {
+            RegisteredClients = new("sample_"), ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_"),
+        }));
+        Assert.Contains("was made under a lead these credential leads drop", shorter.Message, StringComparison.Ordinal);
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads
+        {
+            RegisteredClients = new("fresh_", "sample_live_"), ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_"),
+        }));
     }
 
     [Fact]

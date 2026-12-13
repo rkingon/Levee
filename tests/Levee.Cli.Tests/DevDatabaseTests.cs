@@ -366,6 +366,26 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.Null(leads.ThirdPartyClients);
         Assert.Null(DevDatabase.DeclaredLeads([Declared, Declared.Replace("acme_", "other_", StringComparison.Ordinal)]));
         Assert.Null(DevDatabase.DeclaredLeads(["class A;"]));
+        // The same declaration spelled across lines another way is one.
+        Assert.NotNull(DevDatabase.DeclaredLeads([Declared, Declared.Replace("\n", " ", StringComparison.Ordinal)]));
+        // One dev can't read whole is written by no one but its owner: a constant's lead, or anything besides the kinds.
+        Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = new(Prefix, \"oldk_\") }"]));
+        Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = Keys }"]));
+        Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = new(\"acmek_\"), RegisteredClients = Clients }"]));
+    }
+
+    [Fact]
+    public void A_migration_whose_Up_writes_the_leads_apart_from_its_attribute_is_the_owners_writing_them()
+    {
+        var root = Path.Combine(_dir, "split");
+        Directory.CreateDirectory(Path.Combine(root, "src", "Acme.Adapters", "Migrations"));
+        File.WriteAllText(Path.Combine(root, "Acme.slnx"), "<Solution><Project Path=\"src/Acme.Adapters/Acme.Adapters.csproj\" /></Solution>");
+        File.WriteAllText(Path.Combine(root, "src", "Acme.Adapters", "Acme.Adapters.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+        File.WriteAllText(Path.Combine(root, "src", "Acme.Adapters", "Migrations", "1_Leads.Designer.cs"), "[Migration(\"1_Leads\")] partial class Leads;");
+        File.WriteAllText(Path.Combine(root, "src", "Acme.Adapters", "Migrations", "1_Leads.cs"),
+            "partial class Leads { protected override void Up(MigrationBuilder b) => b.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new(\"acmek_\") })); }");
+
+        Assert.True(DevDatabase.Read(root).OwnerWritesLeads);
     }
 
     [Theory]

@@ -36,7 +36,7 @@ internal static class Cli
     private static Func<Args, Call, Task<int>> Coded(Func<Args, string, TextWriter, CancellationToken, Task<int>> run) =>
         (a, call) => run(a, call.Directory, call.Output, call.Cancelled);
 
-    private static readonly Func<Args, Call, Task<int>> DbRun = Done((a, _, output) => Db.Run(a, output));
+    private static readonly Func<Args, Call, Task<int>> DbRun = Done((a, directory, output) => Db.Run(a, directory, output));
 
     public static IReadOnlyList<Command> Commands { get; } =
     [
@@ -109,6 +109,7 @@ internal static class Cli
             "A rule's why, the shape it refuses and the shape to write instead; every rule, without an id.",
             Done((a, _, output) => Explain.Run(a, output))),
         new(["dotnet levee db schema [--jobs] [--schema S]"], "The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).", DbRun),
+        new(["dotnet levee db leads [--schema S]"], "The app's credential leads, as the one new CredentialLeads { ... } its sources declare, each lead a literal: written by the owner after the DDL and on every change of them, since a Host whose leads aren't the database's doesn't start. Refused where the app declares none, several, or one it can't read whole.", DbRun),
         new(["dotnet levee db jobs-guard [--schema S]"], "What holds Oxbow's queue to who enqueues, for an install from before 0.0.1-alpha.5.", DbRun),
         new(["dotnet levee db roles <role> [--jobs-role JOBS]"], "The app's login roles, made or held to what Levee's grants accept, and PUBLIC's defaults revoked, each grant as the role that made it: run before the grants, every deploy, by a role that makes roles, the owner or a managed database's master; a master that isn't the owner of public is granted it to set role to (grant <owner> to <master> with inherit false, set true), and what PUBLIC still holds after is refused, naming who granted it.", DbRun),
         new(["dotnet levee db isolate <table> <column> [--partition [--read-only] | --parent] [--schema S]"], "A table's row-level security policy: one scope's rows, with --partition every scope of one partition's (the key's part before its first ':'), with --read-only as well read by the partition and written by the platform alone, or with --parent a parent's rows, read by every partition under it and written by the platform alone.", DbRun),

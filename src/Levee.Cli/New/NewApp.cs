@@ -68,6 +68,7 @@ internal static partial class NewApp
                   : "dotnet levee dev                   # the Host under dotnet watch, on the app's Postgres in Docker\n  dotnet levee generate web Site     # a web: pages through the typed client, its Vite project, a test")}
               dotnet levee check                 # Levee's rules, and the build's catalog against the published src/{name}.Host/catalog.json
               dotnet levee db schema{jobs,-7}      # the owner's DDL; then each table's: dotnet levee db isolate <table> <column> (or share <table>)
+              dotnet levee db leads              # the app's credential leads, as its Host declares them, which it doesn't start without
               dotnet levee db grants <app_role>{(choices.Shape.Jobs ? " --jobs-role <jobs_role>" : "")}
             """);
         return 0;

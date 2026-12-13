@@ -179,6 +179,14 @@ dotnet levee db schema [--jobs] [--schema S]
 
 The owner's DDL: Levee's functions and audit (and Oxbow's tables, held to who enqueues).
 
+## db leads
+
+```sh
+dotnet levee db leads [--schema S]
+```
+
+The app's credential leads, as the one new CredentialLeads { ... } its sources declare, each lead a literal: written by the owner after the DDL and on every change of them, since a Host whose leads aren't the database's doesn't start. Refused where the app declares none, several, or one it can't read whole.
+
 ## db jobs-guard
 
 ```sh

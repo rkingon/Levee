@@ -2554,7 +2554,9 @@ doesn't start where its leads differ from what's written there:
 <!-- snippet: credential-leads-migration -->
 ```csharp
 // The leads written here as they are, never read from the composition: a migration is what the database was at its
-// time, and a later change of the leads is a migration of its own. The Host doesn't start where its leads differ.
+// time, and a later change of the leads is a migration of its own. After Levee's schema is brought up to this release,
+// which keeps them. The Host doesn't start where its leads differ.
+migrationBuilder.UpgradeLeveeSchema();
 migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 {
     RegisteredClients = new("examples_"),
@@ -2565,7 +2567,7 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 <!-- end-snippet -->
 
 `levee new` writes both from the app's name (`acme_`, `acmec_`, `acmek_`), and `dotnet levee dev` writes the leads an app
-declares where neither its migrations nor its Tool do.
+declares where neither its migrations nor its Tool do; `dotnet levee db leads` prints the owner's SQL that writes them.
 
 - **What carries it:** an API key is `<keys' lead><public id>_<secret>`; a registered client's id is `<clients' lead><public id>`
   and its secret `<clients' lead><secret>`; a client a third party registers at `connect/register` is `<third parties' lead><id>`.

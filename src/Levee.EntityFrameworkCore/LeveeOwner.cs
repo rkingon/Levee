@@ -272,13 +272,28 @@ public static class LeveeOwner
         }
         // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
         await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
-        // The app's leads hold still until this commits, as the owner's change of them waits: an adopted id never starts with one,
-        // so it's never read as a client Levee made, and its subject never moves.
-        var leads = new List<string>();
-        await using (var listed = connection.CreateCommand())
+        // Every schema's leads, since their clients share one identity provider, hold still until this commits, as the owner's change
+        // of them waits: an adopted id never starts with one, so it's never read as a client Levee made.
+        var tables = new List<string>();
+        await using (var found = connection.CreateCommand())
         {
+            found.Transaction = transaction;
+            found.CommandText = $"""
+                select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                where c.relname = '{LeveeSchema.CredentialLeadTable}' and c.relkind = 'r' order by 1
+                """;
+            await using var reader = await found.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                tables.Add(reader.GetString(0));
+            }
+        }
+        var leads = new List<string>();
+        foreach (var table in tables)
+        {
+            await using var listed = connection.CreateCommand();
             listed.Transaction = transaction;
-            listed.CommandText = $"lock table {schema}.{LeveeSchema.CredentialLeadTable} in share mode; select lead from {schema}.{LeveeSchema.CredentialLeadTable}";
+            listed.CommandText = $"lock table {table} in share mode; select lead from {table}";
             await using var reader = await listed.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {

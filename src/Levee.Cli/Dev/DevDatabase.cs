@@ -161,25 +161,34 @@ internal static partial class DevDatabase
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
             Drains: sources.Any(f => f.Text.Contains("AddLeveeEvents(", StringComparison.Ordinal)),
             ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal),
+            // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
-                || sources.Any(f => MigrationId().IsMatch(f.Text) && f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)),
+                || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
+                    && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
             Leads: DeclaredLeads(sources.Select(f => f.Text)));
     }
 
     /// <summary>
     /// The credential leads the app declares, as <c>levee new</c> writes them (<c>new CredentialLeads { RegisteredClients = new("acme_"), ... }</c>,
-    /// each lead a literal): null where it declares none, or more than one, which isn't dev's to choose between.
+    /// each lead a literal): null where it declares none, more than one, which isn't dev's to choose between, or one dev can't read
+    /// whole (a lead that's a constant, anything besides the kinds), whose leads it would write wrong.
     /// </summary>
     internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources)
     {
-        var declared = sources.SelectMany(s => LeadsDeclared().Matches(s)).Select(m => m.Groups["kinds"].Value).Distinct(StringComparer.Ordinal).ToList();
-        if (declared is not [var only])
+        var declared = sources.SelectMany(s => LeadsDeclared().Matches(s)).Select(m => Whitespace().Replace(m.Groups["kinds"].Value, ""))
+            .Distinct(StringComparer.Ordinal).ToList();
+        if (declared is not [var only] || LeadKind().Replace(only, "").Trim(',') is { Length: > 0 })
         {
             return null;
         }
         var kinds = LeadKind().Matches(only).ToDictionary(m => m.Groups["kind"].Value,
-            m => LeadLiteral().Matches(m.Groups["leads"].Value).Select(l => l.Groups[1].Value).ToList(), StringComparer.Ordinal);
-        Levee.CredentialLead? Of(string kind) => kinds.GetValueOrDefault(kind) is [var current, .. var retired] ? new Levee.CredentialLead(current, retired) : null;
+            m => m.Groups["leads"].Value.Split(',').Select(l => LeadLiteral().Match(l) is { Success: true } literal && literal.Length == l.Length ? literal.Groups[1].Value : null)
+                .ToList(), StringComparer.Ordinal);
+        if (kinds.Values.Any(leads => leads.Contains(null)))
+        {
+            return null;
+        }
+        Levee.CredentialLead? Of(string kind) => kinds.GetValueOrDefault(kind) is [{ } current, .. var retired] ? new Levee.CredentialLead(current, [.. retired.OfType<string>()]) : null;
         return new Levee.CredentialLeads
         {
             RegisteredClients = Of(nameof(Levee.CredentialLeads.RegisteredClients)),
@@ -191,8 +200,11 @@ internal static partial class DevDatabase
     [GeneratedRegex(@"new\s+CredentialLeads\s*\{(?<kinds>[^}]*)\}")]
     private static partial Regex LeadsDeclared();
 
-    [GeneratedRegex(@"(?<kind>RegisteredClients|ThirdPartyClients|ApiKeys)\s*=\s*new(?:\s+CredentialLead)?\s*\((?<leads>[^)]*)\)")]
+    [GeneratedRegex(@"(?<kind>RegisteredClients|ThirdPartyClients|ApiKeys)=new(?:CredentialLead)?\((?<leads>[^)]*)\),?")]
     private static partial Regex LeadKind();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
 
     [GeneratedRegex(@"""([a-z0-9_]*)""")]
     private static partial Regex LeadLiteral();

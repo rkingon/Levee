@@ -178,7 +178,7 @@ internal static class PostgresChecks
     public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
         "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "
         + "or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration "
-        + "of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0})), each lead written there as it is; or, where the database's are "
+        + "of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), each lead written there as it is; or, where the database's are "
         + "the app's, declare them where it composes: o.CredentialLeads({2}).");
 
     public static readonly RunTimeCheck ClientUnadoptable = new(Area,

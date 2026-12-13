@@ -8,11 +8,24 @@ internal static partial class Db
 {
     public const string Command = "db";
 
-    public static void Run(Args args, TextWriter output)
+    public static void Run(Args args, string directory, TextWriter output)
     {
         var schema = Identifier(args.Option("schema") ?? "public", "schema");
-        switch (args.Positional(0, "schema, jobs-guard, roles, isolate, share, child, grants, drain or replay"))
+        switch (args.Positional(0, "schema, leads, jobs-guard, roles, isolate, share, child, grants, drain or replay"))
         {
+            case "leads":
+                var leads = DevDatabase.Read(directory).Leads
+                    ?? throw new CliException("The app declares no credential leads dev can read: one new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... } "
+                        + "where it composes, each lead a literal. Fix: declare them so, or write them in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).");
+                try
+                {
+                    output.WriteLine(LeveeSchema.CredentialLeads(leads, schema));
+                }
+                catch (ArgumentException refused)
+                {
+                    throw new CliException(refused.Message);
+                }
+                return;
             case "schema":
                 output.WriteLine("-- Levee: scope functions and the audit");
                 output.WriteLine(LeveeSchema.Create(schema));

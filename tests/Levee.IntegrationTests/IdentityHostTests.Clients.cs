@@ -137,6 +137,13 @@ public sealed partial class IdentityHostTests
         Assert.Equal(PostgresChecks.ClientAdoptedElsewhere.Format("ledger-sync", "a registered client's row in public.levee_registered_client"), refused.Message);
 
         Assert.True(await AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-audit", secret, ["integration"], schema: "billing"));
+        // The two schemas' clients share the provider: one never adopts an id under the other's leads, nor does the other take a
+        // lead an id adopted in the first starts with.
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("billing_") }, "billing"));
+        await Assert.ThrowsAsync<ArgumentException>(() => AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "billing_aaaaaaaaaaaaaaaa", secret, ["integration"]));
+        Assert.True(await AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "partner_sync", secret, ["integration"]));
+        var taken = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("partner_") }, "billing")));
+        Assert.Contains("The adopted client partner_sync", taken.MessageText, StringComparison.Ordinal);
         refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-audit", secret, ["integration"]));
         Assert.Equal(PostgresChecks.ClientAdoptedElsewhere.Format("ledger-audit", "a registered client's row in billing.levee_registered_client"), refused.Message);

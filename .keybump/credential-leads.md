@@ -34,9 +34,9 @@ bump: major
 - **A client a third party registers at `connect/register` is named under the app's lead.**
 
 ## Levee.Cli
-- **`levee new` declares the app's leads from its name** (`acme_`, `acmec_`, `acmek_`), in `AppCredentials`, which its
-  Tool and its pipeline fixture write; `dotnet levee dev` writes the leads an app declares where neither its migrations
-  nor its Tool do.
+- **`levee new` declares the app's leads from its name** (`acme_`, `acmec_`, `acmek_`), the same in its composition, its
+  Tool and its pipeline fixture; `dotnet levee dev` writes the leads an app declares where neither its migrations nor its
+  Tool do, and `dotnet levee db leads` prints the owner's SQL that writes them.
 
 ## Docs
 - **[Sign-in](docs/sign-in.md#your-credentials-prefix):** the app's credential prefixes, and registering them with a

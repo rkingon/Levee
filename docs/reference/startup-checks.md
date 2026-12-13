@@ -632,7 +632,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Credential leads differ
 
 ```text wrap
-The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…)), each lead written there as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads(…).
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads(…).
 ```
 
 ### Credential leads not installed

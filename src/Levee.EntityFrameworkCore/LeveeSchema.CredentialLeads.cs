@@ -42,8 +42,8 @@ public static partial class LeveeSchema
     /// <see cref="Create"/> or <see cref="Upgrade"/>, in a migration (<c>migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))</c>,
     /// the leads written there as literals) or a Tool, with the leads the app declares (<c>o.CredentialLeads(...)</c>), whose
     /// Host doesn't start where they differ. Refused, in a transaction at read committed, while a client Levee made is under a
-    /// registered client's lead these drop (keep it in <see cref="CredentialLead.Retired"/>), or an adopted client's id starts with
-    /// one of them. Safe to run again.
+    /// registered client's lead these drop (keep it in <see cref="CredentialLead.Retired"/>), or an adopted client's id, in any schema
+    /// of the database, starts with one of them. Safe to run again.
     /// </summary>
     public static string CredentialLeads(Levee.CredentialLeads leads, string schema = "public")
     {
@@ -61,6 +61,7 @@ public static partial class LeveeSchema
         return $$"""
             do $levee$
             declare v_client text;
+            declare v_table text;
             begin
               if current_setting('transaction_isolation') <> 'read committed' then
                 raise exception 'The app''s credential leads are written in a transaction at read committed' using errcode = '25001',
@@ -68,23 +69,30 @@ public static partial class LeveeSchema
               end if;
               -- Until this commits, no client is registered and none adopted under the leads it replaces.
               lock table {{schema}}.{{CredentialLeadTable}} in exclusive mode;
+              delete from {{schema}}.{{CredentialLeadTable}};
+              insert into {{schema}}.{{CredentialLeadTable}} (kind, lead, issued) select l.kind, l.lead, l.issued from ({{listed}}) l(kind, lead, issued);
+              -- The exact lead each client was made under, its id less its public id, stays listed: a shorter one starting it would read
+              -- the id as no client's.
               select c.client_id into v_client from {{schema}}.{{RegisteredClientTable}} c
-                where not c.adopted and not exists (select from ({{listed}}) l(kind, lead, issued)
-                  where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and starts_with(c.client_id, l.lead))
+                where not c.adopted and not exists (select from {{schema}}.{{CredentialLeadTable}} l
+                  where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.lead = left(c.client_id, length(c.client_id) - {{ApiKeyText.PrefixLength}}))
                 limit 1;
               if v_client is not null then
                 raise exception 'The registered client % was made under a lead these credential leads drop', v_client using errcode = '23514',
                   hint = 'Fix: keep its lead in RegisteredClients'' Retired (new("<your-lead>_", "<its-lead>_")): a client under it keeps working, and none is issued under it.';
               end if;
-              select c.client_id into v_client from {{schema}}.{{RegisteredClientTable}} c
-                where c.adopted and exists (select from ({{listed}}) l(kind, lead, issued) where starts_with(c.client_id, l.lead))
-                limit 1;
-              if v_client is not null then
-                raise exception 'The adopted client % starts with one of these credential leads, so it would be read as a client Levee made', v_client
-                  using errcode = '23514', hint = 'Fix: a lead no adopted client''s id starts with.';
-              end if;
-              delete from {{schema}}.{{CredentialLeadTable}};
-              insert into {{schema}}.{{CredentialLeadTable}} (kind, lead, issued) select l.kind, l.lead, l.issued from ({{listed}}) l(kind, lead, issued);
+              -- An adopted id in any schema of the database, whose clients share one identity provider, never starts with one.
+              for v_table in select format('%I.%I', n.nspname, c.relname) from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                  where c.relname = '{{RegisteredClientTable}}' and c.relkind = 'r' order by 1 loop
+                execute format('select c.client_id from %s c where %s and exists (select from {{schema}}.{{CredentialLeadTable}} l where starts_with(c.client_id, l.lead)) limit 1',
+                  v_table, case when exists (select from pg_catalog.pg_attribute a where a.attrelid = v_table::regclass and a.attname = 'adopted' and not a.attisdropped)
+                    then 'c.adopted' else 'c.client_id !~ ''^lvs_[{{ApiKeyText.Alphabet}}]{{{ApiKeyText.PrefixLength}}}$''' end)
+                  into v_client;
+                if v_client is not null then
+                  raise exception 'The adopted client % starts with one of these credential leads, so it would be read as a client Levee made', v_client
+                    using errcode = '23514', hint = 'Fix: a lead no adopted client''s id starts with.';
+                end if;
+              end loop;
             end $levee$;
             """;
     }
