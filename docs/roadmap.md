@@ -19,10 +19,11 @@ everywhere, what 0.14's trials and review left, and an agent's way in that grows
   ([its decision](decisions/a-provider-id-another-tenant-holds-answered-by-its-code.md)).
 - **A queue's readiness from its own status,** Oxbow answering for this replica
   ([its decision](decisions/a-queues-readiness-from-its-own-status.md)).
-- **The docs written for the agent that writes the app:** one shape per page, the brief as the front door, and a page
-  for the person reviewing what an agent wrote ([its decision](decisions/the-docs-written-for-the-agent-that-writes-the-app.md)),
-  with **the brief grown without a ceiling** ([its decision](decisions/the-brief-grows-without-a-ceiling.md)).
-- **The docs' front page says who Levee is for:** built for agents, governed by architecture
+- **The docs written for the agent that writes the app:** for each need, the shape an agent writes and what a reviewer
+  needn't check ([its decision](decisions/the-docs-written-for-the-agent-that-writes-the-app.md)).
+- **The brief grown without a ceiling:** a short index read first, each need's entry fetched when reached for
+  ([its decision](decisions/the-brief-grows-without-a-ceiling.md)).
+- **The README and the front page say who Levee is for:** built for agents, governed by architecture
   ([its decision](decisions/the-docs-front-page-says-who-it-is-for.md)).
 - **An Examples test's schema made as the app makes it**
   ([its decision](decisions/an-examples-test-schema-made-as-the-app-makes-it.md)).
