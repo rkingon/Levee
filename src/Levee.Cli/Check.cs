@@ -268,7 +268,7 @@ internal static partial class Check
         System.Xml.Linq.XDocument.Load(project).Root?.Attribute("Sdk")?.Value is "Microsoft.NET.Sdk.Razor" or "Microsoft.NET.Sdk.Web" or "Microsoft.NET.Sdk.BlazorWebAssembly";
 
     // Read from the file, not evaluated: a reference an import adds isn't ordered, and one under a condition that's off is.
-    internal static IEnumerable<string> ReferencesOf(string project) =>
+    private static IEnumerable<string> ReferencesOf(string project) =>
         System.Xml.Linq.XDocument.Load(project).Descendants()
             .Where(e => e.Name.LocalName == "ProjectReference")
             .Select(e => (string?)e.Attribute("Include"))

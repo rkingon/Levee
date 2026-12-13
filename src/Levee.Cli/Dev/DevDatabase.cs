@@ -179,6 +179,19 @@ internal static partial class DevDatabase
     /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>
     internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources);
 
+    /// <summary>
+    /// The projects <paramref name="project"/> compiles against: a reference that's built only (<c>ReferenceOutputAssembly</c>
+    /// false) is none, and one under a condition, which may be off, is left out rather than guessed.
+    /// </summary>
+    private static IEnumerable<string> Compiled(string project) =>
+        System.Xml.Linq.XDocument.Load(project).Descendants()
+            .Where(e => e.Name.LocalName == "ProjectReference" && e.AncestorsAndSelf().All(a => a.Attribute("Condition") is null)
+                && !string.Equals((string?)e.Attribute("ReferenceOutputAssembly") ?? e.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly")?.Value,
+                    "false", StringComparison.OrdinalIgnoreCase))
+            .Select(e => (string?)e.Attribute("Include"))
+            .OfType<string>()
+            .Select(include => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(project)!, include.Replace('\\', Path.DirectorySeparatorChar))));
+
     /// <summary><paramref name="projects"/> and every project they reference, directly or through another, by full path.</summary>
     private static HashSet<string> Referenced(IEnumerable<string> projects)
     {
@@ -188,7 +201,7 @@ internal static partial class DevDatabase
         {
             if (reached.Add(project) && File.Exists(project))
             {
-                foreach (var reference in Check.ReferencesOf(project))
+                foreach (var reference in Compiled(project))
                 {
                     next.Enqueue(reference);
                 }

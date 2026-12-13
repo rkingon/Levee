@@ -58,8 +58,9 @@ internal static class ComposedLeads
         var members = new List<(string? Namespace, string? Type, string Name, Dictionary<string, List<string>>? Kinds)>();
         // Names a local or a lambda's parameter takes somewhere, which may be what a call passes rather than a member.
         var shadowed = new HashSet<string>(StringComparer.Ordinal);
-        // The namespaces every file of the project imports (global using).
+        // The namespaces every file of the project imports (global using), and the names an alias takes, which dev doesn't follow.
         var global = new HashSet<string>(StringComparer.Ordinal);
+        var aliases = new HashSet<string>(StringComparer.Ordinal);
         foreach (var (source, composes) in composer.Own.Select(s => (s, true)).Concat(composer.Referenced.Select(s => (s, false))))
         {
             var tokens = Tokens(source).ToList();
@@ -76,9 +77,17 @@ internal static class ComposedLeads
                 {
                     space = declaredSpace.Name;
                 }
-                else if (tokens[i] is (Token.Name, "using") && depth == 0 && Dotted(tokens, i + 1) is { } usingSpace && usingSpace.End < tokens.Count && tokens[usingSpace.End].Text == ";")
+                else if (composes && tokens[i] is (Token.Name, "using") && depth == 0 && Dotted(tokens, i + 1) is { } usingSpace && usingSpace.End < tokens.Count)
                 {
-                    (i > 0 && tokens[i - 1] is (Token.Name, "global") ? global : imported).Add(usingSpace.Name);
+                    // An import under #if may never be compiled: what it would bring is left unread, so nothing is read through it.
+                    if (tokens[usingSpace.End].Text == "=")
+                    {
+                        aliases.Add(usingSpace.Name);
+                    }
+                    else if (tokens[usingSpace.End].Text == ";" && !conditional[i])
+                    {
+                        (i > 0 && tokens[i - 1] is (Token.Name, "global") ? global : imported).Add(usingSpace.Name);
+                    }
                 }
                 if (tokens[i] is (Token.Name, "class" or "record" or "struct" or "interface") && i + 1 < tokens.Count && tokens[i + 1].Kind == Token.Name)
                 {
@@ -150,7 +159,7 @@ internal static class ComposedLeads
             bool Seen(string? declaredIn) => qualified && space is { } written
                 ? declaredIn == written || (declaredIn?.EndsWith("." + written, StringComparison.Ordinal) == true && visible.Contains(declaredIn[..^(written.Length + 1)]))
                 : qualified ? declaredIn is null || visible.Contains(declaredIn) || global.Contains(declaredIn) : declaredIn == space;
-            if ((!qualified && shadowed.Contains(name)) || members.Where(m => m.Name == name && m.Type == type && Seen(m.Namespace)).ToList() is not [{ Kinds: { } kinds }])
+            if ((!qualified && shadowed.Contains(name)) || (qualified && aliases.Contains((space ?? type)!.Split('.')[0])) || members.Where(m => m.Name == name && m.Type == type && Seen(m.Namespace)).ToList() is not [{ Kinds: { } kinds }])
             {
                 return false;
             }
