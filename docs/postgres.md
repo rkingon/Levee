@@ -182,6 +182,10 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   records. So the app's first migration applies over a database `dotnet levee dev` made Levee's schema in before it had
   one, and a Tool runs `LeveeJobsSchema.Create` every deploy. Over an installation from an earlier release, `Create` does
   what `Upgrade` does; it never refuses one.
+- **As a script.** A deploy that applies SQL rather than running the migrations prints them with
+  `dotnet ef migrations script --idempotent`, which runs each migration's SQL inside PL/pgSQL, guarded by the history.
+  Everything Levee writes into a migration runs there too, so the script applies over a fresh database or an earlier
+  deploy's, and again.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The app's credential leads, which
   the upgrade leaves as the owner wrote them, are a migration of their own: `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`

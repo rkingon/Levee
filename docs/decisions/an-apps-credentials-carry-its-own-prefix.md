@@ -16,14 +16,17 @@ every kind. The owner writes the same leads into the database, `LeveeSchema.Cred
 a write registers a client under (the issued lead alone) and the owner adopts no id under; a Host whose leads differ
 from the database's doesn't start, nor one that reads keys (`AddLeveeApiKeys`) or registers third parties' clients
 (`DynamicRegistration()`) with no lead for them, and issuing a kind with none is refused at the call. `levee new` writes
-the app's leads from its name. A client's tokens name it by whether the owner adopted it, read from its row, never by
-its id's spelling, so no change of the leads moves a subject. A key keeps the lead it was issued under on its row and is
-read under that lead alone, so its public id and secret under another lead the app lists are no key. The owner's write
-is refused where it would drop a lead a client was made under, revoked or not, or a live key was issued under, or take
-one an adopted id starts with; it and an adoption take one lock for the database first, so neither misses the other in
-flight. An installation upgraded from 0.14.0 holds clients under `lvs_` and keys under `lvk_` (a key's lead filled in as
-`lvk_`), which the upgrade lists nowhere: a Host doesn't start on a database holding a credential under a lead it
-doesn't list, naming the owner's write that keeps it retired.
+the app's leads from its name; `dotnet levee dev` and `db leads` write and print the leads the composition declares in
+the lambda `AddLeveeOperations` is passed, and nothing where they're declared on a condition (a branch, `#if`, an
+earlier `return`), whose leads would be one way's. A client's tokens name it by whether the owner adopted it, read from
+its row, never by its id's spelling, so no change of the leads moves a subject. A key keeps the lead it was issued under
+on its row and is read under that lead alone, so its public id and secret under another lead the app lists are no key.
+The owner's write is refused where it would drop a lead a client was made under, revoked or not, or a live key was
+issued under, or take one an adopted id starts with; it and an adoption take one lock for the database first, so neither
+misses the other in flight, and Levee's schema and its upgrade take it before anything else, in a DO block so an app's
+migrations still apply as EF's idempotent script. An installation upgraded from 0.14.0 holds clients under `lvs_` and
+keys under `lvk_` (a key's lead filled in as `lvk_`), which the upgrade lists nowhere: a Host doesn't start on a
+database holding a credential under a lead it doesn't list, naming the owner's write that keeps it retired.
 
 **Why:** a credential that leaks should name the app that issued it, and a secret scanner (GitHub's custom patterns,
 GitGuardian's) should match the app's own and nobody else's: every app on Levee writing `lvk_` and `lvs_` made both

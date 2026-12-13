@@ -14,9 +14,17 @@ internal static partial class Db
         switch (args.Positional(0, "schema, leads, jobs-guard, roles, isolate, share, child, grants, drain or replay"))
         {
             case "leads":
-                var leads = DevDatabase.Read(directory).Leads
+                var app = DevDatabase.Read(directory);
+                if (app.LeadsConditional)
+                {
+                    throw new CliException("The app's composition declares its credential leads on a condition (#if, a branch, a loop, ?, &&, a catch, an earlier "
+                        + "return), so which the Host runs with depends on how it runs, and dev prints none rather than one way's: the database holds one set, "
+                        + "and a Host with others doesn't start. Fix: declare them once, the same however it runs, in AddLeveeOperations where it composes: "
+                        + "o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }).");
+                }
+                var leads = app.Leads
                     ?? throw new CliException("The app's composition declares no credential leads dev can read, so it prints none rather than a guess: one "
-                        + "o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }) where it composes, each lead a plain literal "
+                        + "o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }) in AddLeveeOperations where it composes, each lead a plain literal "
                         + "(a migration's LeveeSchema.CredentialLeads is never read as the app's). Fix: declare them so, or write them in an owner's migration, "
                         + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).");
                 try

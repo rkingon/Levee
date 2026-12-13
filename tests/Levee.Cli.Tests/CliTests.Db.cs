@@ -104,7 +104,83 @@ public sealed partial class CliTests
         {
             var refused = await Run(LeadsApp(name, composition, tests, Historic), "db", "leads");
             Assert.Equal((name, 1, ""), (name, refused.Code, refused.Output));
-            Assert.Contains(name == "spaced" ? "The credential lead 'acme _'" : "declares no credential leads dev can read", refused.Error, StringComparison.Ordinal);
+            Assert.Contains(name switch
+            {
+                "spaced" => "The credential lead 'acme _'",
+                "conditional" or "spaced-directive" or "conditional-named" => "declares its credential leads on a condition",
+                _ => "declares no credential leads dev can read",
+            }, refused.Error, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// Leads declared on a condition at runtime are one way's: the database holds one set, so dev prints none and says why. Only
+    /// a declaration in the lambda the registration is passed itself is read; one kept apart runs when something else calls it.
+    /// </summary>
+    [Fact]
+    public async Task Db_leads_prints_nothing_for_leads_declared_on_a_condition_or_apart_from_the_registration()
+    {
+        const string Leads = "new CredentialLeads { RegisteredClients = new(\"acme_\") }";
+        const string Field = $"static CredentialLeads Leads = {Leads};";
+        string In(string body) => $"class Composition\n{{\n{Field}\nvoid Add(IServiceCollection services, WebApplicationBuilder builder)\n{{\n{body}\n}}\n}}";
+        foreach (var (name, body) in new (string, string)[]
+        {
+            ("if-braced", $"if (builder.Environment.IsDevelopment())\n{{\n    services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));\n}}"),
+            ("if-braceless", $"if (builder.Environment.IsDevelopment()) services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("if-inside", $"services.AddLeveeOperations(configuration, o => {{ if (builder.Environment.IsDevelopment()) o.CredentialLeads({Leads}); }});"),
+            ("else", $"if (production) {{ }} else services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("ternary", $"services.AddLeveeOperations(configuration, dev ? o => o.CredentialLeads({Leads}) : null);"),
+            ("null-conditional", $"services.AddLeveeOperations(configuration, o => options?.CredentialLeads({Leads}));"),
+            ("and", $"_ = dev && services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads})) is not null;"),
+            ("case", $"switch (mode) {{ case \"dev\": services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads})); break; }}"),
+            ("loop", $"foreach (var mode in modes) {{ services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads})); }}"),
+            ("early-return", $"if (!builder.Environment.IsDevelopment()) return;\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("early-return-inside", $"services.AddLeveeOperations(configuration, o => {{ if (!dev) {{ return; }} o.CredentialLeads({Leads}); }});"),
+            ("caught", $"try {{ if (!dev) throw new InvalidOperationException(); services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads})); }} catch (InvalidOperationException) {{ }}"),
+            ("preprocessor", $"#if DEBUG\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));\n#endif"),
+        })
+        {
+            var refused = await Run(LeadsApp(name, In(body)), "db", "leads");
+            Assert.Equal((name, 1, ""), (name, refused.Code, refused.Output));
+            Assert.Contains("declares its credential leads on a condition", refused.Error, StringComparison.Ordinal);
+        }
+
+        // Apart from the registration, or the member it names given another value somewhere: what it runs with isn't read.
+        foreach (var (name, body, members) in new (string, string, string)[]
+        {
+            ("callback", $"Action<LeveeOptions> configure = o => o.CredentialLeads({Leads});\nservices.AddLeveeOperations(configuration, dev ? configure : null);", ""),
+            ("nested-lambda", $"services.AddLeveeOperations(configuration, o => {{ Action apply = () => o.CredentialLeads({Leads}); if (dev) apply(); }});", ""),
+            ("local-function", $"services.AddLeveeOperations(configuration, o => {{ void Apply() {{ o.CredentialLeads({Leads}); }} if (dev) Apply(); }});", ""),
+            ("helper", "services.AddLeveeOperations(configuration, Configure);", $"static void Configure(LeveeOptions o) => o.CredentialLeads({Leads});"),
+            ("reassigned", $"if (dev) Leads = new CredentialLeads {{ RegisteredClients = new(\"dev_\") }};\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", ""),
+            ("out", "if (dev) Load(out Leads);\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", ""),
+            ("instance", "services.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", "static void Main() { if (dev) composition.Leads = DevLeads; }"),
+        })
+        {
+            var refused = await Run(LeadsApp(name, In(body).Replace(Field, Field + "\n" + members, StringComparison.Ordinal)), "db", "leads");
+            Assert.Equal((name, 1, ""), (name, refused.Code, refused.Output));
+            Assert.Contains("declares no credential leads dev can read", refused.Error, StringComparison.Ordinal);
+        }
+
+        // Reached however the Host runs: past a finished branch, a switch broken out of, a lambda's own return, inside a try with no
+        // catch or a using, in the registration's own block body, returned, after a guard that throws; another type's member of the
+        // same name given a value elsewhere is no part of it.
+        foreach (var (name, body) in new (string, string)[]
+        {
+            ("after-if", $"if (dev) {{ services.AddSingleton<Dev>(); }}\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("after-switch", $"switch (mode) {{ case 1: services.AddSingleton<Dev>(); break; }}\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("after-lambda-return", $"services.AddSingleton<Clock>(_ => {{ if (dev) return new Clock(); return Clock.System; }});\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("try-finally", $"try {{ services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads})); }} finally {{ Log(); }}"),
+            ("using", $"using (var scope = Begin()) {{ services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads})); }}"),
+            ("block-lambda", $"services.AddLeveeOperations(configuration, o =>\n{{\n    o.Staff();\n    o.CredentialLeads({Leads});\n}});"),
+            ("returned", $"return services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("guarded", $"ArgumentNullException.ThrowIfNull(services);\nvar key = configuration[\"Key\"] ?? throw new InvalidOperationException();\nif (key.Length == 0) throw new InvalidOperationException();\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("named", "Other.Leads = null;\nservices.AddLeveeOperations(configuration, o => o.Staff().CredentialLeads(Leads));"),
+        })
+        {
+            var printed = await Run(LeadsApp(name, In(body) + "\nclass Other { public static CredentialLeads Leads { get; set; } }"), "db", "leads");
+            Assert.Equal((name, 0, ""), (name, printed.Code, printed.Error));
+            Assert.Contains("('registered_client', 'acme_', true)", printed.Output, StringComparison.Ordinal);
         }
     }
 
