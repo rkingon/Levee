@@ -7,12 +7,50 @@ namespace Levee.Cli;
 /// <summary>dev's verbs that read the checkout's collector: each a client of the dev running in the checkout, never of a Host.</summary>
 internal static class DevVerbs
 {
-    public static async Task<int> TraceAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    /// <summary>
+    /// The calls the Hosts made, newest first (<c>--last</c>, <c>--operation</c>, <c>--refused</c> for every call that didn't end
+    /// ok), or one call whole by its id, with the attempts of what it enqueued; <c>--json</c> as the collector serves them.
+    /// </summary>
+    public static async Task<int> TraceAsync(Args args, string directory, TextWriter output, CancellationToken ct, TimeZoneInfo? zone = null)
     {
+        var named = args.Positionals(1);
+        if (named.Count > 1)
+        {
+            throw new CliException($"dotnet levee dev trace takes one call's id at most, not {string.Join(" ", named)}.");
+        }
+        var json = args.Flag("json");
         using var client = DevClient.Open(directory);
-        await output.WriteLineAsync(Dev.Indented(await client.GetAsync($"/traces?last={Last(args)}", ct)));
+        if (named is [var callId])
+        {
+            if (!IsCallId(callId))
+            {
+                throw new CliException($"{callId} isn't a call's id. Fix: copy one from dotnet levee dev trace: 32 lowercase hex digits.");
+            }
+            var one = await client.GetAsync($"/traces/{callId}", ct);
+            var linked = await client.GetAsync($"/traces?last=1000&linked={callId}", ct);
+            await output.WriteLineAsync(json
+                ? Dev.Indented(one)
+                : DevTraceText.One(Read<DevTrace>(one), Read<List<DevTrace>>(linked), zone ?? TimeZoneInfo.Local));
+            return 0;
+        }
+        var query = $"/traces?last={Last(args)}";
+        if (args.Option("operation") is { } operation)
+        {
+            query += $"&operation={Uri.EscapeDataString(operation)}";
+        }
+        if (args.Flag("refused"))
+        {
+            query += "&status=refused,failed";
+        }
+        var listed = await client.GetAsync(query, ct);
+        await output.WriteLineAsync(json ? Dev.Indented(listed) : DevTraceText.List(Read<List<DevTrace>>(listed), zone ?? TimeZoneInfo.Local));
         return 0;
     }
+
+    internal static bool IsCallId(string id) => id.Length == 32 && id.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+
+    private static T Read<T>(string json) =>
+        JsonSerializer.Deserialize<T>(json, DevJson.Served) ?? throw new CliException("The collector answered nothing to read.");
 
     public static async Task<int> InboxAsync(Args args, string directory, TextWriter output, CancellationToken ct)
     {

@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Levee.Tests;
 
 /// <summary>A Host's side of dotnet levee dev's collector: on only where dev hands it one in Development, and never in the call's way.</summary>
+[Collection(nameof(DevCaptureAlone))]
 public sealed class DevSinkTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

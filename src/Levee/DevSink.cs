@@ -16,6 +16,20 @@ namespace Levee;
 /// </summary>
 internal abstract class DevSink
 {
+    private int _released;
+
+    // Every live sink holds capture on: SQL listened for, calls looked for. The last one released lets it go.
+    protected DevSink() => DevCapture.Hold();
+
+    /// <summary>This sink is done: once the last is, nothing in the process listens or looks for a call to record into.</summary>
+    protected void Release()
+    {
+        if (Interlocked.Exchange(ref _released, 1) == 0)
+        {
+            DevCapture.Let();
+        }
+    }
+
     public abstract void Offer(DevTrace trace);
 
     public abstract void Offer(DevSend send);
@@ -257,6 +271,7 @@ internal sealed class HttpDevSink : DevSink, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Release();
         _queue.Writer.TryComplete();
         await _stop.CancelAsync();
         try

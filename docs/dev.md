@@ -36,7 +36,36 @@ its user can read.
 
 ## Trace
 
-To be written.
+Each call a Host makes under `dotnet levee dev` is one record: an operation or query, each attempt of a job or a process,
+and each attempt of an inbound delivery. It has an id of its own, and a retry gets a new one. A job's attempt is linked to
+the call that enqueued it, never made its child: the enqueuer's id is kept in the job's row, so every attempt, a retry's
+included, says which call it came from. An operation a handler sends is a call of its own too.
+
+```sh
+dotnet levee dev trace                          # the last 50, newest first
+dotnet levee dev trace --refused                # only those that didn't end ok
+dotnet levee dev trace --operation notes.create --last 5
+dotnet levee dev trace 0190a3c4d5e6f708192a3b4c5d6e7f80   # one call whole
+dotnet levee dev trace --json                   # the records as the collector serves them
+```
+
+A line says when, the call's id, how it ended (`ok`, `refused`, `failed`), how long it took, what it was, how it came
+(`http`, `mcp`, `job`, `process`, `inbound`, `operation` for one a handler sent) and who called. Beneath a refusal are its
+code and who refused it (`access policy Acme.Policy`, `credential limits`, `admission Acme.OnePlan`); beneath a bug that was
+one of Levee's own checks, the check and its `Fix:`. One call shows each step against its start (scope, authorize,
+admission, handler, audit, enqueue, provider, commit, rollback), its SQL, what it enqueued, and the attempts of the jobs it
+enqueued.
+
+What a record never holds: the call's input or result, a failure's own message (only its code: a handler's or a policy's
+words, or the JSON reader's about the input, can carry what the caller sent), or a literal of its SQL. Each statement is
+read from Npgsql's own spans, EF's and Levee's alike, and kept with every literal a `?` and every comment gone; a command
+Levee can't strip safely (a `SET`, DDL, a type modifier that isn't a number, a quote it can't be sure where Postgres ends)
+keeps its time and loses its text. A bug's message is Levee's own, with the trace to quote.
+
+Nothing is captured in a Host without the collector: the dispatcher checks for a sink once, and nothing is timed,
+formatted or listened for without one. While a Host under dev runs a call, Npgsql's span for each command exists because
+Levee asked for it, so an exporter of the app's that listens to Npgsql is told of it too ([the decision](decisions/a-trace-of-each-call-in-development.md)).
+A subscription's record is its opening.
 
 ## Inbox
 

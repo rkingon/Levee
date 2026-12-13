@@ -93,8 +93,8 @@ internal static class Cli
         new(["dotnet levee dev tool [-- ARG...]"],
             "The app's Tool, run as dev runs it: against the database dev made for the checkout it's run in (levee-<app>-dev-<checkout>), as its owner (postgres, password levee) with the logins dev gives the Hosts, each web's URL as Levee:Webs:<Web> and each listening Host's as Levee:Hosts:<Host> (the URL dev last gave it, else its launchSettings.json's, as dev gives one it doesn't run), in Development, from its own directory, where its appsettings.json and appsettings.Development.json are read, built first; each ARG after -- is passed to it as given (dotnet levee dev tool -- <your-verb> <your-arg>). What it writes is shown as it writes it, and its exit code is the command's. Refuses an app whose solution lists no Tool or several, and a database dev hasn't made, set up or granted to the roles the Hosts name, with the fix: dotnet levee dev first.",
             (a, call) => DevTool.RunAsync(a, call.Forwarded, call.Directory, call.Output, call.Error, call.Cancelled), Forwards: true),
-        new(["dotnet levee dev trace [--last N] [--json]"],
-            "The calls each Host dotnet levee dev runs in Development made, newest first, as the checkout's collector keeps them (its last 1000), read from the dev running in the checkout.",
+        new(["dotnet levee dev trace [--last N] [--operation NAME] [--refused] [--json] [CALL]"],
+            "The calls each Host dotnet levee dev runs in Development made, newest first, as the checkout's collector keeps them (its last 1000), read from the dev running in the checkout: a line a call (when, its id, ok, refused or failed, how long, operation, query, job or inbound, its name, how it came and who called), a refusal's code and who refused it beneath, and a bug that was one of Levee's checks its rule and Fix. --last N the newest N (50 by default), --operation only that operation's, --refused only those that didn't end ok. CALL (an id from the list) is that call whole: each step against its start (scope, authorize, admission, handler, audit, enqueue, provider, commit, rollback), its SQL, every literal a ? (a command Levee can't strip safely, its text left out), what it enqueued, how it ended, and the attempts of the jobs it enqueued, each linked to it. A job's, a process's or an inbound delivery's attempt is a call of its own, a retry a new one. --json is the collector's records as served.",
             (a, call) => DevVerbs.TraceAsync(a, call.Directory, call.Output, call.Cancelled)),
         new(["dotnet levee dev inbox [--last N] [--json]"],
             "The deliveries the Hosts dotnet levee dev runs captured instead of sending, newest first; a sign-in code's body is left out.",
@@ -244,7 +244,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "read-only", "parent", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins", "refused"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

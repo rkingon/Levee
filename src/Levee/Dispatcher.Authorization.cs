@@ -153,7 +153,7 @@ public sealed partial class Dispatcher
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             foreach (var admission in admissions)
             {
-                if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
+                if (await AdmitObservedAsync(admission, operation, context, observed, ct) is { } refused)
                 {
                     observed?.Refused(Refuser.Admission, admission.GetType(), refused);
                     return refused;
@@ -218,6 +218,32 @@ public sealed partial class Dispatcher
     internal static OperationContext? Running =>
         AmbientOperation.Current as OperationContext ?? (AmbientOperation.Current as SubscriptionContext)?.Reader ?? AmbientOperation.CheckedFor;
 
+    /// <summary>As <see cref="AdmitOneAsync"/>, a step of the call's dev trace where it has one: who decided, how long it took, its code if it refused.</summary>
+    private async Task<Error?> AdmitObservedAsync(IAdmission admission, IOperation operation, OperationContext context, Observation? observed, CancellationToken ct)
+    {
+        if (observed?.Dev is not { } dev)
+        {
+            return await AdmitOneAsync(admission, operation, context, ct);
+        }
+        var since = DevCapture.Mark();
+        var admitter = Telemetry.Name(admission.GetType());
+        var detail = $"{admitter} threw";
+        try
+        {
+            var refused = await AdmitOneAsync(admission, operation, context, ct);
+            detail = refused is null ? admitter : $"{admitter} refused: {Telemetry.Bounded(refused.Code, context.Descriptor, catalog)}";
+            if (refused is not null)
+            {
+                dev.Refused($"admission {admitter}");
+            }
+            return refused;
+        }
+        finally
+        {
+            dev.Step(DevStepName.Admission, since, detail);
+        }
+    }
+
     /// <summary>One admission's decision, in a check's holder of its own: what it left running acts for no call once it returns.</summary>
     private static async Task<Error?> AdmitOneAsync(IAdmission admission, IOperation operation, OperationContext context, CancellationToken ct)
     {
@@ -240,7 +266,37 @@ public sealed partial class Dispatcher
     private async Task<Error?> AuthorizeAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
         Observation? observed, CancellationToken ct)
     {
+        if (observed?.Dev is not { } dev)
+        {
+            return (await DecideAccessAsync(descriptor, operation, principal, scope, observed, ct)).Denied;
+        }
+        var since = DevCapture.Mark();
+        var policy = Telemetry.Name(access.GetType());
+        string? detail = $"{policy} threw";
+        try
+        {
+            var (denied, limited) = await DecideAccessAsync(descriptor, operation, principal, scope, observed, ct);
+            // Told apart from the policy's refusal: a credential's limits refuse whatever the policy granted.
+            var by = denied is null ? null : limited ? "credential limits" : $"access policy {policy}";
+            detail = by is null ? policy : $"refused by {by}: {Telemetry.Bounded(denied!.Code, descriptor, catalog)}";
+            if (by is not null)
+            {
+                dev.Refused(by);
+            }
+            return denied;
+        }
+        finally
+        {
+            dev.Step(DevStepName.Authorize, since, detail);
+        }
+    }
+
+    /// <summary>The policy's decision, then the credential's limits: refused, and whether it was the limits that refused.</summary>
+    private async Task<(Error? Denied, bool ByLimits)> DecideAccessAsync(OperationDescriptor descriptor, IOperation operation, Principal principal, WorkScope scope,
+        Observation? observed, CancellationToken ct)
+    {
         Error? denied;
+        var byLimits = false;
         var request = new AccessRequest(principal, descriptor, operation, scope);
         // A call sent from inside another is part of it, and so is what its policy sends: the answer decides what that one keeps.
         AmbientOperation.CheckedFor = observed?.PartOf;
@@ -257,13 +313,16 @@ public sealed partial class Dispatcher
             denied = await access.AuthorizeAsync(request, ct);
         }
         // A credential's limit holds whatever the policy grants: Levee's, so no policy can forget it.
-        denied ??= CredentialLimits.Refuses(descriptor, principal, scope);
+        if (denied is null && CredentialLimits.Refuses(descriptor, principal, scope) is { } limited)
+        {
+            (denied, byLimits) = (limited, true);
+        }
         if (denied is not null)
         {
             LogDenied(log, descriptor.Name, denied.Code);
             observed?.Refused(Refuser.AccessPolicy, access.GetType(), denied);
         }
-        return denied;
+        return (denied, byLimits);
     }
 
     /// <summary>
