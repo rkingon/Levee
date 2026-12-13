@@ -18,10 +18,12 @@ internal static class ComposedLeads
     public static CredentialLeads? Read(IEnumerable<string> sources)
     {
         var declared = new List<Dictionary<string, List<string>>>();
-        var named = new List<(string? Type, string Name)>();
+        var named = new List<(string? Type, string Name, bool Qualified)>();
         // Each property or field of type CredentialLeads, by its type's name and its own: what it's initialized with, or null where
         // dev can't read that whole.
         var members = new List<(string? Type, string Name, Dictionary<string, List<string>>? Kinds)>();
+        // Names a local or a lambda's parameter takes somewhere, which may be what a call passes rather than a member.
+        var shadowed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in sources)
         {
             var tokens = Tokens(source).ToList();
@@ -59,6 +61,11 @@ internal static class ComposedLeads
                     depth--;
                 }
                 var type = types.TryPeek(out var enclosing) ? enclosing.Name : null;
+                if (tokens[i].Kind == Token.Name && i > 0 && (tokens[i - 1] is (Token.Name, "var")
+                    || (tokens[i - 1].Text is "(" or "," && i + 2 < tokens.Count && tokens[i + 1].Text == "=" && tokens[i + 2].Text == ">")))
+                {
+                    shadowed.Add(tokens[i].Text);
+                }
                 if (Member(tokens, i) is { } member)
                 {
                     members.Add((type, member.Name, conditional[i] ? null : member.Kinds));
@@ -78,7 +85,7 @@ internal static class ComposedLeads
                 }
                 else if (Reference(tokens, i + 2) is { } reference)
                 {
-                    named.Add((reference.Type ?? type, reference.Name));
+                    named.Add((reference.Type ?? type, reference.Name, reference.Type is not null));
                 }
                 else
                 {
@@ -86,9 +93,9 @@ internal static class ComposedLeads
                 }
             }
         }
-        foreach (var (type, name) in named)
+        foreach (var (type, name, qualified) in named)
         {
-            if (members.Where(m => m.Name == name && m.Type == type).ToList() is not [{ Kinds: { } kinds }])
+            if ((!qualified && shadowed.Contains(name)) || members.Where(m => m.Name == name && m.Type == type).ToList() is not [{ Kinds: { } kinds }])
             {
                 return null;
             }

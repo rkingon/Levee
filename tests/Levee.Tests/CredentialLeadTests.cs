@@ -77,6 +77,12 @@ public sealed class CredentialLeadTests
         // One of the app's that a kept lead starts can't be listed beside it: the app chooses another.
         Assert.Equal("new CredentialLeads { RegisteredClients = new(\"<your-lead>_\", \"lvs_\"), ApiKeys = new(\"acmek_\", \"lvk_\") }",
             CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("lvs_app_"), ApiKeys = new("acmek_") }, none, legacy).Declared());
+        // The database's own stay retired behind the Host's; the same lead as a kept one's, of another kind, can't be listed.
+        Assert.Equal("new CredentialLeads { RegisteredClients = new(\"new_\", \"acme_\", \"lvs_\"), ThirdPartyClients = new(\"<your-lead>c_\"), ApiKeys = new(\"<your-lead>k_\", \"lvk_\") }",
+            CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("new_"), ThirdPartyClients = new("lvk_") },
+                new CredentialLeads { RegisteredClients = new("acme_") }, legacy).Declared());
+        Assert.Equal("new CredentialLeads { RegisteredClients = new(\"<your-lead>_\", \"lvs_\"), ApiKeys = new(\"acmek_\", \"lvk_\") }",
+            CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("lvk_"), ApiKeys = new("acmek_") }, none, legacy).Declared());
         // Across kinds, and retired ones too.
         Assert.Equal("new CredentialLeads { RegisteredClients = new(\"acme_\", \"lvs_\"), ThirdPartyClients = new(\"<your-lead>c_\"), ApiKeys = new(\"<your-lead>k_\", \"lvk_\") }",
             CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("acme_", "lvs_old_"), ThirdPartyClients = new("lvk_app_") }, none, legacy).Declared());

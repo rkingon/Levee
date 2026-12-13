@@ -84,6 +84,13 @@ public sealed partial class CliTests
                     void Add() => services.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));
                 }
                 """, null),
+            ("local", """
+                class Composition
+                {
+                    static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("acme_") };
+                    void Add() { var Leads = Make(); services.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads)); }
+                }
+                """, null),
             ("shadowed", """
                 class Composition
                 {

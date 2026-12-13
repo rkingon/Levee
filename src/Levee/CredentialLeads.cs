@@ -109,29 +109,35 @@ public sealed partial class CredentialLeads
 
     /// <summary>
     /// The leads that keep each of <paramref name="unlisted"/>, as a Fix shows them: each kind's the Host's, else the database's,
-    /// else a placeholder for the app's own, with each unlisted lead retired in its kind; one of the app's that a kept lead starts,
-    /// or that starts it, can't be listed beside it, so a placeholder takes a current one's place and a retired one is left out.
+    /// else a placeholder for the app's own, with the database's and each unlisted lead retired in its kind; one of the app's that
+    /// a kept lead would be read as can't be listed beside it, so a placeholder takes a current one's place and a retired one is left out.
     /// </summary>
     internal static CredentialLeads Keeping(CredentialLeads declared, CredentialLeads installed, IEnumerable<(string Kind, string Lead)> unlisted)
     {
-        var kept = unlisted.ToLookup(u => u.Kind, u => u.Lead, StringComparer.Ordinal);
-        var legacy = kept.SelectMany(k => k).ToList();
-        bool Overlaps(string lead) => legacy.Any(l => l != lead && (l.StartsWith(lead, StringComparison.Ordinal) || lead.StartsWith(l, StringComparison.Ordinal)));
-        CredentialLead? Of(string kind, CredentialLead? lead, string placeholder)
+        var legacy = unlisted.ToList();
+        var kept = legacy.ToLookup(u => u.Kind, u => u.Lead, StringComparer.Ordinal);
+        // Listed with a kept lead it would be read as: the same lead of another kind, or one that starts it or it starts.
+        bool Overlaps(string kind, string lead) => legacy.Any(l => l.Lead == lead
+            ? l.Kind != kind
+            : l.Lead.StartsWith(lead, StringComparison.Ordinal) || lead.StartsWith(l.Lead, StringComparison.Ordinal));
+        CredentialLead? Of(string kind, CredentialLead? own, CredentialLead? there, string placeholder)
         {
+            var lead = own ?? there;
             var more = kept[kind].Except(lead?.All ?? [], StringComparer.Ordinal).ToList();
             if (lead is null && more.Count == 0)
             {
                 return null;
             }
-            var current = lead?.Current is { } own && !Overlaps(own) ? own : placeholder;
-            return new CredentialLead(current, [.. (lead?.Retired ?? []).Where(r => !Overlaps(r)), .. more]);
+            var current = lead?.Current is { } issued && !Overlaps(kind, issued) ? issued : placeholder;
+            // The database's own, which the Host's replace, stay retired too: what was issued under them is the owner's write's to keep.
+            IEnumerable<string> retired = [.. lead?.Retired ?? [], .. there?.All ?? []];
+            return new CredentialLead(current, [.. retired.Concat(more).Distinct(StringComparer.Ordinal).Where(r => r != current && (more.Contains(r) || !Overlaps(kind, r)))]);
         }
         return new CredentialLeads
         {
-            ApiKeys = Of(ApiKey, declared.ApiKeys ?? installed.ApiKeys, "<your-lead>k_"),
-            RegisteredClients = Of(RegisteredClient, declared.RegisteredClients ?? installed.RegisteredClients, "<your-lead>_"),
-            ThirdPartyClients = Of(ThirdPartyClient, declared.ThirdPartyClients ?? installed.ThirdPartyClients, "<your-lead>c_"),
+            ApiKeys = Of(ApiKey, declared.ApiKeys, installed.ApiKeys, "<your-lead>k_"),
+            RegisteredClients = Of(RegisteredClient, declared.RegisteredClients, installed.RegisteredClients, "<your-lead>_"),
+            ThirdPartyClients = Of(ThirdPartyClient, declared.ThirdPartyClients, installed.ThirdPartyClients, "<your-lead>c_"),
         };
     }
 
