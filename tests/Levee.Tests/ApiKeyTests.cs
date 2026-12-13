@@ -33,7 +33,7 @@ internal sealed class GrantsAll : IAccessPolicy
 /// <summary>The key table as the resolver reads it, in memory: what each test issues, revokes and sees touched.</summary>
 internal sealed class KeyTable(TimeProvider time) : IApiKeyStore
 {
-    public ConcurrentDictionary<string, (StoredApiKey Key, bool Revoked)> Rows { get; } = new();
+    public ConcurrentDictionary<string, (StoredApiKey Key, bool Revoked, string Lead)> Rows { get; } = new();
 
     public int Touches;
 
@@ -45,14 +45,14 @@ internal sealed class KeyTable(TimeProvider time) : IApiKeyStore
     public string IssueUnder(string lead, string scope, params string[] access)
     {
         var (prefix, key, hash) = ApiKeyText.Make(lead);
-        Rows[prefix] = (new StoredApiKey(Guid.NewGuid(), hash, scope, access, null), false);
+        Rows[prefix] = (new StoredApiKey(Guid.NewGuid(), hash, scope, access, null), false, lead);
         return key;
     }
 
     public void Revoke(string key) => Rows[key.Split('_')[1]] = Rows[key.Split('_')[1]] with { Revoked = true };
 
-    public Task<StoredApiKey?> ResolveAsync(string prefix, CancellationToken ct) =>
-        Task.FromResult(Rows.TryGetValue(prefix, out var row) && !row.Revoked ? row.Key : null);
+    public Task<StoredApiKey?> ResolveAsync(string lead, string prefix, CancellationToken ct) =>
+        Task.FromResult(Rows.TryGetValue(prefix, out var row) && !row.Revoked && row.Lead == lead ? row.Key : null);
 
     public Task TouchAsync(Guid id, CancellationToken ct)
     {
@@ -137,7 +137,7 @@ public sealed class ApiKeyTests
     }
 
     [Fact]
-    public async Task A_key_is_read_under_the_apps_current_or_retired_lead_and_under_no_other()
+    public async Task A_key_is_read_under_the_lead_it_was_issued_under_current_or_retired_and_under_no_other()
     {
         var (app, keys, _) = await HostAsync(FromKey);
         await using var _ = app;
@@ -152,6 +152,9 @@ public sealed class ApiKeyTests
         // Issued before the app moved off its lead: still the key it was.
         Assert.Equal(HttpStatusCode.OK, await HelloAsync(http, retired));
         Assert.Equal(HttpStatusCode.Unauthorized, await HelloAsync(http, revokedRetired));
+        // Its own lead alone, either way: one the app lists, presented with another's public id and secret, is no key.
+        Assert.Equal(HttpStatusCode.Unauthorized, await HelloAsync(http, "oldk_" + current["acmek_".Length..]));
+        Assert.Equal(HttpStatusCode.Unauthorized, await HelloAsync(http, "acmek_" + retired["oldk_".Length..]));
         // A lead the app doesn't list isn't a key's at all: another scheme's, which this Host has none of.
         Assert.Equal(HttpStatusCode.OK, await HelloAsync(http, "lvk_" + current["acmek_".Length..]));
     }

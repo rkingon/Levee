@@ -283,6 +283,21 @@ internal static class Misuse
     }
 }
 
+/// <summary>A scope's write that issues a key, or a client, of a kind the app may declare no lead for.</summary>
+[Operation("identity.credential_issue_undeclared", "keys", Effects = Effects.Write, Idempotency = Idempotency.Conflicts)]
+public sealed record IssueUndeclaredCredential(string Scope, bool Key) : IOperation<string>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Scope;
+}
+
+internal sealed class IssueUndeclaredCredentialHandler(IApiKeys keys, IRegisteredClients clients) : IOperationHandler<IssueUndeclaredCredential, string>
+{
+    public Task<Result<string>> HandleAsync(IssueUndeclaredCredential operation, OperationContext context, CancellationToken ct) =>
+        Misuse.RefusalAsync(() => operation.Key
+            ? keys.IssueAsync(Guid.CreateVersion7(), ["integration"], null, ct)
+            : clients.IssueAsync(Guid.CreateVersion7(), ["integration"], ct));
+}
+
 /// <summary>A scope's read that tries to issue a key, which commits nothing.</summary>
 [Operation("identity.keys_issue_from_read", "keys")]
 public sealed record IssueKeyFromRead(string Scope) : IOperation<string>, IScopedOperation

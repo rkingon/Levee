@@ -195,7 +195,7 @@ internal sealed record StoredApiKey(Guid Id, byte[] Hash, string ScopeKey, strin
 /// <summary>Levee's own read of a presented key, and its hourly record of use: the store's, in Levee's key unit.</summary>
 internal interface IApiKeyStore
 {
-    Task<StoredApiKey?> ResolveAsync(string prefix, CancellationToken ct);
+    Task<StoredApiKey?> ResolveAsync(string lead, string prefix, CancellationToken ct);
 
     Task TouchAsync(Guid id, CancellationToken ct);
 }
@@ -246,24 +246,25 @@ internal static class ApiKeyText
     public static byte[] Hash(string secret) => SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret));
 
     /// <summary>The key an <c>Authorization</c> header (sent once) presents as a bearer token, when it's shaped as one.</summary>
-    public static bool Bearer(IReadOnlyList<string?> authorization, CredentialLead? leads, out string prefix, out string secret)
+    public static bool Bearer(IReadOnlyList<string?> authorization, CredentialLead? leads, out string lead, out string prefix, out string secret)
     {
-        prefix = secret = "";
+        lead = prefix = secret = "";
         return authorization is [{ } header] && header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)
-            && TryRead(header["Bearer ".Length..].Trim(), leads, out prefix, out secret);
+            && TryRead(header["Bearer ".Length..].Trim(), leads, out lead, out prefix, out secret);
     }
 
     /// <summary>
     /// Whether <paramref name="text"/> is shaped as a key under one of <paramref name="leads"/>, current or retired (it may still be
-    /// no one's), and its parts. A key is its row, found by its public id: its lead is how it's written.
+    /// no one's), and its parts. A key is its row, found by its public id and the lead it was issued under, both.
     /// </summary>
-    public static bool TryRead(string text, CredentialLead? leads, out string prefix, out string secret)
+    public static bool TryRead(string text, CredentialLead? leads, out string lead, out string prefix, out string secret)
     {
-        prefix = secret = "";
-        if (leads?.Of(text) is not { } lead || text.Length <= lead.Length + PrefixLength + 1 || text[lead.Length + PrefixLength] != '_')
+        lead = prefix = secret = "";
+        if (leads?.Of(text) is not { } read || text.Length <= read.Length + PrefixLength + 1 || text[read.Length + PrefixLength] != '_')
         {
             return false;
         }
+        lead = read;
         prefix = text.Substring(lead.Length, PrefixLength);
         secret = text[(lead.Length + PrefixLength + 1)..];
         return prefix.All(Alphabet.Contains) && secret.Length is > 0 and <= 128;

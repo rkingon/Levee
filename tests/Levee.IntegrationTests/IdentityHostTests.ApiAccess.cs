@@ -135,7 +135,7 @@ public sealed partial class IdentityHostTests
         {
             Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await Assert.ThrowsAsync<PostgresException>(() => read.ExecuteScalarAsync(Ct))).SqlState);
         }
-        await using (var resolve = new NpgsqlCommand($"select count(*) from levee_api_key_resolve('{good.Prefix}')", appRole))
+        await using (var resolve = new NpgsqlCommand($"select count(*) from levee_api_key_resolve('samplek_', '{good.Prefix}')", appRole))
         {
             Assert.Equal(0L, await resolve.ExecuteScalarAsync(Ct));
         }

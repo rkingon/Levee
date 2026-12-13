@@ -145,6 +145,7 @@ internal static partial class DevDatabase
         var manifest = new[] { Path.Combine(root, ".config", "dotnet-tools.json"), Path.Combine(root, "dotnet-tools.json") }.FirstOrDefault(File.Exists) ?? "";
         var owned = string.Concat(tools.SelectMany(Owned).Select(File.ReadAllText));
         var sources = projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f)))).ToList();
+        var composing = Files.ProjectsOf(root, "Composition").Concat(Files.ProjectsOf(root, "Host")).ToHashSet(StringComparer.Ordinal);
         return new(Path.GetFileNameWithoutExtension(solution),
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
             tools,
@@ -165,49 +166,12 @@ internal static partial class DevDatabase
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                     && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
-            Leads: DeclaredLeads(sources.Select(f => f.Text)));
+            // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it.
+            Leads: DeclaredLeads(sources.Where(f => composing.Contains(f.Project)).Select(f => f.Text)));
     }
 
-    /// <summary>
-    /// The credential leads the app declares, as <c>levee new</c> writes them (<c>new CredentialLeads { RegisteredClients = new("acme_"), ... }</c>,
-    /// each lead a literal): null where it declares none, more than one, which isn't dev's to choose between, or one dev can't read
-    /// whole (a lead that's a constant, anything besides the kinds), whose leads it would write wrong.
-    /// </summary>
-    internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources)
-    {
-        var declared = sources.SelectMany(s => LeadsDeclared().Matches(s)).Select(m => Whitespace().Replace(m.Groups["kinds"].Value, ""))
-            .Distinct(StringComparer.Ordinal).ToList();
-        if (declared is not [var only] || LeadKind().Replace(only, "").Trim(',') is { Length: > 0 })
-        {
-            return null;
-        }
-        var kinds = LeadKind().Matches(only).ToDictionary(m => m.Groups["kind"].Value,
-            m => m.Groups["leads"].Value.Split(',').Select(l => LeadLiteral().Match(l) is { Success: true } literal && literal.Length == l.Length ? literal.Groups[1].Value : null)
-                .ToList(), StringComparer.Ordinal);
-        if (kinds.Values.Any(leads => leads.Contains(null)))
-        {
-            return null;
-        }
-        Levee.CredentialLead? Of(string kind) => kinds.GetValueOrDefault(kind) is [{ } current, .. var retired] ? new Levee.CredentialLead(current, [.. retired.OfType<string>()]) : null;
-        return new Levee.CredentialLeads
-        {
-            RegisteredClients = Of(nameof(Levee.CredentialLeads.RegisteredClients)),
-            ThirdPartyClients = Of(nameof(Levee.CredentialLeads.ThirdPartyClients)),
-            ApiKeys = Of(nameof(Levee.CredentialLeads.ApiKeys)),
-        };
-    }
-
-    [GeneratedRegex(@"new\s+CredentialLeads\s*\{(?<kinds>[^}]*)\}")]
-    private static partial Regex LeadsDeclared();
-
-    [GeneratedRegex(@"(?<kind>RegisteredClients|ThirdPartyClients|ApiKeys)=new(?:CredentialLead)?\((?<leads>[^)]*)\),?")]
-    private static partial Regex LeadKind();
-
-    [GeneratedRegex(@"\s+")]
-    private static partial Regex Whitespace();
-
-    [GeneratedRegex(@"""([a-z0-9_]*)""")]
-    private static partial Regex LeadLiteral();
+    /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>
+    internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources);
 
     private static bool InstallsJobs(string code) =>
         code.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal) || code.Contains("LeveeJobsSchema.Create(", StringComparison.Ordinal);

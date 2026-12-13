@@ -647,6 +647,12 @@ The Host declares the credential leads …, and …'s database lists …, so a c
 …'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
+### Credential leads unlisted
+
+```text wrap
+…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: as the schema's owner, keep each listed, retired behind the app's own, in a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is, and declare the same where the app composes: o.CredentialLeads(…).
+```
+
 ### Declared isolation missing
 
 ```text wrap

@@ -26,8 +26,8 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
             ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("IApiKeys", CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys)));
         var (prefix, key, hash) = ApiKeyText.Make(lead);
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
-            $"select 1 as \"Value\" from {Schema}.levee_api_key_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
-            id, prefix, hash, words, expiresAt?.ToUniversalTime())).SingleAsync(ct);
+            $"select 1 as \"Value\" from {Schema}.levee_api_key_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}}, {{5}})",
+            id, lead, prefix, hash, words, expiresAt?.ToUniversalTime())).SingleAsync(ct);
         return new IssuedApiKey(id, prefix, key);
     }
 
@@ -86,11 +86,11 @@ internal sealed class PostgresApiKeyStore<TContext>(TContext db) : IApiKeyStore
 {
     private string Schema => db.LeveeSchemaName();
 
-    public async Task<StoredApiKey?> ResolveAsync(string prefix, CancellationToken ct)
+    public async Task<StoredApiKey?> ResolveAsync(string lead, string prefix, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<StoredRow>(FormattableStringFactory.Create(
             $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", access as \"Access\", last_used_at as \"LastUsedAt\" "
-            + $"from {Schema}.levee_api_key_resolve({{0}})", prefix)).ToListAsync(ct);
+            + $"from {Schema}.levee_api_key_resolve({{0}}, {{1}})", lead, prefix)).ToListAsync(ct);
         return rows is [var row] ? new StoredApiKey(row.Id, row.Hash, row.ScopeKey, row.Access, row.LastUsedAt) : null;
     }
 

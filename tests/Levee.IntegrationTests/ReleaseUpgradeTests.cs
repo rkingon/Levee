@@ -1,6 +1,9 @@
+using Levee.AspNetCore;
 using Levee.EntityFrameworkCore;
 using Levee.Generated;
 using Levee.Oxbow;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -339,6 +342,93 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
                 $"select 1 from levee_registered_client_issue(gen_random_uuid(), '{refused}', sha256('x'::bytea), array['integration'], true)"));
             Assert.Equal("22023", error.SqlState);
         }
+    }
+
+    /// <summary>
+    /// A 0.14.0 installation holds the clients and keys its Hosts issued under Levee's own leads, lvs_ and lvk_, and its upgrade
+    /// lists no lead: a Host doesn't start on it, whatever it reads, naming each lead and the owner's write that keeps it; once the
+    /// owner writes them (docs/deploying.md, From 0.14 to 0.15), a Host declaring the same starts, and a key 0.14.0 issued
+    /// authenticates as it was presented, under its own lead alone.
+    /// </summary>
+    [Fact]
+    public async Task A_populated_0_14_0_installation_starts_no_Host_until_the_owner_keeps_its_leads_and_its_keys_authenticate_as_issued()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.14.0");
+        var owner = await InstalledAsync("issued",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        // As 0.14.0's Hosts issued them: a client's id lvs_<public id>, a key lvk_<public id>_<secret> with the secret's hash kept.
+        await OwnerAsync(owner, """
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'lvs_aaaaaaaaaaaaaaaa', sha256('s'::bytea), 'acme:live', array['integration'], 'ada');
+            insert into levee_api_key (id, prefix, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'bbbbbbbbbbbbbbbb', sha256('the-secret'::bytea), 'acme:live', array['integration'], 'ada');
+            """);
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        Assert.Equal("lvk_", await OwnerScalarAsync(owner, "select lead from levee_api_key"));
+
+        // A Host that neither reads keys nor registers clients, and declares no lead: the empty table is its leads, and still it's refused.
+        using (var bare = LeadsHost(app, null))
+        {
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => bare.StartAsync(Ct));
+            Assert.Contains(PostgresChecks.CredentialLeadsUnlisted.Format("public", "API keys under 'lvk_', registered clients under 'lvs_'",
+                "new CredentialLeads { RegisteredClients = new(\"<your-lead>_\", \"lvs_\"), ApiKeys = new(\"<your-lead>k_\", \"lvk_\") }"), refused.Message, StringComparison.Ordinal);
+        }
+        // One declaring the app's own: the one Fix keeps them, and no other problem about the leads beside it.
+        var leads = new CredentialLeads { RegisteredClients = new("acme_", "lvs_"), ApiKeys = new("acmek_", "lvk_") };
+        using (var declared = LeadsHost(app, new CredentialLeads { RegisteredClients = new("acme_"), ApiKeys = new("acmek_") }))
+        {
+            var refused = (await Assert.ThrowsAsync<InvalidOperationException>(() => declared.StartAsync(Ct))).Message;
+            Assert.Contains($"migrationBuilder.Sql(LeveeSchema.CredentialLeads({leads.Declared()}, \"public\"))", refused, StringComparison.Ordinal);
+            Assert.DoesNotContain("The Host declares the credential leads", refused, StringComparison.Ordinal);
+        }
+
+        await OwnerAsync(owner, LeveeSchema.CredentialLeads(leads));
+        using var host = LeadsHost(app, leads);
+        await host.StartAsync(Ct);
+        try
+        {
+            async Task<AuthenticateResult> PresentedAsync(string key)
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+                http.Request.Headers.Authorization = $"Bearer {key}";
+                return await http.AuthenticateAsync(LeveeApiKeys.Scheme);
+            }
+            var issued = await PresentedAsync("lvk_bbbbbbbbbbbbbbbb_the-secret");
+            Assert.True(issued.Succeeded, issued.Failure?.Message);
+            Assert.Equal("bbbbbbbbbbbbbbbb", issued.Principal!.FindFirst(LeveeClaims.Subject)!.Value);
+            Assert.False((await PresentedAsync("acmek_bbbbbbbbbbbbbbbb_the-secret")).Succeeded);
+        }
+        finally
+        {
+            await host.StopAsync(Ct);
+        }
+    }
+
+    private static IHost LeadsHost(string app, CredentialLeads? leads)
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(app));
+        builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
+        builder.Services.AddLeveeOperations(builder.Configuration, o =>
+        {
+            if (leads is not null)
+            {
+                o.CredentialLeads(leads);
+            }
+        });
+        builder.Services.AddLeveePostgres<SampleDbContext>();
+        builder.Services.AddLeveeOxbow(null);
+        builder.Services.AddSingleton<IAccessPolicy, TenantAccess>();
+        if (leads?.ApiKeys is not null)
+        {
+            builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys();
+        }
+        return builder.Build();
     }
 
     private static async Task<object?> OwnerScalarAsync(string owner, string sql)
