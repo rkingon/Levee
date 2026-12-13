@@ -4,6 +4,8 @@ using Levee.Identity;
 using Levee.Identity.Pages.Account;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -30,9 +32,10 @@ public sealed partial class IdentityHostTests
 
     /// <summary>
     /// The guest as it was: its first access token still the guest's, its refresh token refreshing, its partition written,
-    /// the browser's cookie still the guest's, and no login of its own.
+    /// the browser's cookie still the guest's, nothing decided for it, and no credential of its own; its security stamp
+    /// <paramref name="stamp"/>, where one was taken before.
     /// </summary>
-    private static async Task StillTheGuestAsync(WebApplication app, HttpClient http, JsonElement tokens, string subject)
+    private static async Task StillTheGuestAsync(WebApplication app, HttpClient http, JsonElement tokens, string subject, string? stamp = null)
     {
         var who = await SendAsync(http, "identity.whoami", new { }, Access(tokens));
         var refreshed = await RefreshedAsync(http, tokens, "web");
@@ -45,6 +48,23 @@ public sealed partial class IdentityHostTests
         Assert.Equal(subject, resumed);
         Assert.Empty(await LoginsAsync(app, subject));
         Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(subject + "->", StringComparison.Ordinal));
+        using var scope = app.Services.CreateScope();
+        var row = (await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(subject, Ct))!;
+        Assert.Equal((true, null, null, null), (row.Live, row.Member, row.Proof, row.DecidedAt));
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+        var guest = (await users.FindByIdAsync(subject))!;
+        Assert.Null(guest.PasswordHash);
+        Assert.Empty(await users.GetPasskeysAsync(guest));
+        if (stamp is not null)
+        {
+            Assert.Equal(stamp, guest.SecurityStamp);
+        }
+    }
+
+    private static async Task<string> StampAsync(WebApplication app, string subject)
+    {
+        using var scope = app.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByIdAsync(subject))!.SecurityStamp!;
     }
 
     [Fact]

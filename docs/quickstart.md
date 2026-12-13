@@ -68,7 +68,7 @@ Inside the app, in order, each line as written:
 dotnet levee brief                                # what an agent reads before designing: every need by name, and what to write for it
 dotnet levee brief --need a-live-screen           # a need's entry: each shape for it, and the section to read before writing it
 dotnet levee docs jobs#steps                      # a page, or one section, as markdown: the depth a need's entry names
-dotnet test                                       # the scaffold's tests; its pipeline test runs Postgres in Docker
+dotnet test                                       # the scaffold's tests: its unit project's, and its pipeline project's on Postgres in Docker
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
     --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
 dotnet levee catalog                              # builds the Host and lists what it serves (--json)
@@ -79,7 +79,7 @@ dotnet levee explain LEVEE004                     # a rule's why, the shape it r
 ```
 
 What `generate operation` writes is a start: its test sends the contract as it was generated, so a member added to the
-record is added to its test too, since `dotnet levee dev` and `dotnet test` build the Test project with the rest.
+record is added to its test too, since `dotnet levee dev` and `dotnet test` build the test projects with the rest.
 
 The database's SQL, printed for its owner to run; none of these connects to a database:
 

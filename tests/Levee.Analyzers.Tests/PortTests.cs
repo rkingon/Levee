@@ -152,7 +152,7 @@ public sealed class PortTests
     public async Task A_test_binds_only_what_it_references()
     {
         var application = await Compile("Application", "namespace App;\n[Port] public interface IPrices;", "App.Application");
-        var test = await Compile("Test", "public static class Tests;", "App.Tests", application.Reference());
+        var test = await Compile("PipelineTest", "public static class Tests;", "App.Tests", application.Reference());
 
         Assert.Empty(test.Errors);
     }
@@ -362,7 +362,7 @@ public sealed class PortTests
     public async Task A_test_composes_only_the_fakes_it_marks_as_adapters(string marked, bool composed)
     {
         var application = await CompileWithTasks("Application", "using Levee;\nnamespace App;\n[Port] public interface IEmbedder { int Embed(); }", "App.Application");
-        var test = await CompileWithTasks("Test", $"using Levee;\nnamespace App.Tests;\n{marked} internal sealed class FakeEmbedder : App.IEmbedder {{ public int Embed() => 1; }}",
+        var test = await CompileWithTasks("PipelineTest", $"using Levee;\nnamespace App.Tests;\n{marked} internal sealed class FakeEmbedder : App.IEmbedder {{ public int Embed() => 1; }}",
             "App.Tests", application.Reference());
 
         Assert.Equal(composed, test.Generated("Levee.Assembly.g.cs").Contains("FakeEmbedder", StringComparison.Ordinal));

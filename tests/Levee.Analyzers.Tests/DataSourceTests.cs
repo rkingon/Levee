@@ -74,7 +74,7 @@ public sealed class DataSourceTests
     [InlineData("Host", "_ = new Npgsql.NpgsqlConnection(connectionString);")]
     // Below where the app composes: a port's adapter types, the core, a test's own database.
     [InlineData("Application", "Npgsql.NpgsqlDataSource.Create(connectionString);")]
-    [InlineData("Test", "Npgsql.NpgsqlDataSource.Create(connectionString);")]
+    [InlineData("PipelineTest", "Npgsql.NpgsqlDataSource.Create(connectionString);")]
     public async Task LeveeDataSource_and_whats_outside_the_rule_pass(string role, string statement) =>
         Assert.Empty(await Refused(role, statement));
 

@@ -267,7 +267,7 @@ public sealed class DevCheckoutTests : IDisposable
             return project;
         }
         var host = Project("Server", "Host");
-        var tests = Project("Server.Tests", "Test");
+        var tests = Project("Server.Tests", "PipelineTest");
         async Task<string?> Carried()
         {
             // The target the build runs before the runtimeconfig's inputs are hashed, so its items are what the run gets.

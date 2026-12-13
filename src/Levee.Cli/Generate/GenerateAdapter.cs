@@ -10,7 +10,7 @@ namespace Levee.Cli;
 /// the vendor's wire. What's left is what only the vendor's documentation or the product knows.
 /// </summary>
 [Brief("A vendor's API over HTTP",
-    Shape = "`dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` (or `idempotently`; `bykey` and `once` keyed on the port's `[SendId]`) writes the adapter over a typed provider client, its registration and a faked-wire test; previewed until `--write`.",
+    Shape = "`dotnet levee generate adapter Acme --port IPrices --transport http --acts reads` (or `idempotently`; `bykey` and `once` keyed on the port's `[SendId]`) writes the adapter over a typed provider client, its registration and a faked-wire test in the PipelineTest project; previewed until `--write`.",
     Doc = "docs/providers.md#Scaffolding an adapter")]
 internal static partial class GenerateAdapter
 {
@@ -50,9 +50,9 @@ internal static partial class GenerateAdapter
             throw new CliException($"{Path.GetFileName(adapters)} doesn't reference {Path.GetFileName(port.Project)}, which declares {port.Name}. "
                 + $"Fix: add <ProjectReference Include=\"{Relative(Path.GetDirectoryName(adapters)!, port.Project)}\" /> to it, or name the Adapter project that does (--project).");
         }
-        var tests = Files.ProjectsOf(root, "Test") is { Count: 0 } && args.Option("tests") is null
+        var tests = Files.ProjectsOf(root, "PipelineTest") is { Count: 0 } && args.Option("tests") is null
             ? null
-            : Destination(root, workingDirectory, "Test", args.Option("tests"), "--tests", "the Test project its test is written in");
+            : Destination(root, workingDirectory, "PipelineTest", args.Option("tests"), "--tests", "the PipelineTest project its test is written in");
         var xunit = tests is null ? false : await XunitAsync(tests, ct);
         var scaffold = new Scaffold(name, port, Files.RootNamespace(adapters), tests is null ? null : Files.RootNamespace(tests), acts, args.Flag("billed"), xunit);
         var adapterFile = Path.Combine(Path.GetDirectoryName(adapters)!, $"{name}.cs");
@@ -296,7 +296,7 @@ internal static partial class GenerateAdapter
     }
 
     /// <summary>
-    /// Whether the Test project imports Xunit for every file; it must reference xunit.v3 itself, whose TestContext and
+    /// Whether the PipelineTest project imports Xunit for every file; it must reference xunit.v3 itself, whose TestContext and
     /// runner the test is written for, or it's named before anything is written.
     /// </summary>
     private static async Task<bool> XunitAsync(string tests, CancellationToken ct)
@@ -322,7 +322,7 @@ internal static partial class GenerateAdapter
         if (!packages.Any(p => p.Equals("xunit.v3", StringComparison.OrdinalIgnoreCase)))
         {
             throw new CliException($"{Path.GetFileName(tests)} isn't on xUnit v3 (it references no xunit.v3), which the adapter's test is written for. "
-                + "Fix: name a Test project that is (--tests), or reference xunit.v3 in it; nothing was written.");
+                + "Fix: name a PipelineTest project that is (--tests), or reference xunit.v3 in it; nothing was written.");
         }
         return usings.Contains("Xunit", StringComparer.Ordinal);
     }

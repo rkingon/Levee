@@ -6,7 +6,7 @@ public sealed partial class GeneratorTests
     [InlineData("Composition", """_ = OperationDescriptor.Create<Ping, int>("ping", "", "x", Effects.Read, Idempotency.Safe, platform: true);""", true)]
     [InlineData("Composition", """_ = OperationDescriptor.CreateJoining<Ping, int>("ping", "", "x", Effects.Write, Idempotency.Idempotent, Join.Found);""", true)]
     [InlineData("Composition", """_ = new OperationCatalog([]);""", true)]
-    [InlineData("Test", """_ = new OperationCatalog([]);""", false)]
+    [InlineData("PipelineTest", """_ = new OperationCatalog([]);""", false)]
     [InlineData("Composition", """Levee.Generated.LeveeRegistration_App.Register(null!, null);""", true)]
     [InlineData("Composition", """PortSelection.Bind<Ping>(null!, null, "P", "IPrices", new System.Collections.Generic.Dictionary<string, AdapterLifetime>(), null);""", true)]
     [InlineData("Composition", """_ = PortSelection.Wants(null, "P", "a");""", true)]

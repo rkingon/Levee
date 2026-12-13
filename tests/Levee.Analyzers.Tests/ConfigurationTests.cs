@@ -196,7 +196,7 @@ public sealed class ConfigurationTests
     [InlineData("Web")]
     [InlineData("Client")]
     [InlineData("Projection")]
-    [InlineData("Test")]
+    [InlineData("PipelineTest")]
     public async Task A_web_a_client_and_a_test_arent_held_to_it(string role)
     {
         var output = await Compile(role, """

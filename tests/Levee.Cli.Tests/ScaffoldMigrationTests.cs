@@ -27,7 +27,7 @@ public sealed class ScaffoldMigrationTests
     [InlineData(Migration, true)]
     [InlineData(Root + "/src/Acme.Billing.Tool/Data/Migrations/20261128000000_Init.cs", true)]
     [InlineData(Context, false)]
-    [InlineData(Root + "/tests/Acme.Billing.Tests/Migrations/InitTests.cs", false)]
+    [InlineData(Root + "/tests/Acme.Billing.PipelineTests/Migrations/InitTests.cs", false)]
     public void New_marks_dotnet_efs_migrations_generated(string path, bool generated)
     {
         var options = EditorConfig().GetOptionsForSourcePath(path).AnalyzerOptions;

@@ -354,7 +354,9 @@ export default class XSaved extends LeveeElement {
 An app has as many webs as it serves, each a project of the `Web` role with its own `ui/`, its own layout and, when it
 looks different, its own `LeveeTheme`. `dotnet levee new` takes the webs an app starts with, and
 `dotnet levee generate web` adds one: its Vite project, a page sending an operation, a form answering a 422, an element,
-and a test rendering them; `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)),
+and its tests in the app's BrowserTest project (`tests/<Name>.BrowserTests`, made with the first web), one rendering them
+against the platform stubbed on the wire and one opening the home page in Chromium
+([Three test projects](testing.md#three-test-projects)); `dotnet levee generate live` adds a live page to it ([Live pages](#live-pages)),
 `generate action` a button on a live list's rows, and `generate form` a form sending an operation
 ([Failures and 422](#failures-and-422)).
 
@@ -1003,7 +1005,7 @@ dotnet levee generate live Notes --from WatchNotes          # --web Site when th
   pages): `/notes/{tenant}/stream`, pushing the list on each change, as below.
 - **The page,** `/notes/{tenant}`: the list its first paint, rendered with the page by an `<HxRegion Push Rendered>`
   inside the page's `<HxLive>`.
-- **A test** in the app's tests: the page renders the list; its stream, opened as the page wrote it, sends nothing when
+- **A test** in the app's browser tests (`tests/<Name>.BrowserTests`, made if the app has none): the page renders the list; its stream, opened as the page wrote it, sends nothing when
   nothing changed, pushes the list again for a change the stubbed platform streams, and for a write between the page's
   render and the stream's opening.
   Its fixtures are each item as the platform writes it, a value for every member the contract language allows (a
@@ -1127,7 +1129,7 @@ dotnet levee generate action MarkDone --on Notes --operation MarkNote --set Stat
   list read again with the row as it is now and why above it, 422, which htmx swaps where it was asked for: the fragment
   returns `Refuse("version", "...")` for it. **A refusal** (the platform's validation failure) is answered the same way
   with the platform's message, as `Http.Refuse` answers a form. Any other failure is the page's `<levee-failure>`.
-- **A test** in the app's tests: the button sends the row's identity and version and is answered with the list read
+- **A test** in the app's browser tests (`tests/<Name>.BrowserTests`, made if the app has none): the button sends the row's identity and version and is answered with the list read
   again, the change it makes is pushed with the button at the row's new version, a stale version answers the row as it
   is now, and a refusal what the platform said. Its `StubPlatform` refuses an operation (`Refuse(operation, error)`) and
   keeps what each was sent (`Inputs`).
@@ -1164,7 +1166,7 @@ dotnet levee generate form NewNote --operation CreateNote --on Notes   # --web S
   `this.on(document, 'new-note-sent', ...)`, typed by the build ([Events a response raises](#events-a-response-raises)).
 - **On the page** `--on` names: after an existing page's heading, or a new page whose route carries the operation's
   scope (`/notes/{tenant}`). Without `--on` it's placed nowhere, and the command says what to put where.
-- **A test** in the app's tests: a valid submit sends the operation, each field by its key, and raises the event; a
+- **A test** in the app's browser tests (`tests/<Name>.BrowserTests`, made if the app has none): a valid submit sends the operation, each field by its key, and raises the event; a
   refused one answers 422 with the error beside its field and what was typed kept; and each key the platform may refuse
   a member by marks its field.
 

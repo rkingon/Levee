@@ -5,7 +5,7 @@ namespace Levee.Cli;
 
 /// <summary>
 /// <c>dotnet levee generate operation</c>: the contract in the Contracts project, a handler in Application that refuses
-/// until it's written, and a test in the Test project holding the catalog to what was declared. Everything the generator
+/// until it's written, and a test in the PipelineTest project holding the catalog to what was declared. Everything the generator
 /// checks is asked for up front, so what's written builds. <c>--subscription</c> writes a subscription instead, its handler
 /// the watch, read, follow shape.
 /// </summary>
@@ -96,8 +96,8 @@ internal static partial class GenerateOperation
         var root = Files.AppRoot(workingDirectory);
         var contracts = Files.OneProjectOf(root, "Contracts");
         var application = Files.OneProjectOf(root, "Application");
-        // A secondary test project (unit tests beside the app's own) isn't where an operation's pipeline test goes.
-        var tests = Files.ProjectsOf(root, "Test").Where(t => !File.ReadAllText(t).Contains("<LeveeSecondaryTests>true</LeveeSecondaryTests>", StringComparison.Ordinal)).ToList();
+        // A secondary pipeline project (a suite beside the app's own) isn't where an operation's pipeline test goes.
+        var tests = Files.ProjectsOf(root, "PipelineTest").Where(t => !File.ReadAllText(t).Contains("<LeveeSecondaryTests>true</LeveeSecondaryTests>", StringComparison.Ordinal)).ToList();
         var area = Area(name);
         var contractsNamespace = $"{Files.RootNamespace(contracts)}.{area}";
 
@@ -241,8 +241,9 @@ internal static partial class GenerateOperation
                     """)}}
                     }
                 """;
-            files[Path.Combine(Path.GetDirectoryName(tests[0])!, area, $"{type}Tests.cs")] = File.Exists(Path.Combine(Path.GetDirectoryName(tests[0])!, "PipelineFixture.cs"))
-                ? PipelineTests(testsNamespace, contractsNamespace, type, name, keyedBy, subscription, errors, catalogTest)
+            var fixture = Path.Combine(Path.GetDirectoryName(tests[0])!, "PipelineFixture.cs");
+            files[Path.Combine(Path.GetDirectoryName(tests[0])!, area, $"{type}Tests.cs")] = File.Exists(fixture)
+                ? PipelineTests(testsNamespace, contractsNamespace, type, name, keyedBy, subscription, errors, catalogTest, Collected(File.ReadAllText(fixture)))
                 : $$"""
                 using Levee;
                 using Levee.Generated;
@@ -272,12 +273,18 @@ internal static partial class GenerateOperation
         }
     }
 
+    /// <summary>A fixture shared by its collection, not the run: the scaffold's before 0.15.0.</summary>
+    private static bool Collected(string fixture) =>
+        fixture.Contains("ICollectionFixture<PipelineFixture>", StringComparison.Ordinal) && !fixture.Contains("AssemblyFixture(typeof(PipelineFixture))", StringComparison.Ordinal);
+
     /// <summary>
     /// The operation's tests on the pipeline fixture: sent through the dispatcher (a subscription opened and read once), and
     /// each declared code asserted on its send, so the build holds them (LEVEE127); each red until its arguments, its caller
     /// and the kind each code is failed with are written.
     /// </summary>
-    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? keyedBy, bool subscription, string[] errors, string catalogTest)
+    /// <param name="collected">The fixture is a collection's (an app made before its fixture was the run's), which a class joins by name.</param>
+    private static string PipelineTests(string testsNamespace, string contractsNamespace, string type, string name, string? keyedBy, bool subscription, string[] errors, string catalogTest,
+        bool collected)
     {
         var arguments = keyedBy is null ? "" : $"Unwritten<string>(\"the {keyedBy} it's sent in\")";
         var send = subscription ? "SubscribeAsync" : "SendAsync";
@@ -327,8 +334,7 @@ internal static partial class GenerateOperation
 
             namespace {{testsNamespace}};
 
-            /// <summary>{{name}} sent through the Host's own pipeline: red until what each test sends, as whom, is written.</summary>
-            [Collection(PipelineFixture.Name)]
+            /// <summary>{{name}} sent through the Host's own pipeline: red until what each test sends, as whom, is written.</summary>{{(collected ? "\n[Collection(PipelineFixture.Name)]" : "")}}
             public sealed class {{type}}Tests(PipelineFixture pipeline)
             {
                 private static CancellationToken Ct => TestContext.Current.CancellationToken;

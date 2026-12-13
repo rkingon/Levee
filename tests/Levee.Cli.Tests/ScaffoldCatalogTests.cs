@@ -25,11 +25,11 @@ public sealed class ScaffoldCatalogTests
 
         var served = CatalogCommand.Read(build.Directory);
         // Its Test project, compiled after the Host is read: what its tests assert, as the catalog reads it from their build.
-        var tests = build.Compile("Test", "Acme.Billing.Tests", [.. framework, .. levee, MetadataReference.CreateFromFile(contracts), MetadataReference.CreateFromFile(application),
+        var tests = build.Compile("PipelineTest", "Acme.Billing.PipelineTests", [.. framework, .. levee, MetadataReference.CreateFromFile(contracts), MetadataReference.CreateFromFile(application),
             MetadataReference.CreateFromFile(typeof(FactAttribute).Assembly.Location), MetadataReference.CreateFromFile(typeof(TestContext).Assembly.Location),
             MetadataReference.CreateFromFile(typeof(Assert).Assembly.Location)],
-            Generated.Usings + " global using Xunit;", files["tests/Acme.Billing.Tests/Health/PingTests.cs"], """
-                namespace Acme.Billing.Tests;
+            Generated.Usings + " global using Xunit;", files["tests/Acme.Billing.PipelineTests/Health/PingTests.cs"], """
+                namespace Acme.Billing.PipelineTests;
                 public sealed class PipelineFixture
                 {
                     public const string Name = "Pipeline";

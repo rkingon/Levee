@@ -3,7 +3,6 @@ using System.Security.Cryptography;
 using System.Text;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.DataProtection;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -25,8 +24,7 @@ internal sealed record GuestRow(string Subject, string? Member, string? Proof, D
 /// device, on every replica, and a promotion decided once, before the app's operation is sent, so a stop between the two
 /// resumes rather than loses what the guest made or grants it twice.
 /// </summary>
-internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time,
-    ILookupNormalizer normalizer)
+internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, IDataProtectionProvider protection, TimeProvider time)
 {
     private const string DevicePurpose = "guest_device";
 
@@ -174,48 +172,37 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     }
 
     /// <summary>
-    /// Decides the guest's promotion: to <paramref name="member"/>, on <paramref name="proof"/> (the address or credential that
-    /// verified it), keeping <paramref name="keeps"/> beside it (<c>password</c>: one its registration set before its code). The
-    /// first decision stands: answers the decision as it now is, which may be an earlier one's; null when the guest is gone, or
-    /// the proof is another pending guest's.
+    /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
+    /// credential that proved the sign-in). The first decision stands: answers the decision as it now is, which may be an
+    /// earlier one's, finished by now; null when the guest is gone, or the proof is another pending guest's.
     /// </summary>
-    public async Task<GuestRow?> DecideAsync(string subject, string member, string proof, CancellationToken ct, string? keeps = null)
+    public async Task<GuestRow?> DecideAsync(string subject, string member, string proof, CancellationToken ct)
     {
-        try
+        await using (var command = identity.CreateCommand("""
+            update identity.levee_guests set member = $2, proof = $3, decided_at = $4
+            where subject = $1 and member is null and promoted_at is null and deleted_at is null
+            """))
         {
-            await using var connection = await identity.OpenConnectionAsync(ct);
-            await using var transaction = await connection.BeginTransactionAsync(ct);
-            // A guest becoming the account its address names claims the address first: decided only while no other account
-            // holds it confirmed, so nothing confirms it apart from this promotion until it's finished.
-            var claimed = true;
-            if (member == subject && Accounts.Address(proof) is var (channel, address))
+            command.Parameters.Add(new() { Value = subject });
+            command.Parameters.Add(new() { Value = member });
+            command.Parameters.Add(new() { Value = proof });
+            command.Parameters.Add(new() { Value = time.GetUtcNow() });
+            try
             {
-                var claim = await AddressClaim.TakeAsync(connection, transaction, normalizer, channel, address, ct);
-                claimed = await claim.StateAsync(subject, ct) is { Holder: null, Reserved: false };
-            }
-            if (claimed)
-            {
-                await using var command = new NpgsqlCommand("""
-                    update identity.levee_guests set member = $2, proof = $3, decided_at = $4, keeps = $5
-                    where subject = $1 and member is null and promoted_at is null and deleted_at is null
-                    """, connection, transaction);
-                command.Parameters.Add(new() { Value = subject });
-                command.Parameters.Add(new() { Value = member });
-                command.Parameters.Add(new() { Value = proof });
-                command.Parameters.Add(new() { Value = time.GetUtcNow() });
-                command.Parameters.Add(new() { Value = (object?)keeps ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
                 await command.ExecuteNonQueryAsync(ct);
             }
-            await transaction.CommitAsync(ct);
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                return null;
+            }
         }
-        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
-        {
-            return null;
-        }
-        return await FindAsync(subject, ct) is { DeletedAt: null, Member: not null } decided ? decided : null;
+        return await FindAsync(subject, ct) is { Member: not null } decided ? decided : null;
     }
 
-    /// <summary>Whether another guest's pending promotion holds <paramref name="proof"/> (an address it will confirm).</summary>
+    /// <summary>
+    /// Whether another guest's pending promotion holds <paramref name="proof"/>: an address an earlier release's in-place
+    /// promotion will confirm, or one a merge into its holder was decided on.
+    /// </summary>
     public async Task<bool> ReservedAsync(string proof, string? except, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
@@ -227,12 +214,11 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         return (bool)(await command.ExecuteScalarAsync(ct))!;
     }
 
-    /// <summary>The promotion done: promoted in place, or <paramref name="removed"/> (its account merged into another's).</summary>
-    public async Task FinishAsync(string subject, bool removed, CancellationToken ct)
+    /// <summary>The merge done: the guest's account merged into another's, and removed.</summary>
+    public async Task MergedAsync(string subject, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand(removed
-            ? "update identity.levee_guests set promoted_at = coalesce(promoted_at, $2), deleted_at = coalesce(deleted_at, $2) where subject = $1"
-            : "update identity.levee_guests set promoted_at = coalesce(promoted_at, $2) where subject = $1");
+        await using var command = identity.CreateCommand(
+            "update identity.levee_guests set promoted_at = coalesce(promoted_at, $2), deleted_at = coalesce(deleted_at, $2) where subject = $1");
         command.Parameters.Add(new() { Value = subject });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
         await command.ExecuteNonQueryAsync(ct);

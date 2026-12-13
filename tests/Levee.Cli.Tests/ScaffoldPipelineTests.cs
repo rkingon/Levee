@@ -76,7 +76,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
             </Project>
             """);
         await Write(Path.Combine(app, "src", "Acme.Billing.Admin", "Program.cs"), "await WebApplication.CreateBuilder(args).Build().RunAsync();\n");
-        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), """
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "Acme.Billing.PipelineTests.csproj"), """
                 <ProjectReference Include="../../src/Acme.Billing.Host/Acme.Billing.Host.csproj" />
             """, """
                 <ProjectReference Include="../../src/Acme.Billing.Host/Acme.Billing.Host.csproj" />
@@ -90,7 +90,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
             """, """
                 <PackageReference Include="Levee.Oxbow" />
                 <PackageReference Include="Microsoft.Extensions.Hosting" />
-                <InternalsVisibleTo Include="Acme.Billing.Tests" />
+                <InternalsVisibleTo Include="Acme.Billing.PipelineTests" />
             """);
         await Write(Path.Combine(app, "src", "Acme.Billing.Tool", "OwnerWork.cs"), """
             using Acme.Billing.Adapters;
@@ -123,7 +123,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
             await OwnerWork.MigrateAsync(owner, CancellationToken.None);
             Console.WriteLine("Migrated.");
             """);
-        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "PipelineFixture.cs"), """
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "PipelineFixture.cs"), """
                             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                             await db.Database.MigrateAsync(ct);
                         },
@@ -143,8 +143,8 @@ public sealed class ScaffoldPipelineTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(machine, "levee.testing", version)));
 
         var results = Path.Combine(_dir, "results.xml");
-        var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests", "-xml", results], _steps.Next("pipeline test"), Ct);
+        var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
+            "-class", "Acme.Billing.PipelineTests.Health.PingTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         // Ran and passed: a test not run (explicit, skipped) exits 0 too.
         var ran = Assert.Single(XDocument.Load(results).Descendants("test"));
@@ -154,14 +154,14 @@ public sealed class ScaffoldPipelineTests : IDisposable
         // A member's write in a tenant the owner made them a member of, the job it enqueues run as that member; refused in
         // another tenant, and where their role doesn't grant the access.
         var members = Path.Combine(_dir, "members.xml");
-        var member = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Greetings.GreetLaterTests", "-class", "Acme.Billing.Tests.JobPrincipalsTests", "-xml", members], _steps.Next("member test"), Ct);
+        var member = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
+            "-class", "Acme.Billing.PipelineTests.Greetings.GreetLaterTests", "-class", "Acme.Billing.PipelineTests.JobPrincipalsTests", "-xml", members], _steps.Next("member test"), Ct);
         Assert.True(member.Code == 0, member.Output);
         Assert.Equal(3, XDocument.Load(members).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
 
         var policy = Path.Combine(_dir, "policy.xml");
-        var granted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
+        var granted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
+            "-class", "Acme.Billing.PipelineTests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
         Assert.True(granted.Code == 0, granted.Output);
         Assert.Equal(6, XDocument.Load(policy).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
         if (composition)
@@ -194,12 +194,12 @@ public sealed class ScaffoldPipelineTests : IDisposable
         var rebuild = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("rebuild"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
         Assert.True(rebuild.Code == 0, rebuild.Output);
-        var refused = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
+        var refused = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
+            "-class", "Acme.Billing.PipelineTests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
         Assert.NotEqual(0, refused.Code);
         Assert.Contains("health.ping failed with 'health.closed', which it doesn't declare", refused.Output, StringComparison.Ordinal);
-        var ungranted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
+        var ungranted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
+            "-class", "Acme.Billing.PipelineTests.AccessPolicyTests", "-xml", policy], _steps.Next("policy test"), Ct);
         Assert.NotEqual(0, ungranted.Code);
         Assert.Equal(["An_owners_work_is_granted_only_where_the_database_checks_their_role"], XDocument.Load(policy).Descendants("test").Where(t => (string?)t.Attribute("result") == "Fail")
             .Select(t => (string?)t.Attribute("method")));
@@ -220,8 +220,8 @@ public sealed class ScaffoldPipelineTests : IDisposable
         var rethrow = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("rebuild"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
         Assert.True(rethrow.Code == 0, rethrow.Output);
-        var threw = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
+        var threw = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
+            "-class", "Acme.Billing.PipelineTests.Health.PingTests"], _steps.Next("pipeline test"), Ct);
         Assert.NotEqual(0, threw.Code);
         Assert.Contains("Something went wrong on our side.", threw.Output, StringComparison.Ordinal);
         Assert.Contains("fail: Levee.Dispatcher: health.ping failed unexpectedly", threw.Output, StringComparison.Ordinal);
@@ -282,16 +282,15 @@ public sealed class ScaffoldPipelineTests : IDisposable
                 public Task<Result<Unit>> HandleAsync(CloseGreetings operation, OperationContext context, CancellationToken ct) => Task.FromResult<Result<Unit>>(Unit.Value);
             }
             """);
-        await Write(Path.Combine(app, "tests", "Acme.Billing.Tests", "Greetings", "GreetLaterTests.cs"), $$"""
+        await Write(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "Greetings", "GreetLaterTests.cs"), $$"""
             using Levee;
             using Microsoft.Extensions.DependencyInjection;
             using Npgsql;
             using Acme.Billing.Contracts.Greetings;
             using Acme.Billing.{{composes}};
 
-            namespace Acme.Billing.Tests.Greetings;
+            namespace Acme.Billing.PipelineTests.Greetings;
 
-            [Collection(PipelineFixture.Name)]
             public sealed class GreetLaterTests(PipelineFixture pipeline)
             {
                 private static CancellationToken Ct => TestContext.Current.CancellationToken;

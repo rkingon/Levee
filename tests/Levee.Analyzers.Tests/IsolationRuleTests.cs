@@ -47,7 +47,7 @@ public sealed class IsolationRuleTests
     [InlineData("Adapter", "LeveeMigrationBuilderExtensions.EnableScopeParentIsolation(migrationBuilder, \"org_members\", \"OrganizationId\", \"integer\");",
         "migrationBuilder.EnableScopeParentIsolation", "\"integer\"")]
     [InlineData("Tool", "_ = LeveeSchema.Isolation(\"notes\", \"Tenant\", \"text\");", "LeveeSchema.Isolation", "\"text\"")]
-    [InlineData("Test", "_ = LeveeSchema.ParentIsolation(\"org_members\", \"org\", \"billing\");", "LeveeSchema.ParentIsolation", "\"billing\"")]
+    [InlineData("PipelineTest", "_ = LeveeSchema.ParentIsolation(\"org_members\", \"org\", \"billing\");", "LeveeSchema.ParentIsolation", "\"billing\"")]
     public async Task A_schema_passed_by_position_is_refused_with_the_call_it_was_given_to(string role, string statement, string call, string given)
     {
         var message = Assert.Single(await Refused(role, statement));

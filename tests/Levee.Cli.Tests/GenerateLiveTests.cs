@@ -75,7 +75,7 @@ public sealed class GenerateLiveTests : IDisposable
         var program = Read("src", "Acme.Billing.Site", "Program.cs");
         Assert.Contains("using Acme.Billing.Site;\nusing Acme.Billing.Site.Components;\n", program, StringComparison.Ordinal);
         Assert.Contains("}\n\napp.MapNotesLive();\n\n// The pages, and each fragment", program, StringComparison.Ordinal);
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NotesPageTests.cs");
         Assert.Contains("_platform.Stream(\"notes.watch\", Changes);", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Contains(\"<dd>Text 2</dd>\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
         Assert.Contains("Assert.Contains(\"id=\\\"notes-00000000-0000-0000-0000-000000000002\\\"\", stream, StringComparison.Ordinal);", test, StringComparison.Ordinal);
@@ -83,9 +83,9 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Contains("A_write_between_the_pages_render_and_its_streams_opening_is_pushed_as_it_opens()", test, StringComparison.Ordinal);
         Assert.Contains("_platform.Stream(\"notes.watch\", Opening);", test, StringComparison.Ordinal);
         Assert.Contains("\"text\":\"Text 1\",\"createdAt\":\"2026-11-29T09:00:00+00:00\"", test, StringComparison.Ordinal);
-        Assert.Contains("public void Stream(string subscription, string events)", Read("tests", "Acme.Billing.Tests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
+        Assert.Contains("public void Stream(string subscription, string events)", Read("tests", "Acme.Billing.BrowserTests", "Webs", "StubPlatform.cs"), StringComparison.Ordinal);
         Assert.Contains("open /notes/acme", output, StringComparison.Ordinal);
-        Assert.Contains("dotnet test --filter Acme.Billing.Tests.Site.NotesPageTests", output, StringComparison.Ordinal);
+        Assert.Contains("dotnet test --filter Acme.Billing.BrowserTests.Site.NotesPageTests", output, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -110,7 +110,7 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Equal(0, (await Run(App, "generate", "live", "Notes", "--from", "WatchNotes")).Code);
 
         var fragment = Read("src", "Acme.Billing.Site", "Components", "NotesList.razor");
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NotesPageTests.cs");
         if (identity is null)
         {
             Assert.DoesNotContain("<li id=", fragment, StringComparison.Ordinal);
@@ -144,12 +144,12 @@ public sealed class GenerateLiveTests : IDisposable
         var (code, output, _) = await Run(App, "generate", "live", "Notes", "--from", "WatchNotes");
 
         Assert.Equal(0, code);
-        var test = Read("tests", "Acme.Billing.Tests", "Site", "NotesPageTests.cs");
+        var test = Read("tests", "Acme.Billing.BrowserTests", "Site", "NotesPageTests.cs");
         Assert.Contains(""""
             private static string One => """[{"id":"00000000-0000-0000-0000-000000000001","text":"Text 1","version":1,"pages":1,"cost":1,"due":"2026-11-29","state":"open","parent":"00000000-0000-0000-0000-000000000001","tags":["Tags 1"],"area":""" + NoteViewArea(1) + """}]""";
             """", test, StringComparison.Ordinal);
         Assert.Contains("private static string NoteViewArea(int n) => throw new NotImplementedException(\"NoteView.Area is a Zip this test has no value of", test, StringComparison.Ordinal);
-        Assert.Contains("Its test has no value of NoteView.Area: Zip is written as a string matching ^[0-9]{5}$, which the test can't make one of. Fix: write NoteViewArea in tests/Acme.Billing.Tests/Site/NotesPageTests.cs",
+        Assert.Contains("Its test has no value of NoteView.Area: Zip is written as a string matching ^[0-9]{5}$, which the test can't make one of. Fix: write NoteViewArea in tests/Acme.Billing.BrowserTests/Site/NotesPageTests.cs",
             output, StringComparison.Ordinal);
     }
 
@@ -185,7 +185,7 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.DoesNotContain("@code", page, StringComparison.Ordinal);
         Assert.Contains("app.MapGet(\"/ticks/stream\", (LeveeClient platform) =>", Read("src", "Acme.Billing.Site", "TicksLive.cs"), StringComparison.Ordinal);
         // Pong's one member is an instant, so the test knows the list rendered by its having something to show.
-        Assert.Contains("Assert.DoesNotContain(\"Nothing yet.\", page, StringComparison.Ordinal);", Read("tests", "Acme.Billing.Tests", "Site", "TicksPageTests.cs"), StringComparison.Ordinal);
+        Assert.Contains("Assert.DoesNotContain(\"Nothing yet.\", page, StringComparison.Ordinal);", Read("tests", "Acme.Billing.BrowserTests", "Site", "TicksPageTests.cs"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -294,7 +294,7 @@ public sealed class GenerateLiveTests : IDisposable
         Assert.Contains("Acme.Billing has no web Portal; nothing was written. Fix: --web one of Admin, Site.", unknown.Error, StringComparison.Ordinal);
         Assert.Equal(0, chosen.Code);
         Assert.True(File.Exists(Path.Combine(App, "src", "Acme.Billing.Admin", "Components", "Pages", "Notes.razor")));
-        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.Tests", "Admin", "NotesPageTests.cs")));
+        Assert.True(File.Exists(Path.Combine(App, "tests", "Acme.Billing.BrowserTests", "Admin", "NotesPageTests.cs")));
     }
 
     [Fact]

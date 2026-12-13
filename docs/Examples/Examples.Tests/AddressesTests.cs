@@ -8,7 +8,6 @@ using Npgsql;
 namespace Examples.Tests;
 
 /// <summary>A person's own verified addresses, and who holds one, asked by the platform's staff alone.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class AddressesTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

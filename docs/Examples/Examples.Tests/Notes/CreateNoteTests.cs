@@ -8,7 +8,6 @@ using Npgsql;
 namespace Examples.Tests.Notes;
 
 // begin-snippet: pipeline-test
-[Collection(PipelineFixture.Name)]
 public sealed class CreateNoteTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

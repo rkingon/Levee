@@ -75,7 +75,7 @@ internal static class CatalogDiff
     /// <summary>
     /// What the app's tests assert, published against built, when the build read its tests (a composition root's project): an
     /// outcome a test asserted that's still declared and none asserts now is coverage dropped, the change this exists to
-    /// catch, whatever deleted it (a test, a Test project, every one of them). One newly asserted is a change too, recorded
+    /// catch, whatever deleted it (a test, a test project, every one of them). One newly asserted is a change too, recorded
     /// as any is. A vendor's status can be judged only against a build whose adapters say what they map.
     /// </summary>
     private static void Tested(Catalog published, Catalog built, List<CatalogChange> changes)

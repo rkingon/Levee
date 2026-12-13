@@ -188,9 +188,10 @@ app.MapLeveeHealth().AllowAnonymous();
   - **Each role the Host connects as** (the app's, sign-in's, the jobs role, a drain's): a statement run as that login,
     its connection judged as an operation's is (verified TLS, its login's ceiling).
   - **The queue, in a process that works it:** each of Oxbow's worker grants, and Levee's worker policy naming the jobs
-    role, as it holds them now; and each queue it works refreshed within 25 minutes, which its producers do
-    every 10. Then the queue's leader: a lease lapsed for more than 15 seconds, or none at all for 30 seconds (from the
-    Host's start, or the last lease its probes saw: a leader that resigns leaves none until the next is elected).
+    role, as it holds them now; then each of this process's producers as
+    [Oxbow reports it](https://github.com/rkingon/Oxbow/blob/main/docs/observability.md#status), Unhealthy until it's
+    fetching (as the Host starts), once the Host starts stopping, and once it faults, whatever another replica keeps of
+    the queue's rows. Then the queue's leader: Degraded while Oxbow finds no node holding its lease past a handoff.
   - **Sign-in, with Levee.Identity:** its store's tables as the identity role reaches them; and its sweep, whose last turn
     here failed, or which has ended no turn in 20 minutes.
 - **Unhealthy (503)** is what this replica serves not working now: a role that doesn't reach the database, a queue its

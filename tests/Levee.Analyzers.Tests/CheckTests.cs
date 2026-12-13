@@ -146,7 +146,7 @@ public sealed class CheckTests
     [Theory]
     [InlineData("Application", "internal sealed class Gate(IMembers members) : IAdmission { public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => await members.HasAsync(context.Principal.Subject, ct) ? null : Error.Forbidden(\"members.none\", \"No.\"); }")]
     // A test's checks are fakes that drive the dispatcher.
-    [InlineData("Test", "internal sealed class Gate(Dispatcher dispatcher, IJobs jobs) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }")]
+    [InlineData("PipelineTest", "internal sealed class Gate(Dispatcher dispatcher, IJobs jobs) : IAdmission { public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) => Task.FromResult<Error?>(null); }")]
     // What acts, held by something that isn't a check.
     [InlineData("Application", "internal sealed class Helper(IJobs jobs) { public IJobs Jobs => jobs; }")]
     public async Task A_check_that_decides_from_what_it_reads_is_fine(string role, string check)
@@ -464,7 +464,7 @@ public sealed class CheckTests
     [Fact]
     public async Task A_tests_policy_is_held_to_no_scope()
     {
-        var output = await Probe.CompileAsync("Test", """
+        var output = await Probe.CompileAsync("PipelineTest", """
             using Levee;
             internal sealed class LetAll : IAccessPolicy
             {

@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>A tenant's webhook: pointed at its endpoint, its path sealed, and each event sent there signed by its secret.</summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class WebhooksTests(PipelineFixture pipeline)
 {
     private const string Secret = "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw";

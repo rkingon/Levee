@@ -95,7 +95,7 @@ public sealed class ProductEventTests
     [Fact]
     public async Task Track_through_a_type_parameter_or_a_method_group_is_held_to_the_same()
     {
-        var output = await Compile("Test", """
+        var output = await Compile("PipelineTest", """
             namespace App.Tests;
             [ProductEvent] public sealed record FirstInvoiceSent(Guid InvoiceId);
             internal static class Billing
@@ -126,7 +126,7 @@ public sealed class ProductEventTests
         var orders = new System.Collections.Concurrent.ConcurrentBag<string>();
         await Parallel.ForEachAsync(Enumerable.Range(0, 200), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (_, _) =>
         {
-            var output = await Compile("Test", code);
+            var output = await Compile("PipelineTest", code);
             orders.Add(string.Join(" | ", output.Errors.Where(e => e.Id == "LEVEE119").Select(e => Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)])));
         });
 
@@ -155,7 +155,7 @@ public sealed class ProductEventTests
         var orders = new System.Collections.Concurrent.ConcurrentBag<string>();
         await Parallel.ForEachAsync(Enumerable.Range(0, 100), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (_, _) =>
         {
-            var output = await Compile("Test", code);
+            var output = await Compile("PipelineTest", code);
             orders.Add(string.Join(" | ", output.Errors.Where(e => e.Id == "LEVEE119").OrderBy(e => e.Location.SourceSpan.Start)
                 .Select(e => Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)])));
         });
@@ -184,7 +184,7 @@ public sealed class ProductEventTests
         var orders = new System.Collections.Concurrent.ConcurrentBag<string>();
         await Parallel.ForEachAsync(Enumerable.Range(0, 100), new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, async (_, _) =>
         {
-            var output = await Probe.CompileAsync(new Probe.Settings("Test", Path: "B.cs", Files: files), b, "App.Tests",
+            var output = await Probe.CompileAsync(new Probe.Settings("PipelineTest", Path: "B.cs", Files: files), b, "App.Tests",
                 [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
             orders.Add(string.Join(" | ", output.Errors.Where(e => e.Id == "LEVEE119")
                 .Select(e => $"{e.Location.SourceTree!.FilePath}: {Message(e)[..Message(e).IndexOf(',', StringComparison.Ordinal)]}")));
@@ -219,7 +219,7 @@ public sealed class ProductEventTests
     [Fact]
     public async Task Track_in_top_level_statements_is_held_too()
     {
-        var output = await Probe.CompileAsync(new Probe.Settings("Test", Exe: true),
+        var output = await Probe.CompileAsync(new Probe.Settings("PipelineTest", Exe: true),
             "using Levee;\nOperationContext context = null!;\ncontext.Track(new { Cents = 1 });\n", "App.Tests",
             [GeneratorTests.Levee, GeneratorTests.Di, GeneratorTests.Configuration]);
 
@@ -260,7 +260,7 @@ public sealed class ProductEventTests
 
     [Theory]
     [InlineData("Contracts", false)]
-    [InlineData("Test", false)]
+    [InlineData("PipelineTest", false)]
     [InlineData("TestSupport", false)]
     [InlineData("Application", true)]
     [InlineData("Domain", true)]
@@ -409,7 +409,7 @@ public sealed class ProductEventTests
     [Fact]
     public async Task A_test_asserts_the_names_its_events_go_by()
     {
-        var output = await Compile("Test", Drain.Replace("{0}", "e.Event == \"Invoice Issued\"", StringComparison.Ordinal));
+        var output = await Compile("PipelineTest", Drain.Replace("{0}", "e.Event == \"Invoice Issued\"", StringComparison.Ordinal));
 
         Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE119");
     }

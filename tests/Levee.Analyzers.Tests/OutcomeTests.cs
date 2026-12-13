@@ -119,7 +119,7 @@ public sealed class OutcomeTests
         """;
 
     private static async Task<Probe.Output> Compile(string tests, IReadOnlyDictionary<string, string>? properties = null, bool testing = true, bool referenceAssemblies = false,
-        string declared = Contracts, string handled = Application, params MetadataReference[] more)
+        string declared = Contracts, string handled = Application, string role = "PipelineTest", params MetadataReference[] more)
     {
         var contracts = await Probe.CompileAsync("Contracts", declared, "App.Contracts", Levee);
         var application = await Probe.CompileAsync("Application", handled, "App.Application", Levee, Reference(contracts, referenceAssemblies));
@@ -128,7 +128,7 @@ public sealed class OutcomeTests
         MetadataReference[] references = [Levee, Http, Xunit, Services, GeneratorTests.Di, GeneratorTests.Configuration, Logging,
             Reference(contracts, referenceAssemblies), Reference(application, referenceAssemblies), Reference(adapters, referenceAssemblies),
             .. testing ? [Testing] : Array.Empty<MetadataReference>(), .. more];
-        return await Probe.CompileAsync(new Probe.Settings("Test", properties), tests, "App.Tests", references);
+        return await Probe.CompileAsync(new Probe.Settings(role, properties), tests, "App.Tests", references);
     }
 
     /// <summary>A project's build as a referencing project sees it: its full assembly, or the reference assembly the SDK builds against.</summary>
@@ -266,33 +266,50 @@ public sealed class OutcomeTests
         Assert.Equal(unanswered, Messages(output, "LEVEE127").Any(m => m.StartsWith("acme's parts.find reads its answer by Gone (410)", StringComparison.Ordinal)));
     }
 
-    [Theory]
-    [InlineData("""<LeveeSecondaryTests>""")]
-    [InlineData("""without Levee.Testing""")]
-    public async Task A_secondary_test_project_or_one_without_Levee_Testing_is_held_to_nothing_and_still_publishes(string why)
-    {
-        var secondary = why.StartsWith('<');
-        var test = secondary ? "await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);" : "await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);";
-        var source = secondary ? Tests(test) : """
-            using System.Threading;
-            using System.Threading.Tasks;
-            using Levee;
-            using App.Contracts;
-            using Xunit;
-            namespace App.Tests;
-            public sealed record Member(string Subject) : Principal(Subject);
-            public sealed class NoteTests
-            {
-                private static readonly Dispatcher Dispatcher = null!;
-                [Fact]
-                public async Task Test() => await Dispatcher.SendAsync(new CountNotes(), new Member("ada"), CancellationToken.None);
-            }
-            """;
+    private const string WithoutTesting = """
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        using App.Contracts;
+        using Xunit;
+        namespace App.Tests;
+        public sealed record Member(string Subject) : Principal(Subject);
+        public sealed class NoteTests
+        {
+            private static readonly Dispatcher Dispatcher = null!;
+            [Fact]
+            public async Task Test() => await Dispatcher.SendAsync(new CountNotes(), new Member("ada"), CancellationToken.None);
+        }
+        """;
 
-        var output = await Compile(source, secondary ? new Dictionary<string, string> { ["LeveeSecondaryTests"] = "true" } : null, testing: secondary);
+    [Theory]
+    [InlineData("PipelineTest", true)]
+    [InlineData("BrowserTest", false)]
+    public async Task A_secondary_pipeline_project_or_a_browser_test_is_held_to_nothing_and_still_publishes(string role, bool secondary)
+    {
+        var output = await Compile(Tests("await Dispatcher.SendAsync(new CountNotes(), Ada, Ct);"),
+            secondary ? new Dictionary<string, string> { ["LeveeSecondaryTests"] = "true" } : null, role: role);
 
         Assert.Empty(Messages(output, "LEVEE127"));
         Assert.Contains("""LeveeSent("notes.count", "App.Contracts.CountNotes")""", output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_unit_test_is_held_to_nothing_and_what_it_sends_still_publishes()
+    {
+        var output = await Compile(WithoutTesting, testing: false, role: "UnitTest");
+
+        Assert.Empty(Messages(output, "LEVEE127"));
+        Assert.Contains("""LeveeSent("notes.count", "App.Contracts.CountNotes")""", output.Generated("Levee.Assembly.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_pipeline_project_without_Levee_Testing_is_held_all_the_same()
+    {
+        var output = await Compile(WithoutTesting, testing: false);
+
+        Assert.Contains(Messages(output, "LEVEE127"), m => m.StartsWith("notes.create is declared and handled", StringComparison.Ordinal));
+        Assert.DoesNotContain(Messages(output, "LEVEE127"), m => m.StartsWith("notes.count is declared and handled", StringComparison.Ordinal));
     }
 
     [Theory]

@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests;
 
 /// <summary>What third-party clients reach of the app's: a tenant's name on the consent page, and a person's own consents.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class ConnectorsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
