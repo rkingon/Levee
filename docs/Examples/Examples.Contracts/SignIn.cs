@@ -98,7 +98,8 @@ public sealed record ProvisionSignOnMember(string Organization, string Subject) 
 // is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
 // what the tenant registers its redirect URI under, /signin-external/<scheme>.
 [Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
-    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.provider_taken",
+        "sign_on.tenant_unnamed"])]
 public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
     : IOperation<SignOnConfigured>, IScopedOperation
 {
