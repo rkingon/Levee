@@ -39,6 +39,7 @@
     <Compile Include="../Shared/DevShapes.cs" Link="DevShapes.cs" />
     <Compile Include="../Shared/DevProviders.cs" Link="DevProviders.cs" />
     <Compile Include="../Shared/DevReplay.cs" Link="DevReplay.cs" />
+    <Compile Include="../Shared/JobFailures.cs" Link="JobFailures.cs" />
     <!-- dev installs a web's packages as its host would, once for the workspace before the hosts start. -->
     <Compile Include="../Shared/PackageManager.cs" Link="PackageManager.cs" />
   </ItemGroup>

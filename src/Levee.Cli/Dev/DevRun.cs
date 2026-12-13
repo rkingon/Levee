@@ -30,7 +30,11 @@ internal sealed record DevProcess(int Pid, DateTimeOffset StartedAt)
 internal sealed record DevRunnable(string Name, string Project, bool Web, bool Listens, bool SignsIn, bool Development, string? Url);
 
 /// <summary>One <c>dotnet levee dev</c> of the checkout and what it runs: the collector's own, or one that joined it.</summary>
-internal sealed record DevLaunch(string Id, DevProcess Process, IReadOnlyList<DevRunnable> Runnables);
+/// <param name="JobsRole">
+/// The jobs role this launch provisioned the checkout's database for, or null where it provisioned none with jobs: only the
+/// role's name, never where the database is, which the collector reads from the checkout itself.
+/// </param>
+internal sealed record DevLaunch(string Id, DevProcess Process, IReadOnlyList<DevRunnable> Runnables, string? JobsRole = null);
 
 /// <summary>Every launch under this checkout's collector, the first its owner's; one whose process has ended is dropped.</summary>
 internal sealed class DevRun(string root)
@@ -55,6 +59,9 @@ internal sealed class DevRun(string root)
             return _launches.RemoveAll(l => l.Id == id) > 0;
         }
     }
+
+    /// <summary>The jobs roles the live launches provisioned, distinct: one is the queue's, two disagree.</summary>
+    public IReadOnlyList<string> JobsRoles() => [.. Launches().Select(l => l.JobsRole).OfType<string>().Distinct(StringComparer.Ordinal)];
 
     /// <summary>The launches whose processes still run: a launcher that died never says it left.</summary>
     public IReadOnlyList<DevLaunch> Launches()

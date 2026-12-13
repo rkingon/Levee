@@ -27,7 +27,7 @@ namespace Levee.Cli;
 internal sealed class DevCollector : IAsyncDisposable
 {
     /// <summary>The collector's own routes, then each feature's: a feature adds its <c>Map</c> here.</summary>
-    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map];
+    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map, DevJobsRoutes.Map];
 
     internal const string Cookie = "levee";
 
@@ -40,7 +40,7 @@ internal sealed class DevCollector : IAsyncDisposable
     private readonly ConcurrentDictionary<string, string> _sessions = new(StringComparer.Ordinal);
     private readonly byte[] _token;
 
-    private DevCollector(WebApplication app, string root, string token, DevRun run, int traces, int sends)
+    private DevCollector(WebApplication app, string root, string token, DevRun run, int traces, int sends, IDevQueue? queue)
     {
         _app = app;
         Root = root;
@@ -49,6 +49,7 @@ internal sealed class DevCollector : IAsyncDisposable
         Run = run;
         Traces = new DevRing<DevTrace>(traces);
         Sends = new DevRing<DevSend>(sends);
+        Queue = queue ?? new DevQueues(root, run, new DevDatabase.Cli());
     }
 
     public string Root { get; }
@@ -60,6 +61,9 @@ internal sealed class DevCollector : IAsyncDisposable
     public DevRing<DevTrace> Traces { get; }
 
     public DevRing<DevSend> Sends { get; }
+
+    /// <summary>The checkout's job queue, as the jobs routes read it.</summary>
+    public IDevQueue Queue { get; }
 
     public int Port { get; private set; }
 
@@ -84,8 +88,9 @@ internal sealed class DevCollector : IAsyncDisposable
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <param name="also">Routes beside <see cref="Features"/>': a test's, standing for a feature's.</param>
+    /// <param name="queue">The queue the jobs routes read: a test's, standing for the checkout's.</param>
     public static async Task<DevCollector> StartAsync(string root, DevRun run, CancellationToken ct, int traces = 1000, int sends = 1000,
-        IEnumerable<Action<IEndpointRouteBuilder, DevCollector>>? also = null)
+        IEnumerable<Action<IEndpointRouteBuilder, DevCollector>>? also = null, IDevQueue? queue = null)
     {
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
@@ -105,7 +110,7 @@ internal sealed class DevCollector : IAsyncDisposable
             o.Listen(IPAddress.Loopback, 0);
         });
         var app = builder.Build();
-        var collector = new DevCollector(app, root, NewToken(), run, traces, sends);
+        var collector = new DevCollector(app, root, NewToken(), run, traces, sends, queue);
         app.UseRouting();
         app.Use(collector.GuardAsync);
         foreach (var map in Features.Concat(also ?? []))
@@ -261,6 +266,10 @@ internal sealed class DevCollector : IAsyncDisposable
     {
         await _app.StopAsync();
         await _app.DisposeAsync();
+        if (Queue is IAsyncDisposable queue)
+        {
+            await queue.DisposeAsync();
+        }
     }
 }
 
@@ -338,7 +347,7 @@ internal static class DevCollectorRoutes
             ? Results.Json(new { antiforgery = session.Antiforgery, header = DevCollector.Antiforgery }, DevJson.Served)
             : Results.Json(new { message = "/session is a browser's: open dotnet levee dev ui's URL." }, DevJson.Served, statusCode: StatusCodes.Status403Forbidden));
 
-        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces (?last=, operation=, status=, linked=), /sends, /codes?to=, /model, /run.",
+        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces (?last=, operation=, status=, linked=), /sends, /codes?to=, /model, /jobs (?state=), /run.",
             "text/html; charset=utf-8"));
     }
 

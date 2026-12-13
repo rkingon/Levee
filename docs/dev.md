@@ -160,7 +160,30 @@ To be written.
 
 ## Jobs
 
-To be written.
+The collector reads the checkout's queue from the database dev made, as the jobs role, through Oxbow's own client: the
+jobs waiting, running, failed (another attempt coming) and dead (out of attempts, or ended for good), one job's
+attempts, and a retry.
+
+```sh
+dotnet levee dev jobs              # newest first, all but the completed
+dotnet levee dev jobs --failed     # failed and dead
+dotnet levee dev jobs --stuck      # running, with no sign of their run for two minutes
+dotnet levee dev jobs 42           # its attempts, and the call that enqueued it
+dotnet levee dev jobs retry 42     # run it again now
+```
+
+A job's operation is named where its input isn't sealed. Each failed attempt says how it ended (it threw, timed out,
+was cancelled or rescued), what it threw by type, and Levee's own code; never the message, which is whatever the handler
+wrote and stays in the Worker's log, nor the job's input. An app's own refusal code is the attempt's call's: the job names
+the call that enqueued it, and `dotnet levee dev trace` shows that call and each attempt linked to it.
+
+Stuck is a suspicion, not a verdict: Oxbow keeps no record of which process holds a run, so a running job is shown stuck
+once neither its attempt starting nor a heartbeat has been seen for two minutes. A retry is Oxbow's own: a job that isn't
+running is made available now (one out of attempts gets one more; a completed one runs again, its operation answering as
+it recorded); a running one is refused, since Oxbow's retry leaves it alone and its rescuer is what takes back a stuck
+one, once it's been quiet past `RescueStuckJobsAfter`. The routes are the collector's (`GET /jobs?state=`,
+`GET /jobs/{id}`, `POST /jobs/{id}/retry`), behind the run's token, a browser's retry behind the collector's origin and
+its session's antiforgery header ([the decision](decisions/dev-reads-the-queue-and-retries-a-job.md)).
 
 ## Providers
 
