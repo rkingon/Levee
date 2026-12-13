@@ -19,6 +19,12 @@ internal static class OxbowSql
     public const string EnqueuedBy = "levee:by";
 
     /// <summary>
+    /// The call that enqueued a job, in its metadata, kept only under <c>dotnet levee dev</c>: what each attempt's trace is linked
+    /// to. A correlation, never trusted for anything else; no policy or key reads it.
+    /// </summary>
+    public const string Call = "levee:call";
+
+    /// <summary>
     /// The scope a job was authorized in, in its metadata: a scope's key, <c>""</c> for no one's, null for the platform's.
     /// What a cancel is held to; who enqueued it is <see cref="EnqueuedBy"/>'s, which needn't be the same scope.
     /// </summary>

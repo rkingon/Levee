@@ -194,7 +194,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// handler, a check, a process's run, or else the app's own code.
     /// </summary>
     private Observation Observe(Call call, OperationDescriptor descriptor, Principal? principal, Entry? entry, ActivityContext enqueuedBy = default,
-        HttpArrival? http = null)
+        HttpArrival? http = null, JobRun? job = null)
     {
         var sender = SenderOf(principal);
         var sentBy = AmbientOperation.Current as OperationContext;
@@ -202,8 +202,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         var caller = AmbientOperation.Caller;
         var inCall = AmbientOperation.InCall;
         var admitting = AmbientOperation.CheckedFor;
+        var attempt = job?.Attempt is { Dispatched: false } running ? running : null;
         var observed = Observation.Start(call, descriptor, principal, sender, entry ?? EntryOf(sender), CredentialOf(principal), http, catalog, time, log, Events,
-            enqueuedBy);
+            enqueuedBy, Dev, attempt?.CallId);
+        // A job's attempt is the call it dispatches, linked to the one that enqueued it.
+        if (observed.Dev is { } capture)
+        {
+            attempt?.Dispatched = true;
+            capture.LinkedCallId = attempt?.LinkedCall ?? job?.LinkedCall;
+        }
         observed.SentBy = sentBy;
         observed.ReadFrom = readFrom;
         observed.Caller = caller;
@@ -273,6 +280,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     /// <summary>Where observed product events go, when the app drains them (<c>AddLeveeEvents</c>); null when it doesn't.</summary>
     internal ObservedEvents? Events { get; set; }
+
+    /// <summary>Where what each call did goes under <c>dotnet levee dev</c>; null in every other Host, which then captures nothing.</summary>
+    internal DevSink? Dev { get; set; }
 
     /// <summary>Whether an <see cref="IOperationOutcome"/> is told results: a read's is redacted for it only then.</summary>
     internal bool KeepsResults { get; set; }
@@ -399,7 +409,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return found.Error;
         }
         var descriptor = found.Value;
-        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy, http);
+        using var observed = Observe(Call.Send, descriptor, principal, entry, enqueuedBy, http, job);
         var operation = ReadInput(descriptor, input, observed);
         if (!operation.IsSuccess)
         {
@@ -571,6 +581,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 : scoped;
         }
         var scoped = Scope();
+        if (!scoped.IsSuccess)
+        {
+            observed.Dev?.Step(DevStepName.Scope, DevCapture.Mark(), $"refused: {Telemetry.Bounded(scoped.Error.Code, descriptor, catalog)}");
+        }
         if (scoped.IsSuccess)
         {
             observed.Scoped(scoped.Value);
@@ -671,6 +685,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         catch (Exception e)
         {
             // Rolled back already: the unit of work was disposed on the way out.
+            observed.Dev?.Threw(e);
             result = Unexpected(e, descriptor);
         }
         finally
@@ -838,7 +853,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var caller = new ProviderCaller(principal, scope, descriptor.Name, observed.Entry, observed.Credential);
             foreach (var admission in services.ServiceProvider.GetServices<IAdmission>())
             {
-                if (await AdmitOneAsync(admission, operation, context, ct) is { } refused)
+                if (await AdmitObservedAsync(admission, operation, context, observed, ct) is { } refused)
                 {
                     observed.Refused(Refuser.Admission, admission.GetType(), refused);
                     return refused;
@@ -961,17 +976,26 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             var handle = descriptor.HandlerOf(services.ServiceProvider);
             observed.Ran();
-            Result<object?> result;
+            Result<object?> result = Error.Uninitialized;
+            var handling = observed.Dev is null ? 0 : DevCapture.Mark();
+            var handled = false;
             using (AmbientOperation.Enter(context, caller))
             {
                 try
                 {
                     result = await handle(operation, context, ct);
+                    handled = true;
                 }
                 // A failure no result could carry (a vendor's stream that broke off as the handler read it): held as one returned.
                 catch (OperationFailedException e)
                 {
                     result = e.Error;
+                    handled = true;
+                }
+                finally
+                {
+                    observed.Dev?.Step(DevStepName.Handler, handling, !handled ? "threw"
+                        : result.IsSuccess ? null : $"failed: {Telemetry.Bounded(result.Error.Code, descriptor, catalog)}");
                 }
             }
             if (!result.IsSuccess && ReferenceEquals(result.Error, Error.Uninitialized))
@@ -1009,6 +1033,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             }
             if (descriptor.Audited)
             {
+                observed.Dev?.Step(DevStepName.Audit, DevCapture.Mark(), "written with the commit");
                 observed.Result = unmarked ?? RedactResult(descriptor, typed);
                 unit.Audit(new AuditEntry(context.Now, scope.Key, principal.Subject, descriptor.Name, input ?? Redact(operation))
                 {

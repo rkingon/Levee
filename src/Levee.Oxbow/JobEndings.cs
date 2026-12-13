@@ -38,13 +38,14 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
 
     /// <summary>A run of a job whose operation declares <paramref name="discard"/>: what Oxbow is told, null for done.</summary>
     public async Task<Exception?> RunAsync(IServiceProvider run, OperationEnvelope job, JobEnding ending, OperationDescriptor descriptor, Type discard,
-        JobAttempt attempt, ActivityContext enqueuedBy, CancellationToken ct)
+        JobAttempt attempt, ActivityContext enqueuedBy, DevAttempt? dev, CancellationToken ct)
     {
         var link = new JobLink(table.Name, attempt.Id);
+        var linked = dev?.LinkedCall;
         var found = await AsLeveeAsync((ends, t) => ends.FindAsync(link, t), ct);
         if (found is { State: JobEndRow.Pending })
         {
-            return await DeliverAsync(run, found, principal: null, enqueuedBy, attempt.Outcome, snoozes: true, ct);
+            return await DeliverAsync(run, found, principal: null, enqueuedBy, attempt.Outcome, snoozes: true, linked, ct);
         }
         if (found is not null)
         {
@@ -80,6 +81,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             {
                 var result = await dispatcher.SendJsonAsync(Entry.Job, job.Operation, job.Input, principal, job.Scope, enqueuedBy, new JobRun
                 {
+                    Attempt = dev,
                     Deadline = job.Deadline,
                     Target = JobTarget.Read(attempt.Metadata),
                     Link = link with { Attempted = attempt.AttemptedAt },
@@ -99,7 +101,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 ended = new JobDiscarded(error.Code == LeveeErrors.JobDeadlinePassed ? JobEnd.DeadlinePassed : error.Transient ? JobEnd.AttemptsSpent : JobEnd.Refused,
                     error.Code, error.Kind, attempt.Number, MayHaveReached: false);
             }
-            return await EndAsync(run, link, attempt, ended, () => Read(descriptor, job.Input), discard, principal, caller, target, enqueuedBy, ct);
+            return await EndAsync(run, link, attempt, ended, () => Read(descriptor, job.Input), discard, principal, caller, target, enqueuedBy, linked, ct);
         }
         catch (AttemptSuperseded)
         {
@@ -110,7 +112,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
 
     /// <summary>The end decided, then delivered while this run still holds it: what Oxbow is told, null for done.</summary>
     private async Task<Exception?> EndAsync(IServiceProvider run, JobLink link, JobAttempt attempt, JobDiscarded ended, Func<Result<object>> input, Type discard,
-        Principal principal, JobEndCaller caller, WorkScope target, ActivityContext enqueuedBy, CancellationToken ct)
+        Principal principal, JobEndCaller caller, WorkScope target, ActivityContext enqueuedBy, string? linked, CancellationToken ct)
     {
         var decided = await DecideAsync(link, attempt.AttemptedAt, ended, input, discard, principal, caller, target, ct);
         if (decided is null)
@@ -120,7 +122,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         }
         if (decided.State == JobEndRow.Pending)
         {
-            return await DeliverAsync(run, decided, principal, enqueuedBy, attempt.Outcome, snoozes: true, ct);
+            return await DeliverAsync(run, decided, principal, enqueuedBy, attempt.Outcome, snoozes: true, linked, ct);
         }
         attempt.Outcome(decided.State);
         return null;
@@ -154,13 +156,13 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     /// </summary>
     /// <param name="process">Runs the process as the caller handed it, and says what Oxbow is told of the run: null when it returned.</param>
     public async Task<Exception?> ProcessAsync(IServiceProvider run, Type type, JsonElement input, JobEndCaller caller, JobEnding ending, Type discard,
-        JobAttempt attempt, ActivityContext startedBy, Func<Principal, Task<Exception?>> process, CancellationToken ct)
+        JobAttempt attempt, ActivityContext startedBy, Func<Principal, Task<Exception?>> process, string? linked, CancellationToken ct)
     {
         var link = new JobLink(table.Name, attempt.Id);
         var found = await AsLeveeAsync((ends, t) => ends.FindAsync(link, t), ct);
         if (found is { State: JobEndRow.Pending })
         {
-            return await DeliverAsync(run, found, principal: null, startedBy, attempt.Outcome, snoozes: true, ct);
+            return await DeliverAsync(run, found, principal: null, startedBy, attempt.Outcome, snoozes: true, linked, ct);
         }
         if (found is not null)
         {
@@ -211,7 +213,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                     }
                     // For good (its caller can't open its scope now): the end is decided refused, as its discard would be.
                     ended = new JobDiscarded(JobEnd.Refused, recorded.Error.Code, recorded.Error.Kind, attempt.Number, MayHaveReached: false);
-                    return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, ct);
+                    return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, linked, ct);
                 }
                 if (failed is JobSnoozeException or JobAttemptSupersededException || (failed is not JobCancelException && attempt.Number < ending.Attempts))
                 {
@@ -221,7 +223,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                     ? new JobDiscarded(JobEnd.Refused, LeveeErrors.Cancelled, ErrorKind.Conflict, attempt.Number, MayHaveReached: false)
                     : new JobDiscarded(JobEnd.AttemptsSpent, CodeOf(failed), ErrorKind.Internal, attempt.Number, MayHaveReached: false);
             }
-            return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, ct);
+            return await EndAsync(run, link, attempt, ended, () => Read(type, input), discard, principal, caller, target, startedBy, linked, ct);
         }
         catch (AttemptSuperseded)
         {
@@ -275,8 +277,9 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     /// delivered as it does; one found delivered or refused since sends nothing. A durable refusal is recorded in a
     /// transaction of Levee's own; a transient failure waits, unrecorded, for the next run or settling.
     /// </summary>
+    // linked: the call that enqueued the job, where the path knows it (from the job's row); the discard's own call is linked to it.
     private async Task<Exception?> DeliverAsync(IServiceProvider run, JobEndRow row, Principal? principal, ActivityContext enqueuedBy, Action<string> outcome,
-        bool snoozes, CancellationToken ct)
+        bool snoozes, string? linked, CancellationToken ct)
     {
         var facts = row.Discarded!;
         if (principal is null)
@@ -300,6 +303,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         {
             sent = await dispatcher.SendJsonAsync(Entry.Job, row.Discard!, input.RootElement, principal, row.Caller.Scope, enqueuedBy, new JobRun
             {
+                LinkedCall = linked,
                 Link = row.Job,
                 Discarding = true,
                 Target = row.Target,
@@ -359,7 +363,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                     await UndeclaredAsync(row, ct);
                     continue;
                 }
-                await DeliverAsync(run.ServiceProvider, row, principal: null, default, _ => { }, snoozes: false, ct);
+                // Levee's job-end row keeps no link to the enqueuer, and the job's own row may be pruned by now.
+                await DeliverAsync(run.ServiceProvider, row, principal: null, default, _ => { }, snoozes: false, linked: null, ct);
             }
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
@@ -407,11 +412,12 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             return;
         }
         var link = new JobLink(table.Name, ended.Job.Id);
+        var linked = DevCapture.On ? JobCall.Read(ended.Job.Metadata) : null;
         await using var run = OwnedScope.Of(scopes, log, "a job's discard");
         var found = await AsLeveeAsync((ends, t) => ends.FindAsync(link, t), ct);
         if (found is { State: JobEndRow.Pending })
         {
-            await DeliverAsync(run.ServiceProvider, found, principal: null, EnqueuedBy.Read(job.TraceParent), _ => { }, snoozes: false, ct);
+            await DeliverAsync(run.ServiceProvider, found, principal: null, EnqueuedBy.Read(job.TraceParent), _ => { }, snoozes: false, linked, ct);
             return;
         }
         if (found is not null)
@@ -432,7 +438,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         var decided = await DecideAsync(link, attempted: null, facts, job.Input, job.Discard, principal, job.Caller, job.Ending.Scope, ct);
         if (decided is { State: JobEndRow.Pending })
         {
-            await DeliverAsync(run.ServiceProvider, decided, principal, EnqueuedBy.Read(job.TraceParent), _ => { }, snoozes: false, ct);
+            await DeliverAsync(run.ServiceProvider, decided, principal, EnqueuedBy.Read(job.TraceParent), _ => { }, snoozes: false, linked, ct);
         }
     }
 

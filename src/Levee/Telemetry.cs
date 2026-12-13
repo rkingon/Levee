@@ -54,11 +54,12 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     private readonly ILogger _log;
     private readonly ObservedEvents? _events;
     private readonly long _started;
+    private readonly DevCapture.Entered? _captured;
     private bool _ended;
 
     private Observation(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, CredentialKind? credential,
         HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, AmbientOperation.Restore outside, Activity? before,
-        Activity? activity)
+        Activity? activity, DevSink? dev, string? callId)
     {
         Credential = credential;
         Http = http;
@@ -77,6 +78,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         _started = time.GetTimestamp();
         At = time.GetUtcNow();
         TraceId = (activity ?? before)?.TraceId.ToHexString();
+        Dev = DevCapture.Start(dev, call, operation, principal, entry, At, TraceId, activity, callId);
+        // Entered even when there's none, so a call that isn't captured (a recheck) never records into the one that sent it.
+        _captured = DevCapture.Enter(Dev);
     }
 
     /// <summary>
@@ -84,18 +88,23 @@ internal sealed class Observation : ITransactionWitness, IDisposable
     /// enqueued it, linked rather than made the parent: see <see cref="Telemetry.Links"/>. From before its span starts until
     /// after it stops, no operation is current but its own handler's: a call sent from inside another's handler (an admission,
     /// a handler sending another operation) never runs as that handler's, nor is any listener told it as that handler's.
-    /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran.
+    /// <paramref name="sentFrom"/> is what sent it from inside another call, read before anything of this one ran. With
+    /// <paramref name="dev"/>, what it does is captured for <c>dotnet levee dev</c> (<see cref="Dev"/>).
     /// </summary>
     public static Observation Start(Call call, OperationDescriptor operation, Principal? principal, Sender? sentFrom, Entry entry, CredentialKind? credential,
-        HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, ActivityContext enqueuedBy = default)
+        HttpArrival? http, OperationCatalog catalog, TimeProvider time, ILogger log, ObservedEvents? events, ActivityContext enqueuedBy = default, DevSink? dev = null,
+        string? callId = null)
     {
         var outside = AmbientOperation.Suspend();
         var before = Activity.Current;
         var activity = Telemetry.Start(call == Call.Recheck ? $"{operation.Name} recheck" : operation.Name, Telemetry.Links(enqueuedBy), before, log);
         activity?.SetTag(Telemetry.Tag.Operation, operation.Name);
         activity?.SetTag(Telemetry.Tag.Call, Telemetry.Name(call));
-        return new Observation(call, operation, principal, sentFrom, entry, credential, http, catalog, time, log, events, outside, before, activity);
+        return new Observation(call, operation, principal, sentFrom, entry, credential, http, catalog, time, log, events, outside, before, activity, dev, callId);
     }
+
+    /// <summary>What it does, kept for the dev sink; null in every Host <c>dotnet levee dev</c> doesn't run.</summary>
+    public DevCapture? Dev { get; }
 
     /// <summary>How its caller was established: as its principal says, or, for a job's or a process's run, as its enqueuer was.</summary>
     public CredentialKind? Credential { get; }
@@ -155,7 +164,14 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     public Error? Error { get; private set; }
 
-    public void Scoped(WorkScope scope) => Scope = scope;
+    public void Scoped(WorkScope scope)
+    {
+        Scope = scope;
+        Dev?.Step(DevStepName.Scope, DevCapture.Mark(), DevScope(scope));
+    }
+
+    private static string DevScope(WorkScope scope) =>
+        $"{scope.Kind}{((scope.Key ?? scope.Parent) is { } where ? $" {where}" : "")}{(scope.ReadOnly ? ", read-only" : "")}";
 
     public void Refused(Refuser by, Type refuser, Error refusal)
     {
@@ -170,9 +186,17 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     public void Claimed(IdempotencyClaim claim) => Claim = claim;
 
-    public void TransactionOpened() => Transaction = TransactionOutcome.RolledBack;
+    public void TransactionOpened()
+    {
+        Transaction = TransactionOutcome.RolledBack;
+        Dev?.TransactionOpened();
+    }
 
-    public void TransactionEnded(TransactionOutcome outcome) => Transaction = outcome;
+    public void TransactionEnded(TransactionOutcome outcome)
+    {
+        Transaction = outcome;
+        Dev?.TransactionEnded(outcome);
+    }
 
     public void Ran() => HandlerRan = true;
 
@@ -219,6 +243,7 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         Error = error;
         var elapsed = _time.GetElapsedTime(_started);
         Telemetry.Record(this, _activity, _catalog, elapsed, _log);
+        Dev?.End(this, elapsed, code => Telemetry.Bounded(code, Operation, _catalog));
         if (_events is not null)
         {
             try
@@ -243,6 +268,8 @@ internal sealed class Observation : ITransactionWitness, IDisposable
         }
         finally
         {
+            Dev?.Invalidate();
+            _captured?.Dispose();
             _outside.Dispose();
         }
     }
@@ -463,7 +490,7 @@ internal static partial class Telemetry
     }
 
     /// <summary>A code the catalog knows (the operation's, Levee's own, a declared refusal), or <see cref="Other"/>: what a metric is tagged with.</summary>
-    private static string Bounded(string code, OperationDescriptor operation, OperationCatalog catalog) =>
+    internal static string Bounded(string code, OperationDescriptor operation, OperationCatalog catalog) =>
         operation.Declares(code) || catalog.Refusals.Contains(code, StringComparer.Ordinal) ? code : Other;
 
     internal static string Name(Call call) => call switch

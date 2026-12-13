@@ -289,7 +289,14 @@ internal static class DevCollectorRoutes
         routes.MapDelete("/run/launches/{id}", (string id) => collector.Run.Remove(id) ? Results.NoContent() : Results.NotFound())
             .WithMetadata(DevCollector.BearerOnly.Instance);
 
-        routes.MapGet("/traces", (int? last) => Results.Json(collector.Traces.Newest(Last(last, collector.Traces.Capacity)), DevJson.Served));
+        // Filtered before the last are taken: --last 5 --operation x is x's last five, wherever they fall among the rest.
+        routes.MapGet("/traces", (int? last, string? operation, string? status, string? linked) =>
+            Statuses(status) is not { } statuses
+                ? Results.Json(new { message = $"status takes ok, refused or failed, or several by commas: not {status}." }, DevJson.Served,
+                    statusCode: StatusCodes.Status400BadRequest)
+                : Results.Json(collector.Traces.Newest(Last(last, collector.Traces.Capacity), t =>
+                    (operation is null || t.Operation == operation) && (statuses.Count == 0 || statuses.Contains(t.Outcome.Status))
+                    && (linked is null || t.LinkedCallId == linked)), DevJson.Served));
         routes.MapGet("/traces/{callId}", (string callId) =>
             collector.Traces.Find(t => t.CallId == callId) is { } trace ? Results.Json(trace, DevJson.Served) : NotFound($"No call {callId} is in the collector's last {collector.Traces.Capacity}."));
         routes.MapGet("/sends", (int? last) => Results.Json(collector.Sends.Newest(Last(last, collector.Sends.Capacity)).Select(s => s.Listed()), DevJson.Served));
@@ -324,11 +331,26 @@ internal static class DevCollectorRoutes
             ? Results.Json(new { antiforgery = session.Antiforgery, header = DevCollector.Antiforgery }, DevJson.Served)
             : Results.Json(new { message = "/session is a browser's: open dotnet levee dev ui's URL." }, DevJson.Served, statusCode: StatusCodes.Status403Forbidden));
 
-        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces, /sends, /codes?to=, /model, /run.",
+        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces (?last=, operation=, status=, linked=), /sends, /codes?to=, /model, /run.",
             "text/html; charset=utf-8"));
     }
 
     private static int Last(int? last, int capacity) => Math.Clamp(last ?? 50, 1, capacity);
+
+    /// <summary>The statuses a <c>status=</c> names, none for every one; null where it names one that isn't.</summary>
+    internal static HashSet<DevStatus>? Statuses(string? status)
+    {
+        var statuses = new HashSet<DevStatus>();
+        foreach (var each in (status ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!Enum.TryParse<DevStatus>(each, ignoreCase: true, out var named) || !Enum.IsDefined(named) || char.IsAsciiDigit(each[0]))
+            {
+                return null;
+            }
+            statuses.Add(named);
+        }
+        return statuses;
+    }
 
     private static IResult NotFound(string message) => Results.Json(new { message }, DevJson.Served, statusCode: StatusCodes.Status404NotFound);
 
