@@ -100,17 +100,19 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
         // An earlier release's password registration set the password on the guest itself, which ended its cookie: the flow, which
-        // only this browser holds, still names the guest, and isn't a registration of its own. Where no one's signed in, the browser
-        // is the guest's again for this sign-in, as a native app's handoff is, so one refused or failed leaves it there; one admitted
-        // merges it as any other.
-        if (guest is null && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant }
-            && (await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is var principal
-            && (principal is null || await signIn.ValidateSecurityStampAsync(principal) is null)
-            // Read before its row, so a promotion that lands in between leaves this cookie with a stamp that's no longer the account's.
-            && await users.FindByIdAsync(registrant) is { } earlier && await guests.FindAsync(registrant, ct) is { Live: true, Member: null })
+        // only this browser holds, still names the guest, and isn't a registration of its own. The guest merges as any other.
+        // Read before its row, so a promotion that lands in between leaves a cookie made below with a stamp that's no longer the account's.
+        if (guest is null && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
+            && await guests.FindAsync(registrant, ct) is { Live: true, Member: null })
         {
             guest = earlier;
-            await accounts.HandoffCookieAsync(HttpContext, guest);
+            // Where no one's signed in, the browser is the guest's again for this sign-in, as a native app's handoff is, so one
+            // refused or failed leaves it there; a person signed in keeps their cookie until the code signs in someone else.
+            if ((await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } principal
+                || await signIn.ValidateSecurityStampAsync(principal) is null)
+            {
+                await accounts.HandoffCookieAsync(HttpContext, guest);
+            }
         }
         var registering = flow.Purpose == CodePurpose.SignIn && flow.Pending != guest?.Id ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.

@@ -269,6 +269,32 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task An_earlier_releases_password_registration_merges_its_guest_with_a_person_signed_in_on_the_browser_meanwhile()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()), map: EarlierRegistration);
+        var (email, password) = ($"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
+        var person = await UserAsync(app, email, password);
+        await ConfirmedAsync(app, person, email);
+        using var http = Client(app);
+        var subject = await SubjectOfAsync(http, await GuestAsync(http));
+        var address = Address();
+
+        var code = await EarlierRegistrationAsync(http, subject, address, "/");
+        using (var signedIn = await PostAsync(http, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", "/")))
+        {
+            Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        }
+        using var verified = await VerifyAsync(http, address, code);
+        var account = await AccountOfAsync(app, address);
+
+        Assert.Equal(HttpStatusCode.Redirect, verified.StatusCode);
+        Assert.Equal(account, await SubjectOfAsync(http, await AuthorizedAsync(http)));
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.EndsWith("->" + person, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_credential_an_earlier_release_left_on_a_guest_signs_no_one_in_and_counts_no_failure_on_it()
     {
         var db = await DatabaseAsync();
