@@ -1227,6 +1227,52 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_providers_development_fixes_name_their_conventional_shapes()
+    {
+        var undeclared = Fix("LEVEE205");
+        Assert.Contains("[StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn, a member per action", undeclared, StringComparison.Ordinal);
+        foreach (var way in new[] { "Dev = DevUses.Sandbox", "Dev = DevUses.Local", "Dev = DevUses.Off", "Dev = DevUses.Drop", "Dev = DevUses.Real, Because = " })
+        {
+            Assert.Contains(way, undeclared, StringComparison.Ordinal);
+        }
+        Assert.Contains("Dev = DevUses.Off", Fix("LEVEE206"), StringComparison.Ordinal);
+        Assert.Contains("[StandIn(typeof({0}))]", Fix("LEVEE206"), StringComparison.Ordinal);
+        Assert.Contains("Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\"", Fix("LEVEE207"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_providers_missing_stand_in_is_answered_by_the_class_its_fix_shows()
+    {
+        const string Provider = """
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Levee;
+            using Levee.Http;
+
+            namespace App.Adapters;
+
+            [Provider("zip_lookup")]
+            internal sealed class ZipApi(ProviderClient<ZipApi> zips)
+            {
+                [ProviderAction("zips.find", Acts.Reads)]
+                public Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct) => zips.SendAsync<ZipPlace>(ProviderRequest.Get("zips/" + zip), ct);
+            }
+
+            internal sealed record ZipPlace(string City);
+
+            """;
+        MetadataReference[] references = [MetadataReference.CreateFromFile(typeof(IOperation).Assembly.Location),
+            MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location)];
+        var refused = await Probe.CompileAsync("Adapter", Provider, "App.Adapters", references);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE205")), @"a stand-in beside it \(the default\), (?<code>\[StandIn\(typeof\(ZipApi\)\)\] internal sealed class ZipApiStandIn : IZipApiStandIn)");
+        var output = await Probe.CompileAsync("Adapter", Provider + line + " { public StandInAnswer<ZipPlace> Find(StandInRequest request) => new ZipPlace(\"Springfield\"); }\n",
+            "App.Adapters", references);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
     public async Task A_Host_parts_unmapped_part_is_mapped_by_the_line_its_fix_shows()
     {
         var part = await HostPartTests.PartAsync();

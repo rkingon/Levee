@@ -89,7 +89,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var settings = SettingsOf(own, role, composed, application, adapters, context);
         var credentials = CredentialsOf(own, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
-        var standIns = StandIns(context, compilation, own);
+        var standIns = StandIns(context, compilation, role, own);
         var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0
             || grants.Count > 0 || checks.Count > 0 || standIns.Count > 0;
         var refusals = Refusals(own, context);

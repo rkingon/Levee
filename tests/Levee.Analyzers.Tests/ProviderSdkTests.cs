@@ -73,7 +73,7 @@ public sealed class ProviderSdkTests
     }
 
     private const string Api = """
-        [Provider("acme")]
+        [Provider("acme", Dev = DevUses.Sandbox)]
         public sealed class AcmeApi(ProviderClient<AcmeApi> acme, AcmeClient sdk)
         {
             [ProviderAction("charges.create", Acts.ByKey)]
@@ -197,7 +197,7 @@ public sealed class ProviderSdkTests
     public async Task An_sdk_call_keyed_by_nothing_by_a_key_made_where_its_sent_or_done_once_is_refused()
     {
         var refused = await Refused("""
-            [Provider("acme")]
+            [Provider("acme", Dev = DevUses.Sandbox)]
             public sealed class AcmeApi(ProviderClient<AcmeApi> acme, AcmeClient sdk)
             {
                 [ProviderAction("charges.keyless", Acts.ByKey)]
@@ -235,7 +235,7 @@ public sealed class ProviderSdkTests
     public async Task An_sdk_call_answering_unavailable_without_the_vendors_wait_is_refused_inline_or_handed_as_a_method()
     {
         var refused = await Refused("""
-            [Provider("acme")]
+            [Provider("acme", Dev = DevUses.Sandbox)]
             public sealed class AcmeApi(ProviderClient<AcmeApi> acme, AcmeClient sdk)
             {
                 [ProviderAction("charges.inline", Acts.Reads)]

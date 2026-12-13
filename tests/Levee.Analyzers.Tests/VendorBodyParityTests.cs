@@ -36,7 +36,7 @@ public sealed class VendorBodyParityTests
 
             {{types}}
 
-            [Provider("vendor")]
+            [Provider("vendor", Dev = DevUses.Sandbox)]
             public sealed class Vendor(ProviderClient<Vendor> vendor)
             {
                 [ProviderAction("read", Acts.Reads)]
@@ -84,7 +84,7 @@ public sealed class VendorBodyParityTests
 
             {{types}}
 
-            [Provider("vendor")]
+            [Provider("vendor", Dev = DevUses.Sandbox)]
             public sealed class Vendor(ProviderClient<Vendor> vendor)
             {
                 [ProviderAction("token", Acts.Reads)]

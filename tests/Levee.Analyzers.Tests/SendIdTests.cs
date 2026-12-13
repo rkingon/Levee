@@ -178,7 +178,7 @@ public sealed class SendIdTests
             using Levee.Http;
             using App;
             namespace App.Adapters;
-            [Provider("acme")]
+            [Provider("acme", Dev = DevUses.Sandbox)]
             internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
             {
                 [ProviderAction("charges.create", Acts.ByKey)]
@@ -246,7 +246,7 @@ public sealed class SendIdTests
             using Levee.Http;
             using App;
             namespace App.Adapters;
-            [Provider("acme")]
+            [Provider("acme", Dev = DevUses.Sandbox)]
             internal sealed class AcmeApi(ProviderClient<AcmeApi> acme) : IPayments
             {
                 [ProviderAction("charges.create", Acts.ByKey)]

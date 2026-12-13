@@ -19,10 +19,12 @@ public sealed partial class OperationGenerator
     /// an action's name to its member, kept in the interface so nothing of it is the app's to write. Returns the lines the
     /// assembly's registration adds, one per <c>[StandIn]</c> class.
     /// </summary>
-    private static List<string> StandIns(SourceProductionContext context, Compilation compilation, List<INamedTypeSymbol> own)
+    private static List<string> StandIns(SourceProductionContext context, Compilation compilation, Role role, List<INamedTypeSymbol> own)
     {
         var source = new StringBuilder();
-        foreach (var provider in own.Where(t => t.TypeKind == TypeKind.Class && !t.IsGenericType && t.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute)))
+        // A test project's providers are its own fakes' (held to no rule, their records anywhere): only a shipping provider has a stand-in's interface.
+        foreach (var provider in own.Where(t => !Roles.IsTest(role) && t.TypeKind == TypeKind.Class && !t.IsGenericType
+            && t.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ProviderAttribute)))
         {
             var members = StandInMembers(compilation, provider);
             var type = provider.ToDisplayString(Global);
