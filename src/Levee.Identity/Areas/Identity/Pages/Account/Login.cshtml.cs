@@ -115,7 +115,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 await users.GetSecurityStampAsync(user)).Keep(HttpContext);
             return RedirectToPage("Code");
         }
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ct, existing: true));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, Addresses.Local(ReturnUrl), ct, existing: true));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync() =>
@@ -137,8 +137,12 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         }
         // Its signature count and state, kept as Identity's own sign-in keeps them.
         await users.AddOrUpdatePasskeyAsync(user, passkey);
-        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), ct, existing: true));
+        return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), Addresses.Local(ReturnUrl), ct,
+            existing: true));
     }
+
+    /// <summary>A sign-in the app refused, a guest on the browser kept as it was.</summary>
+    public const string Unadmitted = "That sign-in isn't admitted here, so you weren't signed in.";
 
     private async Task<IActionResult> DoneAsync(SignedIn outcome)
     {
@@ -148,8 +152,11 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted or SignedIn.Lost:
+            case SignedIn.Unpromoted or SignedIn.Lost or SignedIn.Undecided:
                 await ShowAsync("What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.");
+                return Page();
+            case SignedIn.Unadmitted:
+                await ShowAsync(Unadmitted);
                 return Page();
             default:
                 await ShowAsync("This account can't sign in yet.");

@@ -169,7 +169,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 await DiscardAsync(registering, guest, ct);
             }
             await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof, ct, existing: true), flow);
+            return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof,
+                Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
         }
         if (await guests.ReservedAsync(proof, guest?.Id, ct))
         {
@@ -195,7 +196,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.EndAsync(made.Id, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "otp", proof, ct), flow);
+                return Done(await accounts.SignInAsync(HttpContext, made, guest: null, "otp", proof, Addresses.Local(flow.ReturnUrl), ct), flow);
             case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
                 return await NotHereAsync(flow, guest, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:
@@ -204,7 +205,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await DiscardAsync(losing, guest, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, held, guest, "otp", proof, ct, existing: true), flow);
+                return Done(await accounts.SignInAsync(HttpContext, held, guest, "otp", proof, Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
             case { Outcome: ClaimOutcome.Reserved }:
                 Error = Kept;
                 return Page();
@@ -237,12 +238,15 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (outcome)
         {
             case SignedIn.Yes:
-                return LocalRedirect(Accounts.Next(HttpContext, flow.ReturnUrl));
+                return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(flow.ReturnUrl)));
             case SignedIn.LockedOut:
                 Error = NoCode;
                 return Page();
-            case SignedIn.Unpromoted or SignedIn.Lost:
+            case SignedIn.Unpromoted or SignedIn.Lost or SignedIn.Undecided:
                 Error = "What you made couldn't be kept just now, so you weren't signed in. Send a new code to try again.";
+                return Page();
+            case SignedIn.Unadmitted:
+                Error = LoginModel.Unadmitted;
                 return Page();
             default:
                 Error = "This account can't sign in yet.";
