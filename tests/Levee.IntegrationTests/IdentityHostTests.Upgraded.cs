@@ -146,7 +146,9 @@ public sealed partial class IdentityHostTests
         public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(string address, IDocumentRetriever retriever, CancellationToken cancel)
         {
             var document = await retriever.GetDocumentAsync(address, cancel);
-            var named = OpenIdConnectConfiguration.Create(document).Issuer;
+            using var json = System.Text.Json.JsonDocument.Parse(document);
+            var members = json.RootElement.EnumerateObject().Where(m => m.Name.Equals("issuer", StringComparison.OrdinalIgnoreCase)).ToList();
+            var named = members is [{ Name: "issuer", Value.ValueKind: System.Text.Json.JsonValueKind.String } member] ? member.Value.GetString() : null;
             if (!string.Equals(named, issuer, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException($"The discovery document at {address} names the issuer {named}, not {issuer}.");

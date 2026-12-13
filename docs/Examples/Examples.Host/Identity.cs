@@ -20,10 +20,13 @@ internal sealed class DiscoveryOf(string issuer) : IConfigurationRetriever<OpenI
     public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(string address, IDocumentRetriever retriever, CancellationToken cancel)
     {
         var document = await retriever.GetDocumentAsync(address, cancel);
-        var named = OpenIdConnectConfiguration.Create(document).Issuer;
+        // One issuer member, as the specification spells it: IdentityModel takes any casing of the name, the last one written.
+        using var json = JsonDocument.Parse(document);
+        var members = json.RootElement.EnumerateObject().Where(m => m.Name.Equals("issuer", StringComparison.OrdinalIgnoreCase)).ToList();
+        var named = members is [{ Name: "issuer", Value.ValueKind: JsonValueKind.String } member] ? member.Value.GetString() : null;
         if (!string.Equals(named, issuer, StringComparison.Ordinal))
         {
-            throw new InvalidOperationException($"The discovery document at {address} names the issuer {named}, not {issuer}, the one its logins were made at.");
+            throw new InvalidOperationException($"The discovery document at {address} names the issuer {named ?? "ambiguously"}, not {issuer}, the one its logins were made at.");
         }
         return await OpenIdConnectConfigurationRetriever.GetAsync(address, new Read(address, document, retriever), cancel);
     }

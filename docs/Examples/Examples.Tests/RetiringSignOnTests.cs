@@ -46,16 +46,18 @@ public sealed class RetiringSignOnTests
     }
 
     [Theory]
-    [InlineData("https://elsewhere.example/")]
-    [InlineData("https://login.acme.example")]
-    public async Task Its_providers_discovery_naming_another_issuer_is_refused_before_any_endpoint_it_names_is_reached(string named)
+    [InlineData("https://elsewhere.example/", null, "https://elsewhere.example/")]
+    [InlineData("https://login.acme.example", null, "https://login.acme.example")]
+    // IdentityModel would take the last, this issuer.
+    [InlineData("https://elsewhere.example/", Issuer, "ambiguously")]
+    public async Task Its_providers_discovery_naming_another_issuer_is_refused_before_any_endpoint_it_names_is_reached(string named, string? alsoNamed, string told)
     {
-        var provider = new Provider(named);
+        var provider = new Provider(named, alsoNamed);
 
         var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             Options(provider).ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken));
 
-        Assert.Contains($"names the issuer {named}, not {Issuer}", refused.ToString(), StringComparison.Ordinal);
+        Assert.Contains($"names the issuer {told}, not {Issuer}", refused.ToString(), StringComparison.Ordinal);
         Assert.Equal([Issuer + ".well-known/openid-configuration"], provider.Reached.Distinct());
     }
 
@@ -71,8 +73,11 @@ public sealed class RetiringSignOnTests
         Assert.Equal([Issuer + ".well-known/openid-configuration", "https://keys.acme.example/jwks"], provider.Reached);
     }
 
-    /// <summary>The provider's discovery naming <paramref name="issuer"/>, its keys and token endpoint on hosts of their own.</summary>
-    private sealed class Provider(string issuer) : HttpMessageHandler
+    /// <summary>
+    /// The provider's discovery naming <paramref name="issuer"/> (and <paramref name="alsoNamed"/> after it, as <c>Issuer</c>),
+    /// its keys and token endpoint on hosts of their own.
+    /// </summary>
+    private sealed class Provider(string issuer, string? alsoNamed = null) : HttpMessageHandler
     {
         public ConcurrentQueue<string> Reached { get; } = new();
 
@@ -80,15 +85,20 @@ public sealed class RetiringSignOnTests
         {
             var url = request.RequestUri!.AbsoluteUri;
             Reached.Enqueue(url);
+            var discovery = new Dictionary<string, object>
+            {
+                ["issuer"] = issuer,
+                ["authorization_endpoint"] = Issuer + "authorize",
+                ["token_endpoint"] = "https://tokens.acme.example/token",
+                ["jwks_uri"] = "https://keys.acme.example/jwks",
+            };
+            if (alsoNamed is not null)
+            {
+                discovery["Issuer"] = alsoNamed;
+            }
             object? body = url switch
             {
-                Issuer + ".well-known/openid-configuration" => new Dictionary<string, object>
-                {
-                    ["issuer"] = issuer,
-                    ["authorization_endpoint"] = Issuer + "authorize",
-                    ["token_endpoint"] = "https://tokens.acme.example/token",
-                    ["jwks_uri"] = "https://keys.acme.example/jwks",
-                },
+                Issuer + ".well-known/openid-configuration" => discovery,
                 "https://keys.acme.example/jwks" => new
                 {
                     keys = new[] { new { kty = "RSA", use = "sig", kid = "k1", alg = "RS256", n = Base64UrlEncoder.Encode(new byte[256]), e = "AQAB" } },

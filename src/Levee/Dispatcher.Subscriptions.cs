@@ -424,14 +424,15 @@ public sealed partial class Dispatcher
         finally
         {
             // Its cleanup is part of whatever ends it (a refused pull, a disposal), held as that is and as its last pull was: a
-            // held request never has it read another partition, nor an unheld one lift the hold it was read under. A fill kept
-            // across scopes is never held, and none of it is carried into a stream.
-            if (Running is { AcrossScopesFill: null } ending && !ReferenceEquals(ending, context.Reader))
+            // held request never has it read another partition, nor an unheld one lift the hold it was read under. Ended under
+            // a fill kept across scopes, it takes that one's hold alone: none of a fill's ancestry is carried into a stream.
+            if (Running is { } ending && !ReferenceEquals(ending, context.Reader))
             {
                 var held = ReadHold.Both(context.Reader?.HeldTo, ending.HeldTo);
-                context.Reader = held == ending.HeldTo
-                    ? ending
-                    : new OperationContext(ending.Principal, ending.Descriptor, ending.Scope, ending.Now) { ReadFrom = ending, HeldTo = held };
+                var partOf = ending.AcrossScopesFill is null ? ending : context.Reader;
+                context.Reader = held == partOf?.HeldTo
+                    ? partOf
+                    : new OperationContext(ending.Principal, ending.Descriptor, ending.Scope, ending.Now) { ReadFrom = partOf, HeldTo = held };
             }
             using (AmbientOperation.Enter(context, caller))
             {
