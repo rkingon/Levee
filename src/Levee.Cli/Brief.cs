@@ -58,7 +58,7 @@ internal static partial class Brief
     }
 
     /// <summary>
-    /// The command an index row ends with, as this one was run (its Host, <c>--no-build</c>), so it runs as written where this
+    /// The command printing a need's entry, as this one was run (its Host, <c>--no-build</c>), so it runs as written where this
     /// did.
     /// </summary>
     internal static string Fetch(Args args) =>
@@ -220,11 +220,12 @@ internal static partial class Brief
     }
 
     /// <summary>
-    /// The brief's first read: where what every need sits in is read, then every need on a line, what to write and the command
-    /// printing its entry. An entry is fetched, never printed here, so a need added costs the first read one line.
+    /// The brief's first read: where what every need sits in is read, the command printing a need's entry, then every need
+    /// on a line, its name and what to write. An entry is fetched, never printed here, so a need added costs the first read
+    /// one line.
     /// </summary>
     /// <param name="unread">Each Host whose own shapes couldn't be read, and its fix.</param>
-    /// <param name="fetch">The command a row's <c>--need</c> follows.</param>
+    /// <param name="fetch">The command <c>--need</c> follows.</param>
     public static string Render(IReadOnlyList<Shape> shapes, IReadOnlyList<string>? unread = null, string fetch = "dotnet levee brief")
     {
         var text = new StringBuilder();
@@ -236,9 +237,9 @@ internal static partial class Brief
             return $"{title}{(heading is null ? "" : ": " + heading)} ({Where(doc)})";
         }));
         text.Append(OneLine($"""
-            Read this before designing anything, as of this version: its index names every need an app meets, what to write for
-            it, and the command printing its entry, each shape for it, Levee's and the app's own (each marked with the project
-            it's in). Before writing a need, print its entry and read what each of its shapes points to: Levee's section with the
+            Read this before designing anything, as of this version: its index names every need an app meets and what to write
+            for it, and the command printing a need's entry, each shape for it, Levee's and the app's own (each marked with the
+            project it's in). Before writing a need, print its entry and read what each of its shapes points to: Levee's section with the
             command it names (a page's link, `jobs.md#steps`, the same way: `dotnet levee docs jobs.md#steps`); the app's, a file
             in the app from its root, read there. `dotnet levee docs` lists every page and section.
 
@@ -251,12 +252,13 @@ internal static partial class Brief
         {
             text.Append("\n\n").AppendJoin('\n', unread);
         }
-        text.Append("\n\n## Index\n\n");
+        // Said once, above the rows, so a row is a name and what to write however long the Host's path.
+        text.Append(CultureInfo.InvariantCulture, $"\n\n## Index\n\nA need's entry: `{fetch} --need <name>`, its name as its row begins.\n\n");
         var needs = Needs(shapes);
         var names = Names(needs);
-        foreach (var need in needs)
+        foreach (var need in needs.OrderBy(n => names[n.Key], StringComparer.Ordinal))
         {
-            text.Append(CultureInfo.InvariantCulture, $"- {Flat(need.Key)} → {Flat(string.Join("; ", Index(need)))} (`{fetch} --need {names[need.Key]}`)\n");
+            text.Append(CultureInfo.InvariantCulture, $"- {names[need.Key]} → {Flat(string.Join("; ", Index(need)))}\n");
         }
         return Files.Lf(text.ToString());
     }
@@ -298,7 +300,7 @@ internal static partial class Brief
         return Files.Lf(text.ToString());
     }
 
-    /// <summary>An app's need or label written over lines, on one: a row split would part a need from its command.</summary>
+    /// <summary>An app's need or label written over lines, on one: a row split would part what to write from its need.</summary>
     private static string Flat(string text) => string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
     private static string Unknown(string asked, IReadOnlyDictionary<string, string> names, IReadOnlyList<string>? unread, string fetch)
@@ -307,7 +309,7 @@ internal static partial class Brief
         var near = names.Values.Where(n => anchor.Length > 0 && n.Contains(anchor, StringComparison.Ordinal)).Order(StringComparer.Ordinal).Take(5).ToList();
         return $"No need is named {asked}."
             + (near.Count > 0 ? $" Those whose name holds it: {string.Join(", ", near)}." : "")
-            + $" Fix: {fetch} lists every need, each row ending in the command that prints its entry."
+            + $" Fix: {fetch} lists every need by its name."
             + (unread is { Count: > 0 } ? "\n" + string.Join('\n', unread) : "");
     }
 

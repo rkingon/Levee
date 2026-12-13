@@ -65,7 +65,7 @@ Inside the app, in order, each line as written:
 
 <!-- runs: quickstart -->
 ```sh
-dotnet levee brief                                # what an agent reads before designing: every need, and the command printing its entry
+dotnet levee brief                                # what an agent reads before designing: every need by name, and what to write for it
 dotnet levee brief --need a-live-screen           # a need's entry: each shape for it, and the section to read before writing it
 dotnet levee docs jobs#steps                      # a page, or one section, as markdown: the depth a need's entry names
 dotnet test                                       # the scaffold's tests; its pipeline test runs Postgres in Docker
@@ -122,7 +122,7 @@ list (a vendored sample, a copy of these docs' examples, a submodule) is no part
 writes against. So the pinned tool prints the brief of the version the app is on, and the scaffold's `AGENTS.md` points at
 it rather than copying it. A need it doesn't list has no shape in Levee yet.
 
-It prints an index: every need on a line, what to write for it, and the command printing its entry,
+It prints an index: every need on a line, its name and what to write for it, under the command printing a need's entry,
 `dotnet levee brief --need <name>`, the name being the need's anchor on [the needs page](reference/needs.md). An entry is
 every shape for the need, each with the section to read before writing it, so a need added costs the index one line and
 the brief has no ceiling.

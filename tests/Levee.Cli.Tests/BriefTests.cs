@@ -140,11 +140,11 @@ public sealed class BriefTests
         return output.ToString();
     }
 
-    /// <summary>The index's rows: every line after <c>## Index</c>, which is the last of the brief's headings.</summary>
-    private static string[] Rows(string brief) => brief[(brief.IndexOf("\n## Index\n\n", StringComparison.Ordinal) + "\n## Index\n\n".Length)..].TrimEnd('\n').Split('\n');
+    /// <summary>The index's rows: every line after the command they're fetched with, the last of the brief.</summary>
+    private static string[] Rows(string brief) => brief[(brief.IndexOf("its name as its row begins.\n\n", StringComparison.Ordinal) + "its name as its row begins.\n\n".Length)..].TrimEnd('\n').Split('\n');
 
-    /// <summary>The name a row's command fetches its need by.</summary>
-    private static string NameIn(string row) => Regex.Match(row, @" --need (\S+)`\)$").Groups[1].Value;
+    /// <summary>The name a row begins with, which <c>--need</c> fetches its need by.</summary>
+    private static string NameIn(string row) => Regex.Match(row, @"^- (\S+) → ").Groups[1].Value;
 
     [Fact]
     public async Task Each_need_names_its_shape_and_doc_in_the_entry_its_rows_command_prints()
@@ -171,7 +171,7 @@ public sealed class BriefTests
             ("Signing people in, in production", "- `ExternalScheme`: A [Credential] record", "`dotnet levee docs sign-in#its-client-secret`"),
         })
         {
-            var entry = await BriefAsync("--need", NameIn(Rows(brief).First(r => r.StartsWith($"- {need}", StringComparison.Ordinal))));
+            var entry = await BriefAsync("--need", NameIn(Rows(brief).First(r => r.StartsWith($"- {Brief.Anchor(need)}", StringComparison.Ordinal))));
             var line = Assert.Single(entry.Split('\n'), l => l.StartsWith(shape, StringComparison.Ordinal));
             Assert.EndsWith($" ({doc})", line, StringComparison.Ordinal);
         }
@@ -199,8 +199,9 @@ public sealed class BriefTests
         var needs = Brief.Needs(shapes);
         var names = Brief.Names(needs);
 
+        Assert.Contains("\n## Index\n\nA need's entry: `dotnet levee brief --need <name>`, its name as its row begins.\n\n- ", brief, StringComparison.Ordinal);
         Assert.Equal(
-            needs.Select(n => $"- {n.Key} → {string.Join("; ", Brief.Index(n))} (`dotnet levee brief --need {names[n.Key]}`)"),
+            needs.Select(n => $"- {names[n.Key]} → {string.Join("; ", Brief.Index(n))}").Order(StringComparer.Ordinal),
             Rows(brief));
         Assert.Single(brief.Split('\n'), l => l.StartsWith("## ", StringComparison.Ordinal));
         Assert.DoesNotContain(brief.Split('\n'), l => l.StartsWith("### ", StringComparison.Ordinal));
@@ -227,7 +228,7 @@ public sealed class BriefTests
             ("A check that needs the database", "in Application over a port, registered by Composition"),
         })
         {
-            Assert.Contains(writes, Assert.Single(Rows(brief), l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);
+            Assert.Contains(writes, Assert.Single(Rows(brief), l => l.StartsWith($"- {Brief.Anchor(need)}", StringComparison.Ordinal)), StringComparison.Ordinal);
         }
     }
 
@@ -266,15 +267,16 @@ public sealed class BriefTests
         var needs = Brief.Needs(shapes);
         Assert.Equal(needs.Count, rows.Length);
         Assert.InRange(Array.IndexOf(brief.Split('\n'), rows[^1]), 200, int.MaxValue);
-        Assert.Contains("- a-live-screen → `ILiteral` over lines (`dotnet levee brief 'Ada'\\''s Host' --no-build --need a-live-screen-2`)", rows);
-        Assert.Contains("(`dotnet levee brief 'Ada'\\''s Host' --no-build --need a-live-screen-1`)", Assert.Single(rows, r => r.StartsWith("- A live screen? ", StringComparison.Ordinal)), StringComparison.Ordinal);
+        Assert.Contains("A need's entry: `dotnet levee brief 'Ada'\\''s Host' --no-build --need <name>`, its name as its row begins.", brief, StringComparison.Ordinal);
+        Assert.Contains("- a-live-screen-2 → `ILiteral` over lines", rows);
+        Assert.Contains("- a-live-screen-1 → `IAsked`", rows);
         foreach (var row in rows)
         {
             Assert.StartsWith("- ", row, StringComparison.Ordinal);
             var entry = Brief.Entries(shapes, [NameIn(row)]).Split('\n');
             var heading = Assert.Single(entry, l => l.StartsWith("## ", StringComparison.Ordinal))[3..];
             var need = Assert.Single(needs, n => n.Key == heading);
-            Assert.StartsWith($"- {heading} → ", row, StringComparison.Ordinal);
+            Assert.Equal($"- {NameIn(row)} → {string.Join("; ", Brief.Index(need)).Replace("\n", " ", StringComparison.Ordinal)}", row);
             Assert.Equal(
                 need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s =>
                     $"- `{s.Type}`{(s.From is null ? "" : $" ({s.From})")}: {s.Text} ({(s.From is not null && !Brief.IsRule(s.Doc) ? $"`{s.Doc}`" : Brief.Where(s.Doc))})"),

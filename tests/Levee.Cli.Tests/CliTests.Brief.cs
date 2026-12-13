@@ -32,7 +32,8 @@ public sealed partial class CliTests
         Assert.Equal((0, ""), (code, error));
         var lines = output.Split('\n');
         // Declared in Sample.Contracts, which the Host's assembly (Sample.Application's build) references.
-        Assert.Contains("- A note a member keeps → `CreateNote` sent as the member (`dotnet levee brief --no-build --need a-note-a-member-keeps`)", lines);
+        Assert.Contains("A need's entry: `dotnet levee brief --no-build --need <name>`, its name as its row begins.", lines);
+        Assert.Contains("- a-note-a-member-keeps → `CreateNote` sent as the member", lines);
         var (fetched, entry, fetchError) = await Run(_dir, "brief", "--no-build", "--need", "a-note-a-member-keeps");
         Assert.Equal((0, ""), (fetched, fetchError));
         Assert.EndsWith("""
@@ -43,25 +44,25 @@ public sealed partial class CliTests
 
             """, entry, StringComparison.Ordinal);
         // The app's shape naming Levee's need is in Levee's entry, by Levee's name for it.
-        var row = Assert.Single(lines, l => l.StartsWith("- A costly read asked again (a dashboard, a price list, a report) → ", StringComparison.Ordinal));
+        const string Name = "a-costly-read-asked-again-a-dashboard-a-price-list-a-report";
+        var row = Assert.Single(lines, l => l.StartsWith($"- {Name} → ", StringComparison.Ordinal));
         Assert.Contains("`CountNotes` sent as the member; `[Cached(Seconds = n)]` on the read's operation", row, StringComparison.Ordinal);
-        var name = row[(row.LastIndexOf(" --need ", StringComparison.Ordinal) + " --need ".Length)..^2];
-        Assert.Equal("a-costly-read-asked-again-a-dashboard-a-price-list-a-report", name);
-        var (_, shared, _) = await Run(_dir, "brief", "--no-build", "--need", name);
+        var (_, shared, _) = await Run(_dir, "brief", "--no-build", "--need", Name);
         Assert.Contains("\n- `[Cached]`: ", shared, StringComparison.Ordinal);
         Assert.Contains("\n- `CountNotes` (Sample.Contracts): Send CountNotes(tenant) as the member", shared, StringComparison.Ordinal);
     }
 
     [Fact]
-    public async Task A_rows_command_runs_as_printed_its_Host_quoted_and_a_need_not_found_names_the_command_that_lists_them()
+    public async Task The_index_command_runs_as_printed_its_Host_quoted_and_a_need_not_found_names_the_command_that_lists_them()
     {
         var host = StandIn("Ada's Host", build: Sample);
 
         var (code, output, _) = await Run(_dir, "brief", host, "--no-build");
 
         Assert.Equal(0, code);
-        var row = Assert.Single(output.Split('\n'), l => l.StartsWith("- A note a member keeps → ", StringComparison.Ordinal));
-        var printed = row[(row.IndexOf("(`", StringComparison.Ordinal) + 2)..^2];
+        Assert.Contains("\n- a-note-a-member-keeps → ", output, StringComparison.Ordinal);
+        var said = Assert.Single(output.Split('\n'), l => l.StartsWith("A need's entry: `", StringComparison.Ordinal));
+        var printed = said["A need's entry: `".Length..said.IndexOf('`', "A need's entry: `".Length)].Replace("<name>", "a-note-a-member-keeps", StringComparison.Ordinal);
         Assert.Equal($"dotnet levee brief {Shell.Quote(host)} --no-build --need a-note-a-member-keeps", printed);
         var words = Words(printed);
         Assert.Equal(["dotnet", "levee", "brief", host, "--no-build", "--need", "a-note-a-member-keeps"], words);
@@ -125,7 +126,7 @@ public sealed partial class CliTests
 
         Assert.Equal((0, ""), (code, error));
         var lines = output.Split('\n');
-        Assert.Single(lines, l => l == "- A note a member keeps → `CreateNote` sent as the member (`dotnet levee brief --no-build --need a-note-a-member-keeps`)");
+        Assert.Single(lines, l => l == "- a-note-a-member-keeps → `CreateNote` sent as the member");
         var (_, entry, _) = await Run(_dir, "brief", "--no-build", "--need", "a-note-a-member-keeps");
         Assert.Single(entry.Split('\n'), l => l.StartsWith("- `CreateNote` (Sample.Contracts): ", StringComparison.Ordinal));
         var broken = Path.Combine("Broken", "Broken.csproj");
@@ -146,10 +147,11 @@ public sealed partial class CliTests
         var (outside, outsideOutput, _) = await Run(Path.GetTempPath(), "brief");
 
         Assert.Equal(0, named);
-        Assert.Contains("- A note a member keeps → `CreateNote` sent as the member (`", namedOutput, StringComparison.Ordinal);
+        Assert.Contains($"A need's entry: `dotnet levee brief {Shell.Quote(host)} --no-build --need <name>`", namedOutput, StringComparison.Ordinal);
+        Assert.Contains("\n- a-note-a-member-keeps → `CreateNote` sent as the member\n", namedOutput, StringComparison.Ordinal);
         Assert.DoesNotContain("Broken", namedOutput, StringComparison.Ordinal);
         Assert.Equal(0, outside);
-        Assert.DoesNotContain("A note a member keeps", outsideOutput, StringComparison.Ordinal);
+        Assert.DoesNotContain("a-note-a-member-keeps", outsideOutput, StringComparison.Ordinal);
     }
 
     [Fact]

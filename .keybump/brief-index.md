@@ -3,12 +3,13 @@ bump: minor
 ---
 
 ## Levee.Cli
-- **`dotnet levee brief` prints an index, and `--need <name>` each entry:** every need on one line, what to write for it
-  and the command printing its entry, every shape for the need (Levee's, and in an app its own and its modules'), each
+- **`dotnet levee brief` prints an index, and `--need <name>` each entry:** every need on one line, its name and what to
+  write for it; `--need` prints its entry, every shape for the need (Levee's, and in an app its own and its modules'), each
   with the section to read before writing it. Above the index, where what every need sits in is read; the inlined model,
   the entries and the rule list are no longer printed whole, so the brief has no ceiling
-  ([the brief grows without a ceiling](docs/decisions/the-brief-grows-without-a-ceiling.md)). A row's command keeps the
-  Host and `--no-build` it was run with; a need's name is its anchor on [the needs page](docs/reference/needs.md).
+  ([the brief grows without a ceiling](docs/decisions/the-brief-grows-without-a-ceiling.md)). The command, said once
+  above the rows, keeps the Host and `--no-build` it was run with; a need's name is its anchor on
+  [the needs page](docs/reference/needs.md).
 - **`levee new`'s `AGENTS.md`:** reads the index first, then `dotnet levee brief --need <name>` before writing a need.
   An app scaffolded before can say the same.
 

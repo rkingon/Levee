@@ -57,7 +57,7 @@ internal static partial class NewApp
 
             {name} is ready{(choices.Build == false ? ", not yet restored or built (--no-build)" : ", built, its tool pinned at " + Cli.Version)}. Next:
               cd {cd}{(choices.Build == false ? "\n  dotnet tool restore && dotnet build" : "")}
-              dotnet levee brief                 # read before designing anything: every need, and the command printing its entry
+              dotnet levee brief                 # read before designing anything: every need by name, and what to write for it
               dotnet test                        # the pipeline test, on Postgres in Docker
               {(webs.Count > 0
                   ? $"dotnet levee dev                   # the Host and {string.Join(" and ", webs)} at once under dotnet watch, each web's Vite with it (Node.js, pnpm), on the app's Postgres in Docker"
@@ -480,8 +480,8 @@ internal static partial class NewApp
                 fails the build (LEVEE rules) or fails at the database; fix the code, never the rule.
 
                 **Before designing anything, run `dotnet levee brief`.** It prints an index of every need an app meets (an edit
-                two people make, work after a commit, a nightly run, a live screen, ...), a line each: what to write for it and
-                the command printing its entry, `dotnet levee brief --need <name>`. Read what every need sits in first, as it says.
+                two people make, work after a commit, a nightly run, a live screen, ...), a line each: its name and what to write
+                for it; `dotnet levee brief --need <name>` prints its entry. Read what every need sits in first, as it says.
                 Before writing a need, print its entry: each shape for it, Levee's and this app's own (a `[Brief]` in its code,
                 each marked with its project), and read the section each names: Levee's with `dotnet levee docs <page>#<heading>`,
                 read from the pinned tool, so Levee {{version}}'s; the app's, the file it names, from the app's root. Each rule
