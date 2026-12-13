@@ -349,6 +349,60 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void The_leads_the_app_declares_are_read_from_its_one_declaration_and_none_from_two()
+    {
+        const string Declared = """
+            services.AddLeveeOperations(configuration, o => o.CredentialLeads(new CredentialLeads
+            {
+                RegisteredClients = new("acme_", "old_"),
+                ApiKeys = new CredentialLead("acmek_"),
+            }));
+            """;
+        var leads = DevDatabase.DeclaredLeads(["class A;", Declared, Declared]);
+        Assert.NotNull(leads);
+        Assert.Equal("acme_", leads.RegisteredClients!.Current);
+        Assert.Equal(["old_"], leads.RegisteredClients.Retired);
+        Assert.Equal("acmek_", leads.ApiKeys!.Current);
+        Assert.Null(leads.ThirdPartyClients);
+        Assert.Null(DevDatabase.DeclaredLeads([Declared, Declared.Replace("acme_", "other_", StringComparison.Ordinal)]));
+        Assert.Null(DevDatabase.DeclaredLeads(["class A;"]));
+        // The same declaration spelled across lines another way is one.
+        Assert.NotNull(DevDatabase.DeclaredLeads([Declared, Declared.Replace("\n", " ", StringComparison.Ordinal)]));
+        // One dev can't read whole is written by no one but its owner: a constant's lead, or anything besides the kinds.
+        Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = new(Prefix, \"oldk_\") }"]));
+        Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = Keys }"]));
+        Assert.Null(DevDatabase.DeclaredLeads(["new CredentialLeads { ApiKeys = new(\"acmek_\"), RegisteredClients = Clients }"]));
+    }
+
+    [Fact]
+    public void A_migration_whose_Up_writes_the_leads_apart_from_its_attribute_is_the_owners_writing_them()
+    {
+        var root = Path.Combine(_dir, "split");
+        Directory.CreateDirectory(Path.Combine(root, "src", "Acme.Adapters", "Migrations"));
+        File.WriteAllText(Path.Combine(root, "Acme.slnx"), "<Solution><Project Path=\"src/Acme.Adapters/Acme.Adapters.csproj\" /></Solution>");
+        File.WriteAllText(Path.Combine(root, "src", "Acme.Adapters", "Acme.Adapters.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"></Project>");
+        File.WriteAllText(Path.Combine(root, "src", "Acme.Adapters", "Migrations", "1_Leads.Designer.cs"), "[Migration(\"1_Leads\")] partial class Leads;");
+        File.WriteAllText(Path.Combine(root, "src", "Acme.Adapters", "Migrations", "1_Leads.cs"),
+            "partial class Leads { protected override void Up(MigrationBuilder b) => b.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new(\"acmek_\") })); }");
+
+        Assert.True(DevDatabase.Read(root).OwnerWritesLeads);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Dev_writes_the_leads_the_app_declares_where_neither_its_migrations_nor_its_Tool_write_them(bool ownerWrites, bool written)
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var leads = new Levee.CredentialLeads { RegisteredClients = new("acme_") };
+        var provisioned = await DevDatabase.ProvisionAsync(App(tool: null) with { Jobs = false, OwnerWritesLeads = ownerWrites, Leads = leads }, Defaults, owner, Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "")), Ct);
+
+        Assert.Equal(written, owner.Ran.Contains(Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, "public")));
+        Assert.Equal(written, provisioned.Did.Contains("its credential leads written"));
+    }
+
+    [Fact]
     public async Task The_Tool_dev_provisions_with_is_given_each_webs_and_Hosts_url()
     {
         var owner = new Owner(OwnerState.Empty);

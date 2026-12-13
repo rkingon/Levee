@@ -42,6 +42,16 @@ public static partial class LeveeSchema
                 update {{schema}}.{{RegisteredClientTable}} set handed_over_at = issued_at;
               end if;
             end $levee$;
+            -- 0.15.0: whether the owner adopted the client under the app's own id, which is what names its tokens' subject, never its id's
+            -- spelling. Made with the column: a row from before was adopted unless its id is one 0.14.0 made.
+            do $levee$
+            begin
+              if not exists (select from pg_catalog.pg_attribute a where a.attrelid = '{{schema}}.{{RegisteredClientTable}}'::regclass
+                  and a.attname = 'adopted' and not a.attisdropped) then
+                alter table {{schema}}.{{RegisteredClientTable}} add column adopted boolean not null default false;
+                update {{schema}}.{{RegisteredClientTable}} set adopted = client_id !~ '^lvs_[{{ApiKeyText.Alphabet}}]{{{ApiKeyText.PrefixLength}}}$';
+              end if;
+            end $levee$;
             revoke all on table {{schema}}.{{RegisteredClientTable}} from public;
             -- Where a client is issued, handed over, revoked or listed: a write's (or a read's) one scope key, or the parent a member's
             -- transaction at its level is pinned to; never the platform's across every scope.
@@ -70,14 +80,20 @@ public static partial class LeveeSchema
               as $$
               declare v_at record;
               declare v_subject text := coalesce(current_setting('levee.subject', true), '');
+              declare v_lead text;
               begin
                 select * into v_at from {{schema}}.levee_registered_client_at(true);
                 if v_subject = '' then
                   raise exception 'A client is registered by a caller' using errcode = '42501';
                 end if;
-                -- An id of the app's own is the owner's to adopt; a write registers only one Levee made.
-                if p_client_id is null or p_client_id !~ '^{{ClientText.Lead}}[{{ApiKeyText.Alphabet}}]{{{ApiKeyText.PrefixLength}}}$' then
-                  raise exception 'A client is registered under an id Levee made' using errcode = '22023';
+                -- An id of the app's own is the owner's to adopt; a write registers only one Levee made, under the app's issued lead,
+                -- held until this commits so the owner's change of the leads waits for it.
+                select l.lead into v_lead from {{schema}}.{{CredentialLeadTable}} l
+                  where l.kind = '{{Levee.CredentialLeads.RegisteredClient}}' and l.issued and starts_with(p_client_id, l.lead)
+                  for share;
+                if v_lead is null or substr(p_client_id, length(v_lead) + 1) !~ '^[{{ApiKeyText.Alphabet}}]{{{ApiKeyText.PrefixLength}}}$' then
+                  raise exception 'A client is registered under an id Levee made, under the lead the app issues clients under' using errcode = '22023',
+                    hint = 'Fix: the owner writes the app''s leads, LeveeSchema.CredentialLeads, as the Host declares them.';
                 end if;
                 insert into {{schema}}.{{RegisteredClientTable}} (id, client_id, hash, scope_key, parent, access, issued_by, handed_over_at)
                   values (p_id, p_client_id, p_hash, v_at.o_scope, v_at.o_parent, p_access, v_subject, case when p_handed_over then now() end);
@@ -119,7 +135,7 @@ public static partial class LeveeSchema
               as $$ select c.id, c.client_id, c.access, c.issued_by, c.issued_at, c.activated_at, c.revoked_at
                     from {{schema}}.{{RegisteredClientTable}} c
                     where not {{schema}}.levee_platform() and {{schema}}.levee_scope() <> '' and c.scope_key = {{schema}}.levee_scope()
-                      and starts_with(c.client_id, '{{ClientText.Lead}}') and c.handed_over_at is not null
+                      and not c.adopted and c.handed_over_at is not null
                     order by c.issued_at, c.id $$;
             -- The write's or read's scope's, or parent's, clients, never their hash.
             create or replace function {{schema}}.levee_registered_client_listed()
@@ -149,13 +165,25 @@ public static partial class LeveeSchema
               set search_path = {{schema}}, pg_temp
               as $$ select c.id, c.hash, c.scope_key, c.access from {{schema}}.{{RegisteredClientTable}} c
                     where {{schema}}.levee_registered_client_reader() and c.client_id = p_client_id and c.revoked_at is null
-                      and starts_with(c.client_id, '{{ClientText.Lead}}') and c.scope_key is not null and c.handed_over_at is not null $$;
+                      and not c.adopted and c.scope_key is not null and c.handed_over_at is not null $$;
+            -- 0.15.0's find and take answer whether the client was adopted: made again where they're from before.
+            do $levee$
+            begin
+              if to_regprocedure('{{schema}}.levee_registered_client_find(text)') is not null
+                  and pg_catalog.pg_get_function_result(to_regprocedure('{{schema}}.levee_registered_client_find(text)')) not like '%adopted%' then
+                drop function {{schema}}.levee_registered_client_find(text);
+              end if;
+              if to_regprocedure('{{schema}}.levee_registered_client_take(text)') is not null
+                  and pg_catalog.pg_get_function_result(to_regprocedure('{{schema}}.levee_registered_client_take(text)')) not like '%adopted%' then
+                drop function {{schema}}.levee_registered_client_take(text);
+              end if;
+            end $levee$;
             -- The row holding a client id, revoked or not, so an id a row has held is never taken for another client.
             create or replace function {{schema}}.levee_registered_client_find(p_client_id text)
-              returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean)
+              returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean, adopted boolean)
               language sql stable security definer
               set search_path = {{schema}}, pg_temp
-              as $$ select c.id, c.hash, c.scope_key, c.parent, c.access, c.handed_over_at is not null, c.revoked_at is not null
+              as $$ select c.id, c.hash, c.scope_key, c.parent, c.access, c.handed_over_at is not null, c.revoked_at is not null, c.adopted
                     from {{schema}}.{{RegisteredClientTable}} c
                     where {{schema}}.levee_registered_client_reader() and c.client_id = p_client_id $$;
             -- Whether a token's client is still live, by the id its token carries.
@@ -174,14 +202,14 @@ public static partial class LeveeSchema
                   raise exception 'A client is activated by Levee''s clients unit' using errcode = '42501';
                 end if;
                 return query update {{schema}}.{{RegisteredClientTable}} c set activated_at = coalesce(c.activated_at, now())
-                  where c.client_id = p_client_id and c.revoked_at is null and starts_with(c.client_id, '{{ClientText.Lead}}')
+                  where c.client_id = p_client_id and c.revoked_at is null and not c.adopted
                     and c.scope_key is not null and c.handed_over_at is not null
                   returning c.id, c.hash, c.scope_key, c.access;
               end $$;
             -- A live client, let in, recorded active as its token is issued, its row locked until the unit commits: what the token
             -- binds. One awaiting its hand-over is found by nothing here.
             create or replace function {{schema}}.levee_registered_client_take(p_client_id text)
-              returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean)
+              returns table (id uuid, hash bytea, scope_key text, parent text, access text[], handed_over boolean, revoked boolean, adopted boolean)
               language plpgsql volatile security definer
               set search_path = {{schema}}, pg_temp
               as $$
@@ -191,7 +219,7 @@ public static partial class LeveeSchema
                 end if;
                 return query update {{schema}}.{{RegisteredClientTable}} c set activated_at = coalesce(c.activated_at, now())
                   where c.client_id = p_client_id and c.revoked_at is null and c.handed_over_at is not null
-                  returning c.id, c.hash, c.scope_key, c.parent, c.access, true, false;
+                  returning c.id, c.hash, c.scope_key, c.parent, c.access, true, false, c.adopted;
               end $$;
             -- 0.10.0's, which levee_registered_client_at took the place of: dropped once nothing calls it.
             drop function if exists {{schema}}.levee_registered_client_scope();

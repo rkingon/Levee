@@ -160,6 +160,7 @@ internal static partial class NewApp
                 </Project>
                 """, StringComparison.Ordinal);
             files[$"src/{name}.Tool/Program.cs"] = $$"""
+                using Levee;
                 using Levee.EntityFrameworkCore;
                 using Microsoft.EntityFrameworkCore;
                 using Microsoft.Extensions.Hosting;
@@ -171,8 +172,15 @@ internal static partial class NewApp
                 var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = args, ContentRootPath = AppContext.BaseDirectory });
                 await using var owner = LeveeDataSource.Create(builder.Configuration, builder.Environment, "owner");
 
-                await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
-                await db.Database.MigrateAsync();
+                await using (var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options))
+                {
+                    await db.Database.MigrateAsync();
+                }
+                // The prefixes of the credentials the app hands out, as its Host declares them, which doesn't start where they differ.
+                await using (var leads = owner.CreateCommand(LeveeSchema.CredentialLeads({{NewApp.Leads(name)}})))
+                {
+                    await leads.ExecuteNonQueryAsync();
+                }
                 Console.WriteLine("Migrated.");
 
                 """;
@@ -201,8 +209,11 @@ internal static partial class NewApp
             $"{services}.AddSingleton(_ => LeveeDataSource.Create({configuration}, {environment}, \"app\"));",
             $"{services}.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));",
             "// A person belongs to tenants by membership, Levee's table, which the database holds them to: each role here, the access",
-            "// words it grants, the first the top one, which no change leaves a tenant without.",
-            $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));",
+            "// words it grants, the first the top one, which no change leaves a tenant without. The prefixes of the credentials it",
+            "// hands out (API keys, clients) are its own: the owner writes the same into the database, and the Host doesn't start",
+            "// where they differ. A lead it moves off stays retired, new(\"<new>_\", \"<old>_\"), so what it issued keeps working.",
+            $"{services}.AddLeveeOperations({configuration}, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))",
+            $"    .CredentialLeads({NewApp.Leads(name)}));",
             $"{services}.AddLeveePostgres<AppDbContext>();",
             .. shape.Jobs
                 ? ["// Enqueues as the app's role, in the operation's transaction; works the default queue as the jobs role. A process that",

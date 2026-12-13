@@ -868,7 +868,7 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transact
 ### Client unadoptable
 
 ```text wrap
-LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
+LeveeOwner.AdoptClientAsync was given the client id '…', and …: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.
 ```
 
 ### Cursor of another feed
@@ -1359,6 +1359,12 @@ AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members:
 
 ```text wrap
 AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
+```
+
+### Undeclared
+
+```text wrap
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads where it composes, o.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") }), and the same in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).
 ```
 
 ### Undeclared

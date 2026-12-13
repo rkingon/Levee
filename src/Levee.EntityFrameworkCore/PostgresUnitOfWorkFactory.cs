@@ -466,6 +466,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         return role is not null || joining ? role : throw new NotAMemberException();
     }
 
+    private sealed class LeadRow
+    {
+        public string Kind { get; init; } = "";
+        public string Lead { get; init; } = "";
+        public bool Issued { get; init; }
+    }
+
     private sealed class PinRow
     {
         public string? Role { get; init; }
@@ -909,6 +916,25 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     .SingleAsync(ct))
                 {
                     problems.Add(PostgresChecks.HandedOverClientsNotInstalled.Format(Schema));
+                }
+                // The database's credential leads are what a write registers a client under and the owner adopts none under: a Host
+                // whose own differ would issue or read by leads the database doesn't judge by.
+                if (!await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select {string.Join(" and ", LeveeSchema.CredentialLeadFunctions(Schema).Select(f => $"coalesce(has_function_privilege(to_regprocedure('{f}'), 'execute'), false)"))} as \"Value\""))
+                    .SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.CredentialLeadsNotInstalled.Format(Schema));
+                }
+                else
+                {
+                    var declared = options?.Leads ?? new CredentialLeads();
+                    var installed = CredentialLeads.Of((await db.Database.SqlQuery<LeadRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                            $"select kind as \"Kind\", lead as \"Lead\", issued as \"Issued\" from {Schema}.levee_credential_leads()")).ToListAsync(ct))
+                        .Select(r => (r.Kind, r.Lead, r.Issued)));
+                    if (!declared.Same(installed))
+                    {
+                        problems.Add(PostgresChecks.CredentialLeadsDiffer.Format(declared.Declared(), Schema, installed.Declared()));
+                    }
                 }
                 if (catalog?.All.Where(o => o.Quota?.By == QuotaBy.Member).Select(o => o.Name).Order(StringComparer.Ordinal).ToList() is { Count: > 0 } byMember
                     && !await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create($"""

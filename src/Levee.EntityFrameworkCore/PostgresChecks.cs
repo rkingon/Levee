@@ -170,9 +170,20 @@ internal static class PostgresChecks
         + "LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, "
         + "dotnet levee db grants).");
 
+    public static readonly StartupCheck CredentialLeadsNotInstalled = new(Area,
+        "{0}'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from "
+        + "before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in "
+        + "a migration), then the runtime role's grants (LeveeSchema.Grants).");
+
+    public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
+        "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "
+        + "or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration "
+        + "of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), each lead written there as it is; or, where the database's are "
+        + "the app's, declare them where it composes: o.CredentialLeads({2}).");
+
     public static readonly RunTimeCheck ClientUnadoptable = new(Area,
         "LeveeOwner.AdoptClientAsync was given the client id '{0}', and {1}: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', "
-        + "never leading Levee's own lv<letter>_ or lv<letter>/. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
+        + "never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
         + "client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.");
 
     public static readonly RunTimeCheck ClientAdoptedIsolated = new(Area,

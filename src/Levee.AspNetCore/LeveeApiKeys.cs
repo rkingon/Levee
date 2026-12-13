@@ -11,7 +11,7 @@ using Microsoft.Extensions.Options;
 namespace Levee.AspNetCore;
 
 /// <summary>
-/// API keys, resolved where the Host authenticates: a key presented as <c>Authorization: Bearer lvk_...</c> is read by its
+/// API keys, resolved where the Host authenticates: a key presented as <c>Authorization: Bearer</c>, under the app's lead for keys, is read by its
 /// public id in Levee's own read-only unit, its secret's hash compared in constant time, and becomes Levee's claims for the
 /// scope's client (<c>sub</c> its public id, <c>levee_caller</c> client, <c>levee_scope</c> its full scope key, a
 /// <c>levee_access</c> for each word it was issued), so <c>LeveeSignIn.Principal</c> makes the app's
@@ -34,6 +34,7 @@ public static class LeveeApiKeys
     {
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.TryAddSingleton<ApiKeysRegistered>();
+        CredentialKindUsed.Add(builder.Services, new(CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys), "reads API keys (AddLeveeApiKeys)"));
         builder.Services.TryAddSingleton(services => new ApiKeyResolver(services.GetRequiredService<Dispatcher>(),
             services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetRequiredService<ILogger<ApiKeyResolver>>()));
         builder.Services.AddHttpContextAccessor();
@@ -88,12 +89,12 @@ internal sealed partial class ApiKeyResolver(Dispatcher dispatcher, TimeProvider
 /// The scheme's handler: no key presented is no result (another scheme may read the request); a key that isn't one, revoked,
 /// expired or with the wrong secret fails alike, so the projections answer it 401, never as no one.
 /// </summary>
-internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, ApiKeyResolver resolver)
+internal sealed class ApiKeyHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, ApiKeyResolver resolver, LeveeOptions levee)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
-        if (!ApiKeyText.Bearer(Request.Headers.Authorization, out var prefix, out var secret))
+        if (!ApiKeyText.Bearer(Request.Headers.Authorization, levee.Leads.ApiKeys, out var prefix, out var secret))
         {
             return AuthenticateResult.NoResult();
         }

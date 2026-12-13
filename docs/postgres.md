@@ -183,7 +183,9 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   one, and a Tool runs `LeveeJobsSchema.Create` every deploy. Over an installation from an earlier release, `Create` does
   what `Upgrade` does; it never refuses one.
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
-  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
+  (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The app's credential leads, which
+  the upgrade leaves as the owner wrote them, are a migration of their own: `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`
+  ([its prefix](sign-in.md#your-credentials-prefix)). The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an
   installation from before 0.10.0 is upgraded, a Host that registers a billed vendor action doesn't start, its
   message naming this fix, and a read of `IBilledSends` fails. Until one from before 0.0.1-alpha.6.6 is upgraded (with `LeveeJobsSchema.Upgrade` too where it
@@ -628,7 +630,8 @@ database up one way:
   no bypassing row-level security, owning nothing), PUBLIC's defaults revoked; Levee's schema made, or brought up to date (`Upgrade`) once it's there;
   Oxbow's tables installed, or migrated to the release's version; then the app's migrations, by its Tool
   (`Postgres__Logins__owner__Username` and `__Password` set, with the server's) or, without one, by `dotnet ef database update` with the owner's connection, only those
-  not yet applied; then the job table named and the roles granted (`db grants <app role> --jobs-role <jobs role>`). A step that's done is done again
+  not yet applied; the app's credential leads written ([its prefix](sign-in.md#your-credentials-prefix)), where neither its migrations
+  nor its Tool write them, from its one `new CredentialLeads { ... }`; then the job table named and the roles granted (`db grants <app role> --jobs-role <jobs role>`). A step that's done is done again
   harmlessly, so a rerun brings the database up to the code. What the app's migrations or its Tool make (`AddLeveeSchema()`, `LeveeSchema.Create`,
   `LeveeJobsSchema.Create`, Oxbow's migrations) dev leaves to them.
 - **The roles are the ones the Hosts name.** Dev reads each Host's `Postgres:Logins:app:Username` and

@@ -51,7 +51,7 @@ public sealed partial class IdentityHostTests
         var issued = await RegisterAsync(app, ada, "acme:live", "signed-in", "integration");
         var test = await RegisterAsync(app, ada, "acme:test", "anywhere");
 
-        Assert.StartsWith("lvs_", issued.ClientId, StringComparison.Ordinal);
+        Assert.StartsWith("sample_", issued.ClientId, StringComparison.Ordinal);
         Assert.Equal(ProbeClientState.Pending, (await ListedAsync(app, ada, "acme:live", issued.ClientId)).State);
         // A wrong secret is refused before anything is handed to the provider.
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, issued.ClientId, issued.Secret[..^2] + "zz")));
@@ -170,7 +170,7 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, taken.ClientId, taken.Secret)));
         Assert.Equal(ProbeClientState.Pending, (await ListedAsync(app, ada, "acme:live", taken.ClientId)).State);
         // A Tool's client whose id merely looks like a scope's has no row and no mark: it's the Tool's, as it was.
-        var lookalike = "lvs_" + new string('a', 16);
+        var lookalike = "sample_" + new string('a', 16);
         await using (var source = NpgsqlDataSource.Create(db.Owner))
         {
             await LeveeIdentitySetup.ScopedClientAsync(source, lookalike, "lookalike-secret", "acme:live", ["integration"], Ct);

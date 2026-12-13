@@ -111,6 +111,17 @@ public sealed class NewAppTests : IDisposable
         Assert.Empty(Directory.GetFileSystemEntries(_dir));
     }
 
+    [Theory]
+    [InlineData("A", "aa")]
+    [InlineData("Acme.Billing", "acmebilling")]
+    [InlineData("Acme.Billing.Reconciliation", "acmebillingrec")]
+    public void An_apps_credential_leads_are_its_names_letters_each_a_lead_the_options_take(string name, string stem)
+    {
+        var declared = NewApp.Leads(name);
+        Assert.Equal($"new CredentialLeads {{ RegisteredClients = new(\"{stem}_\"), ThirdPartyClients = new(\"{stem}c_\"), ApiKeys = new(\"{stem}k_\") }}", declared);
+        new LeveeOptions().CredentialLeads(new CredentialLeads { RegisteredClients = new($"{stem}_"), ThirdPartyClients = new($"{stem}c_"), ApiKeys = new($"{stem}k_") });
+    }
+
     [Fact]
     public async Task The_shapes_write_what_they_name()
     {
@@ -119,7 +130,12 @@ public sealed class NewAppTests : IDisposable
 
         // The default: HTTP, jobs, the Host its own composition root.
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
-        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));", plain, StringComparison.Ordinal);
+        const string Leads = "new CredentialLeads { RegisteredClients = new(\"plain_\"), ThirdPartyClients = new(\"plainc_\"), ApiKeys = new(\"plaink_\") }";
+        Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))\n"
+            + $"    .CredentialLeads({Leads}));", plain, StringComparison.Ordinal);
+        // The app's own credential prefixes, from its name: the Host declares them, the owner's Tool and the pipeline fixture write the same.
+        Assert.Contains($"Sql = LeveeSchema.CredentialLeads({Leads}),", Read("Plain", "tests", "Plain.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"full_\")", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.PipelineTests", "JobPrincipalsTests.cs")));

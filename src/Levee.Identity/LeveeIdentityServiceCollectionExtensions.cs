@@ -57,6 +57,10 @@ public static partial class LeveeIdentityServiceCollectionExtensions
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
+        if (options.ThirdParty is { Registers: true })
+        {
+            CredentialKindUsed.Add(services, new(CredentialLeads.ThirdPartyClient, nameof(CredentialLeads.ThirdPartyClients), "registers clients at connect/register (DynamicRegistration())"));
+        }
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
 
@@ -262,7 +266,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         authentication.AddPolicyScheme(Scheme, null, o => o.ForwardDefaultSelector = http =>
             IdentityEndpoints.Pages(http.Request.Path) ? IdentityConstants.ApplicationScheme
             // An API key, when the Host takes them (AddLeveeApiKeys): every other bearer token is OpenIddict's.
-            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, out _, out _) ? ApiKeyText.Scheme
+            : http.RequestServices.GetService<ApiKeysRegistered>() is not null && ApiKeyText.Bearer(http.Request.Headers.Authorization, http.RequestServices.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _) ? ApiKeyText.Scheme
             : OpenIddictValidationAspNetCoreDefaults.AuthenticationScheme);
         return authentication;
     }
