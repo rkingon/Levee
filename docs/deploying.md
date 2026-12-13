@@ -168,6 +168,54 @@ Host runs beside the new ones. A login of the database's own that read an isolat
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
 
+## Behind a pooler
+
+A pooler in transaction mode (PgBouncer's `pool_mode = transaction`, Supavisor's transaction port) hands a backend to
+another client between transactions. An operation is one transaction, with its scope set local to it, so the app's
+operations go through it. What holds a session doesn't: a `LISTEN` goes with the backend, and a session lock is left
+held on a backend another client is handed. So the app's login goes through the pooler, and what holds a session
+reaches Postgres itself:
+
+```sh
+Postgres__Host=db.internal                          # Postgres itself: every login not said otherwise
+Postgres__Logins__app__Host=pgbouncer.internal      # the operations, through the pooler
+Postgres__Logins__app__Port=6432
+Postgres__Logins__app__PoolMode=Transaction
+Postgres__Logins__listen__Username=app              # the signal listener: the app's role, at Postgres itself
+Postgres__Logins__listen__Password=...
+```
+
+<!-- snippet: behind-a-pooler -->
+```csharp
+public static IServiceCollection AddPostgresBehindAPooler(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+{
+    // The operations through the pooler: Postgres:Logins:app:Host, :Port and :PoolMode=Transaction.
+    services.AddSingleton(_ => LeveeDataSource.Create(configuration, environment, "app"));
+    services.AddDbContext<AppDbContext>((provider, options) => options.UseNpgsql(provider.GetRequiredService<NpgsqlDataSource>()));
+    // The signals listened for at Postgres itself: Postgres:Logins:listen, the app's role on the server's own Host and Port.
+    services.AddLeveePostgres<AppDbContext>(listen: _ => LeveeDataSource.Create(configuration, environment, "listen"));
+    return services;
+}
+```
+<!-- end-snippet -->
+
+- **The operations' login:** `PoolMode=Transaction` declares the pooler, so Levee knows it; its two pools leave
+  Npgsql's reset on close (`DISCARD ALL`) to the pooler, whose backends they'd otherwise reset outside any transaction.
+- **The signal listener:** `listen:` hands it a data source of its own, the same database, reached directly. Signals
+  are still sent in each operation's transaction, through the pooler, so one that rolls back is never heard. Its own
+  login in the settings is held to its own ceiling, judged for TLS on its own and probed for readiness as
+  `<Context>'s signal listener`.
+- **The jobs, the drains and sign-in reach Postgres itself:** Oxbow listens on the jobs login for new jobs
+  (`o.PollOnly = true` keeps it behind the pooler, polling instead), a drain's run holds it by a session lock across the
+  transactions it commits, and sign-in's sweep and a consent's turn hold one on the identity login. Leave each at
+  `Postgres:Host`, or give it a Host and Port of its own that reach Postgres.
+
+A Host refuses to start where it would hold a session on a declared transaction pool: its signals listened for on it
+(where it declares a subscription), Oxbow working a queue on it without `PollOnly`, a drain on it where its queue is
+worked, sign-in on it. So is a login that takes a declared pool's route (its host, port, database and user) without
+declaring it. A pooler nothing declares can't be told from Postgres, nor one reached through a data source
+`LeveeDataSource.Create` didn't make: say so in `PoolMode`.
+
 ## A Host's health
 
 Every Host maps its orchestrator's probes, beside what it serves:
@@ -261,6 +309,8 @@ that's built but never started (a test resolving the dispatcher).
 - The Host's start: no `Postgres:Host` or login, a connection that isn't verified TLS outside Development, a role
   row-level security doesn't bind, or a sealed credential without a key ring that seals and opens refuses to start,
   naming the fix ([startup checks](reference/startup-checks.md)); so does an app's own `IStartCheck`, in the same voice.
+  Behind a pooler in transaction mode, a session held on it (a signal listener, Oxbow's LISTEN, a drain's or sign-in's
+  lock) refuses to start too ([behind a pooler](#behind-a-pooler)).
 - The Tool's own exit code, which the release's task reads.
 - Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
   or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).
@@ -270,7 +320,7 @@ that's built but never started (a test resolving the dispatcher).
 The base image, the registry, the orchestrator and how the release task runs; where the key ring is kept and what
 protects its keys; where the settings and secrets come from. Where the probes answer (`MapLeveeHealth("/<your-prefix>")`)
 and who reaches them (`.AllowAnonymous()` for an orchestrator, `.RequireAuthorization()`, a port of their own); the
-app's own checks.
+app's own checks. Whether the operations go through a pooler, and which logins it fronts (`PoolMode`).
 
 ## Not here
 

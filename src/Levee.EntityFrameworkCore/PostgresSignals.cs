@@ -181,17 +181,33 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
         {
             try
             {
-                // The app's own context's connection, opened by hand: LISTEN runs no command through EF, so the guard isn't asked.
+                // The listener's own data source where the app hands one, else the app's own context's connection, opened by
+                // hand: LISTEN runs no command through EF, so the guard isn't asked.
                 await using var scope = scopes.CreateAsyncScope();
                 var db = scope.ServiceProvider.GetRequiredService<TContext>();
+                NpgsqlDataSource? listener;
                 // Its own connection, held as long as it listens: judged and counted against the login's ceiling as an
-                // operation's is. A refusal is the app's to fix, never a drop to retry, so every watch is answered it.
+                // operation's is, before it opens. A refusal is the app's to fix, never a drop to retry, so every watch is
+                // answered it: the listener's missing settings too.
                 try
                 {
-                    scope.ServiceProvider.GetService<TlsChecked>()?.Verify(db, $"{typeof(TContext).Name}, listening for signals");
-                    scope.ServiceProvider.GetService<CeilingChecked>()?.Verify(DatabaseTls.Of(db).Source, $"{typeof(TContext).Name}'s, listening for signals");
+                    listener = scope.ServiceProvider.GetKeyedService<NpgsqlDataSource>(SignalListener.DataSource);
+                    if (SignalListener.Pooled<TContext>(listener, db, scope.ServiceProvider) is { } pooled)
+                    {
+                        throw new InvalidOperationException(pooled);
+                    }
+                    if (listener is null)
+                    {
+                        scope.ServiceProvider.GetService<TlsChecked>()?.Verify(db, $"{typeof(TContext).Name}, listening for signals");
+                        scope.ServiceProvider.GetService<CeilingChecked>()?.Verify(DatabaseTls.Of(db).Source, $"{typeof(TContext).Name}'s, listening for signals");
+                    }
+                    else
+                    {
+                        scope.ServiceProvider.GetService<TlsChecked>()?.Verify(new HeldDatabase(listener, listener.ConnectionString), $"{typeof(TContext).Name}'s signal listener");
+                        scope.ServiceProvider.GetService<CeilingChecked>()?.Verify(listener, $"{typeof(TContext).Name}'s signal listener");
+                    }
                 }
-                catch (InvalidOperationException e)
+                catch (Exception e) when (e is InvalidOperationException or ArgumentException)
                 {
                     lock (_gate)
                     {
@@ -204,8 +220,12 @@ internal sealed partial class SignalHub<TContext>(IServiceScopeFactory scopes, I
                     }
                     return;
                 }
-                var connection = (NpgsqlConnection)db.Database.GetDbConnection();
-                await connection.OpenAsync(ct).ConfigureAwait(false);
+                await using var own = listener is null ? null : await listener.OpenConnectionAsync(ct).ConfigureAwait(false);
+                var connection = own ?? (NpgsqlConnection)db.Database.GetDbConnection();
+                if (own is null)
+                {
+                    await connection.OpenAsync(ct).ConfigureAwait(false);
+                }
                 connection.Notification += (_, e) => Deliver(e.Payload);
                 await using (var listen = new NpgsqlCommand($"listen {PostgresSignals<TContext>.Channel}", connection))
                 {

@@ -712,6 +712,10 @@ Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the 
 - **Refused as it's made:** a value that isn't a whole number from 3; `Pooling=false`, since every connection opened is
   then a new one; an operations' pool the builder holds under two; and a host list in `Postgres:Host`, which Npgsql gives a pool per host. Where the twin built for writes
   beside an operation is turned unpooled by the callback, it's refused as it's first built.
+- **A signal listener of its own** (`AddLeveePostgres<TContext>(listen: ...)`, [behind a pooler](deploying.md#behind-a-pooler)):
+  a login of its own in the settings (`Postgres:Logins:listen`, the app's role), held to its own ceiling. Made for the
+  app's login again, it's a second data source of the login, refused at start as any is. Its pool is two at least: the
+  LISTEN holds one for as long as the Host runs, and readiness probes it with another.
 - **Outside it:** a drain given `o.ConnectionString`, and a context given a connection string, whose connection beside
   an operation is a clone; a Tool's data sources, which no start holds, and a second Host built in the same process
   (a test's). Postgres's own `max_connections`, and a role's `connection limit`, are the server's across every process.
