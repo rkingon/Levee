@@ -86,15 +86,17 @@ internal static partial class ReferencePages
 
     public static string Needs()
     {
-        var shapes = Brief.Shapes(Brief.Types());
-        var needs = shapes.GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        var needs = Brief.Needs(Brief.Shapes(Brief.Types()));
+        var names = Brief.Names(needs);
         var text = new StringBuilder($"""
             # Needs
 
             {Marker("each [Brief] in Levee's packages and the tool")}
 
-            What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented.
-            Inside an app, the pinned tool's `dotnet levee brief` is the version the app is on.
+            Levee's needs as `dotnet levee brief` indexes them, and each entry as `dotnet levee brief --need <name>` prints it, the
+            name being its heading's anchor here: each need an app meets, what to write for it, and where it's documented. Inside
+            an app, the pinned tool's `dotnet levee brief` is the version the app is on, and lists the app's own shapes beside
+            these.
 
             {Brief.Unlisted}
 
@@ -106,7 +108,7 @@ internal static partial class ReferencePages
             """);
         foreach (var need in needs)
         {
-            text.Append(CultureInfo.InvariantCulture, $"- [{Prose(need.Key)}](#{Brief.Anchor(need.Key)}) → {string.Join("; ", Brief.Index(need))}\n");
+            text.Append(CultureInfo.InvariantCulture, $"- [{Prose(need.Key)}](#{names[need.Key]}) → {string.Join("; ", Brief.Index(need))}\n");
         }
         text.Append("\n## Every need\n");
         foreach (var need in needs)

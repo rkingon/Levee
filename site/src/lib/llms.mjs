@@ -88,7 +88,7 @@ export function index(entries) {
 	const segments = [
 		header('Levee'),
 		// The brief and the pages are the pinned tool's, so they're pointed at here rather than copied from whatever main says.
-		'Inside an app, `dotnet levee brief` prints what to read before designing anything: each need an app meets and the shape the app\'s own version of Levee has for it, how every app holds together, then every rule\'s fix. `dotnet levee docs <page>#<heading>` prints the section a need names, as markdown, and `dotnet levee docs` lists every page.',
+		'Inside an app, `dotnet levee brief` prints what to read before designing anything, from the app\'s own version of Levee: an index of every need an app meets, a line each, with what to write and the command printing its entry, `dotnet levee brief --need <name>`, each shape for it (Levee\'s and the app\'s own). `dotnet levee docs <page>#<heading>` prints the section a shape names, as markdown, and `dotnet levee docs` lists every page.',
 	];
 	for (const { label, pages } of groups(entries)) {
 		const lines = pages.map(({ title, url, description }) => `- [${title}](${url})` + (description ? `: ${description}` : ''));

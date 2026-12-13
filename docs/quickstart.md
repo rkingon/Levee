@@ -65,7 +65,8 @@ Inside the app, in order, each line as written:
 
 <!-- runs: quickstart -->
 ```sh
-dotnet levee brief                                # what an agent reads before designing: each need, its shape and doc, every rule
+dotnet levee brief                                # what an agent reads before designing: every need, and the command printing its entry
+dotnet levee brief --need a-live-screen           # a need's entry: each shape for it, and the section to read before writing it
 dotnet levee docs jobs#steps                      # a page, or one section, as markdown: the depth a need's entry names
 dotnet test                                       # the scaffold's tests; its pipeline test runs Postgres in Docker
 dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
@@ -118,8 +119,13 @@ list (a vendored sample, a copy of these docs' examples, a submodule) is no part
 ### The brief
 
 `brief` is read from the tool's own packages, not written beside them: each shape from the `[Brief]` on the type an app
-writes against, each rule from its descriptor. So the pinned tool prints the brief of the version the app is on, and the
-scaffold's `AGENTS.md` points at it rather than copying it. A need it doesn't list has no shape in Levee yet.
+writes against. So the pinned tool prints the brief of the version the app is on, and the scaffold's `AGENTS.md` points at
+it rather than copying it. A need it doesn't list has no shape in Levee yet.
+
+It prints an index: every need on a line, what to write for it, and the command printing its entry,
+`dotnet levee brief --need <name>`, the name being the need's anchor on [the needs page](reference/needs.md). An entry is
+every shape for the need, each with the section to read before writing it, so a need added costs the index one line and
+the brief has no ceiling.
 
 Inside an app it lists the app's own shapes beside Levee's, under the same needs: each `[Brief]` in the projects and
 packages its Hosts build with (a module's operations, its Host part), marked with the project it's in, its `Doc` a file
@@ -140,9 +146,10 @@ public sealed record IssueDueBills(string Tenant) : IOperation<int>, IScopedOper
 }
 ```
 <!-- end-snippet -->
-After its index it holds what every need sits in (the shape of an app, an operation's path, every kind of failure), and
-each need's entry names the section to read before writing it: `dotnet levee docs <page>#<heading>` prints that section
-from the same tool, so an agent reads the brief once and the rest a section at a time.
+Above its index it names where what every need sits in is read (the shape of an app, an operation's path, every kind of
+failure, the error codes), and each entry names the section to read before writing a shape: `dotnet levee docs
+<page>#<heading>` prints that section from the same tool, so an agent reads the index once and the rest a need and a
+section at a time.
 
 ### Checking an app
 

@@ -23,6 +23,8 @@ public sealed record ListNotes(string Tenant) : IOperation<IReadOnlyList<NoteVie
 }
 
 /// <summary>A tenant's dashboard asks on every open: kept until a write in the tenant commits, the same for whoever asks.</summary>
+[Brief("A costly read asked again (a dashboard, a price list, a report)", Shape = "Send CountNotes(tenant) as the member: kept until the tenant's next write, never counted again by a handler of your own.",
+    Index = "`CountNotes` sent as the member", Doc = "docs/notes.md#Counting notes")]
 [Operation("notes.count", "member", Summary = "How many notes the tenant has.")]
 [Cached(Seconds = 300, Shared = true)]
 public sealed record CountNotes(string Tenant) : IOperation<int>, IScopedOperation

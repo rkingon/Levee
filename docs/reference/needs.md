@@ -2,8 +2,10 @@
 
 <!-- generated from each [Brief] in Levee's packages and the tool by tests/Levee.Docs.Tests: LEVEE_DOCS_WRITE=1 dotnet test tests/Levee.Docs.Tests rewrites it. -->
 
-What `dotnet levee brief` prints, as a page: each need an app meets, what to write for it, and where it's documented.
-Inside an app, the pinned tool's `dotnet levee brief` is the version the app is on.
+Levee's needs as `dotnet levee brief` indexes them, and each entry as `dotnet levee brief --need <name>` prints it, the
+name being its heading's anchor here: each need an app meets, what to write for it, and where it's documented. Inside
+an app, the pinned tool's `dotnet levee brief` is the version the app is on, and lists the app's own shapes beside
+these.
 
 The brief lists Levee's shapes, not the app's features: build everything the app needs. A feature the index doesn't
 name (an email, a text message, a payment) is most often a need it does (a vendor's API over HTTP, work after a
@@ -38,6 +40,7 @@ what's still missing as Levee's gap.
 - [A later query seeing pending writes, or answering what a save writes (a root's new Version)](#a-later-query-seeing-pending-writes-or-answering-what-a-save-writes-a-roots-new-version) → `IFlush.FlushAsync`, never `SaveChanges`
 - [A library with tables of its own (OpenIddict, an identity store)](#a-library-with-tables-of-its-own-openiddict-an-identity-store) → `[SeparateContext("Library")]`, registered with `AddLeveeSeparateContext<T>`
 - [A live screen](#a-live-screen) → `IChangeSignals.RaiseAsync` in the write, `WatchAsync` in the subscription; an `ISubscription<TItem>` and its `ISubscriptionHandler`; in a web, `LeveeClient.Live(subscription, LiveEvent.Push(...))` and `<HxLive>`
+- [A module of the app's own whose records are tables in the app's database](#a-module-of-the-apps-own-whose-records-are-tables-in-the-apps-database) → `[ModuleModel]`, applied by `modelBuilder.MapModules()`
 - [A nightly run over thousands of rows, or every row recomputed without flooding the queue](#a-nightly-run-over-thousands-of-rows-or-every-row-recomputed-without-flooding-the-queue) → `context.EachPageAsync(...)` in a process, each page answering an `IPageQueued<TCursor>`; Oxbow's `AddPeriodicJob` starting an `IProcess<TInput>` per tenant
 - [A page reached by a link carrying its own token (a share link, an emailed receipt)](#a-page-reached-by-a-link-carrying-its-own-token-a-share-link-an-emailed-receipt) → a Projection route whose delegate makes the token a principal, never a `SystemPrincipal` and the token in the input
 - [A parent's caller (an organization's webhook) handing work to one of its partitions](#a-parents-caller-an-organizations-webhook-handing-work-to-one-of-its-partitions) → an `IParentScopedPrincipal`, its routing read `Level = ScopeLevel.Parent`, `IPartitionClaims`
@@ -94,7 +97,7 @@ what's still missing as Levee's gap.
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
 - [Signing in while developing (a web, curl, an MCP client, a test over HTTP)](#signing-in-while-developing-a-web-curl-an-mcp-client-a-test-over-http) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only; `dotnet levee token sub=... tenant=...`, or `LeveeDevelopmentToken.For(...)` in a test
-- [Signing people in, in production (a password, a passkey, an external login)](#signing-people-in-in-production-a-password-a-passkey-an-external-login) → a guest: `o.SignIn.Guests(...)`; `IStaff` in a platform write; an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host; `AddLeveeIdentity`, `MapLeveeIdentity` in the Host; `o.SignIn.Provisions(...)`; `LeveeIdentitySetup` in the Tool; `AddLeveeSignIn`, `MapLeveeSignIn` in a web; `[SignedIn]` principal records
+- [Signing people in, in production (a password, a passkey, an external login)](#signing-people-in-in-production-a-password-a-passkey-an-external-login) → a tenant's provider's secret: `AddLeveeSchemeSecrets<TRoot, TCredential>`; a guest: `o.SignIn.Guests(...)`; `IStaff` in a platform write; an external provider: OpenID Connect in a web, `AddJwtBearer` in the Host; `AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`; `LeveeIdentitySetup` in the Tool; `AddLeveeSignIn`, `MapLeveeSignIn` in a web; `[SignedIn]` principal records
 - [Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name](#something-from-outside-the-application-data-a-vendor-a-store-or-one-of-several-adapters-chosen-by-name) → `[Port(Many = true)]`, taken as `IAdapters<TPort>` (a launcher per workbench); `[Port]` on an interface in Application, `[Adapter("name")]` on each implementation
 - [State with rules of its own (an order, an account)](#state-with-rules-of-its-own-an-order-an-account) → an `IAggregateRoot` in Domain, saved through an `IRepository<TAggregate>` port
 - [The app's database logins (the app, the jobs, a Tool's owner), over verified TLS](#the-apps-database-logins-the-app-the-jobs-a-tools-owner-over-verified-tls) → `LeveeDataSource.Create(configuration, environment, "app")` where the app composes
@@ -195,6 +198,10 @@ what's still missing as Levee's gap.
 - `ISubscription<TItem>`: An ISubscription&lt;TItem> declared like an operation, its ISubscriptionHandler streaming items as server-sent events as they change; holding no transaction, it reads through operations. ([Subscriptions](../subscriptions.md))
 - `LeveeLive`: Start from dotnet levee generate live &lt;Page> --from &lt;Subscription>. One stream per page: LeveeClient.Live(subscription, LiveEvent.Push(NoteEvents.Changed, NoteList.For(tenant))); &lt;HxLive Stream="..."> around &lt;HxRegion Get="@NoteList.For(Tenant)" Push="@NoteEvents.Changed" Rendered="true" />, its first paint the list rendered with the page. ([Webs: Live pages](../web.md#live-pages))
 
+### A module of the app's own whose records are tables in the app's database
+
+- `[ModuleModel]`: In the module's Adapters, [ModuleModel] internal static void Map(ModelBuilder modelBuilder), each table's isolation declared on its mapping (HasScopeIsolation); its repositories take DbContext. The app's context's project references the module's Adapters, and its OnModelCreating calls modelBuilder.MapModules(). Never a second context, a model customizer, or the module naming the app's context. ([Postgres & RLS: A module's tables](../postgres.md#a-modules-tables))
+
 ### A nightly run over thousands of rows, or every row recomputed without flooding the queue
 
 - `IPageQueued<TCursor>`: A process paging the rows: context.EachPageAsync("&lt;your-walk>", &lt;start>, after => new &lt;YourPage>(after), ct), each page an operation enqueuing a job per root past the cursor (Unique: true), answering an IPageQueued&lt;TCursor>. Never one operation reading every row, or enqueuing outside a step. ([Jobs & processes: A backfill, a page at a time](../jobs.md#a-backfill-a-page-at-a-time))
@@ -215,7 +222,7 @@ what's still missing as Levee's gap.
 
 ### A part of the app built apart (a module), or one other code uses one way
 
-- `[Brief]`: A module: Contracts, Domain, Application and Adapters projects, composed by one reference to its Adapters (from the context's project if it has tables, else the root); its pages a HostPart project the Host maps, app.Map&lt;YourPart>(&lt;YourCaller>). [Brief("&lt;YourNeed>", Shape = "&lt;YourShape>", Doc = "&lt;your/page.md#Your heading>")] on a type others use, listed by dotnet levee brief. ([A module: You write](../modules.md#you-write))
+- `[Brief]`: A module: Contracts, Domain, Application and Adapters projects, composed by one reference to its Adapters (from the context's project if it has tables, else the root); its pages a HostPart project the Host maps, app.Map&lt;YourPart>(&lt;YourCaller>). [Brief("&lt;YourNeed>", Shape = "&lt;YourShape>", Doc = "&lt;your/page.md#Your heading>")] on a type others use; dotnet levee brief in the app lists it. ([A module: You write](../modules.md#you-write))
 
 ### A person's own verified email or phone (a profile's row, a vendor's check of a number they proved)
 
@@ -227,7 +234,7 @@ what's still missing as Levee's gap.
 
 ### A rate limit (lookups per hour, invitations per day)
 
-- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value; QuotaBy.Parent across an organization, QuotaBy.Platform across all. Never a count then an insert. ([Operations & the pipeline: A quota](../operations.md#a-quota))
+- `[Quota]`: [Quota("lookups", By = QuotaBy.Subject, Limit = 100, WindowSeconds = 3600)] on the operation, past the limit quota.exceeded; By = QuotaBy.Member, Member = nameof(Address) counts by an input's value; QuotaBy.Parent across an organization, QuotaBy.Platform across all. Never a count then an insert, nor a reservation in an admission. ([Operations & the pipeline: A quota](../operations.md#a-quota))
 
 ### A record of how every operation ended, a refusal included
 
@@ -256,7 +263,7 @@ what's still missing as Levee's gap.
 
 ### A tenant the platform seeds, and its first member
 
-- `LeveeOwner`: A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "&lt;top role>", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member &lt;tenant> &lt;subject> in development. Later members through an operation. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+- `LeveeOwner`: A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, "&lt;top role>", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member &lt;tenant> &lt;subject> in development. Every later member through an operation. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
 
 ### A tenant's credential handed to what isn't an HTTP send (a CLI's environment, a socket's handshake)
 
@@ -347,7 +354,7 @@ what's still missing as Levee's gap.
 ### A vendor's webhook (a signed callback: an inbound text, a payment's event)
 
 - `ConnectionInScope`: A [Credential] record ([property: Secret] string Secret) as Sealed&lt;TKey>? WebhookKeyA and WebhookKeyB on the root; o.ConnectFrom&lt;TRoot, TKey>([r => r.WebhookKeyA, r => r.WebhookKeyB], k => k.Secret); the policy grants ConnectionInScope or ConnectionUnderParent. Never a key looked up in Connect. ([A vendor's deliveries: From a connection](../inbound.md#from-a-connection))
-- `IInboundSource<TRecord>`: An IInboundSource&lt;TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound&lt;TSource, TRecord>(name, o => o.Connect = ...). Never a signature checked in the operation. ([A vendor's deliveries](../inbound.md))
+- `IInboundSource<TRecord>`: An IInboundSource&lt;TRecord> in a Projection (EventId from what the signature covers, Verify, DeliverAsync through InboundSender.DecideAsync or WriteAsync(step, write)), registered with AddLeveeInbound&lt;TSource, TRecord>(name, o => o.Connect = ...). Never a signature checked in the operation, or operations sent from the request. ([A vendor's deliveries](../inbound.md))
 - `LeveeWebhookEndpointRouteBuilderExtensions`: app.MapLeveeWebhook&lt;TSource>("/webhooks/&lt;vendor>/{connection}") in the Host: the body read once under its cap, verified with the connection's material, kept with its processing, then 2xx. Never 4xx for the payload's shape. ([A vendor's deliveries](../inbound.md))
 
 ### A webhook written once across an organization's projects, its conversation kept where it began
@@ -372,7 +379,7 @@ what's still missing as Levee's gap.
 
 ### An edit two people may make at once, or a write derived from a root it only read, which an older one mustn't overwrite
 
-- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, "&lt;name>", ct) as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
+- `IReadVersionedOperation<TId>`: An IReadVersionedOperation&lt;TId> naming the root it read (ReadRootId) and its version (ReadVersion, the root's Version): moved since, refused store.stale. Derived from some members: e.HasInputs("&lt;name>", r => new { r.A }) in the model, the adapter answering await db.InputsOfAsync(root, "&lt;name>", ct) as ReadInputs. Never a counter of the app's. ([Aggregates: A write held to a root it only read](../aggregates.md#a-write-held-to-a-root-it-only-read))
 - `IVersionedOperation<TId>`: An IVersionedOperation&lt;TId> naming the root it edits (RootId) and the version its caller saw (ExpectedVersion, a view's Version): a stale edit is refused store.stale before the handler acts. ([LEVEE114](../rules.md#levee114-a-versioned-operation-writes))
 
 ### An organization's own server calling any of its projects (a client registered at its level)
@@ -394,7 +401,7 @@ what's still missing as Levee's gap.
 
 ### Everything since a client last asked (a sync, a partner's poll), none missed, even a row committed late
 
-- `FeedCursor`: The entity HasFeed() in the model, EnableFeed(table, key) in its migration; the read: the entity's set, filtered, AfterAsync(cursor, take, ct), answering a FeedPage&lt;T> whose Next the contract carries back as a FeedCursor, and whose Pending says rows are held back to ask for soon; a reader of what comes next alone starts at its set's NowAsync(ct). Never "where id > last" or "where created_at > last". ([Postgres & RLS: A feed](../postgres.md#a-feed))
+- `FeedCursor`: The entity HasFeed() in the model, EnableFeed(table, key) in its migration; the read: the entity's set, filtered, AfterAsync(cursor, take, ct), answering a FeedPage&lt;T> whose Next the contract carries back as a FeedCursor, and whose Pending says rows are held back to ask for soon; a reader that wants only what comes next starts at the entity's set's NowAsync(ct). Never "where id > last" or "where created_at > last". ([Postgres & RLS: A feed](../postgres.md#a-feed))
 
 ### Field descriptions in one vocabulary, not on each member, and a number's unit
 
@@ -415,7 +422,7 @@ what's still missing as Levee's gap.
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
-- `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId", "uuid"); the partitions' table, after its own policy, EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+- `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId", "uuid"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
 
 ### Rows the platform decides for a partition (its plan, its limits), which the partition only reads
 
@@ -435,17 +442,18 @@ what's still missing as Levee's gap.
 
 ### Signing in while developing (a web, curl, an MCP client, a test over HTTP)
 
-- `LeveeDevelopmentAuthentication`: Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, where a command line signs in as a device (LeveeDeviceSignIn). ([Webs: Signing in](../web.md#signing-in))
+- `LeveeDevelopmentAuthentication`: Each web: AddAuthentication().AddLeveeDevelopmentSignIn(new DevelopmentSignInField("sub", "Subject")), app.MapLeveeDevelopmentSignIn(); the Host: AddAuthentication().AddLeveeDevelopment(), one MapLeveeOperations delegate for Development and production. Development only. Never beside Levee.Identity, which takes its own tokens alone: there a command line signs a person in as a device does (LeveeDeviceSignIn). ([Webs: Signing in](../web.md#signing-in))
 - `LeveeDevelopmentToken`: A Development token as the bearer: dotnet levee token sub=ada prints one; a test, LeveeDevelopmentToken.For(("sub", "ada")); each a claim the Host's AddLeveeDevelopment() reads. Development only; no token format of the app's. ([Webs: Signing in](../web.md#signing-in))
 
 ### Signing people in, in production (a password, a passkey, an external login)
 
+- `ExternalScheme`: A [Credential] record (string Issuer, [property: Secret] string Secret) as Sealed&lt;T>? on the provider's root, its key the scheme's name; services.AddLeveeSchemeSecrets&lt;YourRoot, YourCredential>(r => r.Client, c => c.Issuer, c => c.Secret) in Composition; the Host's answer new ExternalScheme(...) { Confidential = true }. Never the secret in a read's answer. ([Sign-in: Its client secret](../sign-in.md#its-client-secret))
 - `IGuestPrincipal`: A [SignedIn(Caller.Guest)] record; o.SignIn.Guests(p => new &lt;YourKeepGuestWork>(p.Partition, p.Member)) in AddLeveeIdentity, an internal, idempotent write granting the member (IMemberships.GrantAsync); a web links /_levee/guest?returnUrl=. ([Sign-in: Guests](../sign-in.md#guests))
 - `IStaff`: o.Staff() declared; IStaff in a platform write: GrantAsync(address), GrantDomainAsync(domain), RevokeAsync(id); ListAsync(); the first grant sent by the platform's client (LeveeIdentitySetup.PlatformClientAsync). The decision admits attempt.Staff as SignInAs.Staff. ([Sign-in: Staff granted by the platform](../sign-in.md#staff-granted-by-the-platform))
-- `LeveeEndpointRouteBuilderExtensions`: No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token or credential-checking operation. ([Sign-in: An external provider](../sign-in.md#an-external-provider))
-- `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider's first sign-in: .ProvisionedIn(partition), o.SignIn.Provisions(...). ([Sign-in](../sign-in.md))
-- `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync (guests: true where a web starts guests), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation). ([Sign-in: You write](../sign-in.md#you-write))
-- `LeveeSignIn`: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct); signing out, LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync. ([Webs: Signing in](../web.md#signing-in))
+- `LeveeEndpointRouteBuilderExtensions`: No Levee.Identity: each web AddCookie, AddOpenIdConnect (SaveTokens = true); the Host AddJwtBearer; both MapInboundClaims = false; MapLeveeOperations' delegate makes the Principal. Never an app credential table, hand-hashed token, credential-checking operation or web-written cookie. ([Sign-in: An external provider](../sign-in.md#an-external-provider))
+- `LeveeIdentityServiceCollectionExtensions`: builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and o.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host. ([Sign-in](../sign-in.md))
+- `LeveeIdentitySetup`: In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants("identity") after LeveeSchema.Roles(app, jobs, "identity"); WebClientAsync (guests: true for a web that starts guests server-to-server), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation). ([Sign-in: You write](../sign-in.md#you-write))
+- `LeveeSignIn`: builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct); an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync. ([Webs: Signing in](../web.md#signing-in))
 - `[SignedIn]`: Internal records in Composition (public in the Host if none), each (string Subject): [SignedIn(Caller.Person)] IMemberPrincipal; Caller.Staff with Kind => SubjectKind.Operator; Caller.Guest IGuestPrincipal adding string ScopeKey; a credential's kind adds IReadOnlySet&lt;string> Access, its words, and IAccessLimitedPrincipal: Caller.Platform, Caller.Client IScopedPrincipal adding string ScopeKey, Caller.ParentClient IParentScopedPrincipal adding string ParentKey; a person, staff or guest string SessionId if needed; mapped by app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)). ([LEVEE044](../rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes))
 
 ### Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name
@@ -459,7 +467,7 @@ what's still missing as Levee's gap.
 
 ### The app's database logins (the app, the jobs, a Tool's owner), over verified TLS
 
-- `LeveeDataSource`: LeveeDataSource.Create(configuration, environment, "app") where the app composes, one per login ("jobs" for AddLeveeOxbow, "owner" in a Tool), from Postgres:Host, Database, RootCertificate and Logins:&lt;login>:Username/Password (and :MaxConnections, the process's ceiling for it). Never NpgsqlDataSource.Create from a connection string. ([Postgres & RLS: TLS to Postgres](../postgres.md#tls-to-postgres))
+- `LeveeDataSource`: LeveeDataSource.Create(configuration, environment, "app") where the app composes, one per login ("jobs" for AddLeveeOxbow, "owner" in a Tool), from Postgres:Host, Database, RootCertificate and Logins:&lt;login>:Username/Password (and :MaxConnections, the process's ceiling for the login, made once and handed to each holder). Never NpgsqlDataSource.Create from a connection string. ([Postgres & RLS: TLS to Postgres](../postgres.md#tls-to-postgres))
 
 ### The app's own facts about an operation (which agent may call it, its feature)
 
@@ -467,7 +475,7 @@ what's still missing as Levee's gap.
 
 ### The platform administering an organization's people, its first owner included
 
-- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); m.ParentInvitations(...) delivers it. A back-office client holds every word the top role grants. ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
+- `MembershipRoles`: A Platform = true write naming the organization: IInvitations.InviteAsync(organization, address, role, expiresAt), IMemberships.GrantAsync(organization, subject, role); m.ParentInvitations(...) delivers it. A back-office client holds every word the top role grants (access.beyond_issuer). ([Security: The platform administers an organization](../security.md#the-platform-administers-an-organization))
 
 ### Third-party apps (an MCP connector) acting for a member, with their consent
 

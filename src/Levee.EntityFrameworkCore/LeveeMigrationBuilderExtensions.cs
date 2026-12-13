@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Levee.EntityFrameworkCore;
 
 [Brief("Rows belonging above the tenant (an organization's members, read by each of its projects)",
-    Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"); the partitions' table, after its own policy, EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
+    Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
     Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
     Doc = "docs/postgres.md#Setup, as the owner")]
 [Brief("Rows the platform decides for a partition (its plan, its limits), which the partition only reads",
