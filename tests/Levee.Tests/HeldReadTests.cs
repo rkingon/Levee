@@ -1,0 +1,297 @@
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Levee.Tests;
+
+/// <summary>
+/// A read sent for one partition alone (<see cref="Dispatcher.SendScopedAsync"/>) holds everything it reaches there: what it
+/// sends, a stream it opens or reads (opened before it or by it), what that stream's admissions send, and a send for a
+/// partition of its own, which narrows the hold and never moves it. Nothing it sends is answered from a kept read, nor kept.
+/// </summary>
+public sealed class HeldReadTests
+{
+    private readonly Store _store = new();
+    private readonly KeptReads _kept = new();
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly Member Root = new("root", null, Admin: true);
+
+    private Dispatcher Build(Action<IServiceCollection>? more = null) =>
+        DispatcherTests.Services(_store, new Outcomes(), more: s =>
+        {
+            s.AddSingleton<IReadCache>(_kept);
+            more?.Invoke(s);
+        }).GetRequiredService<Dispatcher>();
+
+    private static string Tag() => Guid.NewGuid().ToString("N");
+
+    private static async Task<Result<int>> HeldAsync(Dispatcher dispatcher, IOperation<int> read)
+    {
+        var held = await dispatcher.SendScopedAsync(read, Root, Ct, within: "acme");
+        return held.IsSuccess ? held.Value.Value : held.Error;
+    }
+
+    private static void Refused(Result<int> result)
+    {
+        Assert.False(result.IsSuccess);
+        Assert.Equal((ErrorKind.Forbidden, LeveeErrors.ScopeViolation), (result.Error.Kind, result.Error.Code));
+    }
+
+    [Fact]
+    public async Task A_held_read_opens_a_stream_in_its_partition_and_is_refused_one_in_another_before_it_runs()
+    {
+        var dispatcher = Build();
+        var (own, other) = (Tag(), Tag());
+
+        var opened = await HeldAsync(dispatcher, new HeldOpens("acme", "acme", own));
+        var elsewhere = await HeldAsync(dispatcher, new HeldOpens("acme", "globex", other));
+
+        Assert.Equal(1, opened.Value);
+        Assert.True(ConstantHandler.Read.ContainsKey(own));
+        Refused(elsewhere);
+        Assert.False(ConstantHandler.Read.ContainsKey(other));
+    }
+
+    [Fact]
+    public async Task A_stream_opened_before_a_held_read_is_read_by_it_in_its_partition_alone()
+    {
+        var dispatcher = Build();
+        var (own, other) = (Tag(), Tag());
+        Opened.Streams[own] = (await dispatcher.SubscribeAsync(new Constant("acme"), Root, Ct)).Value;
+        Opened.Streams[other] = (await dispatcher.SubscribeAsync(new Constant("globex"), Root, Ct)).Value;
+
+        var read = await HeldAsync(dispatcher, new HeldPulls("acme", own));
+        var elsewhere = await HeldAsync(dispatcher, new HeldPulls("acme", other));
+
+        Assert.Equal(1, read.Value);
+        Refused(elsewhere);
+    }
+
+    [Fact]
+    public async Task A_stream_read_before_for_a_reader_held_to_nothing_isnt_read_on_by_a_held_one_and_one_a_held_reader_began_is()
+    {
+        var dispatcher = Build();
+        var (unheld, held) = (Tag(), Tag());
+        var stream = (await dispatcher.SubscribeAsync(new Constant("acme", Count: 3), Root, Ct)).Value;
+        var begun = Opened.Handed[unheld] = stream.GetAsyncEnumerator(Ct);
+        await begun.MoveNextAsync();
+        Opened.Handed[held] = stream.GetAsyncEnumerator(Ct);
+
+        var handedOn = await HeldAsync(dispatcher, new HeldPulls("acme", unheld, Handed: true));
+        var first = await HeldAsync(dispatcher, new HeldPulls("acme", held, Handed: true));
+        var again = await HeldAsync(dispatcher, new HeldPulls("acme", held, Handed: true));
+
+        Refused(handedOn);
+        Assert.Equal((1, 2), (first.Value, again.Value));
+    }
+
+    [Fact]
+    public async Task A_refused_enumeration_closes_refused_alone_and_failed_where_its_cleanup_then_throws()
+    {
+        var buffer = new ObservedBuffer("test", 100);
+        var dispatcher = Build(s => s.AddSingleton(new ObservedEvents([buffer], "9.9.9")));
+        var (refused, cleanup) = (Tag(), Tag());
+        var stream = (await dispatcher.SubscribeAsync(new Constant("acme", Count: 2), Root, Ct)).Value;
+        var begun = Opened.Handed[refused] = stream.GetAsyncEnumerator(Ct);
+        await begun.MoveNextAsync();
+        var failing = Opened.Handed[cleanup] = (await dispatcher.SubscribeAsync(new CleanupFails(), Root, Ct)).Value
+            .Select(t => t.Number).GetAsyncEnumerator(Ct);
+        await failing.MoveNextAsync();
+
+        Refused(await HeldAsync(dispatcher, new HeldPulls("acme", refused, Handed: true)));
+        // Refused, its cleanup runs as it ends, and what that throws is what its reader is told.
+        var failed = await HeldAsync(dispatcher, new HeldPulls("acme", cleanup, Handed: true));
+        await foreach (var _ in stream.WithCancellation(Ct))
+        {
+        }
+
+        var closed = new List<ProductEvent>();
+        while (buffer.Reader.TryRead(out var each))
+        {
+            if (each.Kind == "subscription.close")
+            {
+                closed.Add(each);
+            }
+        }
+        Assert.Equal(ErrorKind.Internal, failed.Error!.Kind);
+        Assert.Equal([("failed", "internal"), ("ok", null), ("refused", LeveeErrors.ScopeViolation)],
+            closed.Select(e => (e.Outcome, e.ErrorCode)).Order());
+    }
+
+    [Fact]
+    public async Task What_a_stream_a_held_read_opens_sends_as_it_admits_it_is_held_too()
+    {
+        var tag = Tag();
+        var dispatcher = Build(s => s.AddScoped<IAdmission>(sp => new SendsElsewhereAsItAdmits(sp.GetRequiredService<Dispatcher>(), tag)));
+
+        var unheld = await dispatcher.SendAsync(new HeldOpens("acme", "acme", tag), Root, Ct);
+        var held = await HeldAsync(dispatcher, new HeldOpens("acme", "acme", tag));
+
+        Assert.Equal(1, unheld.Value);
+        Refused(held);
+    }
+
+    [Fact]
+    public async Task A_send_for_a_partition_of_its_own_from_a_held_read_narrows_the_hold_and_never_moves_it()
+    {
+        var dispatcher = Build();
+        var (own, other) = (Tag(), Tag());
+
+        var narrowed = await HeldAsync(dispatcher, new HeldSends("acme", own, "acme", Within: "acme"));
+        var moved = await HeldAsync(dispatcher, new HeldSends("acme", other, "globex", Within: "globex"));
+        var unscoped = await HeldAsync(dispatcher, new HeldSends("acme", Tag(), Sent: ""));
+
+        Assert.Equal(1, narrowed.Value);
+        Refused(moved);
+        Assert.Equal(1, unscoped.Value);
+    }
+
+    [Fact]
+    public async Task A_held_read_sends_a_kept_read_that_runs_again_under_its_hold_and_keeps_nothing()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        await dispatcher.SendAsync(new KeptOverview(tag, "acme", "acme:dept"), Root, Ct);
+        var hit = await dispatcher.SendAsync(new KeptOverview(tag, "acme", "acme:dept"), Root, Ct);
+        var kept = _kept.Sets.Count;
+
+        var held = await HeldAsync(dispatcher, new HeldSends("acme", tag, "acme:dept"));
+
+        Assert.Equal((1, 2), (hit.Value, held.Value));
+        Assert.Equal(kept, _kept.Sets.Count);
+    }
+
+    [Fact]
+    public async Task A_held_read_never_waits_on_a_fill_made_without_its_hold()
+    {
+        var dispatcher = Build();
+        var (tag, gate) = Gate.New();
+        var hits = _kept.Hits;
+        var ada = new Key("ada", "acme");
+        var leader = dispatcher.SendAsync(new GatedBoard(tag), ada, Ct);
+        await Until(() => gate.Entered == 1);
+
+        var held = dispatcher.SendScopedAsync(new GatedBoard(tag), ada, Ct, within: "acme");
+        await Until(() => gate.Entered == 2);
+        gate.Open();
+        var (led, ran) = (await leader, await held);
+
+        Assert.Equal([1, 2], new[] { led.Value.Run, ran.Value.Value.Run }.Order());
+        Assert.Single(_kept.Sets);
+        Assert.Equal(hits, _kept.Hits);
+    }
+
+    private static async Task Until(Func<bool> condition)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!condition())
+        {
+            await Task.Delay(5, timeout.Token);
+        }
+    }
+}
+
+/// <summary>Sends another partition's tally as it admits a stream of <paramref name="tag"/>, refused where that send is.</summary>
+internal sealed class SendsElsewhereAsItAdmits(Dispatcher dispatcher, string tag) : IAdmission
+{
+    public async Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation is not Constant { } constant || constant.Tag != tag)
+        {
+            return null;
+        }
+        var sent = await dispatcher.SendAsync(new KeptTally(tag, "globex"), context.Principal, ct);
+        return sent.IsSuccess ? null : sent.Error;
+    }
+}
+
+internal static class FirstItem
+{
+    public static async Task<Result<int>> OfAsync(IAsyncEnumerable<int> items, CancellationToken ct)
+    {
+        try
+        {
+            await foreach (var item in items.WithCancellation(ct))
+            {
+                return item;
+            }
+            return 0;
+        }
+        catch (OperationFailedException e)
+        {
+            return e.Error;
+        }
+    }
+}
+
+/// <summary>Opens a stream in <see cref="Streamed"/>, tagged, and answers its first item.</summary>
+[Operation("probe.held_opens", "member")]
+public sealed record HeldOpens(string Tenant, string Streamed, string Tag) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldOpensHandler(Dispatcher dispatcher) : IOperationHandler<HeldOpens, int>
+{
+    public async Task<Result<int>> HandleAsync(HeldOpens operation, OperationContext context, CancellationToken ct)
+    {
+        var opened = await dispatcher.SubscribeAsync(new Constant(operation.Streamed, operation.Tag), context.Principal, ct);
+        return opened.IsSuccess ? await FirstItem.OfAsync(opened.Value, ct) : opened.Error;
+    }
+}
+
+/// <summary>Reads the stream a test opened under its tag, or reads on an enumeration a test began.</summary>
+[Operation("probe.held_pulls", "member")]
+public sealed record HeldPulls(string Tenant, string Tag, bool Handed = false) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldPullsHandler : IOperationHandler<HeldPulls, int>
+{
+    public async Task<Result<int>> HandleAsync(HeldPulls operation, OperationContext context, CancellationToken ct)
+    {
+        if (!operation.Handed)
+        {
+            return await FirstItem.OfAsync(Opened.Streams[operation.Tag], ct);
+        }
+        var handed = Opened.Handed[operation.Tag];
+        try
+        {
+            return await handed.MoveNextAsync() ? handed.Current : 0;
+        }
+        catch (OperationFailedException e)
+        {
+            return e.Error;
+        }
+    }
+}
+
+/// <summary>
+/// Sends a tally of <see cref="Sent"/>'s for it alone where <see cref="Within"/> is given, an unscoped read where <see cref="Sent"/>
+/// is empty, and otherwise its tenant's kept overview, which reads <see cref="Sent"/>'s tally.
+/// </summary>
+[Operation("probe.held_sends", "member")]
+public sealed record HeldSends(string Tenant, string Tag, string Sent, string? Within = null) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class HeldSendsHandler(Dispatcher dispatcher) : IOperationHandler<HeldSends, int>
+{
+    public async Task<Result<int>> HandleAsync(HeldSends operation, OperationContext context, CancellationToken ct)
+    {
+        if (operation.Sent.Length == 0)
+        {
+            var hello = await dispatcher.SendAsync(new Hello(), context.Principal, ct);
+            return hello.IsSuccess ? 1 : hello.Error;
+        }
+        if (operation.Within is { } within)
+        {
+            var alone = await dispatcher.SendScopedAsync(new KeptTally(operation.Tag, operation.Sent), context.Principal, ct, within);
+            return alone.IsSuccess ? alone.Value.Value : alone.Error;
+        }
+        return await dispatcher.SendAsync(new KeptOverview(operation.Tag, operation.Tenant, operation.Sent), context.Principal, ct);
+    }
+}
