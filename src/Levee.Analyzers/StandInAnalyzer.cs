@@ -53,7 +53,11 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
                             var dev = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Dev").Value.Value is int declared ? declared : 0;
                             if (dev is 0 or StandIn)
                             {
-                                standing[type] = (attribute, dev);
+                                // A provider whose every action is a declared delivery is answered by its captures: that's its declaration.
+                                if (!AllDelivered(type))
+                                {
+                                    standing[type] = (attribute, dev);
+                                }
                             }
                             else if (dev == Real && string.IsNullOrWhiteSpace(attribute.NamedArguments.FirstOrDefault(a => a.Key == "Because").Value.Value as string))
                             {
@@ -86,6 +90,10 @@ public sealed class StandInAnalyzer : DiagnosticAnalyzer
             });
         });
     }
+
+    private static bool AllDelivered(INamedTypeSymbol type) =>
+        type.GetMembers().OfType<IMethodSymbol>().Where(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == ActionAttribute)).ToList() is { Count: > 0 } actions
+        && actions.All(m => m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Levee.Http.DeliversAttribute"));
 
     /// <summary>Each action of a dropped provider's that answers something.</summary>
     private static void Dropped(SymbolAnalysisContext context, INamedTypeSymbol type, AttributeData declared)

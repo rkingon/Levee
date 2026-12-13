@@ -124,6 +124,12 @@ internal sealed partial class ProviderDev
         return _standIns.Any(s => s.Client == provider.Client) || Shipped(provider) ? DevUses.StandIn : null;
     }
 
+    /// <summary>Whether every action of <paramref name="provider"/>'s is a declared delivery (dev-inbox's <c>[Delivers]</c>), its captures its answer in Development.</summary>
+    public static bool AllDelivered(ProviderRegistration provider) =>
+        provider.Client.GetMethods(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            .Where(m => m.IsDefined(typeof(ProviderActionAttribute), inherit: false)).ToList() is { Count: > 0 } actions
+        && actions.All(m => m.GetCustomAttributes(inherit: false).Any(a => a.GetType().FullName == "Levee.Http.DeliversAttribute"));
+
     /// <summary>Whether <paramref name="provider"/> is declared in a project that ships (its assembly's role, as generated, isn't a test's).</summary>
     public static bool Shipped(ProviderRegistration provider) =>
         provider.Client.Assembly.GetCustomAttributes(typeof(LeveeRoleAttribute), inherit: false) is [LeveeRoleAttribute { Role: var role }]
@@ -721,7 +727,7 @@ internal sealed class ProviderDevAtStart : ILeveeStartCheck
             {
                 problems.Add(ProviderDevChecks.GrantStoodIn.Format(provider.Name, "(every action)", $"DevUses.{dev.Way(provider)}"));
             }
-            if (dev.Way(provider) == DevUses.StandIn && (provider.Dev == DevUses.StandIn || (provider.Dev == 0 && ProviderDev.Shipped(provider)))
+            if (dev.Way(provider) == DevUses.StandIn && (provider.Dev == DevUses.StandIn || (provider.Dev == 0 && ProviderDev.Shipped(provider) && !ProviderDev.AllDelivered(provider)))
                 && !own.Any(s => s.Scenario is null) && !dev.Run.Scenarios.ContainsKey(provider.Name))
             {
                 problems.Add(ProviderDevChecks.StandInMissing.Format(provider.Name, provider.Client.Name));

@@ -7,7 +7,7 @@ using Levee.Http;
 
 namespace Examples.Wrong.Levee023Sdk;
 
-[Provider("aws_s3")]
+[Provider("aws_s3", Dev = DevUses.Local)]
 internal sealed class S3Api(ProviderClient<S3Api> s3)
 {
     [ProviderAction("buckets.list", Acts.Reads)]

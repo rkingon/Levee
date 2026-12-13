@@ -50,6 +50,7 @@ internal static partial class GenerateAdapter
             "Microsoft.Extensions.DependencyInjection.ServiceCollection", "Microsoft.Extensions.DependencyInjection.ServiceProvider",
             "Microsoft.Extensions.Configuration.IConfiguration", "Microsoft.Extensions.Configuration.ConfigurationBuilder", "Levee.Testing.VendorWire",
             "Levee.Testing.BilledSendRecorder", "Levee.SendIdAttribute", "Levee.Landing", "Levee.Testing.OnceRecorder", "Levee.Testing.AdapterOperation", "System.Guid",
+            "Levee.Http.StandInAttribute", "Levee.Http.StandInAnswer", "Levee.Http.StandInRequest", "Levee.Http.Vendor",
         ];
 
         /// <summary>A type of <see cref="Named"/> as the files write it: by its simple name (an attribute's without its suffix), unless it's shadowed.</summary>
@@ -87,6 +88,7 @@ internal static partial class GenerateAdapter
             {
                 text.Append(CultureInfo.InvariantCulture, $"internal sealed record {Answer(m)}();\n\n");
             }
+            text.Append(StandIn());
             var selected = port.Selected || port.Many ? $"[{Q("Levee.AdapterAttribute")}({Literal(AdapterName)})]\n" : "";
             text.Append(CultureInfo.InvariantCulture, $$"""
                 /// <summary>{{port.Name}} by {{name}}, its answers mapped into the app's own types.</summary>
@@ -143,6 +145,32 @@ internal static partial class GenerateAdapter
 
                 """);
             return Files.Lf(text.ToString());
+        }
+
+        /// <summary>
+        /// The provider's stand-in, which answers its actions in Development: each answered by what <c>dotnet levee dev --record</c>
+        /// saved until the app writes its answers, and a once action's read of whether it landed answering absent.
+        /// </summary>
+        private string StandIn()
+        {
+            var (answer, request, vendor) = (Q("Levee.Http.StandInAnswer"), Q("Levee.Http.StandInRequest"), Q("Levee.Http.Vendor"));
+            var members = port.Methods.Select(m =>
+            {
+                var member = m.Name.EndsWith("Async", StringComparison.Ordinal) ? m.Name[..^"Async".Length] : m.Name;
+                var typed = $"        public {answer}<{Answer(m)}> {member}({request} request) => {vendor}.Recorded();\n";
+                return acts == Acting.Once ? typed + $"\n        public {answer} {Verb(m)}Landed({request} request) => {vendor}.NotFound();\n" : typed;
+            });
+            return $$"""
+                /// <summary>
+                /// {{name}} in Development, each action answered as {{name}} would answer it, so no handler branches on the environment:
+                /// Vendor.Recorded() replays what dotnet levee dev --record {{AdapterName}} saved; write the answers (a record, or a
+                /// Vendor failure) as the app needs them.
+                /// </summary>
+                [{{Q("Levee.Http.StandInAttribute")}}(typeof({{Api}}))]
+                internal sealed class {{name}}StandIn : I{{Api}}StandIn
+                {
+
+                """ + string.Join("\n", members) + "}\n\n";
         }
 
         /// <summary>

@@ -9,7 +9,7 @@ namespace Examples.Adapters;
 
 // begin-snippet: mail-provider
 // A message is one act at the vendor, held to the key it's sent with.
-[Provider("acme_mail", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_mail", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Drop)]
 internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
 {
     [ProviderAction("messages.send", Acts.ByKey)]
