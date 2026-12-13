@@ -27,11 +27,21 @@ the sweep or an operator. Until a decided merge is finished or undone, nothing e
 there (a retry, another tab) signs no one in and asks to try again, a code asked for is sent none and the one already
 sent still signs in, a native app's handoff or another guest's link waits, and a web's merge for another transfer is
 answered unfinished rather than gone, so a refusal gives the guest back to the cookie or session that still holds it. A
-handoff, a link or a code's send holds the browser's guest's turn from its last check until it's done (the proof spent
-and the cookie written, the code made and its flow), so a merge decided after the page first looked waits for it rather
-than racing it. A web's session whose token expires meanwhile is kept: the provider answers its refresh
-`temporarily_unavailable`, and the web refuses that request (`session.unavailable`) without clearing the cookie, whose
-refresh token may be a guest's only credential, and asks again on the next. Only one decided past the dispatcher's window, found so in the guest's turn where no send that could undo
+handoff, a link, a code sent (a sign-in's, a second factor's, a sign-up's) or a code spent holds the browser's guest's turn
+from its last check until it's done (the proof spent and the cookie written, the code made and its flow, the code
+redeemed), so a merge decided after the page first looked is refused rather than raced. A web's session whose token
+expires meanwhile is kept: the provider answers its refresh `temporarily_unavailable`, and the web refuses that request
+(`session.unavailable`) without clearing the cookie, whose refresh token may be a guest's only credential, and asks again
+on the next; a refresh answered only after the token it brings expired is refused the same way, its new refresh token kept.
+
+The guest's session and its merge are one transition, in the guest's turn. Whatever takes the guest off a browser ends
+that session of it there first (`identity.levee_ended_sessions`, the session that replaced it beside it): another guest's
+handoff or link, a web's link over the web's own guest (asked of the provider, `connect/guest/end`, before the web writes the
+other's cookie), a sign-out on either side, a revoked refresh token, a grant the app no longer admits for a web's guest. Each
+is refused while a merge of the guest is decided and unresolved. A merge is decided only while the session that carried it
+holds, so one a replacement ended since decides nothing. Whichever response the browser applies last, a refused merge
+gives the guest back to a browser that still holds it. A link's callback that began before another tab signed its guest
+out writes nothing: the browser may hold another guest's only credential since. Only one decided past the dispatcher's window, found so in the guest's turn where no send that could undo
 it is in flight, lets them go on without it. Every finisher does what its turn does on the turn's own connection, so
 finishers and the sweep never all wait on the identity login's pool, and the promotion runs in the guest's partition as
 it's read back from its wire, never another.
@@ -43,6 +53,17 @@ be attached and taken off again without moving its stamp, which ends its cookie 
 has neither problem.
 
 Not taken:
+- **A generation the merge bumps, kept through its undo, so a replacement that waited through a merge refused meanwhile is
+  refused too:** at the replacement's turn no merge is pending and the guest is undecided; the person asked for the
+  replacement, and the refused merge's own response wrote nothing. A web's link callback has no earlier read of the guest
+  to hold one against.
+- **Guest sessions kept server-side behind a stable handle, so no stale response (a renewal sent before a replacement,
+  a rotated refresh token delivered after its successor) can write over the latest:** the outgoing guest's session is what
+  a refusal must give back, and it's ended before anything replaces it, so a stale response can only put back a ticket
+  no longer honored. Two of one session's own rotations delivered out of order past the provider's reuse window is the
+  general hazard of a rotating refresh token in a cookie, left for a server-side session store.
+- **Keying an earlier release's registration flow (its guest carried by the flow alone) by its challenge:** held by the
+  turn as a cookie's guest is, it exists only on a browser mid-registration across the upgrade from 0.14.
 - **Undoing a merge any finisher is refused:** a send after one whose answer was lost, or that a Host stopped after, can't
   tell its refusal (an admission reading what the first send made, a promoter renamed since) from nothing having
   committed; only the send that made the decision, holding its turn, knows no send came before it.

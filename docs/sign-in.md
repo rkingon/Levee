@@ -1077,8 +1077,8 @@ decision admits only members refuses a first-time person carrying a guest (its w
 like "a verified person with no household isn't signed in" belongs in the web, where the sign-in lands, signing them back
 out with `LeveeSignIn.SignOut(returnUrl)` ([Webs](web.md#in-production)). A web's guest has no way back: it's held by that
 browser's cookie alone, so no link is made for it, `/_levee/guest/link` answers 409, and it never reaches the provider's
-cookie or a native app's proof. Its sign-out is the web's alone: its tokens revoked and its cookie cleared, no provider
-session to end. The provider counts the visitor's address the web names (`GuestsPerAddressPerHour`, ten an hour), which
+cookie or a native app's proof. Its sign-out is the web's alone: its session ended at the provider in its turn, its tokens
+revoked and its cookie cleared, no provider sign-in to end. The provider counts the visitor's address the web names (`GuestsPerAddressPerHour`, ten an hour), which
 only a confidential web registered for guests may name: the web's `Connection.RemoteIpAddress`, so behind a proxy it runs
 `ForwardedHeaders` first; a web that names none is counted by its own address. Past the count the web is answered
 `guest.too_many` (429, with its wait), which the app shows; an unanswered decision is `guest.unavailable`, never 429. An
@@ -1121,9 +1121,21 @@ failure that may pass, leaves it decided: that send can't tell its refusal from 
 Until a decided merge is finished or undone, a sign-in on the guest's browser (a retry, another tab) signs no one in, the
 page asking to try again, no code is sent there (the one already sent still signs in), nor does a native app's guest or
 another guest's link take that browser: the cookie stays the guest's, so a refusal gives the guest back to it. A handoff,
-a link or a code's send holds the browser's guest's turn from its last check until it's done, so a merge decided after
-the page first looked waits for it. A web's session whose token expires meanwhile is kept, its requests refused
-(`session.unavailable`) until its refresh is answered. One decided longer ago than the dispatcher keeps its answer, an operator's now, no longer holds it.
+a link, a code sent (a sign-in's, a second factor's, a sign-up's) or a code spent holds the browser's guest's turn from its
+last check until it's done, so a merge decided after the page first looked is refused, never raced. A web's session whose
+token expires meanwhile is kept, its requests refused (`session.unavailable`) until its refresh is answered, as is one whose
+refresh is answered only after the token it brings has expired: its new refresh token kept for the next request. One decided
+longer ago than the dispatcher keeps its answer, an operator's now, no longer holds it.
+
+**A guest's session and its merge are one transition.** Whatever takes the guest off its browser ends that session of it
+first, in the guest's turn: another guest's handoff or link there, a web's link taken over the web's own guest (the web asks
+the provider, `connect/guest/end`, before it writes the other's cookie), a sign-out (the provider's page, its end-session
+endpoint, a web's `SignOut`) or a refresh token revoked. Each is refused while a merge of the guest is decided and unresolved:
+the page or the web asks to try again (`session.unavailable` on a web), the guest's cookie and tokens kept. A merge is
+decided only while the session that carried it holds: one a replacement ended since decides nothing, the sign-in asking
+to try again with the browser's guest as it is now. So a refused merge always gives the guest back to a browser that still
+holds it, whichever response arrives first. A session ended outright (signed out) is never replaced by a link that began
+before it: what the browser holds since may be another guest's only credential.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again, each finisher (the sign-in, the browser's next page, a

@@ -119,6 +119,12 @@ public static partial class LeveeSignIn
     private static readonly object Unrefreshed = new();
 
     /// <summary>
+    /// A request whose refresh the provider answered with a token already expired: refused, its session kept with the refresh
+    /// token the answer gave, which the next request refreshes with.
+    /// </summary>
+    private static readonly object AnsweredLate = new();
+
+    /// <summary>
     /// The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from <c>Identity:Authority</c>,
     /// <c>Identity:ClientId</c> and <c>Identity:ClientSecret</c>: the code flow with PKCE, <c>offline_access</c> for a refresh
     /// token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request
@@ -207,6 +213,15 @@ public static partial class LeveeSignIn
                 Begin(context.Properties!, Now(context.HttpContext), options);
             };
             o.Events.OnRemoteFailure = SignInFailedAsync;
+            // A guest's session ends at the provider, in its turn, before anything here clears it; the provider sends no
+            // front-channel sign-out, so one that reaches here leaves a guest's cookie, possibly its only credential, as it is.
+            o.Events.OnRemoteSignOut = async context =>
+            {
+                if (await GuestMerge.HeldAsync(context.HttpContext) is { Principal: var held } && LeveeClaims.Parse(held.FindFirst(LeveeClaims.Caller)?.Value) == Caller.Guest)
+                {
+                    context.HandleResponse();
+                }
+            };
         });
         // dev serves the Host over http; anywhere else an http provider's metadata refuses the first sign-in.
         authentication.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
@@ -365,8 +380,16 @@ public static partial class LeveeSignIn
     private static async Task<IResult> EndSessionAsync(HttpContext http, string back, bool noOneAtProvider)
     {
         var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        var local = session.Succeeded ? GuestMerge.MadeByTheWeb(session.Properties) : !noOneAtProvider;
-        if (session.Properties?.GetTokenValue("refresh_token") is { } refresh)
+        // A guest's, as the browser sent it, refreshed or not: its cookie may be its only credential, so it's cleared only once the
+        // provider has ended the session in the guest's turn, never while a merge that may yet give it back is unresolved.
+        var held = await GuestMerge.HeldAsync(http);
+        if (held is { Principal: var guest } && LeveeClaims.Parse(guest.FindFirst(LeveeClaims.Caller)?.Value) == Caller.Guest
+            && !await GuestMerge.EndAsync(http, held, replacement: null, Log(http)))
+        {
+            return new UnavailableResult();
+        }
+        var local = session.Succeeded ? GuestMerge.MadeByTheWeb(session.Properties) : held is not null ? GuestMerge.MadeByTheWeb(held.Properties) : !noOneAtProvider;
+        if ((session.Properties ?? held?.Properties)?.GetTokenValue("refresh_token") is { } refresh)
         {
             await Provider(http).RevokeAsync(refresh, http.RequestAborted);
         }
@@ -375,6 +398,14 @@ public static partial class LeveeSignIn
         return local
             ? Results.LocalRedirect(back)
             : Results.SignOut(new AuthenticationProperties { RedirectUri = back }, [OpenIdConnectDefaults.AuthenticationScheme]);
+    }
+
+    /// <summary>A request whose session can't be ended or refreshed just now: 503, htmx the problem, a page the web's own page.</summary>
+    private sealed class UnavailableResult : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext) => httpContext.Request.IsHtmx()
+            ? LeveeResults.Failure(SessionUnavailable).ExecuteAsync(httpContext)
+            : UnavailablePageAsync(httpContext);
     }
 
     // Each request: the access token refreshed once it's past the recheck or near its expiry; a refused refresh ends the session.
@@ -400,7 +431,7 @@ public static partial class LeveeSignIn
             {
                 await EndAsync(context);
             }
-            else if (kept == Unrefreshed)
+            else if (kept == Unrefreshed || kept == AnsweredLate)
             {
                 context.RejectPrincipal();
             }
@@ -465,20 +496,31 @@ public static partial class LeveeSignIn
         }
         // The new token's expiry is what its answer says, or none: never the token it replaces.
         tokens.Remove("expires_at");
+        var late = false;
         if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.TryGetInt32(out var seconds))
         {
             // Shared, it may reach a request after its token expired: never forwarded so.
-            if (now.AddSeconds(seconds) <= answered)
-            {
-                await EndAsync(context);
-                return;
-            }
+            late = now.AddSeconds(seconds) <= answered;
             tokens["expires_at"] = now.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture);
         }
         properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
         Stamp(properties, Refreshed, now);
         // Renewed from now to the session's end, not for its whole lifetime again.
         (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
+        if (late)
+        {
+            // The refresh token it replaced is spent, and may be a guest's only credential: its replacement is kept for the next
+            // request to refresh with, and this one refused as one the provider couldn't answer. Written as the handler writes
+            // a ticket, not signed in: the handler would then answer the rest of the request with the expired token.
+            context.HttpContext.Items[KeptThisRequest] = AnsweredLate;
+            if (await context.HttpContext.RequestServices.GetRequiredService<IAuthenticationHandlerProvider>()
+                .GetHandlerAsync(context.HttpContext, context.Scheme.Name) is SessionCookies cookies)
+            {
+                await cookies.KeepAsync(context.Principal!, properties);
+            }
+            context.RejectPrincipal();
+            return;
+        }
         context.ShouldRenew = true;
         context.HttpContext.Items[KeptThisRequest] = properties;
     }
@@ -601,7 +643,7 @@ public static partial class LeveeSignIn
             : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request) && IsLocal(referer.PathAndQuery)
                 ? referer.PathAndQuery
                 : Local(request.PathBase + "/");
-        var (said, again) = GuestMerge.Outstanding(http)
+        var (said, again) = await GuestMerge.OutstandingAsync(http)
             ? ("The sign-in you started hasn't finished, and nothing of what you made is lost.",
                 $"""<p><a href="{WebUtility.HtmlEncode($"{request.PathBase}{SignInPathOf(http.RequestServices)}{QueryString.Create("returnUrl", back)}")}">Finish signing in</a></p>""")
             : ("Your session couldn't be checked just now, and nothing of it is lost. Try again in a moment.",
@@ -643,7 +685,10 @@ public static partial class LeveeSignIn
     internal static bool EndedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept is false;
 
     /// <summary>Whether this request's expired token couldn't be refreshed just now: it's refused, and its session kept.</summary>
-    internal static bool UnrefreshedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept == Unrefreshed;
+    internal static bool UnrefreshedThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && (kept == Unrefreshed || kept == AnsweredLate);
+
+    /// <summary>Whether this request's refresh was answered with a token already expired: refused, its new refresh token kept.</summary>
+    internal static bool AnsweredLateThisRequest(HttpContext http) => http.Items.TryGetValue(KeptThisRequest, out var kept) && kept == AnsweredLate;
 
     /// <summary>
     /// The page an app's own challenge began on: the page itself where a GET asked for it, else the page of this web's whose
@@ -727,7 +772,8 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         {
             // The cookie is still the session's, which a later request refreshes: nothing runs as no one, and nothing signs it
             // out. The web's sign-in goes on, so a sign-in carrying a guest's merge still to be answered finishes from it.
-            if (HttpMethods.IsGet(request.Method) && request.Path == LeveeSignIn.SignInPathOf(_http.RequestServices))
+            // A refresh answered late leaves the session whole for the next request, which binds its guest to the sign-in as ever.
+            if (HttpMethods.IsGet(request.Method) && request.Path == LeveeSignIn.SignInPathOf(_http.RequestServices) && !LeveeSignIn.AnsweredLateThisRequest(_http))
             {
                 return false;
             }

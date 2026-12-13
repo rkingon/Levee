@@ -296,12 +296,20 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
 
     /// <summary>
     /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
-    /// credential that proved the sign-in). The first decision stands: answers the decision as it now is, which may be an
-    /// earlier one's, finished by now, and whether this call made it; null when the guest is gone, or the proof is another
-    /// pending guest's.
+    /// credential that proved the sign-in), while <paramref name="session"/>, the guest's session the sign-in carried it by,
+    /// holds: one ended (another guest replaced it there, or it signed out) decides nothing, answered <c>Ended</c>. Null for a
+    /// guest no session carried (an earlier release's registration flow). The first decision stands: answers the decision as it
+    /// now is, which may be an earlier one's, finished by now, and whether this call made it; null when the guest is gone, or
+    /// the proof is another pending guest's.
     /// </summary>
-    public async Task<(GuestRow? Decided, bool Here)> DecideAsync(string member, string proof, CancellationToken ct)
+    public async Task<(GuestRow? Decided, bool Here, bool Ended)> DecideAsync(string member, string proof, string? session, CancellationToken ct)
     {
+        // Ahead of another attempt's decision too: a sign-in its browser no longer holds the guest for signs no one in. Every end
+        // of a guest's session is in its turn, so it can't land between this and the decision.
+        if (session is not null && await EndedAsync(session, ct))
+        {
+            return (null, false, true);
+        }
         bool here;
         await using (var command = new NpgsqlCommand("""
             update identity.levee_guests set member = $2, proof = $3, decided_at = $4
@@ -318,10 +326,42 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
             }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                return (null, false);
+                return (null, false, false);
             }
         }
-        return await FindAsync(ct) is { Member: not null } decided ? (decided, here) : (null, false);
+        return await FindAsync(ct) is { Member: not null } decided ? (decided, here, false) : (null, false, false);
+    }
+
+    /// <summary>
+    /// <paramref name="session"/>, the guest's, ended for every client it reached, as <see cref="SessionEnds.EndAsync"/> ends one,
+    /// in this turn: so no decision it would have carried is made after it. <paramref name="replacement"/> is the session that
+    /// replaces it on its browser, if one does. False where it had ended outright already (a sign-out) and a replacement asks:
+    /// what the browser holds since may be another guest's, whose only credential the replacement would be written over. One
+    /// ended by a replacement goes on: what replaced it has a credential of its own beside the browser's.
+    /// </summary>
+    public async Task<bool> EndSessionAsync(string session, string? replacement, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("""
+            with ended as (
+              insert into identity.levee_ended_sessions (session, subject, ended_at, replaced_by) values ($1, $2, $3, $4)
+              on conflict (session) do nothing returning replaced_by)
+            select exists (select from ended)
+                or $4::text is null
+                or exists (select from identity.levee_ended_sessions where session = $1 and replaced_by is not null)
+            """, connection);
+        command.Parameters.Add(new() { Value = session });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() });
+        command.Parameters.Add(new() { Value = (object?)replacement ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
+    }
+
+    /// <summary>Whether <paramref name="session"/> has ended.</summary>
+    public async Task<bool> EndedAsync(string session, CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand("select exists (select from identity.levee_ended_sessions where session = $1)", connection);
+        command.Parameters.Add(new() { Value = session });
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
     }
 
     /// <summary>The guest as it is now.</summary>

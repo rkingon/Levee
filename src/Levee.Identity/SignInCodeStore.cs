@@ -127,11 +127,15 @@ internal sealed partial class SignInCodeStore(
 
     /// <summary>
     /// Whether <paramref name="code"/> is the address's latest for the purpose, unexpired, unused and within its tries: true
-    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit.
+    /// spends it. Every try is counted before it's compared, so tries sent at once can't outnumber the limit. On <paramref name="within"/>'s
+    /// connection, in that turn.
     /// </summary>
-    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct)
+    public async Task<Redeemed> RedeemAsync(Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code, CancellationToken ct,
+        GuestTurn? within = null)
     {
-        await using var connection = await identity.OpenConnectionAsync(ct);
+        // In a guest's turn, on the turn's own connection, as an issue is.
+        await using var own = within is null ? await identity.OpenConnectionAsync(ct) : null;
+        var connection = own ?? within!.Connection;
         Guid id;
         byte[] key, hash;
         await using (var attempt = new NpgsqlCommand($"""
