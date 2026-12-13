@@ -50,7 +50,6 @@ public sealed class BriefTests
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
         ["Levee.LeveeSettingsAttribute"] = Generated,
         ["Levee.LeveeCredentialAttribute"] = Generated,
-        ["Levee.EntityFrameworkCore.ModuleModelAttribute"] = "A step of composing a module, read on its page (docs/postgres.md#A module's tables) where the module's shape sends an agent: the brief stays one read.",
         ["Levee.EntityFrameworkCore.LeveeModuleModelAttribute"] = Generated,
         ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
     };
@@ -132,79 +131,89 @@ public sealed class BriefTests
         Assert.Contains("### A live screen", Docs.Read("reference/needs#a-live-screen"), StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task The_brief_names_each_need_with_its_shape_and_doc_then_every_rule_on_a_line()
+    private static async Task<string> BriefAsync(params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-
-        var code = await Levee.Cli.Cli.RunAsync(["brief"], output, error, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
-
+        var code = await Levee.Cli.Cli.RunAsync(["brief", .. args], output, error, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
         Assert.Equal((0, ""), (code, error.ToString()));
-        var brief = output.ToString();
+        return output.ToString();
+    }
+
+    /// <summary>The index's rows: every line after the command they're fetched with, the last of the brief.</summary>
+    private static string[] Rows(string brief) => brief[(brief.IndexOf("its name as its row begins.\n\n", StringComparison.Ordinal) + "its name as its row begins.\n\n".Length)..].TrimEnd('\n').Split('\n');
+
+    /// <summary>The name a row begins with, which <c>--need</c> fetches its need by.</summary>
+    private static string NameIn(string row) => Regex.Match(row, @"^- (\S+) → ").Groups[1].Value;
+
+    [Fact]
+    public async Task Each_need_names_its_shape_and_doc_in_the_entry_its_rows_command_prints()
+    {
+        var brief = await BriefAsync();
+
         Assert.StartsWith($"# Levee {Levee.Cli.Cli.Version}: an agent's brief", brief, StringComparison.Ordinal);
         // An alpha.3 trial's agent hand-built an outbox and a hosted loop: each of these has its shape.
         foreach (var (need, shape, doc) in new[]
         {
-            ("### An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`LEVEE114`"),
-            ("### Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`jobs#committed-together`"),
-            ("### A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`jobs#scheduled-work`"),
-            ("### A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`operations#a-record-that-outlives-its-operations-rollback`"),
-            ("### A live screen", "- `ISubscription<TItem>`: ", "`subscriptions`"),
-            ("### A vendor's API over HTTP", "- `[Provider]`: ", "`providers#the-typed-client`"),
-            ("### A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`providers#scaffolding-an-adapter`"),
-            ("### Who changed a record, and when", "- `IAggregateHistory`: ", "`postgres#per-operation`"),
+            ("An edit two people may make at once", "- `IVersionedOperation<TId>`: ", "`dotnet levee explain LEVEE114`"),
+            ("Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`dotnet levee docs jobs#committed-together`"),
+            ("A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`dotnet levee docs jobs#scheduled-work`"),
+            ("A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee docs operations#a-record-that-outlives-its-operations-rollback`"),
+            ("A live screen", "- `ISubscription<TItem>`: ", "`dotnet levee docs subscriptions`"),
+            ("A vendor's API over HTTP", "- `[Provider]`: ", "`dotnet levee docs providers#the-typed-client`"),
+            ("A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`dotnet levee docs providers#scaffolding-an-adapter`"),
+            ("Who changed a record, and when", "- `IAggregateHistory`: ", "`dotnet levee docs postgres#per-operation`"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
-            ("### A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`clients#what-strands-whom`"),
-            ("### Seeing what the platform serves", "- `dotnet levee catalog`: ", "`clients#whats-in-it`"),
+            ("A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`dotnet levee docs clients#what-strands-whom`"),
+            ("Seeing what the platform serves", "- `dotnet levee catalog`: ", "`dotnet levee docs clients#whats-in-it`"),
+            // Dropped in 0.14.0 so the brief fit one read.
+            ("A module of the app's own whose records are tables in the app's database", "- `[ModuleModel]`: In the module's Adapters", "`dotnet levee docs postgres#a-modules-tables`"),
+            ("Signing people in, in production", "- `ExternalScheme`: A [Credential] record", "`dotnet levee docs sign-in#its-client-secret`"),
         })
         {
-            var at = brief.IndexOf(need, StringComparison.Ordinal);
-            Assert.True(at >= 0, need);
-            var entry = brief[at..brief.IndexOf("\n### ", at + 1, StringComparison.Ordinal)];
-            Assert.Contains(shape, entry, StringComparison.Ordinal);
-            Assert.Contains(doc, entry, StringComparison.Ordinal);
+            var entry = await BriefAsync("--need", NameIn(Rows(brief).First(r => r.StartsWith($"- {Brief.Anchor(need)}", StringComparison.Ordinal))));
+            var line = Assert.Single(entry.Split('\n'), l => l.StartsWith(shape, StringComparison.Ordinal));
+            Assert.EndsWith($" ({doc})", line, StringComparison.Ordinal);
         }
         // A need two shapes meet is one entry.
-        Assert.Single(brief.Split('\n'), l => l == "### A live screen");
-        Assert.Contains("- `IChangeSignals`: ", brief[brief.IndexOf("### A live screen", StringComparison.Ordinal)..], StringComparison.Ordinal);
-        // A rule is one line, its number and what it holds: its fix is the build's message and explain's, where the code is refused.
-        var rules = brief[(brief.IndexOf("\n## Rules\n", StringComparison.Ordinal) + 1)..].Split('\n').Where(l => l.StartsWith("- ", StringComparison.Ordinal));
-        Assert.Equal(Brief.Rules().Select(r => $"- {r.Id}: {r.Title}"), rules);
-        Assert.Equal(Explain.Rules().Keys.Order(StringComparer.Ordinal), Brief.Rules().Select(r => r.Id));
-        Assert.EndsWith($"- {Brief.Rules()[^1].Id}: {Brief.Rules()[^1].Title}\n", brief, StringComparison.Ordinal);
-        Assert.DoesNotContain("\n### LEVEE", brief, StringComparison.Ordinal);
-        Assert.DoesNotContain("- Fix: ", brief, StringComparison.Ordinal);
+        var live = await BriefAsync("--need", "a-live-screen");
+        Assert.Single(live.Split('\n'), l => l == "## A live screen");
+        Assert.Contains("\n- `IChangeSignals`: ", live, StringComparison.Ordinal);
         Assert.Contains("`dotnet levee explain LEVEEnnn` has", brief, StringComparison.Ordinal);
-        Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", brief, StringComparison.Ordinal);
-        Assert.DoesNotContain("{{", brief, StringComparison.Ordinal);
-        Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", brief, StringComparison.Ordinal);
-        Assert.DoesNotContain("{0}", brief, StringComparison.Ordinal);
+        var every = Brief.Entries(Brief.Shapes(Types), [.. Brief.Names(Brief.Needs(Brief.Shapes(Types))).Values]);
+        Assert.Contains("record the change with `dotnet levee catalog --write`, in the same change", every, StringComparison.Ordinal);
+        Assert.Contains("A result carrying a [Secret] isn't kept, so its repeat answers idempotency.replayed.", every, StringComparison.Ordinal);
+        foreach (var text in new[] { brief, every })
+        {
+            Assert.DoesNotContain("{{", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("{0}", text, StringComparison.Ordinal);
+            Assert.DoesNotContain("- Fix: ", text, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
-    public async Task The_brief_indexes_every_need_with_what_to_write_before_any_entry_and_within_its_first_hundred_lines()
+    public async Task The_first_read_ends_at_the_index_each_need_a_line_of_what_to_write_and_the_command_printing_its_entry()
     {
-        // Both alpha.5 trial agents read the brief through `head -100` and `head -110`: the needs sorted past that (who
-        // may do what, work after a commit) went unread, and each was built by hand.
-        using var output = new StringWriter();
-        await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
-        var lines = output.ToString().Split('\n');
+        var brief = await BriefAsync();
+        var shapes = Brief.Shapes(Types);
+        var needs = Brief.Needs(shapes);
+        var names = Brief.Names(needs);
 
-        var index = Array.IndexOf(lines, "## Index");
-        var model = Array.IndexOf(lines, "## How an app holds together");
-        var entries = Array.IndexOf(lines, "## Needs");
-        var rules = Array.IndexOf(lines, "## Rules");
-        Assert.InRange(index, 0, model);
-        Assert.InRange(model, 0, 100);
-        Assert.InRange(entries, model, rules);
-        Assert.InRange(rules, entries, lines.Length);
-        Assert.DoesNotContain(lines[..model], l => l.StartsWith("### ", StringComparison.Ordinal));
-        var needs = Brief.Shapes(Types).GroupBy(s => s.Need, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal).ToList();
+        Assert.Contains("\n## Index\n\nA need's entry: `dotnet levee brief --need <name>`, its name as its row begins.\n\n- ", brief, StringComparison.Ordinal);
         Assert.Equal(
-            needs.Select(n => $"- {n.Key} → {string.Join("; ", n.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s => s.Index))}"),
-            lines[(index + 1)..model].Where(l => l.Length > 0));
-        Assert.Equal(needs.Select(n => n.Key), lines[entries..rules].Where(l => l.StartsWith("### ", StringComparison.Ordinal)).Select(l => l[4..]));
+            needs.Select(n => $"- {names[n.Key]} → {string.Join("; ", Brief.Index(n))}").Order(StringComparer.Ordinal),
+            Rows(brief));
+        Assert.Single(brief.Split('\n'), l => l.StartsWith("## ", StringComparison.Ordinal));
+        Assert.DoesNotContain(brief.Split('\n'), l => l.StartsWith("### ", StringComparison.Ordinal));
+        // What every need sits in is pointed to, above the index, at a section the tool prints.
+        foreach (var held in Brief.Held)
+        {
+            var where = Brief.Where(held);
+            Assert.Contains(where, brief[..brief.IndexOf("\n## Index\n", StringComparison.Ordinal)], StringComparison.Ordinal);
+            Assert.NotEmpty(Docs.Read(where.Trim('`')["dotnet levee docs ".Length..]));
+        }
+        // No entry is printed whole: a shape's text is its entry's.
+        Assert.DoesNotContain(shapes, s => brief.Contains(s.Text, StringComparison.Ordinal));
         // A row names what to write, so two needs with the same row (two of [ProviderAction]'s) say nothing apart.
         var labels = needs.Select(n => string.Join("; ", n.Select(s => s.Index))).ToList();
         Assert.Equal(labels.Count, labels.Distinct(StringComparer.Ordinal).Count());
@@ -219,8 +228,90 @@ public sealed class BriefTests
             ("A check that needs the database", "in Application over a port, registered by Composition"),
         })
         {
-            Assert.Contains(writes, Assert.Single(lines[index..model], l => l.StartsWith($"- {need}", StringComparison.Ordinal)), StringComparison.Ordinal);
+            Assert.Contains(writes, Assert.Single(Rows(brief), l => l.StartsWith($"- {Brief.Anchor(need)}", StringComparison.Ordinal)), StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void Every_need_Levee_ships_is_named_by_its_heading_on_the_needs_page()
+    {
+        var names = Brief.Names(Brief.Needs(Brief.Shapes(Types)));
+
+        Assert.Equal(names.Count, names.Values.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(names, n =>
+        {
+            Assert.Equal(Brief.Anchor(n.Key), n.Value);
+            Assert.StartsWith("### ", Docs.Read($"reference/needs#{n.Value}"), StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void However_many_needs_and_however_long_their_entries_each_row_prints_exactly_its_needs_shapes()
+    {
+        // An app's modules adding needs, some naming Levee's, one a name Levee's takes, one its label written over lines.
+        var levees = Brief.Needs(Brief.Shapes(Types));
+        IReadOnlyList<Brief.Shape> Shapes(int length) =>
+        [
+            .. Brief.Shapes(Types).Select(s => s with { Text = s.Text + new string('.', length) }),
+            .. Enumerable.Range(0, 150).Select(i => new Brief.Shape(
+                i % 10 == 0 ? levees[i % levees.Count].Key : $"An app's need {i:000}",
+                $"IOwn{i}", $"Its shape {i}.{new string('.', length)}", i % 2 == 0 ? "docs/own.md#Its heading" : "LEVEE021", $"`IOwn{i}`", $"Acme.Module{i % 3}")),
+            new("A live screen?", "IAsked", "Asked.", "docs/own.md", "`IAsked`", "Acme.Module0"),
+            new("a-live-screen", "ILiteral", "Literal.", "docs/own.md", "`ILiteral`\nover lines", "Acme.Module0"),
+        ];
+        var shapes = Shapes(0);
+        var brief = Brief.Render(shapes, fetch: "dotnet levee brief 'Ada'\\''s Host' --no-build");
+
+        Assert.Equal(brief, Brief.Render(Shapes(100_000), fetch: "dotnet levee brief 'Ada'\\''s Host' --no-build"));
+        var rows = Rows(brief);
+        var needs = Brief.Needs(shapes);
+        Assert.Equal(needs.Count, rows.Length);
+        Assert.InRange(Array.IndexOf(brief.Split('\n'), rows[^1]), 200, int.MaxValue);
+        Assert.Contains("A need's entry: `dotnet levee brief 'Ada'\\''s Host' --no-build --need <name>`, its name as its row begins.", brief, StringComparison.Ordinal);
+        Assert.Contains("- a-live-screen-2 → `ILiteral` over lines", rows);
+        Assert.Contains("- a-live-screen-1 → `IAsked`", rows);
+        foreach (var row in rows)
+        {
+            Assert.StartsWith("- ", row, StringComparison.Ordinal);
+            var entry = Brief.Entries(shapes, [NameIn(row)]).Split('\n');
+            var heading = Assert.Single(entry, l => l.StartsWith("## ", StringComparison.Ordinal))[3..];
+            var need = Assert.Single(needs, n => n.Key == heading);
+            Assert.Equal($"- {NameIn(row)} → {string.Join("; ", Brief.Index(need)).Replace("\n", " ", StringComparison.Ordinal)}", row);
+            Assert.Equal(
+                need.OrderBy(s => s.Type, StringComparer.Ordinal).Select(s =>
+                    $"- `{s.Type}`{(s.From is null ? "" : $" ({s.From})")}: {s.Text} ({(s.From is not null && !Brief.IsRule(s.Doc) ? $"`{s.Doc}`" : Brief.Where(s.Doc))})"),
+                entry.Where(l => l.StartsWith("- ", StringComparison.Ordinal)));
+        }
+        // Each shared need is one entry, Levee's shapes and the app's in it.
+        Assert.Contains("\n- `IOwn0` (Acme.Module0): ", Brief.Entries(shapes, [Brief.Anchor(levees[0].Key)]), StringComparison.Ordinal);
+        // A name is read before a need's text, so the app's need written `a-live-screen` is fetched by its own name.
+        Assert.Contains("\n- `ILiteral` (Acme.Module0): ", Brief.Entries(shapes, ["a-live-screen-2"]), StringComparison.Ordinal);
+        Assert.DoesNotContain("ILiteral", Brief.Entries(shapes, ["a-live-screen"]), StringComparison.Ordinal);
+        Assert.Contains("\n- `IAsked` (Acme.Module0): ", Brief.Entries(shapes, ["A live screen?"]), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Needs_asked_together_print_in_the_order_asked_each_once()
+    {
+        var shapes = Brief.Shapes(Types);
+
+        var entries = Brief.Entries(shapes, ["work-after-a-commit-an-email-a-vendor-call-an-integration-event", "a-live-screen", "Work after a commit (an email, a vendor call, an integration event)"]);
+
+        Assert.Equal(["## Work after a commit (an email, a vendor call, an integration event)", "## A live screen"], entries.Split('\n').Where(l => l.StartsWith("## ", StringComparison.Ordinal)));
+        Assert.StartsWith($"# Levee {Levee.Cli.Cli.Version}: the needs' entries\n", entries, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_need_not_found_names_those_its_name_is_in_the_command_listing_every_need_and_what_wasnt_read()
+    {
+        var shapes = Brief.Shapes(Types);
+
+        var message = Assert.Throws<CliException>(() => Brief.Entries(shapes, ["live"], ["Host/Host.csproj didn't build."], "dotnet levee brief Host --no-build")).Message;
+
+        Assert.StartsWith("No need is named live. Those whose name holds it: ", message, StringComparison.Ordinal);
+        Assert.Contains("a-live-screen", message, StringComparison.Ordinal);
+        Assert.Contains("Fix: dotnet levee brief Host --no-build lists every need", message, StringComparison.Ordinal);
+        Assert.EndsWith("\nHost/Host.csproj didn't build.", message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -234,15 +325,15 @@ public sealed class BriefTests
     [Fact]
     public void An_apps_shape_names_its_project_and_points_to_its_own_file_or_a_rule_never_to_Levees_docs()
     {
-        var brief = Brief.Render([
+        var entry = Brief.Entries([
             new("A need", "IOurs", "Ours.", "docs/ours.md#Our heading", "`IOurs`", From: "Acme.Billing.Contracts"),
             new("A need", "IRuled", "Ruled.", "LEVEE021", "`IRuled`", From: "Acme.Billing.Contracts"),
             new("A need", "ILevees", "Levee's.", "docs/jobs.md#Scheduled work", "`ILevees`"),
-        ], [], "");
+        ], ["a-need"]);
 
-        Assert.Contains("- `IOurs` (Acme.Billing.Contracts): Ours. (`docs/ours.md#Our heading`)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("- `IRuled` (Acme.Billing.Contracts): Ruled. (`LEVEE021`)\n", brief, StringComparison.Ordinal);
-        Assert.Contains("- `ILevees`: Levee's. (`jobs#scheduled-work`)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("- `IOurs` (Acme.Billing.Contracts): Ours. (`docs/ours.md#Our heading`)\n", entry, StringComparison.Ordinal);
+        Assert.Contains("- `IRuled` (Acme.Billing.Contracts): Ruled. (`dotnet levee explain LEVEE021`)\n", entry, StringComparison.Ordinal);
+        Assert.Contains("- `ILevees`: Levee's. (`dotnet levee docs jobs#scheduled-work`)\n", entry, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -398,12 +489,6 @@ public sealed class BriefTests
             .SelectMany(f => File.ReadLines(f).Select((line, n) => (f, n, line)))
             // This test's own pattern names them.
             .Where(l => words.IsMatch(l.line) && !l.line.Contains("new Regex(", StringComparison.Ordinal)).Select(l => $"{Path.GetRelativePath(Repo, l.f)}:{l.n + 1}: {l.line.Trim()}"));
-    }
-
-    [Fact]
-    public void Every_rule_the_brief_names_is_one_explain_has()
-    {
-        Assert.Equal(Explain.Rules().Keys.Order(StringComparer.Ordinal), Brief.Rules().Select(r => r.Id));
     }
 
     [Theory]

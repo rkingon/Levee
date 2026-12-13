@@ -18,9 +18,6 @@
     <InternalsVisibleTo Include="Levee.Cli.Tests" />
     <!-- The reference pages read the registries they are generated from. -->
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
-    <!-- The brief's rules are the analyzers' own descriptors, so what it prints is what the build says. -->
-    <ProjectReference Include="../Levee.Analyzers/Levee.Analyzers.csproj" />
-    <PackageReference Include="Microsoft.CodeAnalysis.Common" />
     <EmbeddedResource Include="../../docs/rules.md" LogicalName="Levee.Cli.rules.md" />
     <!-- docs prints the pages an app reads, as docs/sidebar.json lists them, from the tool's own version. -->
     <EmbeddedResource Include="../../docs/sidebar.json" LogicalName="Levee.Cli.sidebar.json" />

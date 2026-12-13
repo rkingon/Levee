@@ -201,21 +201,23 @@ public sealed class DocsCommandTests
     }
 
     [Fact]
-    public async Task The_brief_holds_what_every_need_sits_in_and_stays_within_one_read()
+    public async Task The_brief_points_at_what_every_need_sits_in_each_a_section_the_tool_prints()
     {
         using var output = new StringWriter();
         await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
         var brief = output.ToString();
+        var before = brief[..brief.IndexOf("\n## Index\n", StringComparison.Ordinal)];
 
-        foreach (var heading in new[] { "### The shape of an app", "#### Roles", "### Postgres & RLS: Per operation", "### Failures: Every kind of failure", "### Error codes" })
+        foreach (var (command, heading) in new[]
         {
-            Assert.Contains($"\n{heading}\n", brief, StringComparison.Ordinal);
+            ("dotnet levee docs shape", "# The shape of an app"), ("dotnet levee docs postgres#per-operation", "## Per operation"),
+            ("dotnet levee docs failures#every-kind-of-failure", "## Every kind of failure"), ("dotnet levee docs reference/errors", "# Error codes"),
+        })
+        {
+            Assert.Contains($"`{command}`", before, StringComparison.Ordinal);
+            Assert.StartsWith(heading, Docs.Read(command["dotnet levee docs ".Length..]), StringComparison.Ordinal);
         }
-        Assert.Contains("| `internal` | Internal | 500 | unless it repeats |", brief, StringComparison.Ordinal);
-        // An agent's whole context is the budget: llms-full.txt, every page in one file, was too large to read, so the brief
-        // stays a read that leaves room to work, its depth a docs section away. About 4 characters a token; a release's new
-        // shapes take their room from the headroom, not from what the brief already says.
-        Assert.InRange(brief.Length, 0, 100_000);
+        Assert.Contains("| `internal` | Internal | 500 | unless it repeats |", Docs.Read("reference/errors"), StringComparison.Ordinal);
     }
 
     /// <summary>Each shape 0.12.0 added is named in the index itself, where an agent designs from, not only on its page.</summary>
@@ -225,7 +227,7 @@ public sealed class DocsCommandTests
         using var output = new StringWriter();
         await Levee.Cli.Cli.RunAsync(["brief"], output, TextWriter.Null, Path.GetTempPath(), ct: TestContext.Current.CancellationToken);
         var brief = output.ToString();
-        var index = brief[brief.IndexOf("\n## Index\n", StringComparison.Ordinal)..brief.IndexOf("\n## How an app holds together\n", StringComparison.Ordinal)];
+        var index = brief[brief.IndexOf("\n## Index\n", StringComparison.Ordinal)..];
 
         foreach (var named in new[]
         {
