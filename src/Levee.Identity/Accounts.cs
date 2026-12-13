@@ -105,7 +105,7 @@ internal enum Finished
 /// <summary>What ending a session came to (<see cref="Accounts.EndSessionAsync"/>).</summary>
 internal enum SessionEnd
 {
-    /// <summary>Ended now, or by this same replacement before.</summary>
+    /// <summary>Ended now, or before: outright where nothing replaces it, by a replacement where one asks.</summary>
     Ended,
 
     /// <summary>Nothing ended: the guest's merge is decided and unresolved, and a refusal gives the guest back to this session.</summary>
@@ -544,12 +544,24 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return null;
         }
         var turn = await guests.TurnAsync(guest.Id, ct);
-        if (turn is not null && await turn.FindAsync(ct) is { Live: true, Member: not null } decided && !promotions.Stranded(decided))
+        if (turn is null)
         {
-            await turn.DisposeAsync();
             return null;
         }
-        return turn;
+        try
+        {
+            if (await turn.FindAsync(ct) is { Live: true, Member: not null } decided && !promotions.Stranded(decided))
+            {
+                await turn.DisposeAsync();
+                return null;
+            }
+            return turn;
+        }
+        catch
+        {
+            await turn.DisposeAsync();
+            throw;
+        }
     }
 
     /// <summary>A promotion decided and not finished (a stop between its steps), finished: the sweep's, and a web's merge's.</summary>

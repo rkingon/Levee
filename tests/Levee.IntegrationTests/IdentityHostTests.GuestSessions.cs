@@ -232,6 +232,24 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_guests_cookie_whose_session_ended_is_neither_renewed_nor_deleted()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await HostAsync(db, Guests, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var http = Client(app);
+        var tokens = await GuestAsync(http);
+        var subject = await SubjectOfAsync(http, tokens);
+        await OwnerAsync(db, $"insert into identity.levee_ended_sessions (session, subject, ended_at) values ('{SessionOf(tokens)}', '{subject}', now())");
+        clock.Advance(TimeSpan.FromDays(20));
+
+        using var page = await http.GetAsync("Identity/Account/Login", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Empty(AppCookies(app, page));
+    }
+
+    [Fact]
     public async Task A_guests_sign_out_or_revocation_while_its_merge_is_decided_ends_nothing_and_goes_on_once_its_refused()
     {
         var db = await DatabaseAsync();

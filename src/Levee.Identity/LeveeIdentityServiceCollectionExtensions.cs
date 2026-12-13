@@ -240,6 +240,18 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.AccessDeniedPath = SignInPages.AccessDenied;
                 // A sign-in's own deadline (a native app's guest carried into its sign-in), ahead of the stamp check whose
                 // renewal would otherwise carry the cookie past it.
+                // A sign-in ended (as below) is never renewed either: the renewal is scheduled before the principal is validated,
+                // and would write the ended cookie back over the one that replaced it.
+                var sliding = o.Events.OnCheckSlidingExpiration;
+                o.Events.OnCheckSlidingExpiration = async context =>
+                {
+                    await sliding(context);
+                    if (context.ShouldRenew && context.Properties.Items.TryGetValue(Accounts.SignInId, out var renewed) && renewed is { Length: > 0 }
+                        && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(renewed, context.HttpContext.RequestAborted))
+                    {
+                        context.ShouldRenew = false;
+                    }
+                };
                 var stamp = o.Events.OnValidatePrincipal;
                 o.Events.OnValidatePrincipal = async context =>
                 {
