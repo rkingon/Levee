@@ -75,8 +75,13 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.
-        _postgres = await LeveePostgres.StartAsync(Migrated with { Jobs = true }, TestContext.Current.CancellationToken);
+        // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables. LEVEE_POSTGRES_IMAGE is Levee's CI
+        // naming each Postgres it supports; an app's fixture leaves the image to <LeveeDevPostgresImage>.
+        _postgres = await LeveePostgres.StartAsync(Migrated with
+        {
+            Jobs = true,
+            Image = Environment.GetEnvironmentVariable("LEVEE_POSTGRES_IMAGE") ?? Migrated.Image,
+        }, TestContext.Current.CancellationToken);
         // Sign-in's store, as the Tool sets it up every deploy: its role, its tables, its grants.
         await using (var owner = NpgsqlDataSource.Create(_postgres.Owner))
         {
