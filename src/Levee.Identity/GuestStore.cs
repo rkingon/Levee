@@ -304,7 +304,8 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
     /// </summary>
     public async Task<(GuestRow? Decided, bool Here, bool Ended)> DecideAsync(string member, string proof, string? session, CancellationToken ct)
     {
-        // Ahead of another attempt's decision too: a sign-in its browser no longer holds the guest for signs no one in.
+        // Ahead of another attempt's decision too: a sign-in its browser no longer holds the guest for signs no one in. Every end
+        // of a guest's session is in its turn, so it can't land between this and the decision.
         if (session is not null && await EndedAsync(session, ct))
         {
             return (null, false, true);
@@ -313,14 +314,12 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
         await using (var command = new NpgsqlCommand("""
             update identity.levee_guests set member = $2, proof = $3, decided_at = $4
             where subject = $1 and member is null and promoted_at is null and deleted_at is null
-              and ($5::text is null or not exists (select from identity.levee_ended_sessions e where e.session = $5))
             """, connection))
         {
             command.Parameters.Add(new() { Value = subject });
             command.Parameters.Add(new() { Value = member });
             command.Parameters.Add(new() { Value = proof });
             command.Parameters.Add(new() { Value = time.GetUtcNow() });
-            command.Parameters.Add(new() { Value = (object?)session ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
             try
             {
                 here = await command.ExecuteNonQueryAsync(ct) == 1;
@@ -330,12 +329,7 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
                 return (null, false, false);
             }
         }
-        return await FindAsync(ct) switch
-        {
-            { Member: not null } decided => (decided, here, false),
-            { Live: true } => (null, false, session is not null),
-            _ => (null, false, false),
-        };
+        return await FindAsync(ct) is { Member: not null } decided ? (decided, here, false) : (null, false, false);
     }
 
     /// <summary>
