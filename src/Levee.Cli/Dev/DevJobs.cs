@@ -52,9 +52,6 @@ internal static partial class DevJobs
     /// </summary>
     public static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(2);
 
-    // dev-trace's OxbowSql.Call: the enqueuer's call id, kept in the job's metadata.
-    internal const string Call = "levee:call";
-
     public static readonly IReadOnlyDictionary<string, DevJobState?> States = new Dictionary<string, DevJobState?>(StringComparer.Ordinal)
     {
         ["pending"] = DevJobState.Pending,
@@ -108,7 +105,7 @@ internal static partial class DevJobs
 
     /// <summary>The enqueuer's call id, only as dev-trace writes one: anything else in its place is no call.</summary>
     public static string? LinkedCall(JsonElement metadata) =>
-        metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(Call, out var call) && call.ValueKind == JsonValueKind.String
+        metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty(OxbowSql.Call, out var call) && call.ValueKind == JsonValueKind.String
         && call.GetString() is { } id && CallId().IsMatch(id) ? id : null;
 
     /// <summary>
