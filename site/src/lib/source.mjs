@@ -21,6 +21,13 @@ export const root = fileURLToPath(new URL('../../../', import.meta.url));
 export const lf = (text) => text.replace(/\r\n/g, '\n');
 export const read = (relative) => lf(fs.readFileSync(path.join(root, relative), 'utf8'));
 
+// What the README and the landing page both say, written once in the README.
+export function front(tree = checkout) {
+	const block = /^<!-- front -->\n([\s\S]*?)\n<!-- end-front -->$/m.exec(tree.read('README.md'));
+	if (!block) throw new Error('README.md has no <!-- front --> … <!-- end-front --> block, which the landing page shows.');
+	return block[1].trim();
+}
+
 // The site's pages, sections and old URLs, in the order the sidebar and llms.txt list them: docs/sidebar.json, which
 // the C# tests read too, so a page a brief or a link names is one the site serves.
 // Imported rather than read, so the bundled llms.txt page carries it.
