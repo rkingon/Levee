@@ -159,7 +159,8 @@ internal static class ComposedLeads
             bool Seen(string? declaredIn) => qualified && space is { } written
                 ? declaredIn == written || (declaredIn?.EndsWith("." + written, StringComparison.Ordinal) == true && visible.Contains(declaredIn[..^(written.Length + 1)]))
                 : qualified ? declaredIn is null || visible.Contains(declaredIn) || global.Contains(declaredIn) : declaredIn == space;
-            if ((!qualified && shadowed.Contains(name)) || (qualified && aliases.Contains((space ?? type)!.Split('.')[0])) || members.Where(m => m.Name == name && m.Type == type && Seen(m.Namespace)).ToList() is not [{ Kinds: { } kinds }])
+            var unread = qualified ? aliases.Contains((space ?? type)!.Split('.')[0]) : shadowed.Contains(name);
+            if (unread || members.Where(m => m.Name == name && m.Type == type && Seen(m.Namespace)).ToList() is not [{ Kinds: { } kinds }])
             {
                 return false;
             }
