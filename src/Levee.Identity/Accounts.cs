@@ -263,8 +263,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             var undecided = await db.Database.SqlQuery<bool>($"""
                 select member is null as "Value" from identity.levee_guests where subject = {holder.Id} and promoted_at is null and deleted_at is null for update
                 """).ToListAsync(ct);
+            // Locked against a provisioning in flight, which holds the login for key share as the guest's: moving its holder
+            // alone wouldn't wait for it.
+            var held = await db.Database.SqlQuery<string>($"""
+                select "UserId" as "Value" from identity."AspNetUserLogins"
+                where "UserId" = {holder.Id} and "LoginProvider" = {login.LoginProvider} and "ProviderKey" = {login.ProviderKey} for update
+                """).ToListAsync(ct);
             // Moved as rows: Identity's removal would move the guest's stamp, ending its sessions.
-            if (undecided is [true] && await db.Database.ExecuteSqlAsync($"""
+            if (undecided is [true] && held is [_] && await db.Database.ExecuteSqlAsync($"""
                 update identity."AspNetUserLogins" set "UserId" = {own.Id}
                 where "UserId" = {holder.Id} and "LoginProvider" = {login.LoginProvider} and "ProviderKey" = {login.ProviderKey}
                 """, ct) == 1)

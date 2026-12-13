@@ -145,8 +145,8 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
         for (var depth = 0; depth < 4 && returnUrl is { Length: > 0 }; depth++)
         {
             var at = returnUrl.IndexOf('?', StringComparison.Ordinal);
-            var (path, query) = at < 0 ? (returnUrl, []) : (returnUrl[..at], QueryHelpers.ParseQuery(returnUrl[at..]));
-            if (string.Equals(path, authorize, StringComparison.OrdinalIgnoreCase))
+            var (path, query) = at < 0 ? (Reached(returnUrl), []) : (Reached(returnUrl[..at]), QueryHelpers.ParseQuery(returnUrl[at..]));
+            if (string.Equals(path.TrimEnd('/'), authorize, StringComparison.OrdinalIgnoreCase))
             {
                 return query.TryGetValue(OpenIddictConstants.Parameters.ClientId, out var client) && client is [{ Length: > 0 } id] ? id : "";
             }
@@ -159,6 +159,15 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
         }
         return null;
     }
+
+    private static readonly Uri Here = new("https://levee.invalid/");
+
+    /// <summary>
+    /// The path a browser asks for, and the server routes, from one it's sent to: its dot segments resolved, a backslash read
+    /// as a slash, its escapes undone; so <c>/connect/./authorize/</c> is the authorization endpoint, as OpenIddict takes it.
+    /// </summary>
+    private static string Reached(string path) =>
+        Uri.TryCreate(Here, path.Split('#')[0], out var resolved) ? Uri.UnescapeDataString(resolved.AbsolutePath) : path;
 
     /// <summary>The kind admitted; with <see cref="StaffGrant"/>, the platform's grant a staff session is held to.</summary>
     public readonly record struct Decided(Caller? Kind, bool Unanswered = false, Guid? StaffGrant = null);

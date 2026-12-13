@@ -71,7 +71,8 @@ public sealed partial class IdentityHostTests
         Staffing.FailingClients["members"] = true;
         using var unanswered = await ExternalAsync(http, For("members"));
         await StillTheGuestAsync(app, http, guest, subject);
-        using var refused = await ExternalAsync(http, For("members"));
+        // As OpenIddict takes it too: a trailing slash, a dot segment.
+        using var refused = await ExternalAsync(http, For("members").Replace("/connect/authorize?", "/connect/./authorize/?", StringComparison.Ordinal));
         await StillTheGuestAsync(app, http, guest, subject);
         using var admitted = await ExternalAsync(http, For("web"));
 
@@ -189,8 +190,36 @@ public sealed partial class IdentityHostTests
         Assert.True(new Microsoft.AspNetCore.Mvc.Routing.UrlHelper(new Microsoft.AspNetCore.Mvc.ActionContext(new DefaultHttpContext(), new(), new())).IsLocalUrl(kept));
     }
 
+    [Fact]
+    public async Task A_pending_logins_return_address_kept_by_an_earlier_check_goes_home()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
+        using var http = Client(app);
+        // The cookie as a release whose check admitted a tab wrote it.
+        var written = new DefaultHttpContext { RequestServices = app.Services };
+        Assert.True(new PendingLogin("Test", "k", "Test", null, Guid.NewGuid(), "/\t/evil.example").Keep(written));
+        var cookie = written.Response.Headers.SetCookie.ToString().Split(';')[0];
+        var token = await FormTokenAsync(http, "Identity/Account/Login");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "Identity/Account/ExternalLogin?handler=Decline")
+        {
+            Content = new FormUrlEncodedContent([KeyValuePair.Create("__RequestVerificationToken", token)]),
+        };
+        request.Headers.Add("Origin", "https://localhost");
+        request.Headers.Add("Cookie", cookie);
+
+        using var declined = await http.SendAsync(request, Ct);
+
+        Assert.Equal((HttpStatusCode.Redirect, "/"), (declined.StatusCode, declined.Headers.Location?.ToString()));
+    }
+
     [Theory]
     [InlineData("/connect/authorize?client_id=web&response_type=code", "web")]
+    [InlineData("/connect/authorize/?client_id=web", "web")]
+    [InlineData("/connect/./authorize?client_id=web", "web")]
+    [InlineData("/Identity/x/../../connect/%61uthorize?client_id=web", "web")]
+    [InlineData("/CONNECT/Authorize?client_id=web", "web")]
+    [InlineData("/Identity/Account/../Account/Passkeys?returnUrl=%2Fconnect%2Fauthorize%3Fclient_id%3Dweb", "web")]
     [InlineData("/Identity/Account/Passkeys?add=1&returnUrl=%2Fconnect%2Fauthorize%3Fclient_id%3Dmembers", "members")]
     [InlineData("/Identity/Account/ExternalLogin?handler=Confirm&returnUrl=%2FIdentity%2FAccount%2FPasskeys%3Fadd%3D1%26returnUrl%3D%252Fconnect%252Fauthorize%253Fclient_id%253Dweb", "web")]
     [InlineData("/connect/authorize?response_type=code", "")]
@@ -199,4 +228,14 @@ public sealed partial class IdentityHostTests
     [InlineData("/", null)]
     public void A_sign_ins_client_is_its_authorization_requests_through_the_providers_own_pages(string returnUrl, string? client) =>
         Assert.Equal(client, SignInDecisions.ClientOf(PathString.Empty, returnUrl));
+
+    [Fact]
+    public void A_sign_ins_client_is_found_under_the_hosts_path_base()
+    {
+        var at = new PathString("/auth");
+
+        Assert.Equal("web", SignInDecisions.ClientOf(at, "/auth/connect/authorize/?client_id=web"));
+        Assert.Equal("web", SignInDecisions.ClientOf(at, "/auth/Identity/Account/Passkeys?returnUrl=%2Fauth%2Fconnect%2Fauthorize%3Fclient_id%3Dweb"));
+        Assert.Null(SignInDecisions.ClientOf(at, "/connect/authorize?client_id=web"));
+    }
 }
