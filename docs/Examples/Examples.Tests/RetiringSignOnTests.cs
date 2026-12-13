@@ -15,7 +15,7 @@ public sealed class RetiringSignOnTests
 {
     private const string Issuer = "https://login.acme.example/";
 
-    private static OpenIdConnectOptions Options(Provider? provider = null)
+    private static OpenIdConnectOptions Options(AcmeLogin? provider = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -52,7 +52,7 @@ public sealed class RetiringSignOnTests
     [InlineData("https://elsewhere.example/", Issuer, "ambiguously")]
     public async Task Its_providers_discovery_naming_another_issuer_is_refused_before_any_endpoint_it_names_is_reached(string named, string? alsoNamed, string told)
     {
-        var provider = new Provider(named, alsoNamed);
+        var provider = new AcmeLogin(named, alsoNamed);
 
         var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             Options(provider).ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken));
@@ -64,7 +64,7 @@ public sealed class RetiringSignOnTests
     [Fact]
     public async Task Its_providers_discovery_naming_its_issuer_is_read_once_with_its_keys()
     {
-        var provider = new Provider(Issuer);
+        var provider = new AcmeLogin(Issuer);
 
         var configuration = await Options(provider).ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken);
 
@@ -77,7 +77,7 @@ public sealed class RetiringSignOnTests
     /// The provider's discovery naming <paramref name="issuer"/> (and <paramref name="alsoNamed"/> after it, as <c>Issuer</c>),
     /// its keys and token endpoint on hosts of their own.
     /// </summary>
-    private sealed class Provider(string issuer, string? alsoNamed = null) : HttpMessageHandler
+    private sealed class AcmeLogin(string issuer, string? alsoNamed = null) : HttpMessageHandler
     {
         public ConcurrentQueue<string> Reached { get; } = new();
 
