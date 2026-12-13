@@ -1,0 +1,43 @@
+# What the load tests run against: Postgres, and PgBouncer in transaction mode in front of it. Disposable: the runner
+# drops and makes its own database and roles here, so point it at nothing else.
+#   docker compose -f benchmarks/Levee.LoadTests/compose.yaml up -d
+name: levee-load
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    # fsync off as the microbenchmarks have it: a disk's flush time differs by machine more than anything measured here.
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - max_connections=400
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - track_io_timing=on
+      - -c
+      - log_autovacuum_min_duration=0
+      - -c
+      - log_lock_waits=on
+    ports:
+      - "55432:5432"
+    shm_size: 1g
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      retries: 30
+
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.1-p0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./pgbouncer/pgbouncer.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    ports:
+      - "56432:5432"

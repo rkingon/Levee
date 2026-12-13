@@ -16,6 +16,7 @@
   </Folder>
   <Folder Name="/benchmarks/">
     <Project Path="benchmarks/Levee.Benchmarks/Levee.Benchmarks.csproj" />
+    <Project Path="benchmarks/Levee.LoadTests/Levee.LoadTests.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Levee.Tests/Levee.Tests.csproj" />
