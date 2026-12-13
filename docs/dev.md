@@ -60,6 +60,35 @@ To be written.
 
 To be written.
 
+## Providers
+
+Each provider is answered as it declares ([in development](providers.md#in-development)): its stand-in by default, else
+its vendor's sandbox, a local emulator, the vendor itself (said why), off or dropped. A run changes that without code:
+
+```sh
+dotnet levee dev --off acme                     # every acme action fails as the vendor down: the outage drill
+dotnet levee dev --real zip_lookup              # the vendor itself, with the development credential its settings give
+dotnet levee dev --record zip_lookup            # through to the vendor once per request, each answer kept
+dotnet levee dev --scenario acme=rate_limited   # the stand-in [StandIn(typeof(AcmeApi), Scenario = "rate_limited")] names
+```
+
+Each flag repeats, one way per provider; a provider no Host the run starts in Development declares refuses the run. The
+choices go to each Host dev runs in Development as `LEVEE_DEV_PROVIDERS`, never to a web, and are refused in a launch
+profile; a Host handed them outside Development refuses to start, as does one handed a scenario its provider doesn't
+declare.
+
+`--record` keeps each answer in the checkout's `.levee/recordings`, which git ignores, one file per request (its method,
+its path and query without credentials, its body without credential-like fields, its connection and its key): a request
+answered once is replayed, never sent again, and two Hosts recording into the checkout send it once. Only an answer the
+action reads as a record Levee knows is kept, as that record with its `[Secret]` and `[Personal]` members and anything
+named like a credential replaced; one read by its own read, a stream, or a record holding JSON it doesn't model
+(`JsonElement`, extension data) is passed through and not kept, the log saying why. No request header is ever kept. A
+stand-in's `Vendor.Recorded()` replays what was kept on any later run; nothing kept for the request is refused, saying
+to record it.
+
+A dropped provider's sends are logged as `dropped in Development` with what each would have sent: its method, its path
+with credentials left out, and the record it carried with its secrets replaced.
+
 ## Origins and cookies
 
 Each web is reached at `localhost` by default, as the redirect URIs an identity provider registers for development

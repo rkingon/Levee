@@ -249,6 +249,9 @@ public sealed class ProviderRequest
     /// <summary>The SDK call it was made in; null for a request of Levee's own making (a typed one, a token's exchange).</summary>
     internal SdkCall? Sdk => _sdk;
 
+    /// <summary>The record the action handed as its body, before it's written; null for none, and for a taken request.</summary>
+    internal object? TypedBody => _taken is null ? _body : null;
+
     /// <summary>The key it was handed, which an <see cref="Acts.Once"/> action's marker is kept under.</summary>
     internal string? Key => _key;
 
@@ -385,6 +388,8 @@ public sealed class ProviderRequest
     {
         var snapshot = Snapshotted(baseAddress, wire, action, provider, sendId, token, written, vendorKey);
         snapshot.Streamed = _streamed is not null && _taken is null;
+        snapshot.Typed = _body;
+        snapshot.TypedType = _bodyType;
         return snapshot;
     }
 

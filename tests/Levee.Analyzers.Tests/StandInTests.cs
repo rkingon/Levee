@@ -1,0 +1,246 @@
+using Microsoft.CodeAnalysis;
+
+namespace Levee.Analyzers.Tests;
+
+/// <summary>
+/// What a provider uses in Development, declared where it's declared: a stand-in implementing the interface generated from
+/// its actions (LEVEE205), Drop only where nothing is answered (LEVEE206), Real with its reason (LEVEE207).
+/// </summary>
+public sealed class StandInTests
+{
+    private static readonly MetadataReference Levee = MetadataReference.CreateFromFile(typeof(IOperation).Assembly.Location);
+    private static readonly MetadataReference Http = MetadataReference.CreateFromFile(typeof(Levee.Http.ProviderClient<>).Assembly.Location);
+
+    private static Task<Probe.Output> Compile(string source, string role = "Adapter") => Probe.CompileAsync(role, $$"""
+        using System;
+        using System.Collections.Generic;
+        using System.Net;
+        using System.Net.Http;
+        using System.Threading;
+        using System.Threading.Tasks;
+        using Levee;
+        using Levee.Http;
+
+        namespace App.Adapters;
+
+        {{source}}
+        """, "App.Adapters", Levee, Http);
+
+    private const string Zip = """
+        [Provider("zip_lookup")]
+        internal sealed class ZipApi(ProviderClient<ZipApi> zips)
+        {
+            [ProviderAction("zips.find", Acts.Reads)]
+            public Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct) =>
+                zips.SendAsync<ZipPlace>(ProviderRequest.Get($"zips/{Uri.EscapeDataString(zip)}"), ct);
+        }
+
+        internal sealed record ZipPlace(string City);
+        """;
+
+    private const string ZipStandIn = """
+        [StandIn(typeof(ZipApi))]
+        internal sealed class ZipStandIn : IZipApiStandIn
+        {
+            public StandInAnswer<ZipPlace> Find(StandInRequest request) => request.Path == "zips/00000" ? Vendor.NotFound() : new ZipPlace("Springfield");
+        }
+        """;
+
+    [Fact]
+    public async Task A_provider_that_declares_nothing_for_development_fails_the_build()
+    {
+        var output = await Compile(Zip);
+
+        var refused = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE205", refused.Id);
+        Assert.Contains("ZipApi ([Provider(\"zip_lookup\")]) declares nothing for Development", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_provider_declaring_a_stand_in_it_doesnt_have_fails_the_build()
+    {
+        var output = await Compile(Zip.Replace("[Provider(\"zip_lookup\")]", "[Provider(\"zip_lookup\", Dev = DevUses.StandIn)]", StringComparison.Ordinal));
+
+        Assert.Contains("declares a stand-in (Dev = DevUses.StandIn)", Assert.Single(output.Errors, e => e.Id == "LEVEE205").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_scenario_alone_is_no_stand_in()
+    {
+        var output = await Compile(Zip + "\n" + ZipStandIn.Replace("[StandIn(typeof(ZipApi))]", "[StandIn(typeof(ZipApi), Scenario = \"slow\")]", StringComparison.Ordinal));
+
+        Assert.Contains(output.Errors, e => e.Id == "LEVEE205");
+    }
+
+    [Fact]
+    public async Task A_stand_in_beside_its_provider_builds_and_its_registration_adds_it()
+    {
+        var output = await Compile(Zip + "\n" + ZipStandIn + """
+
+            [StandIn(typeof(ZipApi), Scenario = "rate_limited")]
+            internal sealed class ZipRateLimited : IZipApiStandIn
+            {
+                public StandInAnswer<ZipPlace> Find(StandInRequest request) => Vendor.RateLimited(TimeSpan.FromSeconds(30));
+            }
+            """);
+
+        Assert.Empty(output.Errors);
+        var registered = output.Generated("Levee.Assembly.g.cs");
+        Assert.Contains("global::App.Adapters.IZipApiStandIn.AddStandIn<global::App.Adapters.ZipStandIn>(services, null);", registered, StringComparison.Ordinal);
+        Assert.Contains("global::App.Adapters.IZipApiStandIn.AddStandIn<global::App.Adapters.ZipRateLimited>(services, \"rate_limited\");", registered, StringComparison.Ordinal);
+        Assert.Contains("internal interface IZipApiStandIn", output.Generated("Levee.StandIns.g.cs"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_action_without_an_answer_doesnt_build()
+    {
+        var output = await Compile(Zip + """
+
+            [StandIn(typeof(ZipApi))]
+            internal sealed class ZipStandIn : IZipApiStandIn
+            {
+            }
+            """);
+
+        Assert.Contains(output.Errors, e => e.Id == "CS0535" && e.GetMessage(System.Globalization.CultureInfo.InvariantCulture).Contains("IZipApiStandIn.Find(StandInRequest)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_stand_in_that_doesnt_implement_its_providers_interface_doesnt_build()
+    {
+        var output = await Compile(Zip + """
+
+            [StandIn(typeof(ZipApi))]
+            internal sealed class ZipStandIn
+            {
+                public StandInAnswer<ZipPlace> Find(StandInRequest request) => new ZipPlace("Springfield");
+            }
+            """);
+
+        Assert.Contains(output.Errors, e => e.Id == "CS0311");
+    }
+
+    [Fact]
+    public async Task An_action_with_its_own_read_a_stream_and_an_sdk_call_are_answered_as_the_wire_carries_them()
+    {
+        var output = await Compile("""
+            [Provider("acme")]
+            internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
+            {
+                [ProviderAction("parts.find", Acts.Reads)]
+                public Task<Result<AcmePart?>> FindAsync(string number, CancellationToken ct) =>
+                    acme.SendAsync(ProviderRequest.Get($"parts/{Uri.EscapeDataString(number)}"), reply => reply.Status switch
+                    {
+                        HttpStatusCode.OK => reply.Read<AcmePart>().Map<AcmePart?>(p => p),
+                        HttpStatusCode.NotFound => Result<AcmePart?>.Success(null),
+                        _ => reply.Unexpected(),
+                    }, ct);
+
+                [ProviderAction("replies.stream", Acts.Reads)]
+                public Task<Result<ProviderStream<AcmeDelta>>> ReplyAsync(AcmePrompt prompt, CancellationToken ct) =>
+                    acme.StreamAsync<AcmeDelta>(ProviderRequest.Post("replies", prompt), ct);
+
+                [ProviderAction("notes.put", Acts.Idempotently)]
+                public Task<Result<Unit>> PutAsync(AcmeNote note, CancellationToken ct) =>
+                    acme.SendAsync<Unit>(ProviderRequest.Put($"notes/{Uri.EscapeDataString(note.Id)}", note), ct);
+            }
+
+            internal sealed record AcmePart(string Number);
+
+            internal sealed record AcmePrompt(string Text);
+
+            internal sealed record AcmeDelta(string Text);
+
+            internal sealed record AcmeNote(string Id, string Text);
+
+            [StandIn(typeof(AcmeApi))]
+            internal sealed class AcmeStandIn : IAcmeApiStandIn
+            {
+                public StandInAnswer Find(StandInRequest request) => StandInAnswer.Json(HttpStatusCode.OK, new AcmePart("1"));
+
+                public StandInAnswer Reply(StandInRequest request) => StandInAnswer.Events("{\"text\":\"Hi\"}");
+
+                public StandInAnswer<Unit> Put(StandInRequest request) => Unit.Value;
+            }
+            """);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_test_projects_provider_is_held_to_nothing()
+    {
+        var output = await Compile(Zip, role: "Test");
+
+        Assert.DoesNotContain(output.Errors, e => e.Id is "LEVEE205" or "LEVEE206" or "LEVEE207");
+    }
+
+    [Theory]
+    [InlineData("Dev = DevUses.Sandbox")]
+    [InlineData("Dev = DevUses.Local")]
+    [InlineData("Dev = DevUses.Off")]
+    [InlineData("Dev = DevUses.Real, Because = \"Acme's sandbox values every address the same\"")]
+    public async Task A_provider_that_says_another_way_needs_no_stand_in(string way)
+    {
+        var output = await Compile(Zip.Replace("[Provider(\"zip_lookup\")]", $"[Provider(\"zip_lookup\", {way})]", StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
+    }
+
+    private const string Pixel = """
+        [Provider("acme_pixel", Dev = DevUses.Drop)]
+        internal sealed class AcmePixelApi(ProviderClient<AcmePixelApi> pixel)
+        {
+            [ProviderAction("visits.track", Acts.Idempotently)]
+            public Task<Result<Unit>> TrackAsync(AcmeVisit visit, CancellationToken ct) =>
+                pixel.SendAsync<Unit>(ProviderRequest.Put($"visits/{Uri.EscapeDataString(visit.Id)}", visit), ct);
+            {0}
+        }
+
+        internal sealed record AcmeVisit(string Id, string Page);
+
+        internal sealed record AcmeVisits(int Count);
+        """;
+
+    [Fact]
+    public async Task A_dropped_provider_whose_every_action_answers_nothing_builds()
+    {
+        var output = await Compile(Pixel.Replace("{0}", "", StringComparison.Ordinal));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task A_dropped_provider_with_an_action_that_answers_fails_the_build()
+    {
+        var output = await Compile(Pixel.Replace("{0}", """
+            [ProviderAction("visits.count", Acts.Reads)]
+            public Task<Result<AcmeVisits>> CountAsync(CancellationToken ct) => pixel.SendAsync<AcmeVisits>(ProviderRequest.Get("visits/count"), ct);
+            """, StringComparison.Ordinal));
+
+        var refused = Assert.Single(output.Errors);
+        Assert.Equal("LEVEE206", refused.Id);
+        Assert.Contains("its action CountAsync answers AcmeVisits", refused.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_dropped_providers_sdk_call_fails_the_build()
+    {
+        var output = await Compile(Pixel.Replace("{0}", """
+            [ProviderAction("visits.flush", Acts.Idempotently)]
+            public Task<Result<Unit>> FlushAsync(CancellationToken ct) => pixel.SendAsync<Unit>(async t => { await Task.Yield(); return Unit.Value; }, ct);
+            """, StringComparison.Ordinal));
+
+        Assert.Contains("is sent through its vendor's SDK", Assert.Single(output.Errors, e => e.Id == "LEVEE206").GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Dev = DevUses.Real")]
+    [InlineData("Dev = DevUses.Real, Because = \" \"")]
+    public async Task Development_reaching_the_real_vendor_without_saying_why_fails_the_build(string way)
+    {
+        var output = await Compile(Zip.Replace("[Provider(\"zip_lookup\")]", $"[Provider(\"zip_lookup\", {way})]", StringComparison.Ordinal));
+
+        Assert.Equal("LEVEE207", Assert.Single(output.Errors).Id);
+    }
+}

@@ -102,7 +102,7 @@ internal static class AcmeArchiveCredential
 // begin-snippet: connection-client-credentials
 // Acme's ledger, through each tenant's own client there: the token endpoint is the deployment's, which members are the
 // client's is declared once, and Levee has each connection's token, keeps it for that connection, and has it again.
-[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeTenantLedgerApi(ProviderClient<AcmeTenantLedgerApi> ledger)
 {
     [ProviderAction("balances.find", Acts.Reads)]

@@ -47,7 +47,7 @@ public sealed class OutcomeTests
         using Levee;
         using Levee.Http;
         namespace App.Adapters;
-        [Provider("acme")]
+        [Provider("acme", Dev = DevUses.Sandbox)]
         internal sealed class AcmeApi(ProviderClient<AcmeApi> acme, Microsoft.Extensions.Logging.ILogger<AcmeApi> log)
         {
             [ProviderAction("parts.find", Acts.Reads)]

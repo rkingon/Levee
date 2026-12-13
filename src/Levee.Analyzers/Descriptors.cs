@@ -1011,6 +1011,25 @@ internal static class Descriptors
         "{0} is {1}, and its project's generated registration, which composes it, can't name it: it would never be asked, and nothing would say so. "
         + "Fix: declare it where the registration reaches it, internal sealed class {2} in the project's namespace, or nested only in internal or public types that aren't generic");
 
+    public static readonly DiagnosticDescriptor DevUndeclared = Rule(
+        "LEVEE205", "A provider declares what it uses in dev",
+        "{0} ([Provider(\"{1}\")]) {2}, and no stand-in in this project answers it: in Development its sends would have nothing to answer them, and a handler would grow an if (IsDevelopment()). "
+        + "Fix: declare one of the six: a stand-in beside it (the default), [StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn, a member per action; "
+        + "[Provider(\"{1}\", Dev = DevUses.Sandbox)], the vendor's test environment its Development settings point at; Dev = DevUses.Local, an emulator the dev stack runs; "
+        + "Dev = DevUses.Off, every action failing as the vendor down; Dev = DevUses.Drop, every action answering nothing and sent nowhere; "
+        + "or Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\"",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor DropAnswers = Rule(
+        "LEVEE206", "Drop is for a provider that answers nothing",
+        "{0} is dropped in Development (Dev = DevUses.Drop), and its action {1} {2}: dropped, it answers its caller as sent with nothing the caller can read, where Off would have failed it. "
+        + "Fix: answer it with a stand-in instead, [StandIn(typeof({0}))] internal sealed class {0}StandIn : I{0}StandIn; or fail every action as the vendor down, Dev = DevUses.Off");
+
+    public static readonly DiagnosticDescriptor RealUnexplained = Rule(
+        "LEVEE207", "Development reaching the real vendor says why",
+        "{0} reaches the real vendor in Development (Dev = DevUses.Real) without saying why: a stand-in, the vendor's sandbox or an emulator is what Development uses, and the exception is seen by a reader, the model and a PR's diff only where it's explained. "
+        + "Fix: [Provider(\"{1}\", Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\")]");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1035,5 +1054,6 @@ internal static class Descriptors
         "LEVEE185", "LEVEE186",
         "LEVEE188",
         "LEVEE196", "LEVEE197", "LEVEE198",
+        "LEVEE205", "LEVEE206", "LEVEE207",
     ];
 }

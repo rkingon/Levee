@@ -26,6 +26,12 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
     /// </summary>
     public bool Grant { get; init; }
 
+    /// <summary>What its typed client declares it uses in Development (<see cref="ProviderAttribute.Dev"/>); 0 where it declares nothing.</summary>
+    public DevUses Dev { get; init; }
+
+    /// <summary>The provider a token endpoint's registration is had for: its token is answered in Development as that provider is.</summary>
+    public string? Owner { get; init; }
+
     public static ProviderRegistration Of<TClient>(ProviderOptions options)
         where TClient : class
     {
@@ -37,7 +43,7 @@ internal sealed record ProviderRegistration(Type Client, string Name, string Cli
             throw new InvalidOperationException($"{typeof(TClient).Name}'s [Provider] names no provider.");
         }
         ProviderActions<TClient>.Check();
-        return new(typeof(TClient), declared.Name, $"Levee.Http:{typeof(TClient).FullName}", options.Checked(declared.Name), WireOf(declared.Naming));
+        return new(typeof(TClient), declared.Name, $"Levee.Http:{typeof(TClient).FullName}", options.Checked(declared.Name), WireOf(declared.Naming)) { Dev = declared.Dev };
     }
 
     /// <summary>

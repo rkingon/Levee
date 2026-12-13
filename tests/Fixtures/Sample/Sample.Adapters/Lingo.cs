@@ -34,6 +34,18 @@ internal sealed record LingoTranslation(string TranslatedText, string DetectedSo
 /// <summary>What the action reads of Lingo's refusal: its code. Lingo's text for people isn't the app's to repeat.</summary>
 internal sealed record LingoRefusal(string Code);
 
+/// <summary>
+/// Lingo in Development: a translation that says what it was asked into, so a translated note is told from its text, and
+/// the language Lingo doesn't translate into (<c>xx</c>) refused as Lingo refuses it.
+/// </summary>
+[StandIn(typeof(LingoApi))]
+internal sealed class LingoStandIn : ILingoApiStandIn
+{
+    public StandInAnswer Translate(StandInRequest request) => request.Body<LingoTranslate>() is var asked && asked.TargetLang == "xx"
+        ? Vendor.Refuses(HttpStatusCode.UnprocessableEntity, new LingoRefusal("unsupported_target"))
+        : StandInAnswer.Json(HttpStatusCode.OK, new LingoTranslation($"[{asked.TargetLang}] {asked.Text}", "en"));
+}
+
 /// <summary>Translations by Lingo, its answer mapped into the app's own note text.</summary>
 [Adapter("lingo")]
 internal sealed class LingoTranslations(LingoApi lingo) : ITranslations

@@ -3360,7 +3360,7 @@ Right: the provider registered with the users' grants, and the action sending th
 <!-- snippet: consent-client -->
 ```csharp
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
-[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
 internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
@@ -3908,4 +3908,118 @@ operation of each Contracts project a Host part sends is one the Host's root ser
 
 <!-- Right: and the module composed, from the project declaring the app's context where it has tables, else the root -->
 <ProjectReference Include="../Acme.Billing.Adapters/Acme.Billing.Adapters.csproj" />
+```
+
+## LEVEE205: A provider declares what it uses in dev
+
+Every app ends up needing its vendors answered on a developer's machine, and the shape it converges on without a rule is
+a branch in the handler (`if (IsDevelopment())`, an `enabled` flag) that production never runs and a reader has to find.
+So a provider says on its declaration what its sends reach in Development: a stand-in its adapter declares beside it, the
+default, whose interface Levee generates from the actions (an action without an answer doesn't build); or one of five
+other ways, each seen where the provider is declared and by the architecture model
+([In development](providers.md#in-development)).
+
+The rule reads each `[Provider]` of a project that ships: with `Dev` unset (or `DevUses.StandIn`), the project declares
+a `[StandIn(typeof(TheProvider))]` class with no scenario. A provider whose every action is a declared delivery is
+answered by its captures, and needs none.
+
+Wrong: nothing says what answers it in Development.
+
+<!-- snippet: levee205-wrong -->
+```csharp
+// Wrong: nothing says what answers it in Development, so a handler grows an if (IsDevelopment()) around it.
+[Provider("zip_lookup")]
+internal sealed class ZipApi(ProviderClient<ZipApi> zips)
+{
+    [ProviderAction("zips.find", Acts.Reads)]
+    public Task<Result<ZipPlace>> FindAsync(string zip, CancellationToken ct) =>
+        zips.SendAsync<ZipPlace>(ProviderRequest.Get($"zips/{Uri.EscapeDataString(zip)}"), ct);
+}
+```
+<!-- end-snippet -->
+
+Right: a stand-in beside it, each action answered as the vendor would answer it.
+
+<!-- snippet: provider-standin -->
+```csharp
+// Acme in Development: each action answered as Acme would answer it, back through the provider's pipeline (its retries,
+// records and logs), so no handler asks which environment it's in.
+[StandIn(typeof(AcmeApi))]
+internal sealed class AcmeStandIn : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => request.Path switch
+    {
+        "rates/000" => Vendor.NotFound(),
+        var path => new AcmeRate(path["rates/".Length..], 4.95m),
+    };
+}
+
+// Another answer a run chooses, with no code changed: dotnet levee dev --scenario acme=rate_limited.
+[StandIn(typeof(AcmeApi), Scenario = "rate_limited")]
+internal sealed class AcmeRateLimited : IAcmeApiStandIn
+{
+    public StandInAnswer<AcmeRate> Rate(StandInRequest request) => Vendor.RateLimited(TimeSpan.FromSeconds(30));
+}
+```
+<!-- end-snippet -->
+
+## LEVEE206: Drop is for a provider that answers nothing
+
+`DevUses.Drop` answers every action as sent and sends nothing: right for a pixel or a beacon, whose caller reads nothing
+back. An action that answers a record would hand its caller a success with nothing in it, which is neither what the
+vendor does nor what an outage does; and an SDK reads its answer itself, so no answer Levee makes up is one it's held to.
+`DevUses.Off` and `Drop` promise opposite things to the caller (one fails, one succeeds), so which one a provider takes
+is its declaration's to say, and `Drop` only where nothing is read.
+
+The rule reads every action of a provider declaring `Dev = DevUses.Drop`: each answers `Unit`, and none is sent through
+its vendor's SDK.
+
+Wrong: a dropped provider with an action that answers a count.
+
+<!-- snippet: levee206-wrong -->
+```csharp
+// Wrong: dropped, the count answers its caller as sent, with no count to read.
+[Provider("acme_pixel", Dev = DevUses.Drop)]
+internal sealed class AcmePixelApi(ProviderClient<AcmePixelApi> pixel)
+{
+    [ProviderAction("visits.track", Acts.Idempotently)]
+    public Task<Result<Unit>> TrackAsync(AcmeVisit visit, CancellationToken ct) =>
+        pixel.SendAsync<Unit>(ProviderRequest.Put($"visits/{Uri.EscapeDataString(visit.Id)}", visit), ct);
+
+    [ProviderAction("visits.count", Acts.Reads)]
+    public Task<Result<AcmeVisits>> CountAsync(CancellationToken ct) =>
+        pixel.SendAsync<AcmeVisits>(ProviderRequest.Get("visits/count"), ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the reads answered by a stand-in ([LEVEE205](#levee205-a-provider-declares-what-it-uses-in-dev)), or every action
+failed as the vendor down, `Dev = DevUses.Off`.
+
+## LEVEE207: Development reaching the real vendor says why
+
+Development stands in for what the app doesn't own; reaching the vendor itself with a developer's credential is the
+exception (a valuation no sandbox models, a lookup a recording can't cover), and an exception nobody explained is one
+nobody can judge or retire. So `DevUses.Real` carries its reason, seen where the provider is declared, in the model and
+in a PR's diff.
+
+Wrong: Development reaches the vendor itself, and nothing says why.
+
+<!-- snippet: levee207-wrong -->
+```csharp
+// Wrong: Development reaches the vendor itself, and nothing says why no stand-in, sandbox or emulator would do.
+[Provider("acme_values", Dev = DevUses.Real)]
+internal sealed class AcmeValuesApi(ProviderClient<AcmeValuesApi> values)
+{
+    [ProviderAction("values.estimate", Acts.Reads)]
+    public Task<Result<AcmeEstimate>> EstimateAsync(string address, CancellationToken ct) =>
+        values.SendAsync<AcmeEstimate>(ProviderRequest.Get("estimates").WithQuery("address", address), ct);
+}
+```
+<!-- end-snippet -->
+
+Right: the reason beside it.
+
+```csharp
+[Provider("acme_values", Dev = DevUses.Real, Because = "Acme's sandbox values every address the same, and a valuation is what's being tried")]
 ```

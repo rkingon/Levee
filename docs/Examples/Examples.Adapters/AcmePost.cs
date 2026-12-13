@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Examples.Adapters;
 
-[Provider("acme_post", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_post", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmePostApi(ProviderClient<AcmePostApi> acme)
 {
     // begin-snippet: provider-once

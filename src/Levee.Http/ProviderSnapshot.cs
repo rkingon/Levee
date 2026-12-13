@@ -56,6 +56,15 @@ internal sealed class ProviderSnapshot(HttpMethod method, Uri target, Uri origin
     /// <summary>Whether its answer is streamed as server-sent events, which it asks for.</summary>
     public bool Streamed { get; set; }
 
+    /// <summary>Its body as sent, written once; null for none.</summary>
+    public ProviderBody? Body => body;
+
+    /// <summary>The record the action handed its request as its body, before it was written; null for none, and for a taken request.</summary>
+    public object? Typed { get; set; }
+
+    /// <summary>The type <see cref="Typed"/> was handed as.</summary>
+    public Type? TypedType { get; set; }
+
     /// <summary>The message the typed client hands its <c>HttpClient</c>, which the provider's handlers send a copy of per attempt.</summary>
     public HttpRequestMessage Message()
     {
