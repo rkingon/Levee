@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Levee.EntityFrameworkCore;
 
 [Brief("Rows belonging above the tenant (an organization's members, read by each of its projects)",
-    Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\", \"uuid\"); the partitions' table, after its own policy, EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
+    Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\"); the partitions' table, after its own policy, EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
     Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
     Doc = "docs/postgres.md#Setup, as the owner")]
 [Brief("Rows the platform decides for a partition (its plan, its limits), which the partition only reads",
@@ -35,18 +35,17 @@ public static class LeveeMigrationBuilderExtensions
     }
 
     /// <summary>In the migration that creates <paramref name="table"/>: see <see cref="LeveeSchema.Isolation"/>.</summary>
-    public static MigrationBuilder EnableScopeIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
-        string schema = "public")
+    public static MigrationBuilder EnableScopeIsolation(this MigrationBuilder migrationBuilder, string table, string column, string schema = "public")
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
-        migrationBuilder.Sql(LeveeSchema.Isolation(table, column, columnType, schema));
+        migrationBuilder.Sql(LeveeSchema.Isolation(table, column, schema));
         return migrationBuilder;
     }
 
     /// <summary>
     /// Every table the migration's own target model declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>,
-    /// a module's mapping or the app's): row-level security on its declared column, as <see cref="EnableScopeIsolation(MigrationBuilder, string, string, string, string)"/>
-    /// writes it but a Guid's, compared as its own text with the scope's, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration
+    /// a module's mapping or the app's): row-level security on its declared column, as <see cref="EnableScopeIsolation(MigrationBuilder, string, string, string)"/>
+    /// writes it, its policy replaced where it had one. Read from the model EF wrote beside the migration, so a migration
     /// replayed later installs what was declared when it was written. <c>migrationBuilder.EnableDeclaredIsolation(TargetModel)</c>,
     /// in the migration that adds such a table or changes its declaration.
     /// </summary>
@@ -70,11 +69,10 @@ public static class LeveeMigrationBuilderExtensions
     /// <see cref="LeveeSchema.PartitionIsolation"/>: <paramref name="table"/> shared by every subscope of the partition its
     /// <paramref name="column"/> names (a tenant's connections, read in its live and test modes alike).
     /// </summary>
-    public static MigrationBuilder EnableScopePartitionIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
-        string schema = "public")
+    public static MigrationBuilder EnableScopePartitionIsolation(this MigrationBuilder migrationBuilder, string table, string column, string schema = "public")
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
-        migrationBuilder.Sql(LeveeSchema.PartitionIsolation(table, column, columnType, schema));
+        migrationBuilder.Sql(LeveeSchema.PartitionIsolation(table, column, schema));
         return migrationBuilder;
     }
 
@@ -82,11 +80,10 @@ public static class LeveeMigrationBuilderExtensions
     /// <see cref="LeveeSchema.PartitionReadOnly"/>: <paramref name="table"/> read by every subscope of the partition its
     /// <paramref name="column"/> names (a project's own row, its plan), written by the platform alone.
     /// </summary>
-    public static MigrationBuilder EnableScopePartitionReadOnly(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
-        string schema = "public")
+    public static MigrationBuilder EnableScopePartitionReadOnly(this MigrationBuilder migrationBuilder, string table, string column, string schema = "public")
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
-        migrationBuilder.Sql(LeveeSchema.PartitionReadOnly(table, column, columnType, schema));
+        migrationBuilder.Sql(LeveeSchema.PartitionReadOnly(table, column, schema));
         return migrationBuilder;
     }
 
@@ -94,11 +91,10 @@ public static class LeveeMigrationBuilderExtensions
     /// <see cref="LeveeSchema.ParentIsolation"/>: <paramref name="table"/> a parent's own rows (an organization's members),
     /// read by every partition whose parent <paramref name="column"/> names, written by the platform alone.
     /// </summary>
-    public static MigrationBuilder EnableScopeParentIsolation(this MigrationBuilder migrationBuilder, string table, string column, string columnType = "text",
-        string schema = "public")
+    public static MigrationBuilder EnableScopeParentIsolation(this MigrationBuilder migrationBuilder, string table, string column, string schema = "public")
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
-        migrationBuilder.Sql(LeveeSchema.ParentIsolation(table, column, columnType, schema));
+        migrationBuilder.Sql(LeveeSchema.ParentIsolation(table, column, schema));
         return migrationBuilder;
     }
 

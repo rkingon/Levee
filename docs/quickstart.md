@@ -85,7 +85,7 @@ The database's SQL, printed for its owner to run; none of these connects to a da
 <!-- runs: quickstart -->
 ```sh
 dotnet levee db schema --jobs                     # the owner's DDL: Levee's functions and audit, Oxbow's tables
-dotnet levee db isolate notes tenant_id --type uuid
+dotnet levee db isolate notes tenant_id
 dotnet levee db share plans                       # a table every scope reads, only platform operations write
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope
 dotnet levee db grants app_role --jobs-role jobs_role   # the runtime role's grants, enqueuing alone; the jobs role's

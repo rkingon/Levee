@@ -611,6 +611,12 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
+### Child scope loose
+
+```text wrap
+…, where …'s … are kept, is keyed to … over a scope column its key compares as one value where the policies see two (…): a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. Fix: in a migration, the scope column of both tables text or varchar under a deterministic collation (alter table "…" alter column "<YourScopeColumn>" type text collate "default", and …'s alike), or a uuid or an integer.
+```
+
 ### Child unkeyed
 
 ```text wrap
@@ -645,6 +651,18 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### Keys inexact
+
+```text wrap
+Levee's isolation on what the app's role reaches doesn't compare its key exactly: …. One installed before 0.15.0 casts the key to its column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a case-insensitive collation takes as one) reaches another tenant's rows. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that migration, which takes its place: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>") (or EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).
+```
+
+### Keys not installed
+
+```text wrap
+…'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
 ```
 
 ### No connection

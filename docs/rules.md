@@ -3857,6 +3857,38 @@ Only what's provably short is judged: a web referencing one catalog sends all of
 `AddPlatform(services, catalog)`) isn't followed, in either project: the web passing its `LeveeWebCatalog.Catalog` there
 is the shape. A Client project (another service, a CLI) is typed by its Contracts project's catalog as before.
 
+## LEVEE189: An isolation's schema is named
+
+Every isolation compares its key with the owner column's own text, byte for byte, whatever the column's type: cast to
+the type, or compared under the column's collation, `01` and `1`, a uuid upper case or in braces, or text a
+case-insensitive collation takes as one would each reach the same tenant's rows. So the installers take no column type
+any more, and the place it had, third, is the schema Levee's functions are in. A call written before 0.15.0 still
+compiles, and names a schema that isn't Levee's: its migration fails as it runs, or, replayed on a database where such a
+schema exists, reads another installation's functions. So a schema given to `EnableScopeIsolation`,
+`EnableScopePartitionIsolation`, `EnableScopePartitionReadOnly`, `EnableScopeParentIsolation` or the `LeveeSchema`
+methods they print is given by name.
+
+Wrong:
+
+<!-- snippet: levee189-wrong -->
+```csharp
+// The column's type, as it was written before 0.15.0: the third place is now the schema Levee's functions are in.
+migrationBuilder.EnableScopeIsolation("invoices", "TenantId", "uuid");
+```
+<!-- end-snippet -->
+
+Right, a uuid's column or a string's alike:
+
+<!-- snippet: scope-isolation -->
+```csharp
+migrationBuilder.EnableScopeIsolation("notes", "Tenant"); // a tenant's operations see and write only its rows
+```
+<!-- end-snippet -->
+
+A schema of Levee's own is named, `EnableScopeIsolation("billing.invoices", "tenant_id", schema: "billing")`. The
+column itself is a key's: text or varchar, a uuid, or an integer; the installer refuses another type, whose text isn't
+one spelling of each value ([Postgres & RLS](postgres.md#setup-as-the-owner)).
+
 ## LEVEE196: A Host maps each Host part it references
 
 A module's Host part holds what only a Host may serve: its pages, the callbacks a provider or a browser comes back to,

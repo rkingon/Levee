@@ -113,7 +113,7 @@ public static partial class LeveeSchema
             -- How the row's table is isolated, proven from its policy as Levee's installers write it (InboundRootIsolation's proof):
             -- forced row-level security, one policy alone, levee_scope, for every command, permissive, to public, depending on
             -- levee_platform(), levee_scope() and one column of its own table and nothing else, its predicate exactly one that
-            -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column and its type. Never as a caller says:
+            -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column. Never as a caller says:
             -- true where every subscope of a partition shares the table's rows.
             create or replace function {{schema}}.levee_oauth_grant_kind(p_schema text, p_table text) returns boolean language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp set quote_all_identifiers = off
@@ -123,9 +123,8 @@ public static partial class LeveeSchema
               declare v_using text;
               declare v_column text;
               declare v_type text;
-              declare v_owners text[];
+              declare v_owner text;
               declare v_scope text;
-              declare v_scopes text[];
               begin
                 select p.oid, pg_catalog.pg_get_expr(p.polqual, p.polrelid) into v_policy, v_using
                   from pg_catalog.pg_policy p join pg_catalog.pg_class c on c.oid = p.polrelid
@@ -145,16 +144,11 @@ public static partial class LeveeSchema
                         where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = v_policy and d.refclassid = 'pg_catalog.pg_class'::regclass
                           and d.refobjsubid > 0 having count(distinct d.refobjsubid) = 1);
                 end if;
-                if v_column is not null then
-                  v_owners := case when v_type like 'character varying%' then array[v_column, '(' || v_column || ')::text'] else array[v_column] end;
-                  -- EnableDeclaredIsolation's for a uuid owner, its own text compared with the scope's: the whole scope's alone.
-                  if v_type = 'uuid' and v_using = '(levee_platform() OR ((' || v_column || $s$)::text = NULLIF(levee_scope(), ''::text)))$s$ then
-                    return false;
-                  end if;
-                  foreach v_scope in array array[$s$NULLIF(levee_scope(), ''::text)$s$, $s$NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)$s$] loop
-                    v_scopes := array[v_scope, '((' || v_scope || ')::character varying)::text']
-                      || case when v_type <> 'text' and v_type not like 'character varying%' then array['(' || v_scope || ')::' || v_type] else array[]::text[] end;
-                    if v_using in (select '(levee_platform() OR (' || o || ' = ' || c || '))' from unnest(v_owners) o cross join unnest(v_scopes) c) then
+                if v_column is not null and split_part(v_type, '(', 1) in ({{KeyTypeList}}) then
+                  -- The key compared with the owner's own text, byte for byte, as LeveeSchema.Keyed writes it.
+                  v_owner := case when v_type = 'text' then v_column else '(' || v_column || ')::text' end;
+                  foreach v_scope in array array['levee_scope()', $s$split_part(levee_scope(), ':'::text, 1)$s$] loop
+                    if v_using = '(levee_platform() OR (' || v_owner || $s$ = (NULLIF($s$ || v_scope || $s$, ''::text) COLLATE "C")))$s$ then
                       return v_scope like '%split\_part(%';
                     end if;
                   end loop;

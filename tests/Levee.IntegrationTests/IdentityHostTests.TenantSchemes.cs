@@ -263,11 +263,11 @@ public sealed partial class IdentityHostTests
         Supply(alias, provider, confidential: true);
         await using var app = await HostAsync(db, TenantNamed, context: SignOnContext, services: Reaching(keys, provider));
         await KeepInAsync(app, "1", id, provider.Authority, "tenant-ones");
-        // An integer owner: its policy compares the scope as an integer, where "01" is 1.
+        // An integer owner, which Postgres reads "01" as 1 in.
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
             drop policy levee_scope on {SignOnDb.Table};
             alter table {SignOnDb.Table} alter column tenant type integer using tenant::integer;
-            {LeveeSchema.Isolation(SignOnDb.Table, "tenant", "integer")}
+            {LeveeSchema.Isolation(SignOnDb.Table, "tenant")}
             """);
 
         using var fromAlias = await CalledBackFromAsync(app, provider, alias);
@@ -289,7 +289,7 @@ public sealed partial class IdentityHostTests
         Supply(alias, provider, confidential: true);
         await using var app = await HostAsync(db, TenantNamed, context: SignOnContext, services: Reaching(keys, provider));
         await KeepInAsync(app, tenant, id, provider.Authority, "the-tenants");
-        // A collation ignoring punctuation: its policy finds the row for either spelling.
+        // A collation ignoring punctuation, under which the column takes either spelling as the same.
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
             create collation if not exists levee_test_loose (provider = icu, locale = 'und-u-ka-shifted', deterministic = false);
             drop policy levee_scope on {SignOnDb.Table};

@@ -1043,6 +1043,12 @@ AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters t
 … types a client by …'s operations alone, in a shared Web project that references … too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)
 ```
 
+## LEVEE189: An isolation's schema is named
+
+```text wrap
+… is given … third, by position, where it takes the schema Levee's functions are in: before 0.15.0 that place was the column's type, so a call written then names a schema that isn't Levee's, and its migration fails as it runs. Every key is now compared as its column's own text, whatever its type. Fix: drop it, …("<your_table>", "<YourScopeColumn>"); a schema of Levee's own is named, …("<your_table>", "<YourScopeColumn>", schema: "<your_schema>")
+```
+
 ## LEVEE196: A Host maps each Host part it references
 
 ```text wrap

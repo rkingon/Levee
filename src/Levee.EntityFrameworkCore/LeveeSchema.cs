@@ -73,7 +73,7 @@ public static partial class LeveeSchema
     /// partition's kept reads are under (0.0.1-alpha.6.1), the parent above each partition (0.0.1-alpha.6.3), and, in 0.0.1-alpha.6.6,
     /// a caller held to a parent, its reads at the parent's level and its claims across the parent's partitions, and each job's
     /// end with the job a billed send was made in, in 0.0.1-alpha.6.7 a vendor's deliveries, kept before they're
-    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, a quota's count by a member's keyed value, and the OAuth clients registered in each scope, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.12.0 the platform's grants of staff. Part of <see cref="Create"/>, and run alone by
+    /// acknowledged, in 0.0.1-alpha.6.9 a delivery bound to the platform, and in 0.8.0 who belongs to each partition, the API keys issued in each scope, and the invitations to each partition, in 0.9.0 each quota's count, a billed send's writers counted in no read's generation, and the markers of effects done once, and in 0.10.0 the origin of a billed send's tenant endpoint, who belongs to each parent and the invitations to it, a drain's rejected events asked for again, a quota's count by a member's keyed value, and the OAuth clients registered in each scope, and in 0.11.0 each connection's OAuth grant for a vendor and the secret a vendor's idempotency key is made under, and in 0.12.0 the platform's grants of staff, and in 0.15.0 each of Levee's isolation policies on an app's table comparing its key exactly. Part of <see cref="Create"/>, and run alone by
     /// the owner to bring an earlier installation up to date (<see cref="LeveeMigrationBuilderExtensions.UpgradeLeveeSchema"/>). Safe to run again, so a
     /// migration history that has both makes them once.
     /// </summary>
@@ -82,7 +82,7 @@ public static partial class LeveeSchema
         Identifier(schema, nameof(schema));
         // Membership first, since it defines levee_scope() as every later part reads it; parents before what reads a
         // transaction's parent (idempotency keys, generations); the once markers before what a job's end reads of them.
-        return Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + RegisteredClients(schema) + "\n" + Joins(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema);
+        return Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + RegisteredClients(schema) + "\n" + Joins(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema);
     }
 
     /// <summary>
@@ -267,11 +267,12 @@ public static partial class LeveeSchema
 
     /// <summary>
     /// Row-level security on <paramref name="table"/>: an operation sees and writes only rows whose <paramref name="column"/> is
-    /// its scope; a platform operation, every row. Forced, so even the table's owner is held to it. <paramref name="schema"/>
-    /// is where Levee's functions are. A parent's rows, read by its partitions: <see cref="ParentIsolation"/>.
+    /// its scope, spelled exactly as the column's own text (<see cref="Keyed"/>); a platform operation, every row. Forced, so
+    /// even the table's owner is held to it. <paramref name="schema"/> is where Levee's functions are. Run on a table under
+    /// another of Levee's isolations it takes their place, and kept reads move on. A parent's rows, read by its partitions:
+    /// <see cref="ParentIsolation"/>.
     /// </summary>
-    public static string Isolation(string table, string column, string columnType = "text", string schema = "public") =>
-        Isolated(table, column, columnType, schema, "select, insert, update, delete");
+    public static string Isolation(string table, string column, string schema = "public") => Isolated(table, column, schema, partition: false);
 
     /// <summary>
     /// Row-level security on <paramref name="table"/> by the scope's partition: an operation sees and writes only rows whose
@@ -279,24 +280,18 @@ public static partial class LeveeSchema
     /// has none), so every subscope of one partition (a tenant's live and test modes) shares the rows; a platform operation,
     /// every row. Forced, as <see cref="Isolation"/> is, and checked as the app starts as any policy is.
     /// </summary>
-    public static string PartitionIsolation(string table, string column, string columnType = "text", string schema = "public") =>
-        Isolated(table, column, columnType, schema, "select, insert, update, delete", partition: true);
-
-    /// <summary><see cref="Isolation"/>, a column that isn't text compared as its own text with the scope's: what a declared table is given.</summary>
-    internal static string ExactIsolation(string table, string column, string columnType, string schema = "public") =>
-        Isolated(table, column, columnType, schema, "select, insert, update, delete", exact: true);
+    public static string PartitionIsolation(string table, string column, string schema = "public") => Isolated(table, column, schema, partition: true);
 
     /// <summary>
     /// Each table <paramref name="model"/> declares one scope's (<see cref="LeveeIsolationExtensions.HasScopeIsolation"/>) given
-    /// <see cref="Isolation"/> on its declared column, a Guid's compared as its own text with the scope's, in place of any
-    /// isolation of Levee's it had (a policy of the app's own refuses it), so running it again changes nothing, a later
-    /// model's column takes over, and cached reads move on.
+    /// <see cref="Isolation"/> on its declared column, in place of any isolation of Levee's it had (a policy of the app's own
+    /// refuses it), so running it again changes nothing, a later model's column takes over, and cached reads move on.
     /// </summary>
     internal static string DeclaredIsolation(Microsoft.EntityFrameworkCore.Metadata.IReadOnlyModel model, string schema = "public")
     {
         Identifier(schema, nameof(schema));
         var sql = new System.Text.StringBuilder();
-        foreach (var (_, table, column, columnType) in EntityFrameworkCore.DeclaredIsolation.Of(model))
+        foreach (var (_, table, column, _) in EntityFrameworkCore.DeclaredIsolation.Of(model))
         {
             var literal = Relation(table, nameof(table)).Replace("'", "''", StringComparison.Ordinal);
             sql.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $$"""
@@ -312,29 +307,70 @@ public static partial class LeveeSchema
                       using hint = 'Drop them first: a table its mapping declares one scope''s has Levee''s policy alone.';
                   end if;
                 end $levee$;
-                """).AppendLine(ExactIsolation(table, column, columnType, schema)).AppendLine(ReadsMoveOn(schema));
+                """).AppendLine(Isolation(table, column, schema));
         }
         return sql.ToString();
     }
 
-    /// <param name="exact">
-    /// The column's own text compared with the scope's, where its type isn't text: a key is a string, and cast to the
-    /// column's type two spellings of it (a Guid's case, its braces) would read and write the same rows.
-    /// </param>
-    private static string Isolated(string table, string column, string columnType, string schema, string privileges, bool partition = false, bool exact = false)
+    /// <summary>The types a scope, partition or parent key is held in: those whose own text is one spelling of each value.</summary>
+    internal static string[] KeyTypes => ["text", "character varying", "uuid", "smallint", "integer", "bigint"];
+
+    /// <summary><see cref="KeyTypes"/> as SQL's list of literals.</summary>
+    private static string KeyTypeList => string.Join(", ", KeyTypes.Select(t => $"'{t}'"));
+
+    /// <summary>
+    /// <paramref name="column"/> owns the rows <paramref name="key"/> names: the column's own text compared with the key, byte
+    /// for byte. Cast to the column's type, or compared under its collation, two spellings of one key ('01' and '1', a
+    /// uuid's case or braces, text a case-insensitive collation takes as one) would reach the same rows. Postgres prints it
+    /// as <see cref="InboundRootIsolation"/> reads it back.
+    /// </summary>
+    internal static string Keyed(string column, string key) =>
+        $"({column})::text operator(pg_catalog.=) nullif({key}, '') collate pg_catalog.\"C\"";
+
+    /// <summary>The scope's partition, as every partition's policy reads it.</summary>
+    private static string PartitionOf(string schema) => $"split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1)";
+
+    private static string Isolated(string table, string column, string schema, bool partition)
     {
         Identifier(schema, nameof(schema));
-        table = Relation(table, nameof(table));
-        column = Quoted(column, nameof(column));
-        var scope = partition ? $"split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1)" : $"{schema}.levee_scope()";
-        var owns = exact && columnType != "text" ? $"{column}::text = nullif({scope}, '')" : $"{column} = nullif({scope}, '')::{columnType}";
+        var relation = Relation(table, nameof(table));
+        var quoted = Quoted(column, nameof(column));
+        var owns = Keyed(quoted, partition ? PartitionOf(schema) : $"{schema}.levee_scope()");
         return $"""
-            alter table {table} enable row level security;
-            alter table {table} force row level security;
-            create policy levee_scope on {table}
+            {KeyColumnHeld(relation, column)}
+            alter table {relation} enable row level security;
+            alter table {relation} force row level security;
+            create policy levee_scope on {relation}
               using ({schema}.levee_platform() or {owns})
               with check ({schema}.levee_platform() or {owns});
-            {Admit(table, schema, privileges)}
+            {Admit(relation, schema, "select, insert, update, delete")}
+            {ReadsMoveOn(schema)}
+            """;
+    }
+
+    /// <summary>
+    /// Refuses a key column of a type outside <see cref="KeyTypes"/>, then drops Levee's own policies on the table, so the
+    /// installer's policy takes their place in the same statement.
+    /// </summary>
+    private static string KeyColumnHeld(string relation, string column)
+    {
+        var literal = relation.Replace("'", "''", StringComparison.Ordinal);
+        return $"""
+            do $levee$
+            declare v_table regclass := '{literal}'::regclass;
+            declare v_type text;
+            begin
+              select pg_catalog.format_type(a.atttypid, null) into v_type from pg_catalog.pg_attribute a
+                where a.attrelid = v_table and a.attname = '{column}' and a.attnum > 0 and not a.attisdropped;
+              if v_type is null then
+                raise exception '% has no column {column}', v_table;
+              end if;
+              if v_type not in ({KeyTypeList}) then
+                raise exception '%.{column} is %, which holds no key in one spelling', v_table, v_type
+                  using hint = 'Fix: a key column of text, varchar, uuid, smallint, integer or bigint: its own text is what the scope is compared with.';
+              end if;
+            {DropLevees("v_table")}
+            end $levee$;
             """;
     }
 
@@ -343,7 +379,9 @@ public static partial class LeveeSchema
     /// <paramref name="column"/>) to <paramref name="root"/>'s (<paramref name="rootKey"/>, <paramref name="column"/>), deleted
     /// with it, so a child under a root is always the root's scope and loads whenever it does. Beside the child table's own
     /// <see cref="Isolation"/> on <paramref name="column"/>, the same policy as its root's; both are checked as the app starts.
-    /// The root gets the unique key it needs once, however many child tables it holds.
+    /// The root gets the unique key it needs once, however many child tables it holds. The key compares the two scopes as
+    /// their column's type does, so both are a key's type (<see cref="KeyTypes"/>) under a deterministic collation: a
+    /// case-insensitive one would hold a child spelled <c>ACME</c> under a root of <c>acme</c>, which the policies keep apart.
     /// </summary>
     public static string ChildOf(string table, string key, string root, string rootKey, string column)
     {
@@ -355,7 +393,18 @@ public static partial class LeveeSchema
         Quoted(held, nameof(table));
         return $"""
             do $levee$
+            declare v_loose text;
             begin
+              select string_agg(a.attrelid::regclass::text || '.' || a.attname || ' (' || pg_catalog.format_type(a.atttypid, a.atttypmod)
+                  || coalesce(' collate ' || c.collname, '') || ')', ', ') into v_loose
+                from pg_catalog.pg_attribute a left join pg_catalog.pg_collation c on c.oid = a.attcollation
+                where a.attrelid in ('{child.Replace("'", "''", StringComparison.Ordinal)}'::regclass, '{parent.Replace("'", "''", StringComparison.Ordinal)}'::regclass)
+                  and a.attname = '{column}'
+                  and (pg_catalog.format_type(a.atttypid, null) not in ({KeyTypeList}) or not coalesce(c.collisdeterministic, true));
+              if v_loose is not null then
+                raise exception 'A child''s key to its root would take two spellings of a scope as one: %', v_loose
+                  using hint = 'Fix: the scope column of a child and its root is text or varchar under a deterministic collation (alter column ... type text collate "default"), or a uuid or integer.';
+              end if;
               if not exists (select 1 from pg_catalog.pg_constraint where conrelid = '{parent}'::regclass and conname = '{unique}') then
                 alter table {parent} add constraint "{unique}" unique ({of}, {scope});
               end if;
@@ -462,17 +511,14 @@ public static partial class LeveeSchema
     /// table under another of Levee's isolations it takes their place in the same statement; any policy that isn't Levee's is
     /// refused, since Postgres admits a row any one policy admits. Forced, and checked as the app starts as any policy is.
     /// </summary>
-    public static string PartitionReadOnly(string table, string column, string columnType = "text", string schema = "public")
+    public static string PartitionReadOnly(string table, string column, string schema = "public")
     {
         Identifier(schema, nameof(schema));
         var relation = Relation(table, nameof(table));
         var quoted = Quoted(column, nameof(column));
-        Identifier(columnType, nameof(columnType));
         var literal = relation.Replace("'", "''", StringComparison.Ordinal);
         return $"""
             do $levee$
-            declare v_table regclass := '{literal}'::regclass;
-            declare v_other text;
             begin
               -- A schema from before 0.12.0 founds a partition without looking at these rows, so one the platform seeded reads as
               -- untaken; levee_quota_take_across is what the same upgrade adds.
@@ -481,7 +527,12 @@ public static partial class LeveeSchema
                 raise exception 'Levee''s schema predates a partition''s read-only rows'
                   using hint = 'Fix: run LeveeSchema.Upgrade (UpgradeLeveeSchema in a migration) as the owner first.';
               end if;
-            {DropLevees("v_table")}
+            end $levee$;
+            {KeyColumnHeld(relation, column)}
+            do $levee$
+            declare v_table regclass := '{literal}'::regclass;
+            declare v_other text;
+            begin
               select string_agg(p.polname::text, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
               if v_other is not null then
                 raise exception '% has policies of its own (%), and Postgres admits a row any one of them admits', v_table, v_other
@@ -491,7 +542,7 @@ public static partial class LeveeSchema
             alter table {relation} enable row level security;
             alter table {relation} force row level security;
             create policy levee_partition_read on {relation} for select
-              using ({schema}.levee_platform() or {quoted} = nullif(split_part({schema}.levee_scope(), '{WorkScope.PartitionSeparator}', 1), '')::{columnType});
+              using ({schema}.levee_platform() or {Keyed(quoted, PartitionOf(schema))});
             create policy levee_partition_write on {relation} for all
               using ({schema}.levee_platform()) with check ({schema}.levee_platform());
             {Admit(relation, schema, "select, insert, update, delete")}

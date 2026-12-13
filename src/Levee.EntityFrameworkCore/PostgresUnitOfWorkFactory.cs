@@ -81,6 +81,36 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     private readonly IReadOnlyList<string> _grantProviders = [.. (grants ?? []).Select(g => g.Provider).Distinct(StringComparer.Ordinal)];
 
     /// <summary>
+    /// Every relation the app's role reaches, as <c>reached</c>: each the model maps (<c>{0}</c>), each it's granted in a schema it
+    /// may use but the tables of Levee's packages (<c>{1}</c>) and EF's history, and each a view among them reads.
+    /// </summary>
+    private const string Reached = """
+        with recursive mapped as (
+              select n, to_regclass(n)::oid as oid from unnest({0}) n
+              union
+              select c.oid::regclass::text, c.oid
+              from pg_catalog.pg_class c
+              join pg_catalog.pg_namespace s on s.oid = c.relnamespace
+              where c.relkind in ('r', 'p', 'v', 'm', 'f')
+                and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%' and has_schema_privilege(s.oid, 'usage')
+                and not (s.nspname || '.' || c.relname = any ({1})) and c.relname <> '__EFMigrationsHistory'
+                and not exists (select 1 from pg_catalog.pg_depend e where e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
+                and (has_table_privilege(c.oid, 'select') or has_table_privilege(c.oid, 'insert')
+                  or has_table_privilege(c.oid, 'update') or has_table_privilege(c.oid, 'delete')
+                  or has_any_column_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'insert')
+                  or has_any_column_privilege(c.oid, 'update'))
+            ), reached(oid) as (
+              select oid from mapped where oid is not null
+              union
+              select d.refobjid
+              from reached
+              join pg_catalog.pg_rewrite w on w.ev_class = reached.oid
+              join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_rewrite'::regclass and d.objid = w.oid
+                and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid <> reached.oid
+            )
+        """;
+
+    /// <summary>
     /// Row-level security holds everything the context reads and writes: a migration that forgot a policy, or a view that reads
     /// around one, would otherwise open its rows to every tenant, since the runtime role is granted every table.
     /// </summary>
@@ -119,30 +149,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         var theirs = owned.SelectMany(o => o.Names).ToArray();
         // Registered, Oxbow's tables are left to it however it names them; one that's open then is no unregistered Oxbow's.
         var unregistered = theirs.Length == 0 ? UnregisteredOxbow.Tables : [];
-        var open = await db.Database.SqlQuery<Unprotected>($"""
-            with recursive mapped as (
-              select n, to_regclass(n)::oid as oid from unnest({names}) n
-              union
-              select c.oid::regclass::text, c.oid
-              from pg_catalog.pg_class c
-              join pg_catalog.pg_namespace s on s.oid = c.relnamespace
-              where c.relkind in ('r', 'p', 'v', 'm', 'f')
-                and s.nspname <> 'information_schema' and s.nspname not like 'pg\_%' and has_schema_privilege(s.oid, 'usage')
-                and not (s.nspname || '.' || c.relname = any ({theirs})) and c.relname <> '__EFMigrationsHistory'
-                and not exists (select 1 from pg_catalog.pg_depend e where e.classid = 'pg_catalog.pg_class'::regclass and e.objid = c.oid and e.deptype = 'e')
-                and (has_table_privilege(c.oid, 'select') or has_table_privilege(c.oid, 'insert')
-                  or has_table_privilege(c.oid, 'update') or has_table_privilege(c.oid, 'delete')
-                  or has_any_column_privilege(c.oid, 'select') or has_any_column_privilege(c.oid, 'insert')
-                  or has_any_column_privilege(c.oid, 'update'))
-            ), reached(oid) as (
-              select oid from mapped where oid is not null
-              union
-              select d.refobjid
-              from reached
-              join pg_catalog.pg_rewrite w on w.ev_class = reached.oid
-              join pg_catalog.pg_depend d on d.classid = 'pg_catalog.pg_rewrite'::regclass and d.objid = w.oid
-                and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid <> reached.oid
-            )
+        var open = await db.Database.SqlQuery<Unprotected>(System.Runtime.CompilerServices.FormattableStringFactory.Create(Reached + """
             select n || ': doesn''t exist yet' as "Value", false as "Oxbow" from mapped where oid is null
             union all
             select c.oid::regclass::text || case c.relkind
@@ -150,7 +157,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 when 'm' then ': a materialized view, which row-level security can''t hold'
                 when 'f' then ': a foreign table, which row-level security can''t hold'
                 else ': no forced row-level security with a policy' end,
-              s.nspname || '.' || c.relname = any ({unregistered})
+              s.nspname || '.' || c.relname = any ({2})
             from reached
             join pg_catalog.pg_class c on c.oid = reached.oid
             join pg_catalog.pg_namespace s on s.oid = c.relnamespace
@@ -162,7 +169,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                                 where o.option_name = 'security_invoker' and o.option_value::boolean)
                 and (r.rolsuper or r.rolbypassrls))
               or c.relkind in ('m', 'f')
-            """).ToListAsync(ct);
+            """, names, theirs, unregistered)).ToListAsync(ct);
         static string List(IEnumerable<Unprotected> relations) =>
             string.Join("; ", relations.Select(t => t.Value.Replace("\"", "", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
         var apps = open.Where(t => !t.Oxbow).ToArray();
@@ -181,6 +188,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             refusals.AddRange(await ChildScopesAsync(ct));
             refusals.AddRange(await AggregatesUnheldAsync(ct));
             refusals.AddRange(await DeclaredIsolationUnheldAsync(ct));
+            refusals.AddRange(await KeysInexactAsync(names, theirs, ct));
         }
         // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
         foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
@@ -232,6 +240,26 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             throw new InvalidOperationException(string.Join(" ", refusals));
         }
+    }
+
+    /// <summary>
+    /// Each of Levee's policies that compares a key, on what the app's role reaches, compares it exactly (<see cref="LeveeSchema.Keyed"/>):
+    /// one from before 0.15.0, or one changed since, would read a key spelled another way as the same.
+    /// </summary>
+    private async Task<List<string>> KeysInexactAsync(string[] names, string[] theirs, CancellationToken ct)
+    {
+        var keyed = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(Reached + """
+            select distinct c.oid::regclass::text as "Value" from reached
+            join pg_catalog.pg_class c on c.oid = reached.oid
+            where c.relkind in ('r', 'p') and not (c.oid = any (select r from unnest({2}) t, pg_catalog.to_regclass(t) r where r is not null))
+              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_parent_read'))
+            """, names, theirs, LeveeSchema.OwnPoliced(Schema))).ToListAsync(ct);
+        var problems = new List<string>();
+        foreach (var relation in keyed.Order(StringComparer.Ordinal))
+        {
+            problems.AddRange((await InboundRootIsolation.KeysUnheldAsync(db, relation, ct)).Select(p => $"{relation.Replace("\"", "", StringComparison.Ordinal)} ({p})"));
+        }
+        return problems.Count == 0 ? [] : [PostgresChecks.KeysInexact.Format(string.Join("; ", problems))];
     }
 
     /// <summary>
@@ -516,6 +544,26 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     refusals.Add(PostgresChecks.ChildUnkeyed.Format(found));
                     continue;
                 }
+                // The key compares the scopes as their columns do: under a collation that takes two spellings as one, or a type
+                // whose equality isn't its text's, it holds a child under a root the policies put in another scope.
+                if (held is not null && scope.Count > 0)
+                {
+                    var childScope = scope.Select(r => held.Child[Array.IndexOf(held.Root, r)]).ToArray();
+                    var loose = await db.Database.SqlQuery<string>($"""
+                        select a.attrelid::regclass::text || '.' || a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod)
+                          || coalesce(' collate ' || c.collname, '') as "Value"
+                        from pg_catalog.pg_attribute a left join pg_catalog.pg_collation c on c.oid = a.attcollation
+                        where ((a.attrelid = to_regclass({rootTable}) and quote_ident(a.attname) = any ({scope.ToArray()}))
+                            or (a.attrelid = to_regclass({childTable}) and quote_ident(a.attname) = any ({childScope})))
+                          and (pg_catalog.format_type(a.atttypid, null) <> all ({LeveeSchema.KeyTypes}) or not coalesce(c.collisdeterministic, true))
+                        """).ToListAsync(ct);
+                    if (loose.Count > 0)
+                    {
+                        refusals.Add(PostgresChecks.ChildScopeLoose.Format(childTableName.Name, root.ClrType.Name, part.Navigation.Name, rootTableName.Name,
+                            string.Join(", ", loose.Order(StringComparer.Ordinal)).Replace("\"", "", StringComparison.Ordinal), part.Type.ClrType.Name));
+                        continue;
+                    }
+                }
                 // The child's policies, its scope columns written as the root's: the same, or a root could load what its child table hides.
                 var mapped = childPolicies.Select(p => Mapped(p, held)).ToList();
                 bool Same(Policy a, Policy b) => a.Name == b.Name && a.Command == b.Command && a.Permissive == b.Permissive && a.Roles == b.Roles
@@ -555,11 +603,14 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             {
                 return null;
             }
+            // The key's collation is no column, whatever a column is named.
+            const string Collated = "COLLATE \"C\"";
+            expression = expression.Replace(Collated, "\0", StringComparison.Ordinal);
             foreach (var (c, r) in held.Child.Zip(held.Root).Where(p => policy.Columns.Contains(p.First, StringComparer.Ordinal)))
             {
                 expression = System.Text.RegularExpressions.Regex.Replace(expression, $@"(?<![\w""]){System.Text.RegularExpressions.Regex.Escape(c)}(?![\w""])", r.Replace("$", "$$", StringComparison.Ordinal));
             }
-            return expression;
+            return expression.Replace("\0", Collated, StringComparison.Ordinal);
         }
         var columns = policy.Columns.Select(c => held.Child.Zip(held.Root).FirstOrDefault(p => p.First == c).Second ?? c).Order(StringComparer.Ordinal).ToArray();
         return policy with { Columns = columns, Using = Rename(policy.Using), Check = Rename(policy.Check) };
@@ -803,6 +854,14 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     problems.Add(refused.Message);
                 }
                 problems.AddRange(await ReadHeldUnwritableAsync(ct));
+                // Founding and a grant's proof of its row's table read keys as the policies do from 0.15.0: before the owner's
+                // upgrade, they'd judge an exact policy by the type it no longer casts to. Asked at start alone, as each
+                // installation's capability is.
+                if (await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select to_regprocedure('{Schema}.levee_keys_exact()') is null as \"Value\"")).SingleAsync(ct))
+                {
+                    problems.Add(PostgresChecks.KeysNotInstalled.Format(Schema));
+                }
                 problems.AddRange(await InboundRootsUnheldAsync(ct));
                 // A Host whose catalog reads at a parent's level starts only where the schema holds a caller to its parent. Asked
                 // at start alone: a first operation that needs it fails on its own, so a Host never started runs the rest.
@@ -860,7 +919,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// <summary>
     /// Each table the model declares one scope's (HasScopeIsolation, a module's mapping among them) held by exactly that policy
     /// on that column, wherever the context reaches it: another policy beside it, or one the app wrote of its own, would read
-    /// the table's rows as its mapping didn't say; a Guid's, by anything but its uuid compared as its text, under two spellings of a key.
+    /// the table's rows as its mapping didn't say; a Guid's, in anything but a uuid column, under two spellings of a key.
     /// </summary>
     private async Task<List<string>> DeclaredIsolationUnheldAsync(CancellationToken ct)
     {
@@ -871,12 +930,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             // The table the mapping declares, as the migration isolated it: not its hierarchy's root's.
             var relation = string.Join(".", table.Split('.').Select(Quote));
             var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
-            if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column || (columnType == "uuid" && !isolation.Exact))
+            // A Guid's column is a uuid, whose text is the one spelling Guid.ToString() gives its key; as text it could hold another.
+            if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column || (columnType == "uuid" && isolation.Type != "uuid"))
             {
                 problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(declared.ClrType.Name, table, column,
                     isolation is null ? problem
                     : isolation is { Level: RootLevel.Scope } && isolation.Column == column
-                        ? "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)"
+                        ? $"its column is {isolation.Type}, not the uuid its Guid is stored as, so it could hold a key spelled another way (its case, its braces) (alter it to a uuid first, as its mapping stores it)"
                     : $"its policy isn't scope isolation on {column}"));
             }
         }

@@ -87,14 +87,15 @@ public static partial class LeveeSchema
                   where p.polname in ('levee_scope', 'levee_partition_read') and p.polrelid <> '{{schema}}.{{AuditTable}}'::regclass
                 loop
                   exit when v_written;
-                  -- A key that isn't a value of the column's type names none of its rows.
-                  continue when not pg_catalog.pg_input_is_valid(p_partition, v_table.type::text);
-                  -- A column of the whole scope that spells its keys holds the partition's modes too (acme:live).
+                  -- Judged by the column's own text, byte for byte, as its policy reads it (LeveeSchema.Keyed): a row of '1' is
+                  -- no row of '01'. A column of the whole scope that spells its keys holds the partition's modes too (acme:live).
                   if not v_table.partition_level and v_table.spelled then
-                    execute format('select exists (select 1 from %s where %I = $1 or %I like $2)', v_table.relation, v_table.name, v_table.name)
-                      into v_written using p_partition, v_after;
+                    execute format('select exists (select 1 from %1$s where (%2$I = $1 and %2$I::text = $1 collate "C") or %2$I::text collate "C" like $2)',
+                      v_table.relation, v_table.name) into v_written using p_partition, v_after;
                   else
-                    execute format('select exists (select 1 from %s where %I = $1::%s)', v_table.relation, v_table.name, v_table.type)
+                    -- Its type's own equality first, which its index answers; a key that isn't a value of the type names none of its rows.
+                    continue when not pg_catalog.pg_input_is_valid(p_partition, v_table.type::text);
+                    execute format('select exists (select 1 from %1$s where %2$I = $1::%3$s and %2$I::text = $1 collate "C")', v_table.relation, v_table.name, v_table.type)
                       into v_written using p_partition;
                   end if;
                 end loop;
@@ -118,13 +119,13 @@ public static partial class LeveeSchema
                 end if;
                 -- The mapping's lock before the turn, as a move takes it before the mapping's rows: a partition under a parent
                 -- is that parent's, so it's taken.
-                perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || {{schema}}.levee_partition_key(v_partition), 0));
+                perform pg_advisory_xact_lock_shared(hashtextextended('{{ScopeParentTable}}:' || v_partition, 0));
                 perform {{schema}}.levee_membership_turn(v_partition);
                 select m.role into v_role from {{schema}}.{{MembershipTable}} m where m.partition = v_partition and m.subject = v_subject for share;
                 if v_role is null then
                   if exists (select 1 from {{schema}}.{{MembershipTable}} m where m.partition = v_partition)
                     or exists (select 1 from {{schema}}.{{ReadGenerationTable}} g where g.partition = v_partition)
-                    or exists (select 1 from {{schema}}.{{ScopeParentTable}} p where p.partition = {{schema}}.levee_partition_key(v_partition))
+                    or exists (select 1 from {{schema}}.{{ScopeParentTable}} p where p.partition = v_partition)
                     or {{schema}}.levee_partition_written(v_partition) then
                     raise exception 'The partition % is taken', v_partition using errcode = '{{TakenState}}';
                   end if;

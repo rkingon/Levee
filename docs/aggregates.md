@@ -241,10 +241,13 @@ the team. So no member of one tenant sits under another tenant's team, for the a
 team that loads loads every member it has. Before the first operation, a child table without that key (validated, over
 columns that can't be null), or held by other policies than its root's, is refused with its fix. A root and child table
 both shared across scopes (`ShareAcrossScopes`) need no such key: there's no scope for a row to be in another of.
+The key compares the two scopes as their column does, so both are text or varchar under a deterministic collation, a
+uuid or an integer: under a case-insensitive collation it would hold a member spelled `ACME` under acme's team, which the
+policies, comparing each key exactly, put in two tenants. `ChildOf` refuses that column, and so does the start.
 
-A root that is its scope (a firm whose id is the tenant's, scoped by `EnableScopeIsolation("firms", "id", "uuid")`)
+A root that is its scope (a firm whose id is the tenant's, scoped by `EnableScopeIsolation("firms", "id")`)
 keeps no copy of its own id as a scope column, and neither do its children: a child is isolated on its key to the root
-(`EnableScopeIsolation("firm_staff", "firm_id", "uuid")`), and the key EF writes for it, required and deleted with the
+(`EnableScopeIsolation("firm_staff", "firm_id")`), and the key EF writes for it, required and deleted with the
 firm, is what holds it, with no `HoldChildToRoot`. The start check takes it as it takes the other shape: each column
 the child's policy reads is one of its key's to the root, so a child isolated on a column of its own that only shares
 the root's name (its own `id`) is refused.

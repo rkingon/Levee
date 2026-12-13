@@ -910,7 +910,7 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 ### Isolation untargeted
 
 ```text wrap
-EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a string: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…"); a Guid's is compared as its text, which only the Designer's model installs.
+EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table its mapping declares: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…").
 ```
 
 ### Membership not installed
