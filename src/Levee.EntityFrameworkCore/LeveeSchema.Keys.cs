@@ -9,9 +9,10 @@ public static partial class LeveeSchema
     /// Keys compared exactly (0.15.0): each of Levee's isolation policies an earlier release installed on an app's table moved
     /// to <see cref="Keyed"/>, and each partition's parent mapped again where the mapping kept another spelling than the
     /// table naming it. A policy is moved only where everything about it is what an installer of Levee's wrote: its name,
-    /// command, roles, its dependencies (this schema's functions and one column of its own table) and both predicates, the
-    /// key cast to any type or none; anything else is the app's, left as it is, and the Host's start names one that's
-    /// Levee's by name. Kept reads move on where anything moved, so a second run changes nothing.
+    /// command, roles, its dependencies (this schema's functions and one column of its own table, of a key's type) and both
+    /// predicates, the key cast as that installer cast it for that column or not at all; anything else is the app's, left as it
+    /// is, and the Host's start names one that's Levee's by name, with the column's type to move to where it's no key's. Kept
+    /// reads move on where anything moved, so a second run changes nothing.
     /// </summary>
     private static string ExactKeys(string schema)
     {
@@ -39,7 +40,8 @@ public static partial class LeveeSchema
                     pg_catalog.pg_get_expr(p.polqual, p.polrelid) as qual, pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as checked,
                     a.attname::text as column_name, pg_catalog.quote_ident(a.attname) as printed, pg_catalog.format_type(a.atttypid, a.atttypmod) as type,
                     a.atttypid in ('text'::regtype, 'character varying'::regtype) as spelled, a.atttypid = 'character varying'::regtype as varying,
-                    a.atttypid = 'uuid'::regtype as guid
+                    a.atttypid = 'uuid'::regtype as guid, a.atttypid in ('smallint'::regtype, 'integer'::regtype, 'bigint'::regtype) as whole,
+                    a.atttypid in ({{KeyTypeList}}) as keyed
                   from pg_catalog.pg_policy p
                   join pg_catalog.pg_attribute a on a.attrelid = p.polrelid
                     and a.attnum = (select min(d.refobjsubid) from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass
@@ -57,12 +59,14 @@ public static partial class LeveeSchema
                   v_key := case when v.name = 'levee_parent_read' then $k$NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)$k$
                     when v.qual like '%split\_part(%' then $k$NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)$k$
                     else $k$NULLIF(levee_scope(), ''::text)$k$ end;
+                  -- A column of no key's type is no key in one spelling: left for the start to name the type it moves to.
                   continue when v.checked is distinct from case when v.polcmd = '*' then v.qual end
-                    or (v.name = 'levee_partition_read' and v_key not like '%split\_part(%');
+                    or (v.name = 'levee_partition_read' and v_key not like '%split\_part(%') or not v.keyed;
                   -- What an earlier installer printed for this column, at this level, and nothing else: a text column as it is, a
-                  -- varchar's read as text, either equal to the key or to the key cast to varchar and read back as text; any other
-                  -- column as it is, equal to the key cast to the column's own type; and 0.14.0's declared Guid, its uuid read as
-                  -- text, equal to the whole scope's key.
+                  -- varchar's read as text, either equal to the key or to the key cast to varchar and read back as text; a uuid as
+                  -- it is, equal to the key cast to uuid; an integer as it is, equal to the key cast to any of the integers, which
+                  -- the installer took apart from the column's type and Postgres's own cross-integer equality compared; and
+                  -- 0.14.0's declared Guid, its uuid read as text, equal to the whole scope's key.
                   v_owner := case when v.varying then '(' || v.printed || ')::text' else v.printed end;
                   v_rest := case when starts_with(v.qual, '(levee_platform() OR (' || v_owner || ' = ') and right(v.qual, 2) = '))'
                     then left(substr(v.qual, length('(levee_platform() OR (' || v_owner || ' = ') + 1), -2) end;
@@ -72,6 +76,8 @@ public static partial class LeveeSchema
                     continue when v_rest is null or (v_rest <> v_key and coalesce(v_cast, '') !~ '^character varying(\([0-9]+\))?$');
                   elsif v.guid and v.name = 'levee_scope' and v.qual = '(levee_platform() OR ((' || v.printed || ')::text = ' || $k$NULLIF(levee_scope(), ''::text)$k$ || '))' then
                     null;
+                  elsif v.whole then
+                    continue when v_rest is null or v_rest not in ('(' || v_key || ')::smallint', '(' || v_key || ')::integer', '(' || v_key || ')::bigint');
                   else
                     continue when v_rest is distinct from '(' || v_key || ')::' || v.type;
                   end if;

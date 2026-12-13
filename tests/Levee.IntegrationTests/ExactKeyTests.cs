@@ -237,11 +237,168 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
             alter table {SampleDbContext.MembersTable} add constraint {SampleDbContext.MembersTable}_levee_root foreign key (team_id, tenant)
               references {SampleDbContext.TeamsTable} (id, tenant) on delete cascade;
             {LeveeSchema.Isolation(SampleDbContext.MembersTable, "tenant")}
+            create table team_badges (id uuid primary key, team_id uuid not null, tenant text not null,
+              constraint team_badges_team foreign key (team_id, tenant) references {SampleDbContext.TeamsTable} (id, tenant));
+            {LeveeSchema.Isolation("team_badges", "tenant")}
             """);
 
-        var loose = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed to teams over a scope column", StringComparison.Ordinal));
+        var compared = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed to teams by an equality of the app's own on the scope", StringComparison.Ordinal));
 
-        Assert.Contains("its key compares them by =~=(text,text)", loose, StringComparison.Ordinal);
+        Assert.Contains("(=~=(text,text))", compared, StringComparison.Ordinal);
+        Assert.Contains($"the index the key rests on (CREATE UNIQUE INDEX teams_caseless ON public.{SampleDbContext.TeamsTable} USING btree (id, tenant caseless_ops))",
+            compared, StringComparison.Ordinal);
+        Assert.Contains($"Fix: in a migration, drop the key {SampleDbContext.MembersTable}_levee_root (FOREIGN KEY (team_id, tenant) REFERENCES "
+            + $"{SampleDbContext.TeamsTable}(id, tenant) ON DELETE CASCADE)", compared, StringComparison.Ordinal);
+
+        // As the Fix says: every key resting on the index dropped (a key of another table's too, which Postgres requires), the
+        // index made again over the same columns with their own operator classes, and each key added back as it was.
+        Assert.Contains("and every other key resting on that index", compared, StringComparison.Ordinal);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            alter table {SampleDbContext.MembersTable} drop constraint {SampleDbContext.MembersTable}_levee_root;
+            alter table team_badges drop constraint team_badges_team;
+            drop index teams_caseless;
+            create unique index teams_caseless on {SampleDbContext.TeamsTable} (id, tenant);
+            alter table {SampleDbContext.MembersTable} add constraint {SampleDbContext.MembersTable}_levee_root foreign key (team_id, tenant)
+              references {SampleDbContext.TeamsTable}(id, tenant) on delete cascade;
+            alter table team_badges add constraint team_badges_team foreign key (team_id, tenant) references {SampleDbContext.TeamsTable} (id, tenant);
+            """);
+        Assert.Empty(await ProblemsAsync(db));
+    }
+
+    /// <summary>The root's id compared by an equality of the app's own: the scope's pair is compared by Postgres's, so no child sits in another scope.</summary>
+    [Fact]
+    public async Task A_child_keyed_to_its_root_by_an_equality_of_the_apps_own_on_the_roots_id_alone_is_held()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create function same_uuid_eq(uuid, uuid) returns boolean language sql immutable as $$ select $1 = $2 $$;
+            create function same_uuid_lt(uuid, uuid) returns boolean language sql immutable as $$ select $1 < $2 $$;
+            create function same_uuid_le(uuid, uuid) returns boolean language sql immutable as $$ select $1 <= $2 $$;
+            create function same_uuid_gt(uuid, uuid) returns boolean language sql immutable as $$ select $1 > $2 $$;
+            create function same_uuid_ge(uuid, uuid) returns boolean language sql immutable as $$ select $1 >= $2 $$;
+            create operator public.=~= (leftarg = uuid, rightarg = uuid, function = same_uuid_eq);
+            create operator public.<~< (leftarg = uuid, rightarg = uuid, function = same_uuid_lt);
+            create operator public.<=~ (leftarg = uuid, rightarg = uuid, function = same_uuid_le);
+            create operator public.>~> (leftarg = uuid, rightarg = uuid, function = same_uuid_gt);
+            create operator public.>=~ (leftarg = uuid, rightarg = uuid, function = same_uuid_ge);
+            create operator class same_uuid_ops for type uuid using btree as
+              operator 1 <~<, operator 2 <=~, operator 3 =~=, operator 4 >=~, operator 5 >~>, function 1 uuid_cmp(uuid, uuid);
+            alter table {SampleDbContext.MembersTable} drop constraint {SampleDbContext.MembersTable}_levee_root;
+            alter table {SampleDbContext.TeamsTable} drop constraint {SampleDbContext.TeamsTable}_levee_scope_key;
+            create unique index teams_own_ids on {SampleDbContext.TeamsTable} (id same_uuid_ops, tenant);
+            alter table {SampleDbContext.MembersTable} add constraint {SampleDbContext.MembersTable}_levee_root foreign key (team_id, tenant)
+              references {SampleDbContext.TeamsTable} (id, tenant) on delete cascade;
+            """);
+
+        Assert.Equal(1L, await OwnerScalarAsync(db, $"""
+            select count(*) from pg_constraint c, unnest(c.conpfeqop) o
+            where c.conname = '{SampleDbContext.MembersTable}_levee_root' and o::regoperator::text = '=~=(uuid,uuid)'
+            """));
+        Assert.Empty(await ProblemsAsync(db));
+    }
+
+    /// <summary>
+    /// A numeric key column under 0.14.0's policy, its owners fractional: the start names the migration with the type it moves
+    /// to and its condition beside it, since a cast to bigint would take 1.1 and 1.2 as one owner.
+    /// </summary>
+    [Fact]
+    public async Task A_key_column_of_no_keys_type_is_named_at_start_with_the_type_that_keeps_its_owners_apart()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, """
+            create table weighed (id uuid primary key, owner numeric not null);
+            alter table weighed enable row level security;
+            alter table weighed force row level security;
+            create policy levee_scope on weighed using (levee_platform() or owner = nullif(levee_scope(), '')::numeric)
+              with check (levee_platform() or owner = nullif(levee_scope(), '')::numeric);
+            grant select, insert, update, delete on weighed to app;
+            select set_config('levee.platform', 'on', true);
+            insert into weighed values (gen_random_uuid(), 1.1), (gen_random_uuid(), 1.2);
+            """);
+
+        var named = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed by a column whose text isn't one spelling", StringComparison.Ordinal));
+
+        Assert.Contains("weighed.owner numeric (levee_scope): drop policy levee_scope on weighed; alter table weighed alter column owner type bigint using "
+            + "owner::bigint where every value is a whole number in its range (else text, one spelling per owner); "
+            + "migrationBuilder.EnableScopeIsolation(\"weighed\", \"owner\")", named, StringComparison.Ordinal);
+        Assert.DoesNotContain(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A parent's rows keyed by a numeric column, and the parent mapping's column numeric with it, as 0.14.0 held them to one
+    /// type: the start names the migration that moves both, and following it starts clean, each parent's rows read by its
+    /// partitions alone.
+    /// </summary>
+    [Fact]
+    public async Task A_parents_key_column_of_no_keys_type_moves_with_its_mapping_as_the_start_says()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create table weighed_projects (id text primary key, org text not null);
+            {LeveeSchema.Shared("weighed_projects")}
+            {LeveeSchema.ScopeParents("weighed_projects", "id", "org")}
+            alter table weighed_projects alter column org type numeric using org::numeric;
+            create table weighed_members (id uuid primary key, org numeric not null, email text not null);
+            alter table weighed_members enable row level security;
+            alter table weighed_members force row level security;
+            create policy levee_parent_read on weighed_members for select using (levee_platform() or org = nullif((select levee_parent()), '')::numeric);
+            create policy levee_parent_write on weighed_members for all using (levee_platform()) with check (levee_platform());
+            grant select on weighed_projects to app;
+            grant select, insert, update, delete on weighed_members to app;
+            select set_config('levee.platform', 'on', true);
+            insert into weighed_projects values ('rocket', 1), ('comet', 2);
+            insert into weighed_members values (gen_random_uuid(), 1, 'ada@one.test'), (gen_random_uuid(), 2, 'zed@two.test');
+            """);
+
+        var named = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed by a column whose text isn't one spelling", StringComparison.Ordinal));
+
+        Assert.Contains("weighed_members.org numeric (levee_parent_read): drop policy levee_parent_read on weighed_members; alter table weighed_members "
+            + "alter column org type bigint using org::bigint where every value is a whole number in its range (else text, one spelling per owner), and the "
+            + "parent mapping's parent column, where one is declared, to the same type; migrationBuilder.EnableScopeParentIsolation(\"weighed_members\", \"org\"), "
+            + "then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\") again", named, StringComparison.Ordinal);
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            drop policy levee_parent_read on weighed_members;
+            alter table weighed_members alter column org type bigint using org::bigint;
+            alter table weighed_projects alter column org type bigint using org::bigint;
+            {LeveeSchema.ParentIsolation("weighed_members", "org")}
+            {LeveeSchema.ScopeParents("weighed_projects", "id", "org")}
+            {LeveeSchema.Grants("app")}
+            """);
+
+        Assert.Empty(await ProblemsAsync(db));
+        Assert.Equal("ada@one.test", (await AsAppAsync(db, "rocket", "select string_agg(email, ',') from weighed_members")).Answer);
+        Assert.Equal("zed@two.test", (await AsAppAsync(db, "comet", "select string_agg(email, ',') from weighed_members")).Answer);
+    }
+
+    /// <summary>
+    /// A partition's read-only rows or a parent's, their read policy dropped and the write one kept: the table still has a
+    /// policy, which the start's check for one takes, so the pair is judged whole, the table named with its installer.
+    /// </summary>
+    [Theory]
+    [InlineData("read-only")]
+    [InlineData("parent")]
+    public async Task A_write_policy_left_without_its_read_is_refused_at_start_with_the_installer_that_puts_both_back(string isolation)
+    {
+        var db = await DatabaseAsync();
+        var (install, read) = isolation == "parent"
+            ? (LeveeSchema.ParentIsolation("halved", "owner"), "levee_parent_read")
+            : (LeveeSchema.PartitionReadOnly("halved", "owner"), "levee_partition_read");
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create table halved (id uuid primary key, owner text not null);
+            {install}
+            {LeveeSchema.Grants("app")}
+            drop policy {read} on halved;
+            """);
+
+        var halved = Assert.Single(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
+
+        Assert.Contains(isolation == "parent"
+            ? "halved (levee_parent_write without its levee_parent_read: EnableScopeParentIsolation(\"halved\", \"<YourParentColumn>\") again)"
+            : "halved (levee_partition_write without its levee_partition_read: EnableScopePartitionReadOnly(\"halved\", \"<YourPartitionColumn>\") again)",
+            halved, StringComparison.Ordinal);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, install);
+        Assert.Empty(await ProblemsAsync(db));
     }
 
     [Fact]

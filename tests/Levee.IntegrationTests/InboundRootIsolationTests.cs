@@ -87,16 +87,21 @@ public sealed class InboundRootIsolationTests(PostgresFixture postgres) : IClass
         Assert.Contains("is moved by UpgradeLeveeSchema", problem, StringComparison.Ordinal);
     }
 
+    /// <summary>Refused with the migration that moves it, an earlier installer's policy dropped first, since Postgres alters no column a policy reads.</summary>
     [Theory]
-    [InlineData("numeric")]
-    [InlineData("timestamptz")]
-    [InlineData("citext")]
-    public async Task A_key_column_whose_text_isnt_one_spelling_of_each_value_is_refused(string type)
+    [InlineData("numeric", "bigint")]
+    [InlineData("timestamptz", "text")]
+    [InlineData("citext", "text")]
+    public async Task A_key_column_whose_text_isnt_one_spelling_of_each_value_is_refused(string type, string to)
     {
         var refused = await Assert.ThrowsAsync<PostgresException>(() => ProveAsync("lines",
-            $"{(type == "citext" ? "create extension if not exists citext;\n" : "")}create table lines (id uuid primary key, tenant {type} not null);\n{LeveeSchema.Isolation("lines", "tenant")}"));
+            $"{(type == "citext" ? "create extension if not exists citext;\n" : "")}create table lines (id uuid primary key, tenant {type} not null);\n"
+            + $"create policy levee_scope on lines using (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::{type})"
+            + $" with check (public.levee_platform() or tenant = nullif(public.levee_scope(), '')::{type});\n{LeveeSchema.Isolation("lines", "tenant")}"));
 
         Assert.Contains("which holds no key in one spelling", refused.MessageText, StringComparison.Ordinal);
+        Assert.Contains("drop Levee's policy on it where an earlier release installed one", refused.Hint, StringComparison.Ordinal);
+        Assert.Contains($"alter table lines alter column tenant type {to} using tenant::{to}", refused.Hint, StringComparison.Ordinal);
     }
 
     [Fact]

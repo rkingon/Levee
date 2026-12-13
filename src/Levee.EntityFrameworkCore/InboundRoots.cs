@@ -512,7 +512,7 @@ internal static class InboundRootIsolation
     // Plain: the policy depends on nothing but Levee's functions and its own table: an operator, a cast, a type or a collation
     // of the app's, which can print as Postgres's own, makes it no isolation Levee wrote.
     private sealed record Policy(string Name, string Command, bool Permissive, bool Public, bool Plain, string? Using, string? Check, string[] Columns,
-        string[] Printed, string[] Types, long[] Functions);
+        string[] Printed, string[] Types, long[] Functions, bool[] Numbers);
 
     /// <param name="platformOnly">Whether <c>EnablePlatformOnly</c>'s policy is an isolation too: a credential handed in a long step's own read is
     /// read as its caller, whom that policy shows no row unless it's the platform; no delivery is bound to such a table.</param>
@@ -524,25 +524,42 @@ internal static class InboundRootIsolation
 
     /// <summary>
     /// Each policy on the table <paramref name="oid"/> names that's named as one of Levee's comparing a key (its scope's, its
-    /// partition's, its parent's), as it isn't what Levee's installer writes now, with its write policy beside a read one; and
-    /// Levee's policies there together, where they're more than one installer's, since Postgres admits a row any one of them
-    /// admits. None where all are. Policies of other names are the app's own, not judged here.
+    /// partition's, its parent's), as it isn't what Levee's installer writes now, with its write policy beside a read one; a
+    /// write policy whose read is gone, named with the installer that puts both back on <paramref name="relation"/>; and Levee's
+    /// policies there together, where they're more than one installer's, since Postgres admits a row any one of them admits.
+    /// Apart from those, a policy keyed by a column of no key's type, with the migration that moves it. None where all are.
+    /// Policies of other names are the app's own, not judged here.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> KeysUnheldAsync(DbContext db, long oid, CancellationToken ct)
+    public static async Task<(IReadOnlyList<string> Inexact, IReadOnlyList<string> Unkeyed)> KeysUnheldAsync(DbContext db, long oid, string relation,
+        CancellationToken ct)
     {
         var (problem, policies, platform, scope, parent) = await ReadAsync(db, "", ct, oid);
         if (problem is not null)
         {
-            return [problem];
+            return ([problem], []);
         }
+        var table = relation.Replace("\"", "", StringComparison.Ordinal);
+        var named = db.LeveeSchemaName() is "public" ? "" : $", schema: \"{db.LeveeSchemaName()}\"";
         var levees = policies.Select(p => p.Name).Where(LeveeSchema.LeveePolicies.Contains).Order(StringComparer.Ordinal).ToList();
+        switch (levees)
+        {
+            case ["levee_partition_write"]:
+                return ([$"levee_partition_write without its levee_partition_read: EnableScopePartitionReadOnly(\"{table}\", \"<YourPartitionColumn>\"{named}) again"], []);
+            case ["levee_parent_write"]:
+                return ([$"levee_parent_write without its levee_parent_read: EnableScopeParentIsolation(\"{table}\", \"<YourParentColumn>\"{named}) again"], []);
+        }
         string[][] installed = [["levee_scope"], ["levee_partition_read", "levee_partition_write"], ["levee_parent_read", "levee_parent_write"]];
         if (!installed.Any(one => one.SequenceEqual(levees, StringComparer.Ordinal)))
         {
-            return [$"{string.Join(", ", levees)} together"];
+            return ([$"{string.Join(", ", levees)} together"], []);
+        }
+        var unkeyed = policies.Where(p => p is { Name: "levee_scope" or "levee_partition_read" or "levee_parent_read", Types: [var type] } && !IsKeyType(type)).ToList();
+        if (unkeyed.Count > 0)
+        {
+            return ([], [.. unkeyed.Select(p => Unkeyed(p, relation, table, named))]);
         }
         bool Writes(string name) => policies.Any(p => p.Name == name && Is(p, "*", [WritesPredicate], [], platform));
-        return [.. policies.Where(p => p switch
+        return ([.. policies.Where(p => p switch
         {
             { Name: "levee_scope", Columns: [var column], Printed: [var printed], Types: [var type] } =>
                 !Is(p, "*", Keyed(printed, type, Scope), [column], platform, scope) && !Is(p, "*", Keyed(printed, type, Partition), [column], platform, scope),
@@ -552,7 +569,42 @@ internal static class InboundRootIsolation
                 !Is(p, "r", Keyed(printed, type, Parent), [column], platform, parent) || !Writes("levee_parent_write"),
             { Name: "levee_scope" or "levee_partition_read" or "levee_parent_read" } => true,
             _ => false,
-        }).Select(p => p.Name)];
+        }).Select(p => p.Name)], []);
+    }
+
+    private static bool IsKeyType(string type) => LeveeSchema.KeyTypes.Contains(type.Split('(')[0], StringComparer.Ordinal);
+
+    /// <summary>
+    /// The migration that moves a policy keyed by a column of no key's type: Postgres alters no column a policy reads, and no
+    /// installer takes the column until it's a key's. The installer is named only where the policy is the one it wrote before
+    /// 0.15.0, the key cast to a type of the app's choosing.
+    /// </summary>
+    private static string Unkeyed(Policy p, string relation, string table, string named)
+    {
+        bool Was(string key, string command)
+        {
+            var cast = $"(levee_platform() OR ({p.Printed[0]} = (NULLIF({key}, ''::text))::";
+            return p.Command == command && p.Using is { } u && p.Check == (command == "*" ? u : null) && u.StartsWith(cast, StringComparison.Ordinal)
+                && System.Text.RegularExpressions.Regex.IsMatch(u[cast.Length..], @"^[a-z ]+(\([0-9, ]+\))?\)\)$");
+        }
+        var installer = p.Name switch
+        {
+            "levee_scope" when Was(Scope, "*") => "EnableScopeIsolation",
+            "levee_scope" when Was(Partition, "*") => "EnableScopePartitionIsolation",
+            "levee_partition_read" when Was(Partition, "r") => "EnableScopePartitionReadOnly",
+            "levee_parent_read" when Was(Parent, "r") => "EnableScopeParentIsolation",
+            _ => null,
+        };
+        // A type that keeps each owner one value: bigint only where a number is a whole one.
+        var (to, where) = p.Numbers[0] ? ("bigint", " where every value is a whole number in its range (else text, one spelling per owner)")
+            : ("text", " in one spelling per owner");
+        // A parent's column has its mapping's type, so neither moves alone, and the mapping is made again in the type both moved to.
+        var parent = p.Name == "levee_parent_read";
+        return $"{table}.{p.Columns[0]} {p.Types[0]} ({p.Name}): drop policy {p.Name} on {relation}; alter table {relation} alter column {p.Printed[0]} type {to} "
+            + $"using {p.Printed[0]}::{to}{where}"
+            + (parent ? ", and the parent mapping's parent column, where one is declared, to the same type" : "") + "; "
+            + (installer is null ? "the installer it was isolated with" : $"migrationBuilder.{installer}(\"{table}\", \"{p.Columns[0]}\"{named})")
+            + (parent ? $", then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\"{named}) again" : "");
     }
 
     private static async Task<(string? Problem, List<Policy> Policies, long Platform, long Scope, long Parent)> ReadAsync(DbContext db, string relation, CancellationToken ct,
@@ -577,12 +629,14 @@ internal static class InboundRootIsolation
               -- Each dependency is recorded once per predicate: USING's and WITH CHECK's.
               coalesce(c.names, '{}'), coalesce(c.printed, '{}'), coalesce(c.types, '{}'),
               array(select distinct d.refobjid::int8 from pg_catalog.pg_depend d
-                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1)
+                    where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1),
+              coalesce(c.numbers, '{}')
             from pg_catalog.pg_policy p
             left join lateral (
               select array_agg(a.attname::text order by a.attname) as names, array_agg(pg_catalog.quote_ident(a.attname) order by a.attname) as printed,
-                array_agg(pg_catalog.format_type(a.atttypid, a.atttypmod) order by a.attname) as types
-              from pg_catalog.pg_attribute a
+                array_agg(pg_catalog.format_type(a.atttypid, a.atttypmod) order by a.attname) as types,
+                array_agg(t.typcategory = 'N' order by a.attname) as numbers
+              from pg_catalog.pg_attribute a join pg_catalog.pg_type t on t.oid = a.atttypid
               where a.attrelid = p.polrelid and a.attnum in (select d.refobjsubid from pg_catalog.pg_depend d
                 where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjsubid > 0)
             ) c on true
@@ -612,7 +666,8 @@ internal static class InboundRootIsolation
             policies.Add(new(reader.GetString(0), reader.GetString(1), reader.GetBoolean(2), reader.GetBoolean(3), reader.GetBoolean(4),
                 await reader.IsDBNullAsync(5, ct) ? null : Unqualified(reader.GetString(5), quoted),
                 await reader.IsDBNullAsync(6, ct) ? null : Unqualified(reader.GetString(6), quoted),
-                reader.GetFieldValue<string[]>(7), reader.GetFieldValue<string[]>(8), reader.GetFieldValue<string[]>(9), reader.GetFieldValue<long[]>(10)));
+                reader.GetFieldValue<string[]>(7), reader.GetFieldValue<string[]>(8), reader.GetFieldValue<string[]>(9), reader.GetFieldValue<long[]>(10),
+                reader.GetFieldValue<bool[]>(11)));
         }
         return (null, policies, platform, scope, parent);
     }

@@ -225,6 +225,13 @@ internal static class PostgresChecks
         + "of both tables text or varchar under a deterministic collation (alter table \"{0}\" alter column \"<YourScopeColumn>\" type text collate \"default\", "
         + "and {3}'s alike), or a uuid or an integer.");
 
+    public static readonly StartupCheck ChildScopeCompared = new(Area,
+        "{0}, where {1}'s {2} are kept, is keyed to {3} by an equality of the app's own on the scope ({4}), which can take two spellings as one "
+        + "where the policies see two: a {1} of acme could hold a {5} spelled ACME, which acme's operations never load and ACME's can write. The "
+        + "equality is the operator class of the index the key rests on ({7}), which a column's collation changed since leaves as it is. Fix: in a "
+        + "migration, drop the key {6} ({8}) and every other key resting on that index, drop the index, make it again over the same columns with "
+        + "their own operator classes, then add each key back as it was.");
+
     public static readonly StartupCheck KeysInexact = new(Area,
         "Levee's isolation on what the app's role reaches doesn't compare its key exactly: {0}. One installed before 0.15.0 casts the key to its "
         + "column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a "
@@ -232,6 +239,12 @@ internal static class PostgresChecks
         + "owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that "
         + "migration, which takes its place: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\") (or "
         + "EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).");
+
+    public static readonly StartupCheck KeyColumnNotAKey = new(Area,
+        "Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before "
+        + "0.15.0 took it: {0}. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, "
+        + "for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one "
+        + "value in one spelling, as each names, with the entity's property, then the installer again.");
 
     public static readonly StartupCheck KeysNotInstalled = new(Area,
         "{0}'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy "

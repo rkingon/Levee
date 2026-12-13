@@ -78,6 +78,9 @@ so it reads its own settings.
 
 ## The release
 
+Old and new run side by side through a rollout, except where a release's upgrade says otherwise: 0.14 to 0.15 stops
+every 0.14 process before its Tool runs ([From 0.14 to 0.15](#from-014-to-015)).
+
 1. **The Tool, before the Hosts roll.** A one-off task of the release (a job, a pre-deploy hook), run as the owner
    (`Postgres:Logins:owner`) with the new release's image: the app's migrations, Levee's schema brought up to date,
    Oxbow's, then the roles' grants ([setup, as the owner](postgres.md#setup-as-the-owner)). Every step is safe to run
@@ -111,7 +114,8 @@ An upgrade is a release like any other, its Tool first. Each step, in order:
    on every deploy ([the Tool, whole](postgres.md#the-tool-whole)). `dotnet levee db grants <app-role> [--jobs-role
    <jobs-role>]` only prints the grants' SQL, for a script the owner runs; it runs nothing. In development,
    `dotnet levee dev` runs the Tool and the grants.
-6. **Then the Hosts**, as [the release](#the-release) rolls them.
+6. **Then the Hosts**, as [the release](#the-release) rolls them, or, where the release's section below says so, started once
+   the Tool is done, the old release stopped before it ran.
 
 ### From 0.11.0 to 0.12
 
@@ -150,11 +154,21 @@ isolation installer in the app's migrations (`EnableScopeIsolation`, `EnableScop
 `EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`) drops its column type (`"uuid"`), and a child whose scope
 column is under a nondeterministic collation moves to a deterministic one. Its migration is one, whose model change may be
 none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
-installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). The Tool
-runs it as the owner, then the grants, before a Host starts on 0.15; a policy under Levee's name written by hand, or
-changed since, is named at start, and the installer again in a migration takes its place. A key is compared as its
-column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its rows:
-`Guid.ToString()`, an integer's digits, text as stored.
+installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). A policy
+under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
+place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first. A key
+is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
+rows: `Guid.ToString()`, an integer's digits, text as stored.
+
+This release doesn't roll beside the one before it. A 0.14 process proves a table's isolation again as it works (a sealed
+row handed to a step, an inbound root, an OAuth grant), and its proof refuses the policy the upgrade writes, so it fails
+from the moment the Tool commits. In order:
+
+1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
+   (the orchestrator scaled to zero, or the old deployment deleted).
+2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them, then the grants (and sign-in's store),
+   as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14 processes stay stopped: fix and run it again.
+3. **Then start 0.15:** its Hosts and workers, each checked as it starts.
 
 ## Every replica
 

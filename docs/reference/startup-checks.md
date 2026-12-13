@@ -611,6 +611,12 @@ The quota … is declared differently by the operations that share it (…), so 
 …, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
+### Child scope compared
+
+```text wrap
+…, where …'s … are kept, is keyed to … by an equality of the app's own on the scope (…), which can take two spellings as one where the policies see two: a … of acme could hold a … spelled ACME, which acme's operations never load and ACME's can write. The equality is the operator class of the index the key rests on (…), which a column's collation changed since leaves as it is. Fix: in a migration, drop the key … (…) and every other key resting on that index, drop the index, make it again over the same columns with their own operator classes, then add each key back as it was.
+```
+
 ### Child scope loose
 
 ```text wrap
@@ -651,6 +657,12 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 
 ```text wrap
 … is configured with UseInternalServiceProvider, a provider of EF's services the app built: Levee's guard and aggregate interceptors can't be added to it, and what it holds runs unchecked. Fix: remove UseInternalServiceProvider and let EF build its own; an interceptor goes in the context's options (AddInterceptors), where Levee checks it.
+```
+
+### Key column not a key
+
+```text wrap
+Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before 0.15.0 took it: …. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one value in one spelling, as each names, with the entity's property, then the installer again.
 ```
 
 ### Keys inexact

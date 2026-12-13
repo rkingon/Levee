@@ -243,7 +243,11 @@ columns that can't be null), or held by other policies than its root's, is refus
 both shared across scopes (`ShareAcrossScopes`) need no such key: there's no scope for a row to be in another of.
 The key compares the two scopes as their column does, so both are text or varchar under a deterministic collation, a
 uuid or an integer: under a case-insensitive collation it would hold a member spelled `ACME` under acme's team, which the
-policies, comparing each key exactly, put in two tenants. `ChildOf` refuses that column, and so does the start.
+policies, comparing each key exactly, put in two tenants. `ChildOf` refuses that column, and so does the start. The key
+compares by the operator class of the unique index it rests on, so the start refuses one of the app's on a scope column
+too (an index made with a case-blind one), whatever the column's collation: its fix rebuilds that index with the
+column's own, then each key resting on it as it was. Where the root's id isn't its scope, an equality of the app's on the
+id alone holds no child in another scope, and isn't refused.
 
 A root that is its scope (a firm whose id is the tenant's, scoped by `EnableScopeIsolation("firms", "id")`)
 keeps no copy of its own id as a scope column, and neither do its children: a child is isolated on its key to the root
