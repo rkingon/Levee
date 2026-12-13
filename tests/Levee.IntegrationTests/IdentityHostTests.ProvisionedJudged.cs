@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -162,6 +163,9 @@ public sealed partial class IdentityHostTests
         Assert.Equal((false, true), await RecordAsync(db, account, name));
     }
 
+    [GeneratedRegex("<a href=\"([^\"]*)\">Continue</a>")]
+    private static partial Regex ContinueLink();
+
     /// <summary>How many logins the Logins page marks as waiting on their provisioning.</summary>
     private static int Marks(string page) => page.Split("waiting to be admitted here: it doesn't sign you in yet").Length - 1;
 
@@ -317,9 +321,11 @@ public sealed partial class IdentityHostTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_login_confirmed_on_an_account_is_provisioned_only_for_the_address_its_provider_said_at_the_callback(bool vouched)
+    [InlineData(true, "/after", null)]
+    [InlineData(false, "/after", "/after")]
+    // A return URL only its first characters make local: the link that carries the person on is held to what a browser reads.
+    [InlineData(false, "/\t/elsewhere.example", "/")]
+    public async Task A_login_confirmed_on_an_account_is_provisioned_only_for_the_address_its_provider_said_at_the_callback(bool vouched, string returnUrl, string? continued)
     {
         var db = await DatabaseAsync();
         var (provider, name, partition) = Provisioned(direct: false);
@@ -333,7 +339,7 @@ public sealed partial class IdentityHostTests
         }
         using var http = Client(app);
 
-        using var challenged = await ChallengeAsync(http, name, "/after");
+        using var challenged = await ChallengeAsync(http, name, returnUrl);
         using var asked = await BackAsync(http, provider.Approve(challenged, subject, vouched ? At(name, subject) : $"{subject}@{Domain()}"));
         using var link = await PostAsync(http, "Identity/Account/ExternalLogin", "Link", ("Nonce", Nonce(await TextAsync(asked))));
         await SendCodeAsync(http, address);
@@ -343,9 +349,9 @@ public sealed partial class IdentityHostTests
         var account = await AccountOfAsync(app, address);
 
         var page = await TextAsync(added);
-        Assert.Equal(vouched ? "/after" : null, added.Headers.Location?.ToString());
+        Assert.Equal(vouched ? returnUrl : null, added.Headers.Location?.ToString());
         Assert.Equal(!vouched, page.Contains("login was added, and it isn't admitted here, so it doesn't sign you in.", StringComparison.Ordinal));
-        Assert.Equal(!vouched, page.Contains("<a href=\"/after\">Continue</a>", StringComparison.Ordinal));
+        Assert.Equal(continued, ContinueLink().Match(page) is { Success: true } next ? next.Groups[1].Value : null);
         Assert.Equal(account, await HolderOfAsync(app, name, subject));
         Assert.Equal(vouched ? 1 : 0, Effects(partition, account));
         Assert.Equal(vouched ? (true, false) : (false, true), await RecordAsync(db, account, name));

@@ -270,7 +270,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return LocalRedirect(ReturnUrl);
         }
-        Continue = Addresses.Local(ReturnUrl);
+        // Rendered as a link, so held to what the browser reads as this site's, control characters and all.
+        Continue = Url.IsLocalUrl(ReturnUrl) ? ReturnUrl : "/";
         return Page();
     }
 

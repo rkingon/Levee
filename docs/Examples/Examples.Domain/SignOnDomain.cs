@@ -41,7 +41,8 @@ public sealed class SignOnDomain : IAggregateRoot
     {
         try
         {
-            var name = new IdnMapping().GetAscii(domain.Trim().TrimEnd('.')).ToLowerInvariant();
+            // ASCII first: a Unicode full stop (。) ends a domain as a dot does, once it's mapped.
+            var name = new IdnMapping().GetAscii(domain.Trim()).ToLowerInvariant().TrimEnd('.');
             return name.Contains('.', StringComparison.Ordinal) && Uri.CheckHostName(name) == UriHostNameType.Dns ? name : null;
         }
         catch (ArgumentException)

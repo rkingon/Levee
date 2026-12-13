@@ -191,7 +191,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
         // Both claim it, each publishing its own proof: claims are each tenant's own, and only a verified one is held to one
         // per domain.
         var acmeClaim = await Dispatcher.SendAsync(new ClaimSignOnDomain(acme, acmes, unicode.ToUpperInvariant() + "."), ada, Ct);
-        var globexClaim = await Dispatcher.SendAsync(new ClaimSignOnDomain(globex, globexes, domain), eve, Ct);
+        var globexClaim = await Dispatcher.SendAsync(new ClaimSignOnDomain(globex, globexes, unicode + "\u3002"), eve, Ct);
         // acme's proof alone: globex's claim isn't proved by another tenant's record.
         ExampleDns.Published[(domain, acmeClaim.Value.Proof)] = true;
         var unproven = await Dispatcher.SendAsync(new VerifySignOnDomain(globex, domain), eve, Ct);
