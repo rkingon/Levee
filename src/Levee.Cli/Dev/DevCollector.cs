@@ -27,7 +27,7 @@ namespace Levee.Cli;
 internal sealed class DevCollector : IAsyncDisposable
 {
     /// <summary>The collector's own routes, then each feature's: a feature adds its <c>Map</c> here.</summary>
-    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map, DevJobsRoutes.Map];
+    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map, DevJobsRoutes.Map, DevSignInRoutes.Map];
 
     internal const string Cookie = "levee";
 
@@ -64,6 +64,9 @@ internal sealed class DevCollector : IAsyncDisposable
 
     /// <summary>The checkout's job queue, as the jobs routes read it.</summary>
     public IDevQueue Queue { get; }
+
+    /// <summary>Who the next sign-in through a Host's dev provider is, as <c>dotnet levee dev signin</c> armed it.</summary>
+    public DevSignInArming SignIns { get; } = new(TimeProvider.System);
 
     public int Port { get; private set; }
 

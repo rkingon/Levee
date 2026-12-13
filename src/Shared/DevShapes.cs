@@ -23,6 +23,10 @@ internal static class DevShapes
 
     public const string SendsIngest = "/ingest/sends";
 
+    public const string SignInArm = "/signin/arm";
+
+    public const string SignInTake = "/signin/take";
+
     /// <summary>A record bigger than this, serialized, is dropped: one call's capture can't crowd the others out of the ring.</summary>
     public const int TraceBytes = 64 * 1024;
 
@@ -198,4 +202,40 @@ internal sealed record DevSend(
 
     /// <summary>As every route but <c>/codes</c> serves it.</summary>
     public DevSend Listed() => CodeBearing ? this with { Subject = null, Text = null, Html = null } : this;
+}
+
+/// <summary>
+/// Who the next sign-in through a stood-in scheme is, without the dev provider's page: an email (its subject the email,
+/// lower-cased) or, without an <c>@</c>, a subject alone. Taken once, by the first sign-in that fits it: <c>Scheme</c>'s,
+/// any scheme of <c>Tenant</c>'s partition, a web whose client is <c>Client</c>; each null for any.
+/// </summary>
+internal sealed record DevSignInArm(string As, string? Scheme, string? Tenant, string? Client)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+
+    /// <summary>The most an identity or a name in an arm may be: what a person types, never a document.</summary>
+    public const int Longest = 256;
+
+    public bool Fits(DevSignInTake take) =>
+        (Scheme is null || string.Equals(Scheme, take.Scheme, StringComparison.Ordinal))
+        && (Tenant is null || string.Equals(Tenant, take.Partition, StringComparison.Ordinal))
+        && (Client is null || string.Equals(Client, take.Client, StringComparison.Ordinal));
+}
+
+/// <summary>A Host's ask, as its dev provider is about to show its page: the scheme, its tenant's partition and the web's client, where known.</summary>
+internal sealed record DevSignInTake(string Scheme, string? Partition, string? Client)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+/// <summary>An arm as the collector holds it: until when.</summary>
+internal sealed record DevSignInArmed(DevSignInArm Arm, DateTimeOffset Expires)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
 }

@@ -235,6 +235,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
             // What AddOpenIdConnect adds at start, for handlers whose options are built as the app runs.
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
         }
+        DevSignInComposition.Add(services, configuration, environment, methods, options.Variables);
         authentication.AddIdentityCookies(cookies =>
         {
             cookies.ApplicationCookie?.Configure(o =>

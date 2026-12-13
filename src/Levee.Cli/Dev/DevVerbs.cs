@@ -158,15 +158,112 @@ internal static partial class DevVerbs
         using var client = DevClient.Open(directory);
         var url = JsonDocument.Parse(await client.PostAsync("/launch", null, ct)).RootElement.GetProperty("url").GetString()!;
         await output.WriteLineAsync($"Opening {url} (good once, for a minute).");
+        Open(url, output);
+        return 0;
+    }
+
+    /// <summary>
+    /// Arms the collector with who the next sign-in through a Host's dev provider is, then opens the web's sign-in: the
+    /// person still chooses the scheme on the provider's sign-in page, and its dev page answers at once as the one armed.
+    /// </summary>
+    public static async Task<int> SignInAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    {
+        var who = args.Option("as") is { Length: > 0 } given ? given.Trim()
+            : throw new CliException("dotnet levee dev signin needs who signs in. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.");
+        using var client = DevClient.Open(directory);
+        var web = Web(JsonDocument.Parse(await client.GetAsync("/run", ct)).RootElement, args.Positionals(1) switch
+        {
+            [] => null,
+            [var one] => one,
+            var many => throw new CliException($"dotnet levee dev signin takes one web, and was given {string.Join(' ', many)}. Fix: dotnet levee dev signin <your-web> --as {who}."),
+        });
+        var path = args.Option("path") ?? "/_levee/sign-in";
+        if (!path.StartsWith('/') || path.StartsWith("//", StringComparison.Ordinal))
+        {
+            throw new CliException($"--path {path} isn't a path of the web's. Fix: --path /<your-sign-in-path>, as the web's LeveeSignInOptions.SignInPath names it.");
+        }
+        var bound = args.Option("client") ?? ClientOf(web.Project);
+        var armed = JsonDocument.Parse(await client.PostAsync(DevShapes.SignInArm,
+            new DevSignInArm(who, args.Option("scheme"), args.Option("tenant"), bound), ct)).RootElement;
+        var until = armed.GetProperty("expires").GetDateTimeOffset().ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
+        var url = web.Url.TrimEnd('/') + path;
+        var through = args.Option("scheme") is { } scheme ? $"with {scheme}"
+            : args.Option("tenant") is { } tenant ? $"with a scheme of {tenant}'s" : "with any scheme";
+        await output.WriteLineAsync($"The next sign-in {through} signs in as {who}, without the dev provider's page, until {until}, once.");
+        if (bound is null && web.Others)
+        {
+            await output.WriteLineAsync($"It isn't held to {web.Name}: no --client, and its appsettings name no Identity:ClientId, so another web's sign-in "
+                + $"could take it first. Fix: dotnet levee dev signin {web.Name} --as {who} --client <your-web-client-id>.");
+        }
+        await output.WriteLineAsync($"Opening {web.Name}'s sign-in at {url}: choose the scheme there. A browser already signed in to {web.Name}, "
+            + "or to its identity provider, goes straight back as whoever it is: sign out first.");
+        Open(url, output);
+        return 0;
+    }
+
+    /// <summary>The web named, as the run lists it (the only one, when none is named), and whether the run has others.</summary>
+    internal static (string Name, string Url, string Project, bool Others) Web(JsonElement run, string? named)
+    {
+        var webs = run.GetProperty("launches").EnumerateArray().SelectMany(l => l.GetProperty("runnables").EnumerateArray())
+            .Where(r => r.GetProperty("web").GetBoolean())
+            .Select(r => (Name: r.GetProperty("name").GetString()!, Url: r.TryGetProperty("url", out var u) ? u.GetString() : null,
+                Project: r.GetProperty("project").GetString()!))
+            .DistinctBy(w => w.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var listed = webs.Count == 0 ? "none" : string.Join(", ", webs.Select(w => w.Name));
+        var found = named is null
+            ? webs.Count == 1 ? webs[0] : throw new CliException($"dotnet levee dev signin takes the web to sign in to, and dev runs {listed}. Fix: dotnet levee dev signin <your-web> --as <your-email-or-subject>.")
+            : webs.FirstOrDefault(w => string.Equals(w.Name, named, StringComparison.OrdinalIgnoreCase)) is { Name: not null } match ? match
+            : throw new CliException($"dotnet levee dev runs no web {named}: it runs {listed}. Fix: name one of those, or run dotnet levee dev with {named} in it.");
+        return found.Url is { } url ? (found.Name, url, found.Project, webs.Count > 1)
+            : throw new CliException($"{found.Name} isn't listening yet, so there's no sign-in to open. Fix: wait for dotnet levee dev to list where it is, then this again.");
+    }
+
+    /// <summary>
+    /// The client a web signs in as, as its own settings name it (<c>Identity:ClientId</c>, its Development file's first):
+    /// null where neither does, or names it somewhere a file can't show (a secret, a variable).
+    /// </summary>
+    private static readonly string[] Settings = ["appsettings.Development.json", "appsettings.json"];
+
+    internal static string? ClientOf(string project)
+    {
+        var directory = Path.GetDirectoryName(project);
+        if (directory is null)
+        {
+            return null;
+        }
+        foreach (var file in Settings.Select(f => Path.Combine(directory, f)).Where(File.Exists))
+        {
+            try
+            {
+                using var json = JsonDocument.Parse(File.ReadAllText(file), new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+                if (Member(json.RootElement, "Identity") is { ValueKind: JsonValueKind.Object } identity
+                    && Member(identity, "ClientId") is { ValueKind: JsonValueKind.String } client && client.GetString() is { Length: > 0 } id)
+                {
+                    return id;
+                }
+            }
+            catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+        return null;
+    }
+
+    // As configuration reads a key: whatever its case.
+    private static JsonElement? Member(JsonElement element, string name) => element.ValueKind != JsonValueKind.Object ? null
+        : element.EnumerateObject().Where(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)).Select(p => (JsonElement?)p.Value).LastOrDefault();
+
+    private static void Open(string url, TextWriter output)
+    {
         try
         {
             Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or PlatformNotSupportedException)
         {
-            await output.WriteLineAsync("No browser opened it: open the URL above.");
+            output.WriteLine("No browser opened it: open the URL above.");
         }
-        return 0;
     }
 
     public static Func<Args, Cli.Call, Task<int>> NotYet(string verb) => (_, _) =>

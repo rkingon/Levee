@@ -156,7 +156,27 @@ opens is good once, for a minute. The rest is To be written.
 
 ## Sign in
 
-To be written.
+Under `dotnet levee dev`, a Host that signs people in (`AddLeveeIdentity`, its external logins declared) stands Levee's
+dev provider in for every external scheme: those added at start (`.AddGoogle()`, `.AddMicrosoftAccount()`,
+`.AddOpenIdConnect(...)`, any OAuth 2.0 handler) and every one the app supplies (a tenant's single sign-on). "Sign in with
+Google" goes to a page of the Host's own, `/_levee/dev/sign-in`, where you type who signs in (an email, a subject, a name,
+claims such as `hd=acme.com`) or pick one you used lately, and comes back through Google's own handler and its real
+callback, so everything after runs as it would: provisioning, `EmailVouchedBy`, `RoutesAddresses`, a tenant's routing and
+its issuer's binding, a guest's merge, the app's `Decides` and admission. No client id, no secret, no redirect URI
+registered anywhere, and the port is whatever dev chose: the provider is the Host's own process, and its handlers reach it
+through no network.
+
+```sh
+dotnet levee dev signin site --as ada@example.com              # the next sign-in, any scheme
+dotnet levee dev signin site --as 00u-kim --scheme acme-sso     # with that scheme alone
+dotnet levee dev signin site --as kim@acme.com --tenant acme    # with any scheme of acme's
+```
+
+`dotnet levee dev signin` arms the collector with who the next sign-in is, then opens the web's sign-in: choose the
+scheme there and you're signed in as that identity without the dev page. An email signs in with the email lower-cased as
+its subject; anything else is a subject alone. It's good once, for two minutes, held to the web's client (`--client`, or
+the `Identity:ClientId` its appsettings name) and to `--scheme` or `--tenant` where given; adding a login to an account
+never takes it. A browser signed in already goes straight back as whoever it is: sign out first.
 
 ## Jobs
 
@@ -224,6 +244,13 @@ cookie never makes Vite refuse a module.
 
 ## What holds it
 
+The dev provider is composed only where `dotnet levee dev` handed the Host its collector and the Host runs in
+Development: a Host deployed as it always is has no dev page, and nothing stands in for a scheme. Its page answers only a
+challenge Levee's own authentication service made for that scheme, asking for the scheme's own client and callback on
+this origin, reached at `localhost`, a name under it or a loopback address; a choice is taken once, from the page's own
+origin, in the browser the challenge began in. A scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect)
+refuses the start, rather than being guessed at.
+
 A Host handed the collector outside Development refuses to start, and so does one handed only half of it, or a
 collector that isn't http on a loopback address. Nothing for an app to register: the Host's unit of work
 (`AddLeveePostgres`) turns it on, only where `dotnet levee dev` hands it the collector, so a Host built and deployed as it
@@ -242,6 +269,15 @@ Which actions deliver, and what the inbox shows of each: the action's `[Delivers
 deliveries should reach the vendor in Development (a sandbox account, a test number) is let through, its calls passed
 through and traced as such: `[Provider("acme_mail", Dev = DevUses.Real, Because = "<why>")]`, or one run's
 `dotnet levee dev --real acme_mail`.
+
+Which schemes are the real provider under dev: `Identity:Dev:Real`, in the Host's `appsettings.Development.json`, its
+client id and secret then the app's own, as they'd be anywhere. Every other scheme is the dev provider's.
+
+```json
+{
+  "Identity": { "Dev": { "Real": [ "Google" ] } }
+}
+```
 
 ## Not here
 

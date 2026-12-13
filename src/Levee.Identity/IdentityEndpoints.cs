@@ -86,6 +86,11 @@ public static class IdentityEndpoints
                 endpoints.MapPost("/" + ThirdParty.Register, (Delegate)ClientRegistration.RegisterAsync).AllowAnonymous();
             }
         }
+        // Only where dotnet levee dev handed the Host its collector, in Development: never a route of a Host deployed as it always is.
+        if (endpoints.ServiceProvider.GetService<DevSignIn>() is not null)
+        {
+            DevSignInPages.Map(endpoints);
+        }
         endpoints.MapGet(SignInPages.GuestReturn + ".js", (SignInMethods methods) => methods.Guest is null
             ? Results.NotFound()
             : Results.Text(GuestReturnScript, "text/javascript", System.Text.Encoding.UTF8)).AllowAnonymous();
