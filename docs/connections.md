@@ -214,7 +214,7 @@ deployment's token endpoint and which of the credential's members are the client
 ```csharp
 // Acme's ledger, through each tenant's own client there: the token endpoint is the deployment's, which members are the
 // client's is declared once, and Levee has each connection's token, keeps it for that connection, and has it again.
-[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_tenant_ledger", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Sandbox)]
 internal sealed class AcmeTenantLedgerApi(ProviderClient<AcmeTenantLedgerApi> ledger)
 {
     [ProviderAction("balances.find", Acts.Reads)]
@@ -347,7 +347,7 @@ internal sealed class AcmeDrive(AcmeDriveApi drive, AuthorizationCode<AcmeDriveA
 <!-- snippet: consent-client -->
 ```csharp
 // Sent with the token Levee has for the member's consent: the action takes the grant, never a token.
-[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+[Provider("acme_drive", Naming = JsonKnownNamingPolicy.SnakeCaseLower, Dev = DevUses.Real, Because = "A user's Drive is reached under their own consent, and Acme's sandbox has no consent screen to grant one")]
 internal sealed class AcmeDriveApi(ProviderClient<AcmeDriveApi> drive)
 {
     [ProviderAction("files.list", Acts.Reads)]
@@ -576,7 +576,7 @@ it is the tenant's, which the app's published contract says.
 ```csharp
 // Tenants' endpoints, sent the app's events: no address of its own, each send to the endpoint it's handed, signed by the secrets
 // held to it, its webhook-id the send id the tenant deduplicates on.
-[Provider("tenant_webhooks")]
+[Provider("tenant_webhooks", Dev = DevUses.Drop)]
 internal sealed class TenantWebhooksApi(ProviderClient<TenantWebhooksApi> webhooks)
 {
     [ProviderAction("events.send", Acts.ByKey, KeyHeader = "webhook-id")]
