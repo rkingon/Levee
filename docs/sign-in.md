@@ -2575,6 +2575,8 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 
 `levee new` writes both from the app's name (`acme_`, `acmec_`, `acmek_`), and `dotnet levee dev` writes the leads an app
 declares where neither its migrations nor its Tool do; `dotnet levee db leads` prints the owner's SQL that writes them.
+Both read the composition's declaration alone (written in the call or in the property it names, each lead a plain
+literal), never a migration's, and write nothing where they can't read it whole.
 
 - **What carries it:** an API key is `<keys' lead><public id>_<secret>`; a registered client's id is `<clients' lead><public id>`
   and its secret `<clients' lead><secret>`; a client a third party registers at `connect/register` is `<third parties' lead><id>`.
@@ -2584,8 +2586,9 @@ declares where neither its migrations nor its Tool do; `dotnet levee db leads` p
 - **Moving off one:** the new lead issued, the old one retired, `new("acmenext_", "acme_")`, in the composition and a
   migration of its own: one deploy. A Host still on the leads before isn't restarted while the deploy rolls (it doesn't
   start), and reads nothing under the new lead until it's replaced. A lead a client was made under stays retired for good:
-  the owner's write refuses to drop it, the client revoked or not, so its id is never read as another's. A key is its
-  row, found by its public id: its lead dropped, it's no longer read under that lead, and revoking it is what ends it.
+  the owner's write refuses to drop it, the client revoked or not, so its id is never read as another's. A key is read
+  under the lead it was issued under alone, kept on its row: its public id and secret under another lead the app lists
+  are no key, and the owner's write refuses to drop a lead a live key was issued under (revoked or expired, it may go).
 - **Subjects don't move:** a registered client's tokens name it by its id, or `lvs/<id>` where the owner adopted it, as
   its row says, never as its id is spelled; the owner's write refuses a lead an adopted client's id starts with.
 

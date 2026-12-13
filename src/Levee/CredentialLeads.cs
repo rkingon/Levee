@@ -107,6 +107,34 @@ public sealed partial class CredentialLeads
         return new CredentialLeads { ApiKeys = kinds.GetValueOrDefault(ApiKey), RegisteredClients = kinds.GetValueOrDefault(RegisteredClient), ThirdPartyClients = kinds.GetValueOrDefault(ThirdPartyClient) };
     }
 
+    /// <summary>
+    /// The leads that keep each of <paramref name="unlisted"/>, as a Fix shows them: each kind's the Host's, else the database's,
+    /// else a placeholder for the app's own, with each unlisted lead retired in its kind; one of the app's that a kept lead starts,
+    /// or that starts it, can't be listed beside it, so a placeholder takes a current one's place and a retired one is left out.
+    /// </summary>
+    internal static CredentialLeads Keeping(CredentialLeads declared, CredentialLeads installed, IEnumerable<(string Kind, string Lead)> unlisted)
+    {
+        var kept = unlisted.ToLookup(u => u.Kind, u => u.Lead, StringComparer.Ordinal);
+        var legacy = kept.SelectMany(k => k).ToList();
+        bool Overlaps(string lead) => legacy.Any(l => l != lead && (l.StartsWith(lead, StringComparison.Ordinal) || lead.StartsWith(l, StringComparison.Ordinal)));
+        CredentialLead? Of(string kind, CredentialLead? lead, string placeholder)
+        {
+            var more = kept[kind].Except(lead?.All ?? [], StringComparer.Ordinal).ToList();
+            if (lead is null && more.Count == 0)
+            {
+                return null;
+            }
+            var current = lead?.Current is { } own && !Overlaps(own) ? own : placeholder;
+            return new CredentialLead(current, [.. (lead?.Retired ?? []).Where(r => !Overlaps(r)), .. more]);
+        }
+        return new CredentialLeads
+        {
+            ApiKeys = Of(ApiKey, declared.ApiKeys ?? installed.ApiKeys, "<your-lead>k_"),
+            RegisteredClients = Of(RegisteredClient, declared.RegisteredClients ?? installed.RegisteredClients, "<your-lead>_"),
+            ThirdPartyClients = Of(ThirdPartyClient, declared.ThirdPartyClients ?? installed.ThirdPartyClients, "<your-lead>c_"),
+        };
+    }
+
     /// <summary>Whether these are <paramref name="other"/>'s leads: each kind's issued one, and its retired ones in any order.</summary>
     internal bool Same(CredentialLeads other) => Rows.ToHashSet().SetEquals(other.Rows);
 

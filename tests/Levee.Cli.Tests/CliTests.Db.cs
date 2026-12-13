@@ -14,6 +14,93 @@ public sealed partial class CliTests
         Assert.Empty(refused.Output);
     }
 
+    /// <summary>An app of a Composition, a Host and a pipeline test project, each with the source given, or none.</summary>
+    private string LeadsApp(string name, string composition, string? tests = null, string? migration = null)
+    {
+        var root = Path.Combine(_dir, name);
+        foreach (var (project, role, source) in new[] { ("Acme.Composition", "Composition", composition), ("Acme.Host", "Host", "class Program;"),
+            ("Acme.PipelineTests", "PipelineTest", tests ?? "class Fixture;"), ("Acme.Adapters", "Adapters", migration ?? "class Context;") })
+        {
+            Directory.CreateDirectory(Path.Combine(root, "src", project));
+            File.WriteAllText(Path.Combine(root, "src", project, $"{project}.csproj"),
+                $"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><LeveeRole>{role}</LeveeRole></PropertyGroup></Project>");
+            File.WriteAllText(Path.Combine(root, "src", project, "Code.cs"), source);
+        }
+        File.WriteAllText(Path.Combine(root, "Acme.slnx"), "<Solution>" + string.Concat(new[] { "Acme.Composition", "Acme.Host", "Acme.PipelineTests", "Acme.Adapters" }
+            .Select(p => $"<Project Path=\"src/{p}/{p}.csproj\" />")) + "</Solution>");
+        return root;
+    }
+
+    [Fact]
+    public async Task Db_leads_prints_the_leads_the_composition_declares_and_nothing_where_it_cant_read_them_whole()
+    {
+        const string Composed = """
+            // o.CredentialLeads(new CredentialLeads { ApiKeys = new("commentk_") }) is no declaration.
+            services.AddLeveeOperations(configuration, o => o.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_", "lvs_"), ApiKeys = new("acmek_") }));
+            """;
+        // A migration's write of leads the app has since moved off is never the composition's.
+        const string Historic = """
+            [Migration("1_Leads")] class Leads { void Up(MigrationBuilder b) => b.Sql(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("oldk_") })); }
+            """;
+        var printed = await Run(LeadsApp("composed", Composed, migration: Historic), "db", "leads");
+        Assert.Equal((0, Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_", "lvs_"), ApiKeys = new("acmek_") }) + "\n"),
+            (printed.Code, printed.Output.ReplaceLineEndings("\n")));
+
+        // The leads passed by name, from the one property declaring them.
+        const string Named = """
+            private static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("acme_") };
+            static void Add(IServiceCollection services) => services.AddLeveeOperations(configuration, o => o.Staff().CredentialLeads(Leads));
+            """;
+        Assert.Contains("('registered_client', 'acme_', true)", (await Run(LeadsApp("named", "class Composition {\n" + Named + "\n}"), "db", "leads")).Output, StringComparison.Ordinal);
+        Assert.Contains("('registered_client', 'other_', true)", (await Run(LeadsApp("qualified", """
+            class Elsewhere { public static CredentialLeads Leads => new CredentialLeads { RegisteredClients = new("other_") }; }
+            class Composition { private static CredentialLeads Leads { get; } = Make(); void Add() => services.AddLeveeOperations(configuration, o => o.CredentialLeads(Elsewhere.Leads)); }
+            """), "db", "leads")).Output, StringComparison.Ordinal);
+
+        foreach (var (name, composition, tests) in new (string, string, string?)[]
+        {
+            // The migration's leads alone, or a pipeline fixture's composing a Host of its own, aren't the app's composition.
+            ("historic", "class Composition;", null),
+            ("tested", "class Composition;", Composed),
+            // A lead's literal kept as written: "acme _" is no lead, never acme_.
+            ("spaced", Composed.Replace("\"acme_\"", "\"acme _\"", StringComparison.Ordinal), null),
+            ("escaped", Composed.Replace("\"acme_\"", "\"acme\\u005f\"", StringComparison.Ordinal), null),
+            ("conditional", "#if false\n" + Composed + "\n#endif", null),
+            ("spaced-directive", "# if false\n" + Composed + "\n# endif", null),
+            ("conditional-named", "class Composition {\n# if false\n" + Named + "\n# endif\n}", null),
+            ("unnamed", "o => o.CredentialLeads(Leads);", null),
+            // Bound to the member its own class declares: another class's of the same name is no part of it, and one it can't read
+            // whole is unreadable.
+            ("elsewhere", """
+                class Computed { public static CredentialLeads Leads { get; } = Make(); }
+                class Literal { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("acme_") }; }
+                class Composition { void Add() => services.AddLeveeOperations(configuration, o => o.CredentialLeads(Computed.Leads)); }
+                """, null),
+            ("nested", """
+                class Composition
+                {
+                    static CredentialLeads Leads => Make();
+                    class Inner { static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("acme_") }; }
+                    void Add() => services.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));
+                }
+                """, null),
+            ("shadowed", """
+                class Composition
+                {
+                    static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new("acme_") };
+                    void Add(CredentialLeads Leads) => services.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));
+                }
+                """, null),
+            ("computed", "o => o.CredentialLeads(new CredentialLeads { ApiKeys = new(Prefix) });", null),
+            ("two", Composed + Composed.Replace("acmek_", "otherk_", StringComparison.Ordinal), null),
+        })
+        {
+            var refused = await Run(LeadsApp(name, composition, tests, Historic), "db", "leads");
+            Assert.Equal((name, 1, ""), (name, refused.Code, refused.Output));
+            Assert.Contains(name == "spaced" ? "The credential lead 'acme _'" : "declares no credential leads dev can read", refused.Error, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Db_prints_what_the_owner_runs()
     {

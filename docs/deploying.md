@@ -166,8 +166,15 @@ from the moment the Tool commits. In order:
 
 1. **Drain and stop every 0.14 process** on the database: each Host and each queue worker, its in-flight work finished
    (the orchestrator scaled to zero, or the old deployment deleted).
-2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them, then the grants (and sign-in's store),
-   as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14 processes stay stopped: fix and run it again.
+2. **The Tool, as the owner:** the migrations, `UpgradeLeveeSchema()` among them and, after it, the app's credential
+   leads, then the grants (and sign-in's store), as [Upgrading](#upgrading) runs it. If it fails past a commit, the 0.14
+   processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
+   which the upgrade lists nowhere: the leads keep each retired behind the app's own,
+   `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, written in a migration of their own,
+   `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`, and declared the same where the app composes,
+   `o.CredentialLeads(...)` ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
+   it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
+   under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
 3. **Then start 0.15:** its Hosts and workers, each checked as it starts.
 
 ## Every replica

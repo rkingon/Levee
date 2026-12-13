@@ -931,7 +931,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                     var installed = CredentialLeads.Of((await db.Database.SqlQuery<LeadRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
                             $"select kind as \"Kind\", lead as \"Lead\", issued as \"Issued\" from {Schema}.levee_credential_leads()")).ToListAsync(ct))
                         .Select(r => (r.Kind, r.Lead, r.Issued)));
-                    if (!declared.Same(installed))
+                    // A client or key made under a lead the table doesn't list (0.14.0's, which its upgrade can't know the app keeps) isn't
+                    // held to the app's leads, and the owner's next write of them is refused, so it's named before the first one fails, with
+                    // the one write that keeps it: whatever the Host's leads, a write that drops it is refused.
+                    var unlisted = await db.Database.SqlQuery<LeadRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        $"select kind as \"Kind\", lead as \"Lead\", false as \"Issued\" from {Schema}.levee_credential_leads_unlisted()")).ToListAsync(ct);
+                    if (unlisted.Count > 0)
+                    {
+                        problems.Add(PostgresChecks.CredentialLeadsUnlisted.Format(Schema,
+                            string.Join(", ", unlisted.Select(u => $"{(u.Kind == CredentialLeads.ApiKey ? "API keys" : "registered clients")} under '{u.Lead}'")),
+                            CredentialLeads.Keeping(declared, installed, unlisted.Select(u => (u.Kind, u.Lead))).Declared()));
+                    }
+                    else if (!declared.Same(installed))
                     {
                         problems.Add(PostgresChecks.CredentialLeadsDiffer.Format(declared.Declared(), Schema, installed.Declared()));
                     }

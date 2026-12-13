@@ -121,7 +121,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     private async Task<WebApplication> HostAsync(Database db, Action<SignInMethods>? methods = null, Action<LeveeIdentityOptions>? identity = null,
         Action<IServiceCollection>? services = null, Action<WebApplication>? map = null, Action<MembershipRoles>? roles = null,
         string environment = "Production", string? application = null, IReadOnlyDictionary<string, string?>? settings = null, bool staff = false,
-        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null)
+        Action<LeveeOptions>? levee = null, string? pathBase = null, Action<IServiceCollection>? context = null, bool apiKeys = true)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -170,11 +170,15 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
             s.AddLeveePostgres<Sample.Adapters.SampleDbContext>();
         }))(builder.Services);
         builder.Services.AddSingleton<IAccessPolicy, IdentityAccess>();
-        builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
+        var authentication = builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o =>
         {
             (methods ?? (m => m.Passwords()))(o.SignIn);
             identity?.Invoke(o);
-        }).AddLeveeApiKeys();
+        });
+        if (apiKeys)
+        {
+            authentication.AddLeveeApiKeys();
+        }
         services?.Invoke(builder.Services);
         var app = builder.Build();
         if (pathBase is not null)

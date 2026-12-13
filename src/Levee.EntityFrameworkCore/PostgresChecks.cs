@@ -181,6 +181,12 @@ internal static class PostgresChecks
         + "of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), each lead written there as it is; or, where the database's are "
         + "the app's, declare them where it composes: o.CredentialLeads({2}).");
 
+    public static readonly StartupCheck CredentialLeadsUnlisted = new(Area,
+        "{0}'s database holds credentials made under leads it doesn't list ({1}), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: "
+        + "a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: as the schema's owner, keep each listed, retired "
+        + "behind the app's own, in a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({2}, \"{0}\")), each lead written there as it "
+        + "is, and declare the same where the app composes: o.CredentialLeads({2}).");
+
     public static readonly RunTimeCheck ClientUnadoptable = new(Area,
         "LeveeOwner.AdoptClientAsync was given the client id '{0}', and {1}: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', "
         + "never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "

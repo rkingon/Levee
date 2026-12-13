@@ -175,8 +175,8 @@ public static partial class LeveeSchema
               if to_regprocedure('{ParentAdminFunctions(schema)[0]}') is not null then
                 execute 'grant execute on function {string.Join(", ", ParentAdminFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.8.0 keeps no API keys until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_api_key_resolve(text)') is not null then
+              -- An installation from before 0.8.0 keeps no API keys, and one from before 0.15.0 none by its lead, until the owner upgrades it.
+              if to_regprocedure('{schema}.levee_api_key_resolve(text, text)') is not null then
                 execute 'grant execute on function {string.Join(", ", ApiKeyFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.10.0 registers no clients until the owner upgrades it.
@@ -188,7 +188,7 @@ public static partial class LeveeSchema
                 execute 'grant execute on function {string.Join(", ", StaffFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.15.0 lists no credential leads until the owner upgrades it.
-              if to_regprocedure('{CredentialLeadFunctions(schema)[0]}') is not null then
+              if {string.Join(" and ", CredentialLeadFunctions(schema).Select(f => $"to_regprocedure('{f}') is not null"))} then
                 execute 'grant execute on function {string.Join(", ", CredentialLeadFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.12.0 hands over no client, and registers none at a parent, until the owner upgrades it.

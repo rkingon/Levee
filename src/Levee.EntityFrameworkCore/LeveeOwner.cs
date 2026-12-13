@@ -270,6 +270,9 @@ public static class LeveeOwner
         {
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedIsolated.Format(clientId));
         }
+        // Before any schema's leads are looked for: one whose first leads are written in a transaction still open has a table this
+        // couldn't see, let alone lock. Before the id's reservation too, so two adopting several ids each never wait on the other's.
+        await ScalarAsync(connection, transaction, $"select {LeveeSchema.CredentialLeadsLock}::text", ct);
         // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
         await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
         // Every schema's leads, since their clients share one identity provider, hold still until this commits, as the owner's change

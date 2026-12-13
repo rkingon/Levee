@@ -64,15 +64,36 @@ public sealed class CredentialLeadTests
     }
 
     [Fact]
+    public void The_leads_a_Fix_shows_keep_what_was_issued_under_unlisted_ones_beside_the_apps_own()
+    {
+        (string, string)[] legacy = [(CredentialLeads.RegisteredClient, "lvs_"), (CredentialLeads.ApiKey, "lvk_")];
+        var none = new CredentialLeads();
+
+        Assert.Equal("new CredentialLeads { RegisteredClients = new(\"<your-lead>_\", \"lvs_\"), ApiKeys = new(\"<your-lead>k_\", \"lvk_\") }",
+            CredentialLeads.Keeping(none, none, legacy).Declared());
+        // The Host's own first, the database's for a kind it doesn't declare.
+        Assert.Equal("new CredentialLeads { RegisteredClients = new(\"acme_\", \"lvs_\"), ApiKeys = new(\"dbk_\", \"lvk_\") }",
+            CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("acme_") }, new CredentialLeads { ApiKeys = new("dbk_") }, legacy).Declared());
+        // One of the app's that a kept lead starts can't be listed beside it: the app chooses another.
+        Assert.Equal("new CredentialLeads { RegisteredClients = new(\"<your-lead>_\", \"lvs_\"), ApiKeys = new(\"acmek_\", \"lvk_\") }",
+            CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("lvs_app_"), ApiKeys = new("acmek_") }, none, legacy).Declared());
+        // Across kinds, and retired ones too.
+        Assert.Equal("new CredentialLeads { RegisteredClients = new(\"acme_\", \"lvs_\"), ThirdPartyClients = new(\"<your-lead>c_\"), ApiKeys = new(\"<your-lead>k_\", \"lvk_\") }",
+            CredentialLeads.Keeping(new CredentialLeads { RegisteredClients = new("acme_", "lvs_old_"), ThirdPartyClients = new("lvk_app_") }, none, legacy).Declared());
+    }
+
+    [Fact]
     public void A_key_is_read_under_its_kinds_current_or_retired_lead_alone()
     {
         var (prefix, key, _) = ApiKeyText.Make("acmek_");
         Assert.StartsWith("acmek_" + prefix + "_", key, StringComparison.Ordinal);
-        Assert.True(ApiKeyText.TryRead(key, Acme.ApiKeys, out var read, out _));
-        Assert.Equal(prefix, read);
-        Assert.True(ApiKeyText.TryRead("oldk_" + key["acmek_".Length..], Acme.ApiKeys, out _, out _));
-        Assert.False(ApiKeyText.TryRead("acme_" + key["acmek_".Length..], Acme.ApiKeys, out _, out _));
-        Assert.False(ApiKeyText.TryRead(key, null, out _, out _));
+        Assert.True(ApiKeyText.TryRead(key, Acme.ApiKeys, out var lead, out var read, out _));
+        Assert.Equal(("acmek_", prefix), (lead, read));
+        // Read under a retired lead, and named by it, so the key's row says whether it was issued there.
+        Assert.True(ApiKeyText.TryRead("oldk_" + key["acmek_".Length..], Acme.ApiKeys, out lead, out _, out _));
+        Assert.Equal("oldk_", lead);
+        Assert.False(ApiKeyText.TryRead("acme_" + key["acmek_".Length..], Acme.ApiKeys, out _, out _, out _));
+        Assert.False(ApiKeyText.TryRead(key, null, out _, out _, out _));
     }
 
     [Fact]

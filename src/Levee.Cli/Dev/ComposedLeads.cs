@@ -1,0 +1,396 @@
+using System.Text;
+
+namespace Levee.Cli;
+
+/// <summary>
+/// The credential leads an app's composition declares, read from its Composition and Host projects' source as <c>levee new</c>
+/// writes them, <c>o.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_"), ... })</c>, or passed by the name of a
+/// property or field initialized so, each lead a plain literal. Only a call on the options is the composition's:
+/// <c>LeveeSchema.CredentialLeads(...)</c> is a migration's or a Tool's, which may be one the app has since moved off. Null where
+/// the composition declares none, two that differ, or one dev can't read whole (a lead that isn't a plain literal, a name no one
+/// initializer declares, anything besides the kinds, a declaration under <c>#if</c>), whose leads it would write wrong.
+/// </summary>
+internal static class ComposedLeads
+{
+    private static readonly string[] Kinds =
+        [nameof(CredentialLeads.RegisteredClients), nameof(CredentialLeads.ThirdPartyClients), nameof(CredentialLeads.ApiKeys)];
+
+    public static CredentialLeads? Read(IEnumerable<string> sources)
+    {
+        var declared = new List<Dictionary<string, List<string>>>();
+        var named = new List<(string? Type, string Name)>();
+        // Each property or field of type CredentialLeads, by its type's name and its own: what it's initialized with, or null where
+        // dev can't read that whole.
+        var members = new List<(string? Type, string Name, Dictionary<string, List<string>>? Kinds)>();
+        foreach (var source in sources)
+        {
+            var tokens = Tokens(source).ToList();
+            var conditional = Conditional(tokens);
+            // The types the token is inside, innermost last, each with the brace depth its body opened at.
+            var types = new Stack<(string Name, int Depth)>();
+            string? declaring = null;
+            var depth = 0;
+            for (var i = 0; i < tokens.Count; i++)
+            {
+                if (tokens[i] is (Token.Name, "class" or "record" or "struct" or "interface") && i + 1 < tokens.Count && tokens[i + 1].Kind == Token.Name)
+                {
+                    declaring = tokens[i + 1].Text;
+                }
+                else if (tokens[i].Text == ";" && tokens[i].Kind == Token.Punctuation)
+                {
+                    // A record of a primary constructor alone has no body.
+                    declaring = null;
+                }
+                else if (tokens[i] is (Token.Punctuation, "{"))
+                {
+                    depth++;
+                    if (declaring is not null)
+                    {
+                        types.Push((declaring, depth));
+                        declaring = null;
+                    }
+                }
+                else if (tokens[i] is (Token.Punctuation, "}"))
+                {
+                    if (types.TryPeek(out var inner) && inner.Depth == depth)
+                    {
+                        types.Pop();
+                    }
+                    depth--;
+                }
+                var type = types.TryPeek(out var enclosing) ? enclosing.Name : null;
+                if (Member(tokens, i) is { } member)
+                {
+                    members.Add((type, member.Name, conditional[i] ? null : member.Kinds));
+                }
+                if (tokens[i] is not (Token.Name, nameof(CredentialLeads)) || i < 2 || i + 1 >= tokens.Count || tokens[i - 1].Text != "."
+                    || tokens[i + 1].Text != "(" || tokens[i - 2] is (Token.Name, "LeveeSchema"))
+                {
+                    continue;
+                }
+                if (conditional[i])
+                {
+                    return null;
+                }
+                if (Initializer(tokens, i + 2) is ({ } inline, var end) && end < tokens.Count && tokens[end].Text == ")")
+                {
+                    declared.Add(inline);
+                }
+                else if (Reference(tokens, i + 2) is { } reference)
+                {
+                    named.Add((reference.Type ?? type, reference.Name));
+                }
+                else
+                {
+                    return null;
+                }
+            }
+        }
+        foreach (var (type, name) in named)
+        {
+            if (members.Where(m => m.Name == name && m.Type == type).ToList() is not [{ Kinds: { } kinds }])
+            {
+                return null;
+            }
+            declared.Add(kinds);
+        }
+        if (declared.DistinctBy(Canonical, StringComparer.Ordinal).ToList() is not [var only])
+        {
+            return null;
+        }
+        CredentialLead? Of(string kind) => only.GetValueOrDefault(kind) is [var current, .. var retired] ? new CredentialLead(current, retired) : null;
+        return new CredentialLeads
+        {
+            RegisteredClients = Of(nameof(CredentialLeads.RegisteredClients)),
+            ThirdPartyClients = Of(nameof(CredentialLeads.ThirdPartyClients)),
+            ApiKeys = Of(nameof(CredentialLeads.ApiKeys)),
+        };
+    }
+
+    private static string Canonical(Dictionary<string, List<string>> kinds) =>
+        string.Join(";", kinds.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key}={string.Join("\u0001", k.Value)}"));
+
+    /// <summary>Whether each token is inside a preprocessor <c>#if</c>, whose code may never be compiled.</summary>
+    private static bool[] Conditional(List<(Token Kind, string Text)> tokens)
+    {
+        var inside = new bool[tokens.Count];
+        var depth = 0;
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            depth += tokens[i] switch { (Token.Directive, "#if") => 1, (Token.Directive, "#endif") => -1, _ => 0 };
+            inside[i] = depth > 0;
+        }
+        return inside;
+    }
+
+    /// <summary>
+    /// <c>Leads)</c> or <c>SampleCredentials.Leads)</c> at <paramref name="at"/>: the member it passes and the type it names it on
+    /// (null for the call's own), or null.
+    /// </summary>
+    private static (string? Type, string Name)? Reference(List<(Token Kind, string Text)> tokens, int at)
+    {
+        var i = at;
+        string? type = null;
+        while (i + 1 < tokens.Count && tokens[i].Kind == Token.Name && tokens[i + 1].Text == ".")
+        {
+            type = tokens[i].Text;
+            i += 2;
+        }
+        return i + 1 < tokens.Count && tokens[i].Kind == Token.Name && tokens[i + 1].Text == ")" ? (type, tokens[i].Text) : null;
+    }
+
+    /// <summary>
+    /// A property or field of type CredentialLeads declared at <paramref name="at"/> (<c>CredentialLeads Leads { get; } = new ...;</c>,
+    /// <c>CredentialLeads Leads = new ...;</c>, <c>CredentialLeads Leads => new ...;</c>): its name, and its declaration, or null kinds
+    /// where it's anything else.
+    /// </summary>
+    private static (string Name, Dictionary<string, List<string>>? Kinds)? Member(List<(Token Kind, string Text)> tokens, int at)
+    {
+        if (tokens[at] is not (Token.Name, nameof(CredentialLeads)) || (at > 0 && tokens[at - 1].Text is "." or "new"))
+        {
+            return null;
+        }
+        var i = at + 1;
+        if (i < tokens.Count && tokens[i].Text == "?")
+        {
+            i++;
+        }
+        if (i >= tokens.Count || tokens[i].Kind != Token.Name)
+        {
+            return null;
+        }
+        var name = tokens[i++].Text;
+        // A property's accessors sit between its name and its initializer.
+        if (i < tokens.Count && tokens[i].Text == "{")
+        {
+            while (i < tokens.Count && tokens[i].Text != "}")
+            {
+                i++;
+            }
+            i++;
+        }
+        var assigned = i < tokens.Count && tokens[i].Text == "=";
+        if (assigned && i + 1 < tokens.Count && tokens[i + 1].Text == ">")
+        {
+            i++;
+        }
+        if (!assigned)
+        {
+            // A method is no member of leads; a parameter, or a member or local with no value, is one by that name dev can't read.
+            return i < tokens.Count && tokens[i].Text is "(" ? null : (name, null);
+        }
+        return Initializer(tokens, i + 1) is ({ } kinds, var end) && end < tokens.Count && tokens[end].Text == ";" ? (name, kinds) : (name, null);
+    }
+
+    /// <summary><c>new CredentialLeads { Kind = new("lead", ...), ... }</c> at <paramref name="at"/>, and the token past it; or null.</summary>
+    private static (Dictionary<string, List<string>>? Kinds, int End) Initializer(List<(Token Kind, string Text)> tokens, int at)
+    {
+        var i = at;
+        bool Take(string text)
+        {
+            if (i >= tokens.Count || tokens[i].Text != text || tokens[i].Kind == Token.Literal)
+            {
+                return false;
+            }
+            i++;
+            return true;
+        }
+        bool Type(string name) => Take("global") ? Take("::") && Take("Levee") && Take(".") && Take(name) : Take("Levee") ? Take(".") && Take(name) : Take(name);
+        if (!Take("new") || !Type(nameof(CredentialLeads)) || (Take("(") && !Take(")")) || !Take("{"))
+        {
+            return (null, i);
+        }
+        var kinds = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        while (!Take("}"))
+        {
+            if (i >= tokens.Count || tokens[i] is not (Token.Name, var kind) || !Kinds.Contains(kind) || kinds.ContainsKey(kind))
+            {
+                return (null, i);
+            }
+            i++;
+            if (!Take("=") || !Take("new") || (!Take("(") && !(Type(nameof(CredentialLead)) && Take("("))))
+            {
+                return (null, i);
+            }
+            var leads = new List<string>();
+            do
+            {
+                if (i >= tokens.Count || tokens[i].Kind != Token.Literal)
+                {
+                    return (null, i);
+                }
+                leads.Add(tokens[i++].Text);
+            }
+            while (Take(","));
+            if (!Take(")"))
+            {
+                return (null, i);
+            }
+            kinds[kind] = leads;
+            if (!Take(",") && !(i < tokens.Count && tokens[i].Text == "}"))
+            {
+                return (null, i);
+            }
+        }
+        return (kinds, i);
+    }
+
+    private enum Token
+    {
+        Name,
+        Punctuation,
+        /// <summary>A plain string literal, its text as written between its quotes.</summary>
+        Literal,
+        /// <summary>A literal dev doesn't read: escaped, verbatim, interpolated, raw, a character, a number.</summary>
+        Other,
+        /// <summary>A preprocessor directive, <c>#if</c> or <c>#endif</c>.</summary>
+        Directive,
+    }
+
+    /// <summary>
+    /// The source's tokens, comments skipped: only enough of C# to find a declaration and never read one out of a comment or a
+    /// string, nor run a literal's text together.
+    /// </summary>
+    private static IEnumerable<(Token Kind, string Text)> Tokens(string source)
+    {
+        var i = 0;
+        while (i < source.Length)
+        {
+            var c = source[i];
+            if (char.IsWhiteSpace(c))
+            {
+                i++;
+            }
+            else if (c == '/' && i + 1 < source.Length && source[i + 1] == '/')
+            {
+                while (i < source.Length && source[i] != '\n')
+                {
+                    i++;
+                }
+            }
+            else if (c == '#')
+            {
+                for (i++; i < source.Length && source[i] is ' ' or '\t'; i++)
+                {
+                }
+                var start = i;
+                while (i < source.Length && char.IsLetter(source[i]))
+                {
+                    i++;
+                }
+                var directive = source[start..i];
+                while (i < source.Length && source[i] != '\n')
+                {
+                    i++;
+                }
+                if (directive is "if" or "endif")
+                {
+                    yield return (Token.Directive, "#" + directive);
+                }
+            }
+            else if (c == '/' && i + 1 < source.Length && source[i + 1] == '*')
+            {
+                var end = source.IndexOf("*/", i + 2, StringComparison.Ordinal);
+                i = end < 0 ? source.Length : end + 2;
+            }
+            else if (c == '"' || ((c is '@' or '$') && i + 1 < source.Length && source[i + 1] is '"' or '@' or '$'))
+            {
+                yield return String(source, ref i);
+            }
+            else if (c == '\'')
+            {
+                for (i++; i < source.Length && source[i] != '\'' && source[i] != '\n'; i++)
+                {
+                    if (source[i] == '\\')
+                    {
+                        i++;
+                    }
+                }
+                i++;
+                yield return (Token.Other, "");
+            }
+            else if (char.IsLetter(c) || c is '_' or '@')
+            {
+                var start = i++;
+                while (i < source.Length && (char.IsLetterOrDigit(source[i]) || source[i] == '_'))
+                {
+                    i++;
+                }
+                yield return (Token.Name, source[start..i].TrimStart('@'));
+            }
+            else if (char.IsDigit(c))
+            {
+                while (i < source.Length && (char.IsLetterOrDigit(source[i]) || source[i] is '_' or '.'))
+                {
+                    i++;
+                }
+                yield return (Token.Other, "");
+            }
+            else if (c == ':' && i + 1 < source.Length && source[i + 1] == ':')
+            {
+                i += 2;
+                yield return (Token.Punctuation, "::");
+            }
+            else
+            {
+                i++;
+                yield return (Token.Punctuation, c.ToString());
+            }
+        }
+    }
+
+    private static (Token Kind, string Text) String(string source, ref int i)
+    {
+        var prefix = i;
+        while (source[i] is '@' or '$')
+        {
+            i++;
+        }
+        var verbatim = source[prefix..i].Contains('@', StringComparison.Ordinal);
+        var prefixed = i > prefix;
+        var quotes = 0;
+        while (i + quotes < source.Length && source[i + quotes] == '"')
+        {
+            quotes++;
+        }
+        if (quotes >= 3)
+        {
+            // A raw literal ends at the same run of quotes it opened with.
+            var close = source.IndexOf(new string('"', quotes), i + quotes, StringComparison.Ordinal);
+            i = close < 0 ? source.Length : close + quotes;
+            return (Token.Other, "");
+        }
+        i++;
+        var text = new StringBuilder();
+        var plain = !prefixed;
+        while (i < source.Length)
+        {
+            var c = source[i];
+            if (c == '"' && verbatim && i + 1 < source.Length && source[i + 1] == '"')
+            {
+                i += 2;
+                plain = false;
+                continue;
+            }
+            if (c == '"')
+            {
+                i++;
+                break;
+            }
+            if (c == '\\' && !verbatim)
+            {
+                i += 2;
+                plain = false;
+                continue;
+            }
+            if (c == '\n' && !verbatim)
+            {
+                plain = false;
+                break;
+            }
+            text.Append(c);
+            i++;
+        }
+        return plain ? (Token.Literal, text.ToString()) : (Token.Other, "");
+    }
+}

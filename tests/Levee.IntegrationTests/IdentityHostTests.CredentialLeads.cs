@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Levee.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,7 +11,8 @@ namespace Levee.IntegrationTests;
 
 /// <summary>
 /// The app's credential leads: what its Host declares is what the owner wrote, a client and a key issued under the current one
-/// and read under a retired one too, and the owner refused a change that would strand a client or misread an adopted one.
+/// and read under a retired one too, a key under its own lead alone, and the owner refused a change that would strand a client or
+/// a key or misread an adopted one, whichever of two owners' transactions commits first.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
@@ -188,5 +191,186 @@ public sealed partial class IdentityHostTests
             levee: o => o.CredentialLeads(new CredentialLeads { RegisteredClients = new("sample_"), ApiKeys = new("samplek_") })));
         Assert.Contains(CredentialLeadChecks.UndeclaredAtStart.Format("registers clients at connect/register (DynamicRegistration())", "third_party_client", "ThirdPartyClients"),
             undeclared.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_key_is_read_under_the_lead_it_was_issued_under_alone_and_the_owner_keeps_that_lead_while_it_lives()
+    {
+        var db = await DatabaseAsync();
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        IssuedProbeKey before;
+        await using (var app = await HostAsync(db))
+        {
+            before = (await IssueAsync(app, ada, "acme:live", "signed-in", "integration")).Value;
+        }
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(Moved));
+        await using var moved = await HostAsync(db, levee: o => o.CredentialLeads(Moved));
+        using var http = Client(moved);
+        var after = (await IssueAsync(moved, ada, "acme:live", "signed-in", "integration")).Value;
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, before.Key)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, after.Key)).Status);
+        // Its public id and secret under the other lead the app lists, either way, are no key: a lead names the key it was issued as.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, "freshk_" + before.Key["samplek_".Length..])).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, "samplek_" + after.Key["freshk_".Length..])).Status);
+
+        // A write issues a key under the database's issued lead alone, never a retired one, even reaching the function itself.
+        await using var appRole = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(db.Owner) { Username = "app", Password = "app" }.ConnectionString);
+        await appRole.OpenAsync(Ct);
+        foreach (var lead in new[] { "samplek_", "otherk_" })
+        {
+            await using var tx = await appRole.BeginTransactionAsync(Ct);
+            await using var issue = new NpgsqlCommand($"""
+                select set_config('levee.scope', 'acme:live', true), set_config('levee.subject', 'ada', true);
+                select levee_api_key_issue(gen_random_uuid(), '{lead}', 'aaaaaaaaaaaaaaaa', sha256('x'::bytea), array['integration'], null);
+                """, appRole, tx);
+            Assert.Equal("22023", (await Assert.ThrowsAsync<PostgresException>(() => issue.ExecuteNonQueryAsync(Ct))).SqlState);
+        }
+
+        // The owner never drops the lead a live key was issued under; once it's revoked, the lead may go.
+        var keeps = new CredentialLeads { RegisteredClients = Moved.RegisteredClients, ThirdPartyClients = Moved.ThirdPartyClients, ApiKeys = new("freshk_") };
+        var dropped = await OwnerRefusedAsync(db, LeveeSchema.CredentialLeads(keeps));
+        Assert.Equal("23514", dropped.SqlState);
+        Assert.Contains($"The API key {before.Prefix} was issued under the lead samplek_", dropped.MessageText, StringComparison.Ordinal);
+        Assert.Contains("ApiKeys' Retired (new(\"<your-lead>k_\", \"samplek_\"))", dropped.Hint, StringComparison.Ordinal);
+        Assert.True((await moved.Services.GetRequiredService<Dispatcher>().SendAsync(new RevokeProbeKey(before.Id, "acme:live"), ada, Ct)).Value);
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(keeps));
+    }
+
+    [Fact]
+    public async Task Issuing_a_kind_the_app_declares_no_lead_for_is_refused_with_the_declaration_and_the_owners_migration()
+    {
+        var db = await DatabaseAsync();
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        // A Host that issues keys and reads none (no AddLeveeApiKeys), so its start asks for no lead of theirs.
+        var clientsOnly = new CredentialLeads { RegisteredClients = new("sample_"), ThirdPartyClients = new("samplec_") };
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(clientsOnly));
+        await using (var app = await HostAsync(db, levee: o => o.CredentialLeads(clientsOnly), apiKeys: false))
+        {
+            var keys = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new IssueUndeclaredCredential("acme:live", Key: true), ada, Ct)).Value;
+            Assert.Equal(CredentialLeadChecks.Undeclared.Format("IApiKeys", "api_key", "ApiKeys"), keys);
+            Assert.Contains("o.CredentialLeads(new CredentialLeads { ApiKeys = new(\"<your-lead>_\") })", keys, StringComparison.Ordinal);
+            Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))", keys, StringComparison.Ordinal);
+        }
+
+        var keysOnly = new CredentialLeads { ThirdPartyClients = new("samplec_"), ApiKeys = new("samplek_") };
+        await OwnerAsync(db, LeveeSchema.CredentialLeads(keysOnly));
+        await using (var app = await HostAsync(db, levee: o => o.CredentialLeads(keysOnly)))
+        {
+            var clients = (await app.Services.GetRequiredService<Dispatcher>().SendAsync(new IssueUndeclaredCredential("acme:live", Key: false), ada, Ct)).Value;
+            Assert.Equal(CredentialLeadChecks.Undeclared.Format("IRegisteredClients", "registered_client", "RegisteredClients"), clients);
+            Assert.Contains("o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\") })", clients, StringComparison.Ordinal);
+            Assert.Contains("migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))", clients, StringComparison.Ordinal);
+        }
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select (select count(*) from levee_api_key) + (select count(*) from levee_registered_client)"));
+    }
+
+    /// <summary>An owner's connection in a transaction at read committed, its backend's id, for another to see it wait.</summary>
+    private sealed class OwnerTransaction : IAsyncDisposable
+    {
+        private readonly NpgsqlConnection _connection;
+
+        private OwnerTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction, int pid) =>
+            (_connection, Transaction, Pid) = (connection, transaction, pid);
+
+        public NpgsqlTransaction Transaction { get; }
+
+        public int Pid { get; }
+
+        public static async Task<OwnerTransaction> BeginAsync(Database db)
+        {
+            var connection = new NpgsqlConnection(db.Owner);
+            await connection.OpenAsync(Ct);
+            await using var pid = new NpgsqlCommand("select pg_backend_pid()", connection);
+            var id = (int)(await pid.ExecuteScalarAsync(Ct))!;
+            return new(connection, await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, Ct), id);
+        }
+
+        public async Task RunAsync(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, _connection, Transaction);
+            await command.ExecuteNonQueryAsync(Ct);
+        }
+
+        public Task<bool> AdoptAsync(string clientId) => LeveeOwner.AdoptClientAsync(Transaction, "acme:live", Guid.CreateVersion7(), clientId,
+            SHA256.HashData(Encoding.UTF8.GetBytes("an-existing-secret")), ["integration"], Ct);
+
+        public async ValueTask DisposeAsync()
+        {
+            await Transaction.DisposeAsync();
+            await _connection.DisposeAsync();
+        }
+    }
+
+    /// <summary>Until the backend <paramref name="pid"/> waits on the leads' advisory lock: what this asserts is that it waits there.</summary>
+    private static async Task WaitsOnLeadsAsync(Database db, int pid)
+    {
+        for (var tries = 0; tries < 300; tries++)
+        {
+            if (await OwnerScalarAsync(db, $"select count(*) from pg_locks where pid = {pid} and locktype = 'advisory' and not granted") is 1L)
+            {
+                return;
+            }
+            await Task.Delay(50, Ct);
+        }
+        Assert.Fail($"The owner's transaction {pid} never waited on the leads' lock.");
+    }
+
+    [Fact]
+    public async Task An_adoption_and_a_schemas_first_leads_in_flight_wait_for_each_other_whichever_starts_first()
+    {
+        var db = await DatabaseAsync();
+        await OwnerScalarAsync(db, "create schema billing; " + LeveeSchema.Create("billing"));
+
+        // A migration that makes a schema and writes its first leads, uncommitted, has a table no adoption could see: the adoption
+        // waits for it, then refuses an id under its lead.
+        await using (var install = await OwnerTransaction.BeginAsync(db))
+        await using (var adopter = await OwnerTransaction.BeginAsync(db))
+        {
+            await install.RunAsync("create schema portal; " + LeveeSchema.Create("portal") + LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("portal_") }, "portal"));
+            var adopting = adopter.AdoptAsync("portal_sync");
+            await WaitsOnLeadsAsync(db, adopter.Pid);
+            await install.Transaction.CommitAsync(Ct);
+            Assert.Contains("portal_", (await Assert.ThrowsAsync<ArgumentException>(() => adopting)).Message, StringComparison.Ordinal);
+        }
+
+        // An adoption uncommitted, whose id a schema's first leads would start: the migration waits for it, then refuses that lead.
+        await using (var adopter = await OwnerTransaction.BeginAsync(db))
+        await using (var install = await OwnerTransaction.BeginAsync(db))
+        {
+            Assert.True(await adopter.AdoptAsync("partner_sync"));
+            var installing = install.RunAsync("create schema partner; " + LeveeSchema.Create("partner")
+                + LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("partner_") }, "partner"));
+            await WaitsOnLeadsAsync(db, install.Pid);
+            await adopter.Transaction.CommitAsync(Ct);
+            Assert.Contains("The adopted client partner_sync", (await Assert.ThrowsAsync<PostgresException>(() => installing)).MessageText, StringComparison.Ordinal);
+        }
+
+        // Two adopting two ids each, in opposite order: the second waits before reserving either, so neither waits on the other's.
+        await using (var first = await OwnerTransaction.BeginAsync(db))
+        await using (var second = await OwnerTransaction.BeginAsync(db))
+        {
+            Assert.True(await first.AdoptAsync("bulk-a"));
+            var reserving = second.AdoptAsync("bulk-b");
+            await WaitsOnLeadsAsync(db, second.Pid);
+            Assert.True(await first.AdoptAsync("bulk-b"));
+            await first.Transaction.CommitAsync(Ct);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => reserving);
+        }
+
+        // An upgrade and a write of the leads in one migration take the lock before the upgrade locks the tables another schema's
+        // write of its leads scans: that one waits, never holding the lock while it waits on the tables.
+        await using (var migration = await OwnerTransaction.BeginAsync(db))
+        await using (var other = await OwnerTransaction.BeginAsync(db))
+        {
+            await migration.RunAsync(LeveeSchema.Upgrade());
+            var billing = other.RunAsync(LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("billing_") }, "billing"));
+            await WaitsOnLeadsAsync(db, other.Pid);
+            await migration.RunAsync(LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
+            await migration.Transaction.CommitAsync(Ct);
+            await billing;
+            await other.Transaction.CommitAsync(Ct);
+        }
+        Assert.Equal("billing_", await OwnerScalarAsync(db, "select lead from billing.levee_credential_lead"));
     }
 }
