@@ -70,4 +70,23 @@ public sealed class LeveeOptions
     }
 
     internal bool StaffDeclared { get; private set; }
+
+    /// <summary>
+    /// The leads the credentials the app hands out are written with (an API key's, a registered client's, a third party's client's),
+    /// each kind's current lead issued and its retired ones still read. The database lists the same, the owner's
+    /// <c>LeveeSchema.CredentialLeads</c> in a migration: a Host whose leads differ doesn't start, nor one that reads or issues a
+    /// kind it declares none for.
+    /// </summary>
+    public LeveeOptions CredentialLeads(CredentialLeads leads)
+    {
+        ArgumentNullException.ThrowIfNull(leads);
+        if (leads.Problem() is { } problem)
+        {
+            throw new ArgumentException(problem, nameof(leads));
+        }
+        Leads = leads;
+        return this;
+    }
+
+    internal CredentialLeads Leads { get; private set; } = new();
 }

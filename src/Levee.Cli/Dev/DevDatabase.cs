@@ -123,7 +123,7 @@ internal static partial class DevDatabase
     /// </summary>
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false)
+        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null)
     {
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
@@ -160,8 +160,42 @@ internal static partial class DevDatabase
             ToolSetsUpIdentity: owned.Contains("LeveeIdentitySetup.MigrateAsync(", StringComparison.Ordinal),
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
             Drains: sources.Any(f => f.Text.Contains("AddLeveeEvents(", StringComparison.Ordinal)),
-            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal));
+            ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal),
+            OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
+                || sources.Any(f => MigrationId().IsMatch(f.Text) && f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)),
+            Leads: DeclaredLeads(sources.Select(f => f.Text)));
     }
+
+    /// <summary>
+    /// The credential leads the app declares, as <c>levee new</c> writes them (<c>new CredentialLeads { RegisteredClients = new("acme_"), ... }</c>,
+    /// each lead a literal): null where it declares none, or more than one, which isn't dev's to choose between.
+    /// </summary>
+    internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources)
+    {
+        var declared = sources.SelectMany(s => LeadsDeclared().Matches(s)).Select(m => m.Groups["kinds"].Value).Distinct(StringComparer.Ordinal).ToList();
+        if (declared is not [var only])
+        {
+            return null;
+        }
+        var kinds = LeadKind().Matches(only).ToDictionary(m => m.Groups["kind"].Value,
+            m => LeadLiteral().Matches(m.Groups["leads"].Value).Select(l => l.Groups[1].Value).ToList(), StringComparer.Ordinal);
+        Levee.CredentialLead? Of(string kind) => kinds.GetValueOrDefault(kind) is [var current, .. var retired] ? new Levee.CredentialLead(current, retired) : null;
+        return new Levee.CredentialLeads
+        {
+            RegisteredClients = Of(nameof(Levee.CredentialLeads.RegisteredClients)),
+            ThirdPartyClients = Of(nameof(Levee.CredentialLeads.ThirdPartyClients)),
+            ApiKeys = Of(nameof(Levee.CredentialLeads.ApiKeys)),
+        };
+    }
+
+    [GeneratedRegex(@"new\s+CredentialLeads\s*\{(?<kinds>[^}]*)\}")]
+    private static partial Regex LeadsDeclared();
+
+    [GeneratedRegex(@"(?<kind>RegisteredClients|ThirdPartyClients|ApiKeys)\s*=\s*new(?:\s+CredentialLead)?\s*\((?<leads>[^)]*)\)")]
+    private static partial Regex LeadKind();
+
+    [GeneratedRegex(@"""([a-z0-9_]*)""")]
+    private static partial Regex LeadLiteral();
 
     private static bool InstallsJobs(string code) =>
         code.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal) || code.Contains("LeveeJobsSchema.Create(", StringComparison.Ordinal);
@@ -1112,6 +1146,19 @@ internal static partial class DevDatabase
             throw new CliException(migrated.JobsVersion > 0
                 ? "The app's migrations install Oxbow's tables but don't hold its queue to who enqueues. Fix: after OxbowSchema.GetMigrations, in the same migration, what dotnet levee db jobs-guard prints."
                 : "The app runs jobs (Levee.Oxbow), and its migrations name OxbowSchema.GetMigrations but didn't install Oxbow's tables. Fix: apply them in a migration (migrationBuilder.Sql of each), then what dotnet levee db jobs-guard prints.");
+        }
+        // The leads the app declares, where neither its migrations nor its Tool write them (the scaffold's, until it has either).
+        if (!app.OwnerWritesLeads && app.Leads is { } leads)
+        {
+            try
+            {
+                await owner.ExecuteAsync(Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, Schema), ct);
+            }
+            catch (ArgumentException refused)
+            {
+                throw new CliException(refused.Message);
+            }
+            did.Add("its credential leads written");
         }
         if (app.ToolGrants)
         {

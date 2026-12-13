@@ -250,9 +250,9 @@ public static class LeveeOwner
         ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(schema);
         LeveeSchema.Identifier(schema, nameof(schema));
-        if (ClientText.Unadoptable(clientId) is { } why)
+        if (ClientText.Unadoptable(clientId, []) is { } shape)
         {
-            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
+            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, shape), nameof(clientId));
         }
         if (secretSha256.Length != 32)
         {
@@ -272,6 +272,23 @@ public static class LeveeOwner
         }
         // Held until this commits, as the Tool's save of a client holds it, so the two never both find the id free.
         await ScalarAsync(connection, transaction, "select pg_advisory_xact_lock(hashtextextended($1, 0))::text", ct, ClientText.Reservation(clientId));
+        // The app's leads hold still until this commits, as the owner's change of them waits: an adopted id never starts with one,
+        // so it's never read as a client Levee made, and its subject never moves.
+        var leads = new List<string>();
+        await using (var listed = connection.CreateCommand())
+        {
+            listed.Transaction = transaction;
+            listed.CommandText = $"lock table {schema}.{LeveeSchema.CredentialLeadTable} in share mode; select lead from {schema}.{LeveeSchema.CredentialLeadTable}";
+            await using var reader = await listed.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                leads.Add(reader.GetString(0));
+            }
+        }
+        if (ClientText.Unadoptable(clientId, leads) is { } why)
+        {
+            throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
+        }
         var applications = await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null;
         var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
         // The provider's application at the id is only ever this row's own copy, made at its first token.
@@ -283,7 +300,7 @@ public static class LeveeOwner
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
         }
         // Its tokens' subject, lvs/<id>, is no one else's: no application's id, no account's.
-        var subject = StoredClient.Subject(clientId);
+        var subject = ClientText.AdoptedLead + clientId;
         if (applications && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
             || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
         {
@@ -295,8 +312,8 @@ public static class LeveeOwner
             throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"a registered client's row in {other}"));
         }
         if (await ScalarAsync(connection, transaction, $"""
-                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by)
-                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}')
+                insert into {schema}.{LeveeSchema.RegisteredClientTable} (id, client_id, hash, scope_key, access, issued_by, adopted)
+                  values ($1, $2, $3, $4, $5, '{ClientText.Adopter}', true)
                 on conflict do nothing returning 'made'
                 """, ct, id, clientId, secretSha256, scopeKey, words) is not null)
         {

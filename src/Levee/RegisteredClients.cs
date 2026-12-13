@@ -145,19 +145,20 @@ internal abstract record ClientBinding
 }
 
 /// <summary>
-/// A client as Levee's clients unit reads it; <see cref="HandedOver"/> false while it awaits its hand-over. A revoked one is found
-/// too, so the id it held is never taken for another client.
+/// A client as Levee's clients unit reads it; <see cref="HandedOver"/> false while it awaits its hand-over; <see cref="Adopted"/>
+/// when the owner adopted it under the app's own id. A revoked one is found too, so the id it held is never taken for another client.
 /// </summary>
-internal sealed record StoredClient(Guid Id, byte[] Hash, ClientBinding Binding, string[] Access, bool HandedOver, bool Revoked)
+internal sealed record StoredClient(Guid Id, byte[] Hash, ClientBinding Binding, string[] Access, bool HandedOver, bool Revoked, bool Adopted)
 {
     /// <summary>Whether a token may be issued to it now, its secret holding.</summary>
     public bool Live => HandedOver && !Revoked;
 
     /// <summary>
     /// What its tokens name it by (<c>sub</c>): a Levee-made id itself; an adopted one under <c>lvs/</c>, a lead no client the Tool
-    /// registers may take, so the app's own id is never a person's, a key's, the system's or the Tool's client's subject.
+    /// registers may take, so the app's own id is never a person's, a key's, the system's or the Tool's client's subject. Read from
+    /// the row, never the id's spelling, so no change of the app's leads moves it.
     /// </summary>
-    public static string Subject(string clientId) => ClientText.Shaped(clientId) ? clientId : ClientText.AdoptedLead + clientId;
+    public static string Subject(string clientId, bool adopted) => adopted ? ClientText.AdoptedLead + clientId : clientId;
 }
 
 /// <summary>Levee's own reads of a registered client and its activation: the store's, in Levee's clients unit.</summary>
@@ -176,11 +177,12 @@ internal interface IRegisteredClientStore
     Task<StoredClient?> ActivateAsync(string clientId, CancellationToken ct);
 }
 
-/// <summary>A registered client's id and secret: <c>lvs_</c> and a public id; 256 random bits, of which only a SHA-256 hash is kept.</summary>
+/// <summary>
+/// A registered client's id and secret, each under the app's lead for its kind: the id a public one, the secret 256 random bits, of
+/// which only a SHA-256 hash is kept.
+/// </summary>
 internal static class ClientText
 {
-    public const string Lead = "lvs_";
-
     /// <summary>The identity provider's application property, and its token's claim, naming the row a copy was made from.</summary>
     public const string CopyProperty = "levee_scope_client";
 
@@ -189,10 +191,11 @@ internal static class ClientText
 
     private static readonly System.Buffers.SearchValues<char> Letters = System.Buffers.SearchValues.Create(ApiKeyText.Alphabet);
 
-    public static (string ClientId, string Secret, byte[] Hash) Make()
+    public static (string ClientId, string Secret, byte[] Hash) Make(string lead)
     {
-        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-        return (Lead + RandomNumberGenerator.GetString(ApiKeyText.Alphabet, ApiKeyText.PrefixLength), secret, ApiKeyText.Hash(secret));
+        // The secret carries the lead too, so a secret scanner matching it finds the secret, not only the public id.
+        var secret = lead + Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        return (lead + RandomNumberGenerator.GetString(ApiKeyText.Alphabet, ApiKeyText.PrefixLength), secret, ApiKeyText.Hash(secret));
     }
 
     /// <summary>
@@ -209,22 +212,14 @@ internal static class ClientText
 
     /// <summary>
     /// Why <paramref name="clientId"/> can't be an adopted client's id, or null when it can: RFC 3986's unreserved characters, never
-    /// one of Levee's own leads (<see cref="LeveeLead"/>), so it's never taken for a client Levee made or a third party's.
+    /// starting with a lead the app lists (<paramref name="leads"/>, of any kind), so it's never read as a credential Levee made.
     /// </summary>
-    public static string? Unadoptable(string? clientId) =>
+    public static string? Unadoptable(string? clientId, IEnumerable<string> leads) =>
         string.IsNullOrEmpty(clientId) ? "it's empty"
         : clientId.Length > LongestAdopted ? $"it's longer than {LongestAdopted} characters"
         : clientId.AsSpan().IndexOfAnyExcept(Unreserved) >= 0 ? "it has a character other than letters, digits, '-', '.', '_' and '~'"
-        : LeveeLead(clientId) is { } lead ? $"it leads '{lead}', which is Levee's own"
+        : leads.FirstOrDefault(l => clientId.StartsWith(l, StringComparison.Ordinal)) is { } lead ? $"it starts with '{lead}', a lead of the app's credentials"
         : null;
-
-    /// <summary>
-    /// The lead of Levee's own <paramref name="clientId"/> carries, or null: <c>lv</c>, a letter, and <c>_</c> or <c>/</c> (as
-    /// <c>lvs_</c>, <c>lvc_</c>, <c>lvk_</c> and an adopted client's subject <c>lvs/</c> are). No adopted client takes one.
-    /// </summary>
-    public static string? LeveeLead(string clientId) =>
-        clientId.Length >= 4 && clientId.StartsWith("lv", StringComparison.Ordinal) && char.IsAsciiLetter(clientId[2]) && clientId[3] is '_' or '/'
-            ? clientId[..4] : null;
 
     /// <summary>The lead of an adopted client's subject, which no client of the Tool's takes.</summary>
     public const string AdoptedLead = "lvs/";
@@ -232,8 +227,11 @@ internal static class ClientText
     private static readonly System.Buffers.SearchValues<char> Unreserved =
         System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~");
 
-    /// <summary>Whether <paramref name="clientId"/> is shaped as one Levee registers: such an id is read against the table at every endpoint.</summary>
-    public static bool Shaped(string? clientId) =>
-        clientId is { Length: var length } && length == Lead.Length + ApiKeyText.PrefixLength && clientId.StartsWith(Lead, StringComparison.Ordinal)
-        && clientId.AsSpan(Lead.Length).IndexOfAnyExcept(Letters) < 0;
+    /// <summary>
+    /// Whether <paramref name="clientId"/> is shaped as one Levee registers under <paramref name="leads"/>, current or retired: such
+    /// an id is read against the table at every endpoint. None is, where the app declares no lead for registered clients.
+    /// </summary>
+    public static bool Shaped(string? clientId, CredentialLead? leads) =>
+        clientId is not null && leads?.Of(clientId) is { } lead && clientId.Length == lead.Length + ApiKeyText.PrefixLength
+        && clientId.AsSpan(lead.Length).IndexOfAnyExcept(Letters) < 0;
 }

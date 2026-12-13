@@ -349,6 +349,40 @@ public sealed class DevDatabaseTests : IDisposable
     }
 
     [Fact]
+    public void The_leads_the_app_declares_are_read_from_its_one_declaration_and_none_from_two()
+    {
+        const string Declared = """
+            services.AddLeveeOperations(configuration, o => o.CredentialLeads(new CredentialLeads
+            {
+                RegisteredClients = new("acme_", "old_"),
+                ApiKeys = new CredentialLead("acmek_"),
+            }));
+            """;
+        var leads = DevDatabase.DeclaredLeads(["class A;", Declared, Declared]);
+        Assert.NotNull(leads);
+        Assert.Equal("acme_", leads.RegisteredClients!.Current);
+        Assert.Equal(["old_"], leads.RegisteredClients.Retired);
+        Assert.Equal("acmek_", leads.ApiKeys!.Current);
+        Assert.Null(leads.ThirdPartyClients);
+        Assert.Null(DevDatabase.DeclaredLeads([Declared, Declared.Replace("acme_", "other_", StringComparison.Ordinal)]));
+        Assert.Null(DevDatabase.DeclaredLeads(["class A;"]));
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Dev_writes_the_leads_the_app_declares_where_neither_its_migrations_nor_its_Tool_write_them(bool ownerWrites, bool written)
+    {
+        var owner = new Owner(OwnerState.Empty);
+        var leads = new Levee.CredentialLeads { RegisteredClients = new("acme_") };
+        var provisioned = await DevDatabase.ProvisionAsync(App(tool: null) with { Jobs = false, OwnerWritesLeads = ownerWrites, Leads = leads }, Defaults, owner, Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "")), Ct);
+
+        Assert.Equal(written, owner.Ran.Contains(Levee.EntityFrameworkCore.LeveeSchema.CredentialLeads(leads, "public")));
+        Assert.Equal(written, provisioned.Did.Contains("its credential leads written"));
+    }
+
+    [Fact]
     public async Task The_Tool_dev_provisions_with_is_given_each_webs_and_Hosts_url()
     {
         var owner = new Owner(OwnerState.Empty);

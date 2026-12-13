@@ -355,6 +355,18 @@ internal static partial class NewApp
     [GeneratedRegex("^[A-Z][A-Za-z0-9]*(\\.[A-Z][A-Za-z0-9]*)*$")]
     private static partial Regex AppName();
 
+    /// <summary>
+    /// The credential leads an app is scaffolded with, as C# declares them, from its name (<c>Acme.Billing</c>: <c>acmebilling_</c> its clients',
+    /// <c>acmebillingc_</c> its third parties' clients', <c>acmebillingk_</c> its keys'): its letters and digits lowercased, as
+    /// many as leave each lead 16 characters or fewer, and at least two.
+    /// </summary>
+    internal static string Leads(string name)
+    {
+        var letters = new string([.. name.ToLowerInvariant().Where(char.IsAsciiLetterOrDigit)]);
+        var stem = letters.Length switch { > 14 => letters[..14], 1 => letters + letters, _ => letters };
+        return $"new CredentialLeads {{ RegisteredClients = new(\"{stem}_\"), ThirdPartyClients = new(\"{stem}c_\"), ApiKeys = new(\"{stem}k_\") }}";
+    }
+
     internal static Dictionary<string, string> Templates(string name, string version, string? packageSource, NewAppShape? shape = null)
     {
         shape ??= new NewAppShape();
@@ -676,7 +688,9 @@ internal static partial class NewApp
                             {
                                 await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
                                 await db.Database.MigrateAsync(ct);
-                            },{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
+                            },
+                            // The app's credential leads, as the owner writes them: the Host doesn't start where they differ.
+                            Sql = LeveeSchema.CredentialLeads({{Leads(name)}}),{{(shape.Jobs ? "\n            // The Host works Oxbow's queue, so it doesn't start without Oxbow's tables.\n            Jobs = true," : "")}}
                         }, TestContext.Current.CancellationToken);
                         // The database's settings, as a deployment's environment sets them: verified TLS, against the container's own CA.
                         Host = _app.WithWebHostBuilder(host =>

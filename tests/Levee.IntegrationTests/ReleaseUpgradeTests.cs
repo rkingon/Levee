@@ -293,6 +293,54 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         Assert.Equal(0L, await AppStepsAsync(app, Unit, "select count(*) from levee_registered_client_resolve('lvs_bbbbbbbbbbbbbbbb')"));
     }
 
+    /// <summary>
+    /// 0.15.0 names a registered client's subject by whether the owner adopted it, and registers one only under the app's lead: a
+    /// 0.14.0 installation is granted before its upgrade, keeps each client's subject once upgraded, takes the app's leads, which a
+    /// rerun of the upgrade keeps, and its role registers a client under them alone.
+    /// </summary>
+    [Fact]
+    public async Task A_0_14_0_installation_keeps_each_clients_subject_once_upgraded_and_takes_the_apps_leads_which_a_rerun_keeps()
+    {
+        var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", "0.14.0");
+        var owner = await InstalledAsync("leads",
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
+            await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
+        // This release's grants, before the owner's upgrade.
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        await OwnerAsync(owner, """
+            insert into levee_registered_client (id, client_id, hash, scope_key, access, issued_by)
+              values (gen_random_uuid(), 'lvs_aaaaaaaaaaaaaaaa', sha256('s'::bytea), 'acme:live', array['integration'], 'ada'),
+                     (gen_random_uuid(), 'portal-sync', sha256('s'::bytea), 'acme:live', array['integration'], 'levee.owner');
+            """);
+
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        await OwnerAsync(owner, PostgresFixture.Grants);
+        var app = new NpgsqlConnectionStringBuilder(postgres.App) { Database = new NpgsqlConnectionStringBuilder(owner).Database }.ConnectionString;
+        const string Unit = "select set_config('levee.platform', 'on', true), set_config('levee.system', 'on', true), set_config('levee.subject', 'levee.clients', true)";
+        Assert.Equal(false, await AppStepsAsync(app, Unit, "select adopted from levee_registered_client_find('lvs_aaaaaaaaaaaaaaaa')"));
+        Assert.Equal(true, await AppStepsAsync(app, Unit, "select adopted from levee_registered_client_take('portal-sync')"));
+        Assert.Equal(0L, await AppStepsAsync(app, "select", "select count(*) from levee_credential_leads()"));
+
+        // Its leads, keeping the one its client was made under; one that drops it is refused.
+        var leads = new CredentialLeads { RegisteredClients = new("acme_", "lvs_"), ApiKeys = new("acmek_") };
+        var dropped = await Assert.ThrowsAsync<PostgresException>(() => OwnerAsync(owner, LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_") })));
+        Assert.Contains("lvs_aaaaaaaaaaaaaaaa", dropped.MessageText, StringComparison.Ordinal);
+        await OwnerAsync(owner, LeveeSchema.CredentialLeads(leads));
+        await OwnerAsync(owner, LeveeSchema.Upgrade());
+        Assert.Equal("api_key:acmek_:True registered_client:acme_:True registered_client:lvs_:False",
+            await AppStepsAsync(app, "select", "select string_agg(kind || ':' || lead || ':' || case when issued then 'True' else 'False' end, ' ' order by kind, lead) from levee_credential_leads()"));
+
+        const string Write = "select set_config('levee.scope', 'acme:live', true), set_config('levee.subject', 'ada', true)";
+        Assert.Equal(1, await AppStepsAsync(app, Write,
+            "select 1 from levee_registered_client_issue(gen_random_uuid(), 'acme_bbbbbbbbbbbbbbbb', sha256('x'::bytea), array['integration'], true)"));
+        foreach (var refused in new[] { "lvs_cccccccccccccccc", "acme_short", "other_dddddddddddddddd" })
+        {
+            var error = await Assert.ThrowsAsync<PostgresException>(() => AppStepsAsync(app, Write,
+                $"select 1 from levee_registered_client_issue(gen_random_uuid(), '{refused}', sha256('x'::bytea), array['integration'], true)"));
+            Assert.Equal("22023", error.SqlState);
+        }
+    }
+
     private static async Task<object?> OwnerScalarAsync(string owner, string sql)
     {
         await using var connection = new NpgsqlConnection(owner);

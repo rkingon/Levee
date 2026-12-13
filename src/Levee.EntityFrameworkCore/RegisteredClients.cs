@@ -35,7 +35,9 @@ internal sealed class PostgresRegisteredClients<TContext>(TContext db, CurrentOp
             return issuable.Error;
         }
         var words = issuable.Value;
-        var (clientId, secret, hash) = ClientText.Make();
+        var lead = options.Leads.RegisteredClients?.Current
+            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("IRegisteredClients", CredentialLeads.RegisteredClient, nameof(CredentialLeads.RegisteredClients)));
+        var (clientId, secret, hash) = ClientText.Make(lead);
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
             $"select 1 as \"Value\" from {Schema}.levee_registered_client_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}})", id, clientId, hash, words, handedOver)).SingleAsync(ct);
         return new IssuedClient(id, clientId, secret);
@@ -110,9 +112,9 @@ internal sealed class PostgresRegisteredClientStore<TContext>(TContext db) : IRe
     private async Task<StoredClient?> RowAsync(string function, string clientId, CancellationToken ct)
     {
         var rows = await db.Database.SqlQuery<StoredRow>(FormattableStringFactory.Create(
-            $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", parent as \"Parent\", access as \"Access\", handed_over as \"HandedOver\", revoked as \"Revoked\" "
+            $"select id as \"Id\", hash as \"Hash\", scope_key as \"ScopeKey\", parent as \"Parent\", access as \"Access\", handed_over as \"HandedOver\", revoked as \"Revoked\", adopted as \"Adopted\" "
             + $"from {Schema}.{function}({{0}})", clientId)).ToListAsync(ct);
-        return rows is [var row] ? new StoredClient(row.Id, row.Hash, ClientBinding.Of(row.ScopeKey, row.Parent), row.Access, row.HandedOver, row.Revoked) : null;
+        return rows is [var row] ? new StoredClient(row.Id, row.Hash, ClientBinding.Of(row.ScopeKey, row.Parent), row.Access, row.HandedOver, row.Revoked, row.Adopted) : null;
     }
 
     private sealed class StoredRow
@@ -124,6 +126,7 @@ internal sealed class PostgresRegisteredClientStore<TContext>(TContext db) : IRe
         public string[] Access { get; init; } = [];
         public bool HandedOver { get; init; }
         public bool Revoked { get; init; }
+        public bool Adopted { get; init; }
     }
 }
 

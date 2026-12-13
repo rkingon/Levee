@@ -78,8 +78,8 @@ public sealed partial class IdentityHostTests
         // A rerun after its first token finds its own copy at the provider, and keeps it as it is.
         Assert.False(await AdoptAsync(db, "acme:live", id, "billing-sync", secret, ["integration", "signed-in"]));
 
-        // Never an id of Levee's own, nor one with what an OAuth client id isn't.
-        foreach (var bad in new[] { "lvs_abc", "lvk_x", "lvs/billing", "has space", "https://example.test/c", "" })
+        // Never an id under a lead of the app's credentials, of any kind, nor one with what an OAuth client id isn't.
+        foreach (var bad in new[] { "sample_abc", "samplek_x", "samplec_x", "lvs/billing", "has space", "https://example.test/c", "" })
         {
             await Assert.ThrowsAsync<ArgumentException>(() => AdoptAsync(db, "acme:live", Guid.CreateVersion7(), bad, secret, ["integration"]));
         }

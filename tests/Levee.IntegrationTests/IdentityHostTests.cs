@@ -101,6 +101,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         await LeveeIdentitySetup.WebClientAsync(source, "admin", "admin-secret", new Uri(Web), new Uri("https://admin.test/signout-callback-oidc"), Ct);
         // A rerun leaves one of each, its secret the latest.
         await LeveeIdentitySetup.ScopedClientAsync(source, "acme-live", "acme-live-secret", "acme:live", ["signed-in", "integration"], Ct);
+        // The leads its Host declares, as the owner writes them: the Host doesn't start where they differ.
+        await PostgresFixture.ExecuteOnAsync(owner, LeveeSchema.CredentialLeads(Sample.Adapters.SampleCredentials.Leads));
         return new(name, owner);
     }
 
@@ -153,6 +155,7 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
         builder.Services.AddSingleton(_ => LeveeDataSource.Create(builder.Configuration, builder.Environment, "app"));
         builder.Services.AddLeveeOperations(builder.Configuration, o =>
         {
+            o.CredentialLeads(Sample.Adapters.SampleCredentials.Leads);
             levee?.Invoke(o);
             o.Membership(roles ?? (m => m.Role("owner", "member.read", "keys", "integration", "anywhere", "signed-in", "anyone").Role("inviter", "member.read", "member.admin")));
             if (staff)

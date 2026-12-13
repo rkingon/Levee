@@ -33,7 +33,13 @@ public static class ExamplesComposition
             .Membership(m => m.Role("owner", "owner", "member").Role("member", "member") // who belongs to a tenant, and what each role grants
                 .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
                     SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry
-            .Staff()); // the platform's staff, granted by address or domain (IStaff)
+            .Staff() // the platform's staff, granted by address or domain (IStaff)
+            .CredentialLeads(new CredentialLeads // the prefixes of the credentials it hands out, the same its owner's migration writes
+            {
+                RegisteredClients = new("examples_"),
+                ThirdPartyClients = new("examplesc_"),
+                ApiKeys = new("examplesk_"),
+            }));
         services.AddLeveePostgres<AppDbContext>();                  // the unit of work
         services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
                 _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's

@@ -22,7 +22,9 @@ internal sealed class PostgresApiKeys<TContext>(TContext db, CurrentOperation cu
             return issuable.Error;
         }
         var words = issuable.Value;
-        var (prefix, key, hash) = ApiKeyText.Make();
+        var lead = options.Leads.ApiKeys?.Current
+            ?? throw new InvalidOperationException(CredentialLeadChecks.Undeclared.Format("IApiKeys", CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys)));
+        var (prefix, key, hash) = ApiKeyText.Make(lead);
         await db.Database.SqlQuery<int>(FormattableStringFactory.Create(
             $"select 1 as \"Value\" from {Schema}.levee_api_key_issue({{0}}, {{1}}, {{2}}, {{3}}, {{4}})",
             id, prefix, hash, words, expiresAt?.ToUniversalTime())).SingleAsync(ct);

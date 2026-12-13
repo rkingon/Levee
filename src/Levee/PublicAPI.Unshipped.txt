@@ -1,1 +1,14 @@
 #nullable enable
+Levee.CredentialLead
+Levee.CredentialLead.CredentialLead(string! current, params System.Collections.Generic.IReadOnlyList<string!>! retired) -> void
+Levee.CredentialLead.Current.get -> string!
+Levee.CredentialLead.Retired.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.CredentialLeads
+Levee.CredentialLeads.CredentialLeads() -> void
+Levee.CredentialLeads.ApiKeys.get -> Levee.CredentialLead?
+Levee.CredentialLeads.ApiKeys.init -> void
+Levee.CredentialLeads.RegisteredClients.get -> Levee.CredentialLead?
+Levee.CredentialLeads.RegisteredClients.init -> void
+Levee.CredentialLeads.ThirdPartyClients.get -> Levee.CredentialLead?
+Levee.CredentialLeads.ThirdPartyClients.init -> void
+Levee.LeveeOptions.CredentialLeads(Levee.CredentialLeads! leads) -> Levee.LeveeOptions!
