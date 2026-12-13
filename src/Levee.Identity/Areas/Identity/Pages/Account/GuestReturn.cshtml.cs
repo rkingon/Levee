@@ -30,29 +30,57 @@ internal sealed class GuestReturnModel(Accounts accounts, GuestReturns returns, 
         Private();
         var ct = HttpContext.RequestAborted;
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+        IdentityUser? outgoing = null;
         if (cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone && someone.Id != Key?.Split('.')[0])
         {
             switch (await accounts.GuestAsync(HttpContext, ct))
             {
                 // Its guest's promotion unresolved, the browser stays that guest's: refused, it's the guest's again.
                 case BrowserGuest.Pending:
-                    Error = "What you made here couldn't be kept just now. Open the link again in a moment.";
-                    return Page();
-                case BrowserGuest.None:
+                    return Unkept();
+                case BrowserGuest.Live(var live):
+                    outgoing = live;
+                    break;
+                default:
                     Error = "Someone's signed in on this browser. Sign out first, then open the link again.";
                     return Page();
             }
         }
         // Read before the link is used, so a promotion that lands in between leaves this cookie with a stamp that's no longer the account's.
-        var guest = Key?.Split('.')[0] is { Length: > 0 } subject ? await users.FindByIdAsync(subject) : null;
-        if (guest is null || Key is null || await returns.RedeemAsync(Key, ct) is not var (_, client, returnUrl)
-            || await GuestWeb.Async(applications, client, returnUrl, ct) is not { } back)
+        if (Key is null || await returns.OpenAsync(Key, ct) is not { } link || await GuestWeb.Async(applications, link.Client, link.ReturnUrl, ct) is not { } back
+            || await users.FindByIdAsync(link.Guest) is not { } guest)
         {
-            Error = "That link doesn't open anything any more.";
-            return Page();
+            return Unopened();
         }
-        await accounts.GuestCookieAsync(HttpContext, guest, methods.GuestLifetime);
+        var ready = await accounts.ReadyGuestCookieAsync(guest, methods.GuestLifetime);
+        // The guest this browser holds stays undecided until its cookie is replaced: a merge decided since the check above would
+        // otherwise give it back, refused, to a browser holding another. Nothing in the turn takes a connection but the turn's.
+        var (turn, pending) = outgoing is null ? (null, false) : await accounts.HoldAsync(outgoing.Id, ct);
+        await using (turn)
+        {
+            if (pending)
+            {
+                return Unkept();
+            }
+            if (!await returns.UseAsync(link, turn, ct))
+            {
+                return Unopened();
+            }
+            await ready.WriteAsync(HttpContext);
+        }
         return Redirect(back);
+    }
+
+    private PageResult Unopened()
+    {
+        Error = "That link doesn't open anything any more.";
+        return Page();
+    }
+
+    private PageResult Unkept()
+    {
+        Error = "What you made here couldn't be kept just now. Open the link again in a moment.";
+        return Page();
     }
 
     private void Private()

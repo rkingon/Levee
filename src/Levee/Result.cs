@@ -413,6 +413,13 @@ public static class LeveeErrors
     [LeveeCode(ErrorKind.Unavailable, Web = true)]
     public const string GuestUnavailable = "guest.unavailable";
 
+    /// <summary>
+    /// The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge
+    /// undecided): the session is kept until its own end, and the next request asks again.
+    /// </summary>
+    [LeveeCode(ErrorKind.Unavailable, Web = true)]
+    public const string SessionUnavailable = "session.unavailable";
+
     /// <summary>The person denied the device's sign-in: it isn't signed in.</summary>
     [LeveeCode(ErrorKind.Forbidden, Client = true)]
     public const string DeviceDenied = "device.denied";

@@ -1148,7 +1148,8 @@ does: its first paint is the list, rendered with the page, and the stream pushes
   request refreshes the session, and the page is brought up to date. A recheck the browser answers
   (`LeveeWebOptions.LiveRecheck`) says who is signed in, never which token is current: the same person answering, their
   cookie holding a token since refreshed, doesn't extend the stream past it. A stream opened while the provider can't be
-  asked holds while its token does, as any request does: until that token's expiry. A push its own `each`
+  asked holds while its token does, as any request does: until that token's expiry, after which it isn't opened until
+  the provider answers. A push its own `each`
   makes is held the same (a feed that also pushes is opened again with it, its opening items sent again); signals and
   HTML go on, carrying no token. A session that ended is answered `levee:sign-in`
   as the stream opens or as its recheck finds it, and the browser signs in again and comes back to the page.
@@ -1473,8 +1474,14 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
   the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
   for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh refused again ends the session, and so do a cookie that no longer holds (its session over) and a
-  session that holds no access token: that request is answered before anything of the app's runs, its cookie cleared, and
+  sessions. A refresh the provider can't answer (out of reach, failing, or asking to be asked again, as it does while a
+  guest's merge is undecided) holds the session while its access token does; past that token's expiry the request is
+  refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
+  the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
+  GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be answered starts from it, and the
+  page offers it: "Finish signing in", back to the page. A refresh
+  refused again ends the session, and so do a cookie that no longer holds (its session over) and a session that holds no
+  access token: that request is answered before anything of the app's runs, its cookie cleared, and
   the browser sent to sign in again and back to the page it was on, as the page's own request is. A page is sent there
   itself; htmx is answered 401 `unauthenticated` with `HX-Redirect` to `/_levee/sign-in?returnUrl=<the page>` (the web's
   sign-in path, which `MapLeveeSignIn` maps: the provider's sign-in, then back); a live page's stream is

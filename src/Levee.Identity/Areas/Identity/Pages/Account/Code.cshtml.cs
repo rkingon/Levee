@@ -19,6 +19,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
 
+    private const string NotSent = "What you made couldn't be kept just now, so no code was sent. Try again in a moment.";
+
     private const string Unrouted = "Signing in with this address isn't possible just now. Try again in a few minutes, or sign in another way.";
 
     public CodeFlow? Flow { get; private set; }
@@ -64,6 +66,13 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
         }
         var ct = HttpContext.RequestAborted;
+        var kept = CodeFlow.Read(HttpContext);
+        // A guest whose promotion is unresolved keeps this browser's flow, and its code, as they are: no code sent, none superseded.
+        var (carried, _) = await GuestAsync(kept, ct);
+        if (carried is BrowserGuest.Pending)
+        {
+            return Unkept(kept);
+        }
         switch (await routes.AskAsync(via, address, ct))
         {
             case AddressRoute.To(var scheme):
@@ -72,18 +81,53 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 (Error, Refused, Back) = (Unrouted, true, Addresses.Local(ReturnUrl));
                 return Page();
         }
-        var issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
-            methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+        // Its guest held undecided until the code and its flow are made: a merge decided since the check above would otherwise find
+        // the code it may yet be given back to superseded. Nothing in the turn takes a connection but the turn's.
+        var (turn, pending) = carried is BrowserGuest.Live(var guest) ? await accounts.HoldAsync(guest.Id, ct) : (null, false);
+        IssuedCode? issued;
+        await using (turn)
+        {
+            if (pending)
+            {
+                return Unkept(kept);
+            }
+            issued = await codes.IssueAsync(via, address, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
+            // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
+            // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
+            var registering = kept is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && kept.Channel == via && kept.Address == address
+                ? registrant : null;
+            new CodeFlow(via, address, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
+        }
         if (issued is not null)
         {
             await deliveries.SendAsync(via, issued.Code, ct);
         }
-        // The same flow whether a code went or not: what the page shows says nothing of the address. A registration's account
-        // goes on only to a new code for its own address; a password's second factor never becomes a sign-in's.
-        var registering = CodeFlow.Read(HttpContext) is { Purpose: CodePurpose.SignIn, Pending: { } pending } kept && kept.Channel == via && kept.Address == address
-            ? pending : null;
-        new CodeFlow(via, address, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), registering).Keep(HttpContext);
         return RedirectToPage("Code");
+    }
+
+    private PageResult Unkept(CodeFlow? kept)
+    {
+        (Flow, Error, Refused, Back) = (kept, NotSent, kept is null, Addresses.Local(ReturnUrl));
+        return Page();
+    }
+
+    /// <summary>
+    /// The guest a sign-in by this browser's code carries: the browser's own, or, where it has none, the one an earlier release's
+    /// password registration left <paramref name="flow"/> naming (<c>Earlier</c>). That registration set the password on the
+    /// guest itself, which ended its cookie: the flow, which only this browser holds, still names the guest, and isn't a
+    /// registration of its own.
+    /// </summary>
+    private async Task<(BrowserGuest Guest, IdentityUser? Earlier)> GuestAsync(CodeFlow? flow, CancellationToken ct)
+    {
+        var guest = await accounts.GuestAsync(HttpContext, ct);
+        // Read before its row, so a promotion that lands in between leaves a cookie made from it with a stamp that's no longer the account's.
+        if (guest is BrowserGuest.None && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
+            && await guests.FindAsync(registrant, ct) is { Live: true } row && await accounts.GuestAsync(earlier, row, ct) is var carried and not BrowserGuest.None)
+        {
+            return (carried, earlier);
+        }
+        return (guest, null);
     }
 
     public async Task<IActionResult> OnPostVerifyAsync()
@@ -98,14 +142,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        // An earlier release's password registration set the password on the guest itself, which ended its cookie: the flow, which
-        // only this browser holds, still names the guest, and isn't a registration of its own. The guest merges as any other.
-        // Read before its row, so a promotion that lands in between leaves a cookie made below with a stamp that's no longer the account's.
-        if (guest is BrowserGuest.None && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
-            && await guests.FindAsync(registrant, ct) is { Live: true } row && await accounts.GuestAsync(earlier, row, ct) is var carried and not BrowserGuest.None)
+        var (guest, earlier) = await GuestAsync(flow, ct);
+        if (earlier is not null)
         {
-            guest = carried;
             // Where no one's signed in, the browser is the guest's again for this sign-in, as a native app's handoff is, so one
             // refused or failed leaves it there; a person signed in keeps their cookie until the code signs in someone else.
             if ((await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } principal

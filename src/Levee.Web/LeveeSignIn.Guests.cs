@@ -253,6 +253,9 @@ internal static partial class GuestMerge
     /// <summary>A sign-in carrying a guest, answered by <see cref="Until"/> at the latest, however often it's tried again.</summary>
     private sealed record Reference(string Guest, string Session, string Transfer, DateTimeOffset Until);
 
+    /// <summary>Whether a sign-in carrying a guest is still to be answered: its reference kept, which its next try carries.</summary>
+    public static bool Outstanding(HttpContext http) => Read(http) is not null;
+
     public static bool MadeByTheWeb(AuthenticationProperties? session) => session?.Items.ContainsKey(MadeHere) == true;
 
     public static async Task<bool> MadeByTheWebAsync(HttpContext http) =>

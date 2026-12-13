@@ -13,7 +13,7 @@ namespace Levee.Identity.Pages.Account;
 /// promote it as they promote a web's guest. A person signed in here is asked first, and nothing is spent until they go on.
 /// </summary>
 internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
-    IOpenIddictApplicationManager applications, IOpenIddictAuthorizationManager authorizations) : PageModel
+    IOpenIddictApplicationManager applications) : PageModel
 {
     public string? Error { get; private set; }
 
@@ -49,27 +49,51 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
             return Page();
         }
         // A guest whose promotion is unresolved keeps this browser, the question answered or not: refused, it's that guest's again.
-        if (await accounts.GuestAsync(HttpContext, ct) is BrowserGuest.Pending)
+        var outgoing = await accounts.GuestAsync(HttpContext, ct);
+        if (outgoing is BrowserGuest.Pending)
         {
-            Error = "What you made here couldn't be kept just now. Go back to the app and try again in a moment.";
-            return Page();
+            return Unkept();
         }
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (!go && cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone
-            && await guests.FindAsync(someone.Id, ct) is not { Live: true, Member: null })
+        if (!go && outgoing is not BrowserGuest.Live && cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is not null)
         {
             App = await applications.GetDisplayNameAsync(application, ct) ?? client;
             return Page();
         }
         // Read before the proof is spent, so a promotion that lands in between leaves this cookie with a stamp that's no longer the account's.
-        var guest = GuestStore.Handoff(Key) is var (subject, _) ? await users.FindByIdAsync(subject) : null;
-        if (guest is null || await guests.SpendAsync(Key!, client!, ct) is not (true, var session) || !await IdentityEndpoints.HoldsAsync(authorizations, session, ct))
+        if (GuestStore.Handoff(Key) is not var (subject, _) || await users.FindByIdAsync(subject) is not { } guest)
         {
-            Error = "That sign-in has expired, or was already used. Go back to the app and try again.";
-            return Page();
+            return Expired();
         }
-        await accounts.HandoffCookieAsync(HttpContext, guest);
+        var ready = await accounts.ReadyHandoffCookieAsync(guest);
+        // The guest this browser holds stays undecided until its cookie is replaced: a merge decided since the check above would
+        // otherwise give it back, refused, to a browser holding another. Nothing in the turn takes a connection but the turn's.
+        var (turn, pending) = outgoing is BrowserGuest.Live(var held) ? await accounts.HoldAsync(held.Id, ct) : (null, false);
+        await using (turn)
+        {
+            if (pending)
+            {
+                return Unkept();
+            }
+            if (!await guests.SpendAsync(Key!, client!, ct, turn))
+            {
+                return Expired();
+            }
+            await ready.WriteAsync(HttpContext);
+        }
         return Redirect(Request.PathBase + "/" + IdentityEndpoints.Authorize + Request.QueryString);
+    }
+
+    private PageResult Expired()
+    {
+        Error = "That sign-in has expired, or was already used. Go back to the app and try again.";
+        return Page();
+    }
+
+    private PageResult Unkept()
+    {
+        Error = "What you made here couldn't be kept just now. Go back to the app and try again in a moment.";
+        return Page();
     }
 
     private void Private()

@@ -24,9 +24,14 @@ nothing committed for it (no write it sent, no external effect it ran), is undon
 finisher sees it: the sign-in says the work couldn't be moved, and the guest is as it was, its refresh having waited
 (`temporarily_unavailable`) rather than ended meanwhile. A refusal any later finisher is answered leaves it decided, for
 the sweep or an operator. Until a decided merge is finished or undone, nothing else takes the guest's browser: a sign-in
-there (a retry, another tab) signs no one in and asks to try again, a native app's handoff waits, and a web's merge for
-another transfer is answered unfinished rather than gone, so a refusal gives the guest back to the cookie or session that
-still holds it. Only one decided past the dispatcher's window, found so in the guest's turn where no send that could undo
+there (a retry, another tab) signs no one in and asks to try again, a code asked for is sent none and the one already
+sent still signs in, a native app's handoff or another guest's link waits, and a web's merge for another transfer is
+answered unfinished rather than gone, so a refusal gives the guest back to the cookie or session that still holds it. A
+handoff, a link or a code's send holds the browser's guest's turn from its last check until it's done (the proof spent
+and the cookie written, the code made and its flow), so a merge decided after the page first looked waits for it rather
+than racing it. A web's session whose token expires meanwhile is kept: the provider answers its refresh
+`temporarily_unavailable`, and the web refuses that request (`session.unavailable`) without clearing the cookie, whose
+refresh token may be a guest's only credential, and asks again on the next. Only one decided past the dispatcher's window, found so in the guest's turn where no send that could undo
 it is in flight, lets them go on without it. Every finisher does what its turn does on the turn's own connection, so
 finishers and the sweep never all wait on the identity login's pool, and the promotion runs in the guest's partition as
 it's read back from its wire, never another.

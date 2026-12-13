@@ -120,29 +120,40 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         return await command.ExecuteNonQueryAsync(ct) == 1 ? $"{subject}.{Base64Url.EncodeToString(secret)}" : null;
     }
 
+    // Its session read as the spend is, so one revoked while the page waited spends nothing.
+    private const string Spendable = """
+        g.handoff_hash = $2 and g.handoff_client = $3 and g.handoff_until > $4
+        and g.member is null and g.promoted_at is null and g.deleted_at is null and g.web_client is null
+        and (g.handoff_authorization is null
+             or exists (select 1 from identity."OpenIddictAuthorizations" a where a."Id" = g.handoff_authorization and a."Status" = 'valid'))
+        """;
+
     /// <summary>
     /// Spends <paramref name="proof"/> for <paramref name="client"/>: once, before it expires, while its guest is live and
-    /// undecided. Answers whether it was spent, and the session it's bound to.
+    /// undecided and the session it's bound to holds; on <paramref name="within"/>'s connection, in that turn. Answers whether
+    /// it was spent.
     /// </summary>
-    public async Task<(bool Spent, string? Authorization)> SpendAsync(string proof, string client, CancellationToken ct)
+    public async Task<bool> SpendAsync(string proof, string client, CancellationToken ct, GuestTurn? within = null)
     {
         if (Handoff(proof) is not var (subject, secret))
         {
-            return (false, null);
+            return false;
         }
-        await using var command = identity.CreateCommand("""
+        const string Spend = $"""
             update identity.levee_guests g set handoff_hash = null, handoff_client = null, handoff_authorization = null, handoff_until = null
-            from (select subject, handoff_authorization from identity.levee_guests where subject = $1) kept
-            where g.subject = kept.subject and g.handoff_hash = $2 and g.handoff_client = $3 and g.handoff_until > $4
-              and g.member is null and g.promoted_at is null and g.deleted_at is null and g.web_client is null
-            returning kept.handoff_authorization
-            """);
+            where g.subject = $1 and {Spendable}
+            """;
+        await using var command = within is null ? identity.CreateCommand(Spend) : new NpgsqlCommand(Spend, within.Connection);
+        Spending(command, subject, secret, client);
+        return await command.ExecuteNonQueryAsync(ct) == 1;
+    }
+
+    private void Spending(NpgsqlCommand command, string subject, byte[] secret, string client)
+    {
         command.Parameters.Add(new() { Value = subject });
         command.Parameters.Add(new() { Value = SHA256.HashData(secret) });
         command.Parameters.Add(new() { Value = client });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? (true, reader.IsDBNull(0) ? null : reader.GetString(0)) : (false, null);
     }
 
     /// <summary>The guest a proof names, and its secret; null for anything that isn't one.</summary>
@@ -280,6 +291,9 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
 /// </summary>
 internal sealed class GuestTurn(NpgsqlConnection connection, string subject, TimeProvider time) : IAsyncDisposable
 {
+    /// <summary>The connection that holds the turn, for what's done in it.</summary>
+    public NpgsqlConnection Connection => connection;
+
     /// <summary>
     /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
     /// credential that proved the sign-in). The first decision stands: answers the decision as it now is, which may be an

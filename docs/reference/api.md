@@ -923,6 +923,7 @@ there to write it with.
 - `const ScopeMissing = "scope.missing" -> string!`: An input-scoped operation's scope key is missing or blank.
 - `const ScopeUndeclared = "scope.undeclared" -> string!`: No scope declared, or several: the contract is wrong (LEVEE106).
 - `const ScopeViolation = "scope.violation" -> string!`: A write outside the unit of work's scope.
+- `const SessionUnavailable = "session.unavailable" -> string!`: The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge undecided): the session is kept until its own end, and the next request asks again.
 - `const Stale = "store.stale" -> string!`: An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help.
 - `const StoreUnavailable = "store.unavailable" -> string!`: The store unreachable, or timed out: try again.
 - `const Streams = "operation.streams" -> string!`: A subscription, sent: subscribe to it.
