@@ -103,7 +103,7 @@ internal static partial class NewApp
                 """;
             // The Host makes the principals the policy here reads; Composition exposes nothing else (LEVEE014).
             files[$"src/{name}.Composition/{name}.Composition.csproj"] = Project("Composition", references: [$"../{name}.Adapters/{name}.Adapters.csproj"],
-                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host", $"{name}.Tests"]);
+                packages: shape.Jobs ? ["Levee.Oxbow"] : null, visibleTo: [$"{name}.Host", $"{name}.PipelineTests"]);
             var composition = Registration(name, shape);
             files[$"src/{name}.Composition/{register[3..]}Composition.cs"] = $$"""
                 {{Usings(name, composition.Usings)}}
@@ -143,10 +143,10 @@ internal static partial class NewApp
                 """;
         }
 
-        files[$"tests/{name}.Tests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes, shape.Jobs);
+        files[$"tests/{name}.PipelineTests/AccessPolicyTests.cs"] = AccessPolicyTests(name, composes, shape.Jobs);
         if (shape.Jobs)
         {
-            files[$"tests/{name}.Tests/JobPrincipalsTests.cs"] = JobPrincipalsTests(name, composes);
+            files[$"tests/{name}.PipelineTests/JobPrincipalsTests.cs"] = JobPrincipalsTests(name, composes);
         }
 
         if (shape.Tool)
@@ -274,7 +274,7 @@ internal static partial class NewApp
         using Levee.Testing;
         using {{name}}.{{composes}};
 
-        namespace {{name}}.Tests;
+        namespace {{name}}.PipelineTests;
 
         /// <summary>
         /// The access policy is the app's, so no rule of Levee's knows what a caller may do: these do. A grant the policy gains
@@ -334,7 +334,7 @@ internal static partial class NewApp
         using Levee;
         using {{name}}.{{composes}};
 
-        namespace {{name}}.Tests;
+        namespace {{name}}.PipelineTests;
 
         public sealed class JobPrincipalsTests
         {

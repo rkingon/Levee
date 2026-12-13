@@ -35,7 +35,7 @@ internal sealed class StartChecklistElsewhereHandler(IChecklists checklists) : I
 /// A module of the app's own (Onboarding), its table in the app's one context: written and read through the operation's own
 /// context, isolated and held by the app's migration, as the app's role.
 /// </summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class OnboardingTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

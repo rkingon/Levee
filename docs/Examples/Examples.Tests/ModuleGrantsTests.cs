@@ -6,7 +6,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests;
 
 /// <summary>A module's word, granted by its grant and accepted by the app's policy, through the composed pipeline.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class ModuleGrantsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

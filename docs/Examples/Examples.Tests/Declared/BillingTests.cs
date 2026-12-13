@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>Bills issued once, subscriptions renewed a period at a time, and what a month's billed quotes are.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class BillingTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

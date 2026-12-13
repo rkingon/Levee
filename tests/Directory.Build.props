@@ -12,10 +12,9 @@
     <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Levee.Analyzers/Levee.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- Each test project sets its own role (UnitTest, PipelineTest, BrowserTest); the analyzers' own tests load them as a library and take none. -->
   <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
     <OutputType>Exe</OutputType>
-    <!-- The analyzers' own tests load them as a library: they're Levee's tests, not an app built with it. -->
-    <LeveeRole Condition="'$(MSBuildProjectName)' != 'Levee.Analyzers.Tests'">Test</LeveeRole>
   </PropertyGroup>
   <ItemGroup Condition="'$(IsTestProject)' == 'true'">
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

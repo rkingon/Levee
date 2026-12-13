@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>A team renamed and its roster published, each held to the version its caller saw.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class TeamsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

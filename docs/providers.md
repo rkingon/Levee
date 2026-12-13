@@ -1217,9 +1217,9 @@ dotnet levee generate adapter AcmeRates --port IShippingRates --transport http -
 
 It builds the Application project and reads the port from it, then writes in the Adapter project the typed client (an
 action per port method, each answered by a vendor's record), the adapter, and its setup (the base address from
-`AcmeRates:Url`, a bearer key from `AcmeRates:Key`, options from `AcmeRates:Calls`); in the Test project, a test of
+`AcmeRates:Url`, a bearer key from `AcmeRates:Key`, options from `AcmeRates:Calls`); in the PipelineTest project, a test of
 the port as the app composes it over the vendor's wire, faked ([above](#testing-an-adapter)). It adds `Levee.Http`,
-`Levee.Testing` to the Test project, and the project references, and the
+`Levee.Testing` to the PipelineTest project, and the project references, and the
 port's setting to the Host's `appsettings.json` when nothing of it is there and the port has no default.
 
 `--acts` is what every action does at the vendor, [as `Acts` names it](#every-action-is-sent-again): `reads`,
@@ -1237,7 +1237,7 @@ request and answer, the mapping, where a key goes, what a landed read finds, how
 bearer key, whether it bills each call (`--billed`), and what each test holds.
 
 It writes nothing until `--write` and never overwrites: a rerun writes only what's missing, and a file that changed after
-it was read is left alone. A destination it can't choose (two Adapter projects, two Test projects, a port two namespaces
+it was read is left alone. A destination it can't choose (two Adapter projects, two PipelineTest projects, a port two namespaces
 name) is named before anything is written, with what chooses it (`--project`, `--tests`, the port's full name).
 
 ## What holds it

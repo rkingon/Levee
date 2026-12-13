@@ -122,12 +122,12 @@ public sealed class NewAppTests : IDisposable
         Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\")));", plain, StringComparison.Ordinal);
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
-        Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.Tests", "JobPrincipalsTests.cs")));
+        Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.PipelineTests", "JobPrincipalsTests.cs")));
         Assert.Contains("AddLeveeJobs();", plain, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeOperations(http => Authentication.Principal(http.User));", plain, StringComparison.Ordinal);
         Assert.Contains("app.MapLeveeHealth().AllowAnonymous();", plain, StringComparison.Ordinal);
         Assert.DoesNotContain("Mcp", plain, StringComparison.Ordinal);
-        Assert.Contains("Jobs = true,", Read("Plain", "tests", "Plain.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
+        Assert.Contains("Jobs = true,", Read("Plain", "tests", "Plain.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
 
         var full = Read("Full", "src", "Full.Host", "Program.cs");
         Assert.Contains("builder.Services.AddFull(builder.Configuration, builder.Environment);", full, StringComparison.Ordinal);
@@ -137,7 +137,7 @@ public sealed class NewAppTests : IDisposable
         Assert.DoesNotContain("Oxbow", full, StringComparison.Ordinal);
         // Working no queue, it runs no job, so nothing restores one.
         Assert.DoesNotContain("JobPrincipal", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
-        Assert.False(File.Exists(Path.Combine(_dir, "Full", "tests", "Full.Tests", "JobPrincipalsTests.cs")));
+        Assert.False(File.Exists(Path.Combine(_dir, "Full", "tests", "Full.PipelineTests", "JobPrincipalsTests.cs")));
         Assert.Contains("<LeveeRole>Composition</LeveeRole>", Read("Full", "src", "Full.Composition", "Full.Composition.csproj"), StringComparison.Ordinal);
         Assert.Contains("../Full.Composition/Full.Composition.csproj", Read("Full", "src", "Full.Host", "Full.Host.csproj"), StringComparison.Ordinal);
         Assert.Contains("internal sealed class AccessPolicy", Read("Full", "src", "Full.Composition", "AccessPolicy.cs"), StringComparison.Ordinal);
@@ -150,7 +150,7 @@ public sealed class NewAppTests : IDisposable
         // dotnet ef's design package, pinned to the EF Core Levee is on: unpinned, it resolved one net10.0 can't run.
         Assert.Contains("""<PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />""", Read("Full", "src", "Full.Adapters", "Full.Adapters.csproj"), StringComparison.Ordinal);
         Assert.Contains("""<PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />""", Read("Full", "Directory.Packages.props"), StringComparison.Ordinal);
-        Assert.DoesNotContain("Jobs = true", Read("Full", "tests", "Full.Tests", "PipelineFixture.cs"), StringComparison.Ordinal);
+        Assert.DoesNotContain("Jobs = true", Read("Full", "tests", "Full.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
         var solution = Read("Full", "Full.slnx");
         Assert.Contains("src/Full.Composition/Full.Composition.csproj", solution, StringComparison.Ordinal);
         Assert.Contains("src/Full.Tool/Full.Tool.csproj", solution, StringComparison.Ordinal);

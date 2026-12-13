@@ -18,7 +18,8 @@ public sealed partial class CliTests
             ("src/Acme.Billing.Application/Acme.Billing.Application.csproj", "Application"),
             ("src/Acme.Billing.Adapters/Acme.Billing.Adapters.csproj", "Adapter"),
             ("src/Acme.Billing.Host/Acme.Billing.Host.csproj", "Host"),
-            ("tests/Acme.Billing.Tests/Acme.Billing.Tests.csproj", "Test"),
+            ("tests/Acme.Billing.UnitTests/Acme.Billing.UnitTests.csproj", "UnitTest"),
+            ("tests/Acme.Billing.PipelineTests/Acme.Billing.PipelineTests.csproj", "PipelineTest"),
         })
         {
             Assert.Contains($"<LeveeRole>{role}</LeveeRole>", Read("Acme.Billing", project), StringComparison.Ordinal);
@@ -46,15 +47,15 @@ public sealed partial class CliTests
         // A pointer to the brief, which the pinned tool prints, so the app's guidance moves with the tool and not apart from it.
         var agents = Read("Acme.Billing", "AGENTS.md");
         foreach (var said in new[] { "run `dotnet levee brief`", "`dotnet levee brief --need <name>`", "`dotnet levee docs <page>#<heading>`", "src/Acme.Billing.Host/AccessPolicy.cs", "src/Acme.Billing.Host/catalog.json",
-            "tests/Acme.Billing.Tests/PipelineFixture.cs", "`git config merge.levee-catalog.driver \"dotnet levee catalog merge %O %A %B %P %L\"`" })
+            "tests/Acme.Billing.PipelineTests", "tests/Acme.Billing.UnitTests", "`dotnet levee brief --need a-test-in-the-project-for-what-it-needs`", "`git config merge.levee-catalog.driver \"dotnet levee catalog merge %O %A %B %P %L\"`" })
         {
             Assert.Contains(said, agents, StringComparison.Ordinal);
         }
         Assert.DoesNotContain("IJobs.EnqueueAsync", agents, StringComparison.Ordinal);
         Assert.DoesNotContain("llms-full.txt", agents, StringComparison.Ordinal);
         // The pipeline's tests are on Levee.Testing: with nothing scaffolded on it, alpha.5's trials built a container fixture of their own.
-        Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.Tests", "Acme.Billing.Tests.csproj"), StringComparison.Ordinal);
-        var fixture = Read("Acme.Billing", "tests", "Acme.Billing.Tests", "PipelineFixture.cs");
+        Assert.Contains("""<PackageReference Include="Levee.Testing" />""", Read("Acme.Billing", "tests", "Acme.Billing.PipelineTests", "Acme.Billing.PipelineTests.csproj"), StringComparison.Ordinal);
+        var fixture = Read("Acme.Billing", "tests", "Acme.Billing.PipelineTests", "PipelineFixture.cs");
         Assert.Contains("await LeveePostgres.StartAsync(", fixture, StringComparison.Ordinal);
         Assert.DoesNotContain("PostgreSqlBuilder", fixture, StringComparison.Ordinal);
         Assert.Contains("foreach (var (key, value) in _postgres.Settings)", fixture, StringComparison.Ordinal);
@@ -222,10 +223,10 @@ public sealed partial class CliTests
     [Fact]
     public async Task A_web_named_for_a_project_the_app_has_is_refused_before_anything_is_written()
     {
-        var (code, _, error) = await Run(_dir, "new", "Ledger", "--web", "Tests", "--no-build");
+        var (code, _, error) = await Run(_dir, "new", "Ledger", "--web", "PipelineTests", "--no-build");
 
         Assert.Equal(1, code);
-        Assert.Contains("Ledger.Tests is already a project of the app (tests/Ledger.Tests/Ledger.Tests.csproj); nothing was written.", error, StringComparison.Ordinal);
+        Assert.Contains("Ledger.PipelineTests is already a project of the app (tests/Ledger.PipelineTests/Ledger.PipelineTests.csproj); nothing was written.", error, StringComparison.Ordinal);
         Assert.Empty(Directory.GetFileSystemEntries(_dir));
     }
 

@@ -548,7 +548,7 @@ database up one way:
   wrote is refused rather than opened, with `--reset-database` as the fix. Its data is at `PGDATA`, the volume's mount,
   for an image of any version; a Postgres 18 image also mounts an empty volume of its own at `/var/lib/postgresql`, which
   dev removes with the container (one removed by hand without `--volumes` leaves it, unmarked: `docker inspect` the
-  container first to find it). The app's Test projects read the same property, so `LeveePostgres` runs it too
+  container first to find it). The app's pipeline and browser test projects read the same property, so `LeveePostgres` runs it too
   ([testing](testing.md#your-choice)).
 - **Whose it is.** The container and its volume carry labels: dev's, the app's, the checkout's path and this machine's
   (an id made once per user). One of their name without this checkout's labels is refused, never used or removed.

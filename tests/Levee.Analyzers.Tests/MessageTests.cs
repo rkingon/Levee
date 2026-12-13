@@ -728,10 +728,10 @@ public sealed class MessageTests
             [Operation("tickets.close", "anyone", Platform = true, Internal = true)]
             public sealed record CloseTicket(Guid Id) : IOperation<int>;
             """;
-        var refused = await Compile("Test", Operation);
+        var refused = await Compile("PipelineTest", Operation);
 
         var handler = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE101")), @"add (?<code>internal sealed class CloseTicketHandler : IOperationHandler<CloseTicket, int>) in Application");
-        var output = await Compile("Test", Operation + "\n" + handler
+        var output = await Compile("PipelineTest", Operation + "\n" + handler
             + " { public System.Threading.Tasks.Task<Result<int>> HandleAsync(CloseTicket operation, OperationContext context, System.Threading.CancellationToken ct) => System.Threading.Tasks.Task.FromResult<Result<int>>(1); }");
 
         Assert.Empty(output.Errors);

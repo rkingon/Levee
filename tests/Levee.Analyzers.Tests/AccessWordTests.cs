@@ -193,9 +193,11 @@ public sealed class AccessWordTests
             contracts.Reference(), application.Reference());
         MetadataReference[] references = [Levee, GeneratorTests.Di, GeneratorTests.Configuration, contracts.Reference(), application.Reference(), composition.Reference()];
 
-        var handled = await Probe.CompileAsync("Test", Contracts("Probes", """[assembly: AccessWord("probe", "Run the test's probes.")]""", access: "probe")
+        // Held to no declared outcome (LEVEE127): what this proves is the test's part of the catalog.
+        var secondary = new Probe.Settings("PipelineTest", new Dictionary<string, string> { ["LeveeSecondaryTests"] = "true" });
+        var handled = await Probe.CompileAsync(secondary, Contracts("Probes", """[assembly: AccessWord("probe", "Run the test's probes.")]""", access: "probe")
             + "\n" + Handler("Probes"), "App.Tests", references);
-        var unhandled = await Probe.CompileAsync("Test", Contracts("Probes", """[assembly: AccessWord("probe", "Run the test's probes.")]""", access: "probe"),
+        var unhandled = await Probe.CompileAsync(secondary, Contracts("Probes", """[assembly: AccessWord("probe", "Run the test's probes.")]""", access: "probe"),
             "App.Tests", references);
 
         Assert.Empty(handled.Errors);
