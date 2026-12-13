@@ -717,6 +717,7 @@ public sealed partial class RuleTests
     [InlineData("Application", "internal sealed class Holder { private System.Func<System.Func<SystemPrincipal>>? _factory; public object? As => _factory; }", true)]
     [InlineData("Adapter", "public delegate System.Func<T> Make<T>(); internal sealed class Holder(Make<System.Func<Make<Principal>>> make) { public object As => make; }", true)]
     [InlineData("Application", "public class Box<T> { public delegate T Next(); } internal sealed class Holder(Box<Box<SystemPrincipal>.Next>.Next next) { public object As => next; }", true)]
+    [InlineData("Application", "public delegate System.Func<SystemPrincipal> Factory(); internal sealed class Holder(System.Func<Factory> factory) { public object As => factory; }", true)]
     [InlineData("Contracts", "public sealed record Envelope(string Text, Principal From);", true)]
     [InlineData("Application", """
         internal sealed class Escalator(Dispatcher dispatcher)

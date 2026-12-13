@@ -316,12 +316,13 @@ public sealed partial class CodeRules
     /// from one, which MVC binds element by element). A delegate holds only what it hands back: one that takes a principal
     /// (Action&lt;Principal&gt;) is given the caller's, and gives none.
     /// </summary>
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new Dictionary<ISymbol, int>(SymbolEqualityComparer.Default));
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new Expanding());
 
     // Type arguments only shrink; what a delegate returns or a collection holds can be itself (delegate Next Next()) or grow
-    // (Rows<T> : List<Rows<T[]>>), so a generic definition on the path is expanded again only for a smaller instance of it
-    // (Func<Func<SystemPrincipal>>): each definition's instances shrink along a path, which ends.
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, Dictionary<ISymbol, int> expanding)
+    // (Rows<T> : List<Rows<T[]>>), so a definition on the path is expanded again only for another instance of it no larger than
+    // its first there (Func<Func<SystemPrincipal>>, Func<Factory> where Factory returns a Func<SystemPrincipal>): a path holds
+    // finitely many such instances, so it ends.
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, Expanding expanding)
     {
         switch (type)
         {
@@ -340,30 +341,38 @@ public sealed partial class CodeRules
         }
     }
 
-    private static INamedTypeSymbol? Expanded(INamedTypeSymbol named, Dictionary<ISymbol, int> expanding, IEnumerable<ITypeSymbol> held)
+    private static INamedTypeSymbol? Expanded(INamedTypeSymbol named, Expanding expanding, IEnumerable<ITypeSymbol> held)
     {
-        var (definition, size) = (named.OriginalDefinition, Size(named));
-        var outer = expanding.TryGetValue(definition, out var was);
-        if (outer && size >= was)
+        var definition = named.OriginalDefinition;
+        var first = !expanding.Bounds.TryGetValue(definition, out var bound);
+        if (!first && Size(named) > bound || !expanding.Instances.Add(named))
         {
             return null;
         }
-        expanding[definition] = size;
+        if (first)
+        {
+            expanding.Bounds[definition] = Size(named);
+        }
         try
         {
             return held.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null);
         }
         finally
         {
-            if (outer)
+            expanding.Instances.Remove(named);
+            if (first)
             {
-                expanding[definition] = was;
-            }
-            else
-            {
-                expanding.Remove(definition);
+                expanding.Bounds.Remove(definition);
             }
         }
+    }
+
+    /// <summary>The instances on the path being read, and the size of each definition's first among them.</summary>
+    private sealed class Expanding
+    {
+        public Dictionary<ISymbol, int> Bounds { get; } = new(SymbolEqualityComparer.Default);
+
+        public HashSet<ISymbol> Instances { get; } = new(SymbolEqualityComparer.Default);
     }
 
     private static int Size(ITypeSymbol type) => type switch

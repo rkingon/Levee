@@ -121,7 +121,7 @@ public sealed class FragmentReloadTests : IAsyncDisposable
     [InlineData(typeof(Unmapped<int>.Misargued), "MinRouteConstraint")]
     [InlineData(typeof(Unmapped<int>.Malformed), "There is an incomplete parameter in the route template")]
     [InlineData(typeof(Unmapped<int>.Unmakeable), "Unmade")]
-    [InlineData(typeof(Unmapped<int>.Unparsed), "Unterminated [] set")]
+    [InlineData(typeof(Unmapped<int>.Unparsed), "Not enough )'s")]
     public async Task A_route_routing_refuses_is_logged_and_the_last_mapping_serves_until_a_save_fixes_it(Type refused, string reason)
     {
         var (web, source) = await WebAsync();
@@ -255,9 +255,9 @@ public sealed class FragmentReloadTests : IAsyncDisposable
         [Fragment("/{tenant}/{id:unmade}/checked")]
         public sealed class Unmakeable : Checked;
 
-        // Beside /{tenant}/listed, whose literal the matcher tries the regex on as it's built; its parameters its own, as the
-        // route binds them, so nothing else refuses it first.
-        [Fragment("/{tenant}/{id:regex(^[a-z$)}/checked")]
+        // Beside /{tenant}/listed, whose literal the matcher tries the regex on as it's built, in the characters the build
+        // takes in a route; its parameters its own, as the route binds them, so nothing else refuses it first.
+        [Fragment("/{tenant}/{id:regex((a)}/checked")]
         public sealed class Unparsed : ComponentBase
         {
             [Parameter] public string Tenant { get; set; } = "";

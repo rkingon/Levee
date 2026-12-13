@@ -179,6 +179,20 @@ public sealed class HeldReadTests
     }
 
     [Fact]
+    public async Task A_streams_services_disposed_as_it_ends_are_held_as_its_handlers_cleanup_is()
+    {
+        var dispatcher = Build(s => s.AddScoped<CleansUpAsDisposed>());
+        var tag = Tag();
+        Opened.Handed[tag] = (await dispatcher.SubscribeAsync(new CleansUpByItsServices("acme", tag, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+
+        var pulled = await HeldAsync(dispatcher, new HeldPulls("acme", tag, Handed: true));
+        await Opened.Handed[tag].DisposeAsync();
+
+        Assert.Equal(1, pulled.Value);
+        Cleaned(tag, ran: false);
+    }
+
+    [Fact]
     public async Task A_streams_cleanup_ended_by_a_read_held_to_another_partition_than_its_last_pulls_reads_in_neither()
     {
         var dispatcher = Build();
@@ -503,6 +517,40 @@ internal sealed class DisposesAcrossScopesHandler : IOperationHandler<DisposesAc
     {
         await Opened.Handed[operation.Tag].DisposeAsync();
         return 1;
+    }
+}
+
+/// <summary>As <see cref="CleansUp"/>, its cleanup a scoped service's, disposed with the stream's services.</summary>
+[Operation("probe.cleans_up_by_its_services", "member")]
+public sealed record CleansUpByItsServices(string Tenant, string Tag, string Then) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class CleansUpByItsServicesHandler(IServiceProvider services) : ISubscriptionHandler<CleansUpByItsServices, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(CleansUpByItsServices subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        services.GetRequiredService<CleansUpAsDisposed>().Then = (context.Principal, subscription.Tag, subscription.Then);
+        await Task.Yield();
+        yield return 1;
+        yield return 2;
+    }
+}
+
+internal sealed class CleansUpAsDisposed(Dispatcher dispatcher) : IAsyncDisposable
+{
+    public (Principal Principal, string Tag, string Then)? Then { get; set; }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Then is var (principal, tag, then))
+        {
+            var read = await dispatcher.SendAsync(new CleanupRead(tag, then), principal, CancellationToken.None);
+            var unscoped = await dispatcher.SendAsync(new Hello(), principal, CancellationToken.None);
+            CleansUpHandler.Cleaned[tag] = (read, unscoped.IsSuccess, null);
+        }
     }
 }
 

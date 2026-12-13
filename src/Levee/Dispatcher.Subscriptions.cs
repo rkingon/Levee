@@ -438,12 +438,21 @@ public sealed partial class Dispatcher
             {
                 try
                 {
-                    await items.DisposeAsync();
+                    try
+                    {
+                        await items.DisposeAsync();
+                    }
+                    // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so,
+                    // and left to propagate.
+                    catch (Exception e) when (CleanupFailed(e))
+                    {
+                    }
                 }
-                // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so, and
-                // left to propagate.
-                catch (Exception e) when (CleanupFailed(e))
+                finally
                 {
+                    // Its services' cleanup is its handler's too (a scoped dependency's may send), so it runs here, under the same
+                    // hold; the scope's own disposal as the stream ends finds them disposed.
+                    await services.DisposeAsync();
                 }
             }
         }
