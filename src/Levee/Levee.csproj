@@ -57,5 +57,6 @@
     <Compile Include="../Shared/DiscardFit.cs" Link="DiscardFit.cs" />
     <Compile Include="../Shared/Vocabularies.cs" Link="Vocabularies.cs" />
     <Compile Include="../Shared/DevelopmentToken.cs" Link="DevelopmentToken.cs" />
+    <Compile Include="../Shared/DevShapes.cs" Link="DevShapes.cs" />
   </ItemGroup>
 </Project>

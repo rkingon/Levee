@@ -1026,8 +1026,11 @@ internal static partial class DevDatabase
                 given.TryAdd(key, value);
             }
         }
-        return Child.Dotnet(["run", "--project", tool, .. build ? Array.Empty<string>() : ["--no-build"], "--no-launch-profile", .. args.Count > 0 ? ["--", .. args] : Array.Empty<string>()],
+        var start = Child.Dotnet(["run", "--project", tool, .. build ? Array.Empty<string>() : ["--no-build"], "--no-launch-profile", .. args.Count > 0 ? ["--", .. args] : Array.Empty<string>()],
             Path.GetDirectoryName(tool), given);
+        // The Tool isn't a Host the collector hears from: a token the shell holds isn't passed on to it.
+        Dev.Hand(start, null, Environment.GetEnvironmentVariable, null);
+        return start;
     }
 
     /// <summary>What provisioning did, for the one line dev says, and the tables it found no policy on.</summary>

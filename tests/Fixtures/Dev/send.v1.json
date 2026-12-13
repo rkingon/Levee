@@ -1,0 +1,1 @@
+{"v":1,"id":"0192f0c4a1b37c3d8e9f0a1b2c3d4e5f","callId":"0192f0c4a1b27c3d8e9f0a1b2c3d4e5f","channel":"email","provider":"Mail","action":"send","to":["ada@example.com"],"subject":"Your code","text":"Your code is 123456.","html":null,"at":"2026-01-02T03:04:05+00:00","codeBearing":true}

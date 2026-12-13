@@ -86,6 +86,9 @@ public static class LeveePostgresServiceCollectionExtensions
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
         StartChecks.Add(services, OAuthKeyRingAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
+        // Here, since every Host (one that only works jobs too) has a unit of work, and this package has hosting, which the core doesn't.
+        DevSinks.Register(services, Environment.GetEnvironmentVariable,
+            provider => provider.GetService<Microsoft.Extensions.Hosting.IHostEnvironment>()?.EnvironmentName);
         // Readiness, as the Host runs: each connection held above, and every one another package holds, probed as its role.
         HostStartedAt(services);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, HeldConnectionChecks>());

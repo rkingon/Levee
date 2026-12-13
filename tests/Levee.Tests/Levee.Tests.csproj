@@ -20,4 +20,8 @@
     <!-- Wycheproof's Ed25519 corpus (Apache-2.0), C2SP/wycheproof at a3d5d1423f2592d6646836a45a21a1b209da9f4d. -->
     <None Include="Vectors/wycheproof-ed25519.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The dev records' wire, fixed: the Host's writer and the collector's reader are each held to it, not to each other. -->
+    <None Include="../Fixtures/Dev/*.json" LinkBase="Dev" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

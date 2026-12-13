@@ -1,0 +1,330 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// The checkout's collector, as a Host, the CLI and a browser reach it: every route behind the run's token, a browser's
+/// changes behind its origin and antiforgery header, and what's kept as a Host's records say.
+/// </summary>
+public sealed class DevCollectorTests : IAsyncLifetime
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("levee-collector-").FullName;
+    private DevCollector _collector = null!;
+    private HttpClient _http = null!;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        // A change a later feature maps, with nothing on it but its handler.
+        _collector = await DevCollector.StartAsync(_root, new DevRun(_root), Ct, traces: 3, sends: 3,
+            also: [(routes, _) => routes.MapPost("/feature/change", () => Results.Ok())]);
+        _http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = _collector.Url };
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _http.Dispose();
+        await _collector.DisposeAsync();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private static string Fixture(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Dev", name));
+
+    private HttpRequestMessage Request(HttpMethod method, string path, bool bearer = true, string? cookie = null, string? origin = null, string? host = null, string? body = null)
+    {
+        var request = new HttpRequestMessage(method, path.TrimStart('/'));
+        if (bearer)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+        }
+        if (cookie is not null)
+        {
+            request.Headers.Add("Cookie", $"{DevCollector.Cookie}={cookie}");
+        }
+        if (origin is not null)
+        {
+            request.Headers.Add("Origin", origin);
+        }
+        if (host is not null)
+        {
+            request.Headers.Host = host;
+        }
+        if (body is not null)
+        {
+            request.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        }
+        return request;
+    }
+
+    private async Task<HttpResponseMessage> Send(HttpRequestMessage request)
+    {
+        using (request)
+        {
+            return await _http.SendAsync(request, Ct);
+        }
+    }
+
+    private string Browser => $"{_collector.BrowserHost}:{_collector.Port}";
+
+    /// <summary>A browser's session, as dev ui's launch URL opens it: its cookie, and its antiforgery token.</summary>
+    private async Task<(string Cookie, string Antiforgery)> Session()
+    {
+        var url = new Uri(JsonNode.Parse(await (await Send(Request(HttpMethod.Post, "/launch"))).Content.ReadAsStringAsync(Ct))!["url"]!.GetValue<string>());
+        var redeemed = await Send(Request(HttpMethod.Get, url.AbsolutePath, bearer: false, host: Browser));
+        Assert.Equal(HttpStatusCode.Redirect, redeemed.StatusCode);
+        var set = Assert.Single(redeemed.Headers.GetValues("Set-Cookie"));
+        var cookie = set.Split(';')[0].Split('=', 2)[1];
+        var session = await Send(Request(HttpMethod.Get, "/session", bearer: false, cookie: cookie, host: Browser));
+        return (cookie, JsonNode.Parse(await session.Content.ReadAsStringAsync(Ct))!["antiforgery"]!.GetValue<string>());
+    }
+
+    public static TheoryData<string, string> Routes => new()
+    {
+        { "GET", "/health" }, { "GET", "/run" }, { "GET", "/traces" }, { "GET", "/traces/x" }, { "GET", "/sends" }, { "GET", "/sends/x" },
+        { "GET", "/codes?to=ada@example.com" }, { "GET", "/model" }, { "GET", "/session" }, { "GET", "/" },
+        { "POST", "/ingest/traces" }, { "POST", "/ingest/sends" }, { "POST", "/launch" }, { "POST", "/run/launches" }, { "DELETE", "/run/launches/x" },
+    };
+
+    [Theory]
+    [MemberData(nameof(Routes))]
+    public async Task Every_route_refuses_a_request_without_the_runs_token(string method, string path)
+    {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(Request(new HttpMethod(method), path, bearer: false, body: method == "GET" ? null : "[]"))).StatusCode);
+        var wrong = Request(new HttpMethod(method), path, bearer: false, body: method == "GET" ? null : "[]");
+        wrong.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "not-the-token");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await Send(wrong)).StatusCode);
+    }
+
+    [Fact]
+    public async Task It_listens_on_127_0_0_1_alone_whatever_the_environment_names()
+    {
+        Environment.SetEnvironmentVariable("ASPNETCORE_URLS", "http://0.0.0.0:0");
+        Environment.SetEnvironmentVariable("Kestrel__Endpoints__Extra__Url", "http://0.0.0.0:0");
+        try
+        {
+            await using var another = await DevCollector.StartAsync(_root, new DevRun(_root), Ct);
+
+            Assert.Equal([$"http://127.0.0.1:{another.Port}"], another.Addresses);
+            Assert.True(DevShapes.Loopback(another.Url.ToString()));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ASPNETCORE_URLS", null);
+            Environment.SetEnvironmentVariable("Kestrel__Endpoints__Extra__Url", null);
+        }
+    }
+
+    [Theory]
+    [InlineData("attacker.example:80")]
+    [InlineData("localhost")]
+    [InlineData("other.collector.localhost")]
+    public async Task A_request_to_any_other_name_is_refused_before_its_token_is_read(string host)
+    {
+        Assert.Equal(HttpStatusCode.MisdirectedRequest, (await Send(Request(HttpMethod.Get, "/health", host: host))).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_hosts_records_are_kept_newest_first_and_read_back()
+    {
+        var ingested = await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: $"[{Fixture("trace.v1.json")}]"));
+
+        Assert.Equal(HttpStatusCode.Accepted, ingested.StatusCode);
+        var traces = JsonNode.Parse(await (await Send(Request(HttpMethod.Get, "/traces"))).Content.ReadAsStringAsync(Ct))!.AsArray();
+        Assert.Equal("0192f0c4a1b27c3d8e9f0a1b2c3d4e5f", Assert.Single(traces)!["callId"]!.GetValue<string>());
+        var one = JsonNode.Parse(await (await Send(Request(HttpMethod.Get, "/traces/0192f0c4a1b27c3d8e9f0a1b2c3d4e5f"))).Content.ReadAsStringAsync(Ct))!;
+        Assert.Equal("passedThrough", one["steps"]![1]!["call"]!["disposition"]!.GetValue<string>());
+        Assert.Null(one["traceId"]);
+    }
+
+    [Fact]
+    public void The_fixtures_read_as_the_host_wrote_them()
+    {
+        var trace = DevCollectorRoutes.Read<DevTrace>(JsonDocument.Parse(Fixture("trace.v1.json")).RootElement, DevShapes.TraceBytes)!;
+        var send = DevCollectorRoutes.Read<DevSend>(JsonDocument.Parse(Fixture("send.v1.json")).RootElement, DevShapes.SendBytes)!;
+
+        Assert.Equal(DevCallKind.Job, trace.Kind);
+        Assert.Null(trace.TraceId);
+        Assert.Equal("0192f0c4a0007c3d8e9f0a1b2c3d4e5f", trace.LinkedCallId);
+        Assert.Equal(new DevProviderCall("Zips", "lookup", DevDisposition.PassedThrough, 200), trace.Steps[1].Call);
+        Assert.True(DevCollectorRoutes.Valid(trace));
+        Assert.True(send.CodeBearing);
+        Assert.Equal(["ada@example.com"], send.To);
+        Assert.True(DevCollectorRoutes.Valid(send));
+    }
+
+    [Theory]
+    [InlineData("v", null)]
+    [InlineData("v", "2")]
+    [InlineData("callId", null)]
+    [InlineData("callId", "null")]
+    [InlineData("codeBearing", null)]
+    [InlineData("to", "null")]
+    public async Task A_send_missing_a_member_or_of_another_version_is_dropped_and_the_rest_kept(string member, string? value)
+    {
+        var broken = JsonNode.Parse(Fixture("send.v1.json"))!.AsObject();
+        broken.Remove(member);
+        if (value is not null)
+        {
+            broken[member] = JsonNode.Parse(value);
+        }
+        var kept = JsonNode.Parse(Fixture("send.v1.json"))!.AsObject();
+        kept["id"] = "0192f0c4a1b37c3d8e9f0a1b2c3d4e60";
+
+        var answer = JsonNode.Parse(await (await Send(Request(HttpMethod.Post, DevShapes.SendsIngest, body: $"[{broken.ToJsonString()},{kept.ToJsonString()}]"))).Content.ReadAsStringAsync(Ct))!;
+
+        Assert.Equal(1, answer["kept"]!.GetValue<int>());
+        Assert.Equal(1, answer["dropped"]!.GetValue<int>());
+        Assert.Equal("0192f0c4a1b37c3d8e9f0a1b2c3d4e60", Assert.Single(_collector.Sends.Newest(10)).Id);
+    }
+
+    [Fact]
+    public async Task A_record_past_its_cap_or_a_provider_step_without_its_call_is_dropped()
+    {
+        var big = JsonNode.Parse(Fixture("send.v1.json"))!.AsObject();
+        big["text"] = new string('x', DevShapes.SendBytes);
+        var stepless = JsonNode.Parse(Fixture("trace.v1.json"))!.AsObject();
+        stepless["steps"]![1]!["call"] = null;
+
+        await Send(Request(HttpMethod.Post, DevShapes.SendsIngest, body: $"[{big.ToJsonString()}]"));
+        await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: $"[{stepless.ToJsonString()}]"));
+
+        Assert.Empty(_collector.Sends.Newest(10));
+        Assert.Empty(_collector.Traces.Newest(10));
+    }
+
+    [Fact]
+    public async Task The_ring_keeps_the_newest_it_holds()
+    {
+        for (var i = 0; i < 5; i++)
+        {
+            var trace = JsonNode.Parse(Fixture("trace.v1.json"))!.AsObject();
+            trace["callId"] = $"call-{i}";
+            await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, body: $"[{trace.ToJsonString()}]"));
+        }
+
+        Assert.Equal(["call-4", "call-3", "call-2"], _collector.Traces.Newest(10).Select(t => t.CallId));
+    }
+
+    [Fact]
+    public async Task A_code_is_served_only_through_its_lookup_by_recipient()
+    {
+        await Send(Request(HttpMethod.Post, DevShapes.SendsIngest, body: $"[{Fixture("send.v1.json")}]"));
+
+        foreach (var path in new[] { "/sends", "/sends/0192f0c4a1b37c3d8e9f0a1b2c3d4e5f" })
+        {
+            var listed = await (await Send(Request(HttpMethod.Get, path))).Content.ReadAsStringAsync(Ct);
+            Assert.DoesNotContain("123456", listed, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"subject\"", listed, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"text\"", listed, StringComparison.Ordinal);
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(Request(HttpMethod.Get, "/codes"))).StatusCode);
+        Assert.Equal("[]", await (await Send(Request(HttpMethod.Get, "/codes?to=bob@example.com"))).Content.ReadAsStringAsync(Ct));
+        Assert.Contains("123456", await (await Send(Request(HttpMethod.Get, "/codes?to=ADA@example.com"))).Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_model_is_not_served_until_its_built()
+    {
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Get, "/model"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task Every_answer_is_kept_by_no_cache_and_sent_nowhere_as_a_referrer()
+    {
+        var answer = await Send(Request(HttpMethod.Post, "/launch"));
+
+        Assert.True(answer.Headers.CacheControl!.NoStore);
+        Assert.Equal("no-referrer", Assert.Single(answer.Headers.GetValues("Referrer-Policy")));
+    }
+
+    [Fact]
+    public async Task A_launch_url_opens_one_session_once_on_the_browsers_own_origin()
+    {
+        var url = new Uri(JsonNode.Parse(await (await Send(Request(HttpMethod.Post, "/launch"))).Content.ReadAsStringAsync(Ct))!["url"]!.GetValue<string>());
+        Assert.Equal(_collector.BrowserHost, url.Host);
+
+        // Not on the CLI's address: the cookie would be that host's.
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Get, url.AbsolutePath, bearer: false))).StatusCode);
+        var redeemed = await Send(Request(HttpMethod.Get, url.AbsolutePath, bearer: false, host: Browser));
+        Assert.Equal(HttpStatusCode.Redirect, redeemed.StatusCode);
+        var cookie = Assert.Single(redeemed.Headers.GetValues("Set-Cookie"));
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("domain=", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Get, url.AbsolutePath, bearer: false, host: Browser))).StatusCode);
+    }
+
+    [Fact]
+    public void Two_checkouts_collectors_are_two_origins()
+    {
+        var other = Directory.CreateTempSubdirectory("levee-collector-").FullName;
+        try
+        {
+            Assert.NotEqual(DevCollector.BrowserHostOf(_root), DevCollector.BrowserHostOf(other));
+            Assert.EndsWith(".collector.localhost", DevCollector.BrowserHostOf(other), StringComparison.Ordinal);
+            // One label under localhost is a web's (--named-origins): never a collector's.
+            Assert.Equal(3, DevCollector.BrowserHostOf(other).Split('.').Length);
+        }
+        finally
+        {
+            Directory.Delete(other);
+        }
+    }
+
+    [Fact]
+    public async Task A_browsers_session_reads_but_never_ingests_nor_mints_a_launch()
+    {
+        var (cookie, _) = await Session();
+
+        Assert.Equal(HttpStatusCode.OK, (await Send(Request(HttpMethod.Get, "/traces", bearer: false, cookie: cookie, host: Browser))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(Request(HttpMethod.Post, DevShapes.TracesIngest, bearer: false, cookie: cookie, host: Browser,
+            origin: _collector.BrowserOrigin, body: "[]"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(Request(HttpMethod.Post, "/launch", bearer: false, cookie: cookie, host: Browser, origin: _collector.BrowserOrigin))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(Request(HttpMethod.Get, "/session"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_change_a_feature_maps_later_is_held_to_the_browsers_origin_and_antiforgery_without_asking()
+    {
+        var (cookie, antiforgery) = await Session();
+        Task<HttpResponseMessage> Change(string? origin, string? token, bool bearer = false)
+        {
+            var request = Request(HttpMethod.Post, "/feature/change", bearer: bearer, cookie: bearer ? null : cookie, origin: origin, host: bearer ? null : Browser);
+            if (token is not null)
+            {
+                request.Headers.Add(DevCollector.Antiforgery, token);
+            }
+            return Send(request);
+        }
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Change(origin: null, token: antiforgery)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Change(origin: "http://evil.localhost:1", token: antiforgery)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Change(origin: $"http://{_collector.BrowserHost}:1", token: antiforgery)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Change(origin: _collector.BrowserOrigin, token: null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Change(origin: _collector.BrowserOrigin, token: "wrong")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Change(origin: _collector.BrowserOrigin, token: antiforgery)).StatusCode);
+        // The CLI sends no origin; a bearer with another site's is refused all the same.
+        Assert.Equal(HttpStatusCode.OK, (await Change(origin: null, token: null, bearer: true)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Change(origin: "http://evil.localhost:1", token: null, bearer: true)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_launch_joins_the_run_and_leaves_it_and_one_whose_process_ended_is_dropped()
+    {
+        var launch = new DevLaunch("joined", DevProcess.Current, [new DevRunnable("Site", "/app/Site.csproj", true, true, false, true, "http://localhost:5101")]);
+        var dead = new DevLaunch("dead", new DevProcess(Environment.ProcessId, DevProcess.Current.StartedAt.AddHours(-1)), []);
+        _collector.Run.Add(dead);
+
+        Assert.Equal(HttpStatusCode.OK, (await Send(Request(HttpMethod.Post, "/run/launches", body: JsonSerializer.Serialize(launch, DevJson.Served)))).StatusCode);
+        Assert.Equal(["joined"], _collector.Run.Launches().Select(l => l.Id));
+        Assert.Equal(HttpStatusCode.NoContent, (await Send(Request(HttpMethod.Delete, "/run/launches/joined"))).StatusCode);
+        Assert.Empty(_collector.Run.Launches());
+    }
+}

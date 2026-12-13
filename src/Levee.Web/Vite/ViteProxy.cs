@@ -15,6 +15,10 @@ internal sealed class ViteProxy(ViteEndpoint endpoint) : IDisposable
         "Host", "Connection", "Keep-Alive", "Transfer-Encoding", "Upgrade", "Proxy-Connection", "TE", "Trailer",
     };
 
+    // Vite reads no cookie, and the web's own (a sign-in's chunked tokens) can outgrow the header limit Vite's Node server
+    // holds to, which answers 431 for every module.
+    private const string Cookie = "Cookie";
+
     private readonly HttpClient _http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = System.Net.DecompressionMethods.None })
     {
         Timeout = Timeout.InfiniteTimeSpan,
@@ -36,7 +40,7 @@ internal sealed class ViteProxy(ViteEndpoint endpoint) : IDisposable
         }
         foreach (var (name, values) in http.Request.Headers)
         {
-            if (!Unforwarded.Contains(name) && !request.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values))
+            if (!Unforwarded.Contains(name) && !string.Equals(name, Cookie, StringComparison.OrdinalIgnoreCase) && !request.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values))
             {
                 request.Content?.Headers.TryAddWithoutValidation(name, (IEnumerable<string?>)values);
             }
