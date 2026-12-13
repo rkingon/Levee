@@ -31,10 +31,10 @@ public sealed class ParentAdministrationTests(PostgresFixture postgres) : IClass
         var owner = new NpgsqlConnectionStringBuilder(postgres.Owner) { Database = name }.ConnectionString;
         await OwnerAsync(owner, $"""
             create table projects (id text primary key, organization_id {keyType} not null);
-            {LeveeSchema.ParentIsolation("projects", "organization_id", keyType)}
+            {LeveeSchema.ParentIsolation("projects", "organization_id")}
             {LeveeSchema.ScopeParents("projects", "id", "organization_id")}
             create table org_notes (id uuid primary key, organization_id {keyType} not null, text text not null);
-            {LeveeSchema.ParentIsolation("org_notes", "organization_id", keyType)}
+            {LeveeSchema.ParentIsolation("org_notes", "organization_id")}
             create table project_notes (id uuid primary key, project text not null, text text not null);
             {LeveeSchema.PartitionIsolation("project_notes", "project")}
             {LeveeSchema.Grants("app")}

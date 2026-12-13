@@ -427,7 +427,7 @@ what's still missing as Levee's gap.
 
 ### Rows belonging above the tenant (an organization's members, read by each of its projects)
 
-- `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId", "uuid"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
+- `LeveeMigrationBuilderExtensions`: Each parent's table EnableScopeParentIsolation(table, "OrganizationId"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents("projects", "Id", "OrganizationId"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it. ([Postgres & RLS: Setup, as the owner](../postgres.md#setup-as-the-owner))
 
 ### Rows the platform decides for a partition (its plan, its limits), which the partition only reads
 

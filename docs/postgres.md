@@ -113,21 +113,27 @@ runtime role's grants (and, with jobs, the jobs role's). The tool prints each, f
 ```sh
 dotnet levee db roles app_role --jobs-role jobs_role   # the app's logins, made or held to what the grants accept: LeveeSchema.Roles
 dotnet levee db schema [--jobs] [--schema S]        # Levee's functions and audit; Oxbow's tables with --jobs, held to who enqueues, its job table named for processes' keys
-dotnet levee db isolate notes Tenant --type text    # one scope's rows: EnableScopeIsolation
+dotnet levee db isolate notes Tenant                # one scope's rows: EnableScopeIsolation
 dotnet levee db isolate connections Tenant --partition   # every scope of one partition's rows: EnableScopePartitionIsolation
 dotnet levee db isolate plans Tenant --partition --read-only   # read by the partition, written by the platform alone: EnableScopePartitionReadOnly
 dotnet levee db share plans                         # every scope reads, only platform operations write: ShareAcrossScopes
 dotnet levee db platform staff_secrets              # only platform operations read and write: EnablePlatformOnly
-dotnet levee db isolate org_members OrganizationId --type uuid --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
+dotnet levee db isolate org_members OrganizationId --parent   # a parent's rows, read by its partitions: EnableScopeParentIsolation
 dotnet levee db parents projects Id OrganizationId  # where each partition's parent is: EnableScopeParents
 dotnet levee db child team_members team_id teams id tenant_id   # a child table held to its root's scope: HoldChildToRoot
 dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime role needs; with jobs, enqueuing, and the jobs role's
 ```
 
 - **Names.** A table and column are named as the model maps them, case kept, and Levee quotes each: EF's defaults are
-  `EnableScopeIsolation("Invoices", "TenantId", "uuid")`. A name of anything but letters, digits and underscores is
-  refused. A scope column of another type than `text` names it (`"uuid"`), so a key that isn't one is refused by Postgres
-  as `store.invalid_value`.
+  `EnableScopeIsolation("Invoices", "TenantId")`. A name of anything but letters, digits and underscores is refused.
+- **A key compared exactly.** Every isolation (one scope's, a partition's, a partition's read-only rows, a parent's)
+  compares the key with the owner column's own text, byte for byte: a key is a string, and cast to the column's type or
+  compared under its collation, two spellings of one value (`01` and `1`, a uuid upper case or in braces, text a
+  case-insensitive collation takes as one) would reach the same rows. So a uuid's key is the Guid as `ToString()` spells
+  it, an integer's has no leading zeros or plus sign, and text is matched as it's stored; any other spelling reads and writes
+  nothing. The column is a key's type, text or varchar, a uuid, or a smallint, integer or bigint, whose text is one
+  spelling of each value; the installer refuses another (a timestamp, a numeric, citext), and takes no type: the third
+  argument is `schema`, named, which LEVEE189 holds. Founding a partition judges its rows by the same key.
 - **A schema of Levee's own.** `LeveeSchema.Create(schema)` and `Grants(role, schema)` put Levee's objects in a schema other
   than `public` (Oxbow's tables stay in `public`), each qualified by it, so they hold whatever a role's `search_path` is.
   For `Isolation`, `Shared` and their migration helpers, `schema` names where Levee's functions are, not the table: pass
@@ -147,7 +153,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   table of the app's names each partition's parent, a row per partition: `EnableScopeParents("projects", "Id",
   "OrganizationId")`, once, after that table's own policy. Levee keeps a mapping in step with it, statement by
   statement, so moving a project is an update of its row. A parent's own tables (its members, its vendor connections)
-  are under `EnableScopeParentIsolation(table, "OrganizationId", "uuid")`: every partition of that parent reads them, in
+  are under `EnableScopeParentIsolation(table, "OrganizationId")`: every partition of that parent reads them, in
   each of its subscopes, no other partition does, and only a platform operation writes them, as a shared table is
   written. A query with no filter of its own reads the right organization's rows: the policy is the filter. Each
   transaction's parent is pinned as its unit of work opens, so its admission and its handler read one parent's rows even
@@ -184,6 +190,13 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   has jobs) and the grants run again after it, neither does a Host whose catalog reads at a parent's level, nor one whose jobs' operations
   declare a discard ([Jobs & processes](jobs.md#a-job-that-ends-unfinished)); and a caller held to a parent is refused at
   its first operation.
+- **Upgrading to keys compared exactly (0.15.0).** The upgrade moves each isolation policy an earlier installer of
+  Levee's wrote on the app's tables to the key compared exactly, maps each partition's parent again where the mapping
+  kept another spelling than the table naming it, and moves every kept read on where anything changed. It moves a policy
+  only where everything about it is what the installer wrote; a policy under Levee's name written by hand, or changed
+  since, is left as it is, and the Host's start names it: the installer again in a migration takes its place (each one
+  drops Levee's own policies on the table first). Until the owner upgrades, a Host doesn't start, and one reaching a policy
+  that compares its key through a cast or its column's collation doesn't either.
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
@@ -254,7 +267,7 @@ if (args is ["first-member", var tenant, var member])
     {
         await using var held = new NpgsqlCommand("""
             select (select count(*) from public.levee_membership where partition = $1) > 1
-              or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+              or exists (select 1 from public.levee_scope_parent where partition = $1)
             """, connection, seed) { Parameters = { new() { Value = tenant } } };
         if ((bool)(await held.ExecuteScalarAsync(ct))!)
         {
@@ -444,7 +457,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
         {
             await using var held = new NpgsqlCommand("""
                 select (select count(*) from public.levee_membership where partition = $1) > 1
-                  or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+                  or exists (select 1 from public.levee_scope_parent where partition = $1)
                 """, connection, seed) { Parameters = { new() { Value = tenant } } };
             if ((bool)(await held.ExecuteScalarAsync(ct))!)
             {
@@ -823,10 +836,9 @@ migrationBuilder.HoldAggregates<AppDbContext>(); // the module's aggregate held,
 `EnableDeclaredIsolation(TargetModel)` reads the model `dotnet ef` wrote beside the migration (its Designer), so a
 migration replayed later installs what was declared when it was written: on each table declaring its scope, the scope's
 policy on that column, in place of any isolation of Levee's it had (a policy of the app's own beside it fails the
-migration), and cached reads move on. A string column is compared whole, as text, whatever its length; a Guid's as its
-own text, so its scope's key is the Guid as `ToString()` spells it, and another spelling (upper case, braces) reads and
-writes none of its rows. A migration written by hand has no Designer, and is told to name each table whose scope is a
-string instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
+migration), and cached reads move on. Its key is compared exactly, as every isolation's is: a string column whole,
+whatever its length, and a Guid's as its own text, so its scope's key is the Guid as `ToString()` spells it. A migration
+written by hand has no Designer, and is told to name each table instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
 column; a child table of a declaring root declares its scope too, so its policy is its root's.
 
 ## The runtime role

@@ -208,6 +208,12 @@ public static partial class LeveeSchema
                 select u from {{schema}}.{{ScopeParentsSourceTable}} s cross join lateral {{schema}}.levee_scope_parents_unheld(s.relation) u
                 union all
                 select m from {{schema}}.{{ScopeParentsSourceTable}} s cross join lateral {{schema}}.levee_scope_parents_mistyped(s.relation, s.parent_column) m
+                union all
+                -- A key's own text is how the mapping holds it: a type that prints one value more than one way would map it twice.
+                select s.relation::text || '.' || a.attname || ' is ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ', which holds no key in one spelling'
+                from {{schema}}.{{ScopeParentsSourceTable}} s
+                join pg_catalog.pg_attribute a on a.attrelid = s.relation and a.attname in (s.partition_column, s.parent_column)
+                where a.atttypid not in ({{KeyTypeList}})
               $$;
             -- The app's table, statement by statement: each partition the statement touched is mapped again from the table as it
             -- now is, never from the statement's own rows, which a nested write (an app's trigger moving the row it inserted)
@@ -232,19 +238,19 @@ public static partial class LeveeSchema
                   delete from {{schema}}.{{PartitionClaimTable}} c where c.kind = 'route';
                 else
                   if tg_op = 'INSERT' then
-                    execute format('select array_agg(%1$I::text) from new_rows', s.partition_column) into v_touched;
+                    execute format('select array_agg(%1$I::text collate "C") from new_rows', s.partition_column) into v_touched;
                   elsif tg_op = 'UPDATE' then
-                    execute format('select array_agg(p) from (select %1$I::text p from old_rows union select %1$I::text from new_rows) t', s.partition_column)
+                    execute format('select array_agg(p) from (select %1$I::text collate "C" p from old_rows union select %1$I::text collate "C" from new_rows) t', s.partition_column)
                       into v_touched;
                   else
-                    execute format('select array_agg(%1$I::text) from old_rows', s.partition_column) into v_touched;
+                    execute format('select array_agg(%1$I::text collate "C") from old_rows', s.partition_column) into v_touched;
                   end if;
                   -- Before any of the mapping's rows, in one order: a founding takes the same lock shared before it reads the
                   -- mapping, so a partition mapped as it's founded is one or the other, never both.
                   perform pg_advisory_xact_lock(hashtextextended('{{ScopeParentTable}}:' || t.p, 0))
                     from (select distinct p from unnest(v_touched) p where p is not null order by p) t;
                   perform set_config('levee.platform', 'on', true);
-                  execute format('select string_agg(%1$I::text, '', '') from %3$s where %1$I::text = any ($1) and nullif(%2$I::text, '''') is null',
+                  execute format('select string_agg(%1$I::text, '', '') from %3$s where %1$I::text = any ($1) and %1$I::text collate "C" = any ($1) and nullif(%2$I::text, '''') is null',
                     s.partition_column, s.parent_column, s.relation) into v_empty using v_touched;
                   if v_empty is not null then
                     raise exception 'A partition''s parent is never empty: %', v_empty using errcode = '23514';
@@ -252,7 +258,7 @@ public static partial class LeveeSchema
                   -- Taken for update, in one order: a write a caller held to a parent sends holds its partition's row for share from
                   -- its pin to its commit, so a move waits for it, never lands between its pin and its claims.
                   perform 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) order by m.partition for update;
-                  execute format('select coalesce(array_agg(%1$I::text), ''{}''), coalesce(array_agg(%2$I::text), ''{}'') from %3$s where %1$I::text = any ($1)',
+                  execute format('select coalesce(array_agg(%1$I::text), ''{}''), coalesce(array_agg(%2$I::text), ''{}'') from %3$s where %1$I::text = any ($1) and %1$I::text collate "C" = any ($1)',
                     s.partition_column, s.parent_column, s.relation) into v_partitions, v_parents using v_touched;
                   delete from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) and not (m.partition = any (v_partitions));
                   insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select * from unnest(v_partitions, v_parents)
@@ -330,6 +336,11 @@ public static partial class LeveeSchema
               if (select count(*) from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname in ('{{partitionColumn}}', '{{parentColumn}}') and a.attnum > 0 and not a.attisdropped) <> 2 then
                 raise exception '% has no column {{partitionColumn}} or no column {{parentColumn}}', v_table;
               end if;
+              if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname in ('{{partitionColumn}}', '{{parentColumn}}')
+                         and a.atttypid not in ({{KeyTypeList}})) then
+                raise exception '%''s {{partitionColumn}} and {{parentColumn}} must each hold a key in one spelling', v_table
+                  using hint = 'Fix: text, varchar, uuid, smallint, integer or bigint: the mapping holds each as its own text.';
+              end if;
               if not exists (select 1 from pg_catalog.pg_index i
                              where i.indrelid = v_table and i.indisunique and i.indnatts = 1 and i.indpred is null
                                and i.indkey[0] = (select a.attnum from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname = '{{partitionColumn}}')) then
@@ -383,14 +394,14 @@ public static partial class LeveeSchema
     /// (<see cref="ScopeParents"/>), <paramref name="column"/> is the type of its parent column. Forced, and checked as the
     /// app starts as any policy is.
     /// </summary>
-    public static string ParentIsolation(string table, string column, string columnType = "text", string schema = "public")
+    public static string ParentIsolation(string table, string column, string schema = "public")
     {
         Identifier(schema, nameof(schema));
         var relation = Relation(table, nameof(table));
         var quoted = Quoted(column, nameof(column));
-        Identifier(columnType, nameof(columnType));
         var literal = relation.Replace("'", "''", StringComparison.Ordinal);
         return $$"""
+            {{KeyColumnHeld(relation, column)}}
             do $levee$
             declare v_table regclass := '{{literal}}'::regclass;
             declare v_other text;
@@ -407,13 +418,6 @@ public static partial class LeveeSchema
                 raise exception '%.{{column}} isn''t the type of %.%, so the two could name one parent differently', v_table, v_source.relation, v_source.parent_column
                   using hint = 'Fix: give ' || v_table::text || '.{{column}} the parent column''s type.';
               end if;
-              execute format('drop policy if exists levee_scope on %s', v_table);
-              execute format('drop policy if exists levee_shared_read on %s', v_table);
-              execute format('drop policy if exists levee_shared_write on %s', v_table);
-              execute format('drop policy if exists levee_parent_read on %s', v_table);
-              execute format('drop policy if exists levee_parent_write on %s', v_table);
-              execute format('drop policy if exists levee_partition_read on %s', v_table);
-              execute format('drop policy if exists levee_partition_write on %s', v_table);
               select string_agg(p.polname, ', ') into v_other from pg_catalog.pg_policy p where p.polrelid = v_table;
               if v_other is not null then
                 raise exception '% has policies of its own (%), and Postgres admits a row any one of them admits', v_table, v_other
@@ -423,17 +427,11 @@ public static partial class LeveeSchema
             alter table {{relation}} enable row level security;
             alter table {{relation}} force row level security;
             create policy levee_parent_read on {{relation}} for select
-              using ({{schema}}.levee_platform() or {{quoted}} = nullif((select {{schema}}.levee_parent()), '')::{{columnType}});
+              using ({{schema}}.levee_platform() or {{Keyed(quoted, $"(select {schema}.levee_parent())")}});
             create policy levee_parent_write on {{relation}} for all
               using ({{schema}}.levee_platform()) with check ({{schema}}.levee_platform());
             {{Admit(relation, schema, "select, insert, update, delete")}}
-            do $levee$
-            begin
-              -- A read kept while the table was every scope's is kept no more.
-              if to_regprocedure('{{schema}}.levee_read_generation_count(text)') is not null then
-                perform {{schema}}.levee_read_generation_count('');
-              end if;
-            end $levee$;
+            {{ReadsMoveOn(schema)}}
             """;
     }
 }

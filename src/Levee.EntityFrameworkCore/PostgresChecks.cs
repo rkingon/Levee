@@ -29,9 +29,8 @@ internal static class PostgresChecks
 
     public static readonly RunTimeCheck IsolationUntargeted = new(Area,
         "EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was "
-        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a "
-        + "string: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", schema: \"{0}\"); a Guid's is compared as its text, which "
-        + "only the Designer's model installs.");
+        + "written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table its mapping "
+        + "declares: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\", schema: \"{0}\").");
 
     public static readonly RunTimeCheck ScopeColumnType = new(Area,
         "{0} declares its scope in {1}, stored as {2}: a scope is text, so its column holds a string, or a Guid as a uuid. "
@@ -219,6 +218,25 @@ internal static class PostgresChecks
     public static readonly StartupCheck ChildNotShared = new(Area,
         "{0}, where {1}'s {2} are kept, isn't held by the policies {3} is, so a {1} that loads could load only some of its {2}. "
         + "Fix: share it as {3} is (ShareAcrossScopes(\"{0}\")).");
+
+    public static readonly StartupCheck ChildScopeLoose = new(Area,
+        "{0}, where {1}'s {2} are kept, is keyed to {3} over a scope column its key compares as one value where the policies see two ({4}): a "
+        + "{1} of acme could hold a {5} spelled ACME, which acme's operations never load and ACME's can write. Fix: in a migration, the scope column "
+        + "of both tables text or varchar under a deterministic collation (alter table \"{0}\" alter column \"<YourScopeColumn>\" type text collate \"default\", "
+        + "and {3}'s alike), or a uuid or an integer.");
+
+    public static readonly StartupCheck KeysInexact = new(Area,
+        "Levee's isolation on what the app's role reaches doesn't compare its key exactly: {0}. One installed before 0.15.0 casts the key to its "
+        + "column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a "
+        + "case-insensitive collation takes as one) reaches another tenant's rows; two installers' policies together admit a row either admits. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the "
+        + "owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that "
+        + "migration, which takes its place: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\") (or "
+        + "EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).");
+
+    public static readonly StartupCheck KeysNotInstalled = new(Area,
+        "{0}'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy "
+        + "still read a key through its column's type, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade "
+        + "(migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
     public static readonly RunTimeCheck OutsideAnOperation = new(Area,
         "The app's DbContext ran a command outside an operation's unit of work ({0}), so it's not authorized, scoped or audited. "

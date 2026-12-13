@@ -1017,6 +1017,12 @@ internal static class Descriptors
         "{0} is {1}, and its project's generated registration, which composes it, can't name it: it would never be asked, and nothing would say so. "
         + "Fix: declare it where the registration reaches it, internal sealed class {2} in the project's namespace, or nested only in internal or public types that aren't generic");
 
+    public static readonly DiagnosticDescriptor IsolationSchemaByPosition = Rule(
+        "LEVEE189", "An isolation's schema is named",
+        "{0} is given {1} third, by position, where it takes the schema Levee's functions are in: before 0.15.0 that place was the column's type, so a call "
+        + "written then names a schema that isn't Levee's, and its migration fails as it runs. Every key is now compared as its column's own text, whatever its type. "
+        + "Fix: drop it, {0}(\"<your_table>\", \"<YourScopeColumn>\"); a schema of Levee's own is named, {0}(\"<your_table>\", \"<YourScopeColumn>\", schema: \"<your_schema>\")");
+
     public static readonly DiagnosticDescriptor UnitTestReaches = Rule(
         "LEVEE193", "A unit test reaches no database, container, Host or browser",
         "A UnitTest project references {0}{1}: a unit test runs before every commit, so it starts no container, opens no database, hosts no app and drives no browser, and a faked database (EF Core's in-memory or SQLite provider) runs no row-level security, so a test on one proves nothing of isolation. "
@@ -1059,7 +1065,7 @@ internal static class Descriptors
         "LEVEE179",
         "LEVEE180",
         "LEVEE185", "LEVEE186",
-        "LEVEE188",
+        "LEVEE188", "LEVEE189",
         "LEVEE193", "LEVEE194",
         "LEVEE196", "LEVEE197", "LEVEE198",
     ];

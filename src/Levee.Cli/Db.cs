@@ -35,13 +35,17 @@ internal static partial class Db
                     throw new CliException("--read-only is a partition's: dotnet levee db isolate <table> <column> --partition --read-only, read by every scope of "
                         + "the partition and written by the platform alone. A parent's rows (--parent) are written by the platform already.");
                 }
+                if (args.Option("type") is not null)
+                {
+                    throw new CliException("--type is gone: every isolation compares the column's own text with the key, whatever its type, so two spellings of one key "
+                        + "('01' and '1', a uuid's case) never reach the same rows. Drop it: dotnet levee db isolate <table> <column>.");
+                }
                 var isolate = args.Flag("parent") ? LeveeSchema.ParentIsolation
                     : args.Flag("read-only") ? LeveeSchema.PartitionReadOnly
-                    : args.Flag("partition") ? (Func<string, string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
+                    : args.Flag("partition") ? (Func<string, string, string, string>)LeveeSchema.PartitionIsolation : LeveeSchema.Isolation;
                 output.WriteLine(isolate(
                     Table(args.Positional(1, "the table"), schema),
                     Name(args.Positional(2, "the scope column"), "column"),
-                    Identifier(args.Option("type") ?? "text", "type"),
                     schema));
                 return;
             case "parents":

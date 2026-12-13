@@ -200,9 +200,9 @@ public sealed partial class ChildRowTests
         {
             await postgres.ExecuteAsync($"""
                 create table {firms} (id uuid primary key, name text not null);
-                {LeveeSchema.Isolation(firms, "id", "uuid")}
+                {LeveeSchema.Isolation(firms, "id")}
                 create table {staff} (id uuid primary key, firm_id uuid not null references {firms} (id) on delete cascade, email text not null);
-                {LeveeSchema.Isolation(staff, childScope, "uuid")}
+                {LeveeSchema.Isolation(staff, childScope)}
                 """);
         }
         var builder = Host.CreateApplicationBuilder();

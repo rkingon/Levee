@@ -19,7 +19,9 @@ public sealed class Notes : Migration
             Text = table.Column<string>(type: "text"),
             CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone"),
         }, constraints: table => table.PrimaryKey("PK_notes", x => x.Id));
+        // begin-snippet: scope-isolation
         migrationBuilder.EnableScopeIsolation("notes", "Tenant"); // a tenant's operations see and write only its rows
+        // end-snippet
     }
     // end-snippet
 }
