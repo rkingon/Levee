@@ -85,6 +85,12 @@ public interface ISignOnDomains : IRepository<SignOnDomain>
     /// <summary>The tenant's own claim on <paramref name="name"/>, or null.</summary>
     Task<SignOnDomain?> FindAsync(string name, CancellationToken ct);
 
+    /// <summary>
+    /// As <see cref="FindAsync"/>, in turn with every other claim on <paramref name="name"/> in <paramref name="tenant"/> until
+    /// this one's transaction ends: two first claims never both find none.
+    /// </summary>
+    Task<SignOnDomain?> FindClaimingAsync(string tenant, string name, CancellationToken ct);
+
     /// <summary>Writes a claim's verification now: false where another tenant's claim on that domain is verified.</summary>
     Task<bool> KeepVerifiedAsync(CancellationToken ct);
 }
@@ -211,7 +217,7 @@ internal sealed class ClaimSignOnDomainHandler(ITenantSignOns providers, ISignOn
         {
             return Error.NotFound("sign_on.provider_missing", "Configure the provider before claiming a domain for it.");
         }
-        if (await domains.FindAsync(name, ct) is not { } claim)
+        if (await domains.FindClaimingAsync(operation.Tenant, name, ct) is not { } claim)
         {
             claim = SignOnDomain.Claim(context.NewId(), operation.Tenant, operation.Provider, name);
             domains.Add(claim);

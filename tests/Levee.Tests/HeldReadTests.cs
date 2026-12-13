@@ -165,6 +165,24 @@ public sealed class HeldReadTests
     }
 
     [Fact]
+    public async Task A_fill_kept_across_scopes_that_disposes_a_stream_its_services_read_a_tenant_in_as_they_end_keeps_nothing()
+    {
+        var dispatcher = Build(s => s.AddScoped<CleansUpAsDisposed>());
+        var tag = Tag();
+        Opened.Handed[tag] = (await dispatcher.SubscribeAsync(new CleansUpByItsServices("acme", tag, "acme"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        var pulled = await dispatcher.SendAsync(new HeldPulls("acme", tag, Handed: true), Root, Ct);
+        var (hits, kept) = (_kept.Hits, _kept.Sets.Count);
+
+        var disposed = await dispatcher.SendAsync(new DisposesAcrossScopes(tag), Root, Ct);
+        var keptBy = _kept.Sets.Count;
+        var again = await dispatcher.SendAsync(new DisposesAcrossScopes(tag), Root, Ct);
+
+        Assert.Equal((1, 1, 1), (pulled.Value, disposed.Value, again.Value));
+        Cleaned(tag, ran: true);
+        Assert.Equal((kept, hits), (keptBy, _kept.Hits));
+    }
+
+    [Fact]
     public async Task A_streams_cleanup_an_unheld_read_disposes_keeps_the_hold_its_last_pull_was_under()
     {
         var dispatcher = Build();

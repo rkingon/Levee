@@ -231,6 +231,62 @@ public sealed class SignInTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task First_claims_on_a_domain_at_once_in_one_tenant_are_taken_in_turn()
+    {
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        var (acme, first, second) = ($"acme-{Guid.NewGuid():N}", Guid.NewGuid(), Guid.NewGuid());
+        await Dispatcher.SendAsync(new FoundTenant(acme, "Core"), ada, Ct);
+        await Dispatcher.SendAsync(new ConfigureSignOn(acme, first, "https://login.acme.example/", "levee-app"), ada, Ct);
+        await Dispatcher.SendAsync(new ConfigureSignOn(acme, second, "https://login.acme-2.example/", "levee-app"), ada, Ct);
+        var (same, other) = ($"same-{Guid.NewGuid():N}.example", $"other-{Guid.NewGuid():N}.example");
+
+        var (sameFirst, sameAgain) = await InTurnAsync(
+            () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, first, same), ada, Ct),
+            () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, first, same), ada, Ct));
+        var (otherFirst, otherSecond) = await InTurnAsync(
+            () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, first, other), ada, Ct),
+            () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, second, other), ada, Ct));
+
+        Assert.True(sameFirst.IsSuccess && sameAgain.IsSuccess && otherFirst.IsSuccess, (sameFirst.Error ?? sameAgain.Error ?? otherFirst.Error)?.Message);
+        Assert.Equal(sameFirst.Value.Proof, sameAgain.Value.Proof);
+        Assert.Equal<(ErrorKind?, string?)>((ErrorKind.Conflict, "sign_on.domain_claimed"), (otherSecond.Error?.Kind, otherSecond.Error?.Code));
+    }
+
+    /// <summary>
+    /// Both claims sent while the table takes no insert, each waiting before the second is sent, then let go: without their
+    /// turn, both find no claim before either writes one.
+    /// </summary>
+    private async Task<(Result<SignOnDomainClaim>, Result<SignOnDomainClaim>)> InTurnAsync(Func<Task<Result<SignOnDomainClaim>>> a, Func<Task<Result<SignOnDomainClaim>>> b)
+    {
+        Task<Result<SignOnDomainClaim>> first, second;
+        await using (var owner = new NpgsqlConnection(pipeline.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var transaction = await owner.BeginTransactionAsync(Ct);
+            await using (var hold = new NpgsqlCommand("lock table sign_on_domains in share mode", owner, transaction))
+            {
+                await hold.ExecuteNonQueryAsync(Ct);
+            }
+            first = a();
+            await WaitingAsync(owner, 1);
+            second = b();
+            await WaitingAsync(owner, 2);
+        }
+        return (await first, await second);
+    }
+
+    private static async Task WaitingAsync(NpgsqlConnection owner, long count)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        await using var waiting = new NpgsqlCommand("select count(*) from pg_locks where not granted and (locktype = 'advisory' or relation = 'sign_on_domains'::regclass)", owner);
+        while ((long)(await waiting.ExecuteScalarAsync(timeout.Token))! < count)
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+    }
+
+    [Fact]
     public async Task An_address_at_a_verified_domain_is_routed_to_the_provider_its_tenants_owner_configured()
     {
         await AcmeVerifiedAsync();

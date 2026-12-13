@@ -715,8 +715,9 @@ Contracts, Domain, Application, an Adapter, a Projection or a Host part fails th
 controller action or Razor Page handler (its own or one it inherits) taking one as a parameter, or a collection of them,
 which ASP.NET binds from the request. A delegate it takes there is the caller hook the Host supplies, which no request
 binds. Nor is one held there: a constructor's parameter, a field or a property of a principal type (`SystemPrincipal`,
-`Principal`, the app's own, or one wrapped in `Lazy<T>`, `Func<T>`, an array or a collection, a class deriving from
-`List<T>` too) is refused, because what holds one sends as it, and so does whatever holds the holder:
+`Principal`, the app's own, or one wrapped, however deep, in `Lazy<T>`, a delegate that hands it back (`Func<T>`, a
+factory's factory), an array or a collection, a class deriving from `List<T>` too) is refused, because what holds one
+sends as it, and so does whatever holds the holder:
 
 ```csharp
 // Wrong: the Host registers a SystemPrincipal; a class of Application's takes it, and the process takes the class

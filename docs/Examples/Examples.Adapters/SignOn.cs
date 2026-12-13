@@ -54,6 +54,13 @@ internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDo
 
     public Task<SignOnDomain?> FindAsync(string name, CancellationToken ct) => db.Set<SignOnDomain>().SingleOrDefaultAsync(d => d.Name == name, ct);
 
+    // Read committed, so the read after the lock sees a claim committed while it waited.
+    public async Task<SignOnDomain?> FindClaimingAsync(string tenant, string name, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('sign_on_domains:' || {tenant} || ':' || {name}, 0))", ct);
+        return await FindAsync(name, ct);
+    }
+
     // Written now, so the index judges it here: refused, the operation fails, and nothing it wrote commits.
     public async Task<bool> KeepVerifiedAsync(CancellationToken ct)
     {
