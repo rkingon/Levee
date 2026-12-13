@@ -325,9 +325,7 @@ internal static class DevCollectorRoutes
         routes.MapGet("/codes", (string? to) => string.IsNullOrWhiteSpace(to)
             ? Results.Json(new { message = "/codes takes the recipient whose codes it shows: /codes?to=<address>." }, DevJson.Served, statusCode: StatusCodes.Status400BadRequest)
             : Results.Json(collector.Sends.Newest(collector.Sends.Capacity, s => s.CodeBearing && s.To.Contains(to.Trim(), StringComparer.OrdinalIgnoreCase)), DevJson.Served));
-        routes.MapGet("/model", async (CancellationToken ct) => await DevModel.ReadAsync(collector.Root, collector.Run, ct) is { } model
-            ? Results.Text(model, "application/json")
-            : NotFound("The app's model isn't served yet: dotnet levee diagram --json builds it."));
+        routes.MapGet("/model", (string? host, string? format, string? view, CancellationToken ct) => DevModel.ServeAsync(collector, host, format, view, ct));
 
         routes.MapPost("/launch", () => Results.Json(new { url = collector.Launch() }, DevJson.Served)).WithMetadata(DevCollector.BearerOnly.Instance);
         routes.MapGet("/launch/{nonce}", (HttpContext http, string nonce) =>
@@ -350,7 +348,7 @@ internal static class DevCollectorRoutes
             ? Results.Json(new { antiforgery = session.Antiforgery, header = DevCollector.Antiforgery }, DevJson.Served)
             : Results.Json(new { message = "/session is a browser's: open dotnet levee dev ui's URL." }, DevJson.Served, statusCode: StatusCodes.Status403Forbidden));
 
-        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces (?last=, operation=, status=, linked=), /sends, /codes?to=, /model, /jobs (?state=), /run.",
+        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces (?last=, operation=, status=, linked=), /sends, /codes?to=, /model (?host=, format=json|mermaid|c4, view=), /jobs (?state=), /run.",
             "text/html; charset=utf-8"));
     }
 
@@ -452,8 +450,69 @@ internal static class DevCollectorRoutes
     internal static bool Valid(DevSend send) => send.To.Count <= DevShapes.Recipients && send.Id.Length > 0 && send.CallId.Length > 0;
 }
 
-/// <summary>The app's model (C3's ArchModel) as <c>GET /model</c> serves it: none until <c>dotnet levee diagram</c> builds one.</summary>
+/// <summary>
+/// The app's model (C3's ArchModel) as <c>GET /model</c> serves it: one running Host's, read from the build dev made, as
+/// <c>dotnet levee diagram</c> reads it; JSON by default, or drawn here as Mermaid.
+/// </summary>
 internal static class DevModel
 {
-    public static Task<string?> ReadAsync(string root, DevRun run, CancellationToken ct) => Task.FromResult<string?>(null);
+    private static readonly string[] Formats = ["json", "mermaid", "c4"];
+
+    public static async Task<IResult> ServeAsync(DevCollector collector, string? host, string? format, string? view, CancellationToken ct)
+    {
+        format ??= "json";
+        if (!Formats.Contains(format, StringComparer.Ordinal))
+        {
+            return Refused(StatusCodes.Status400BadRequest, $"There's no format {format}. Fix: ?format={string.Join(", ?format=", Formats)}.");
+        }
+        if (view is not null && format != "mermaid")
+        {
+            return Refused(StatusCodes.Status400BadRequest, $"?view= draws one view as Mermaid. Fix: ?format=mermaid&view={view}.");
+        }
+        if (view is not null && !ArchMermaid.Views.Contains(view, StringComparer.Ordinal))
+        {
+            return Refused(StatusCodes.Status400BadRequest, $"There's no view {view}. Fix: ?view={string.Join(", ?view=", ArchMermaid.Views)}.");
+        }
+        var hosts = collector.Run.Launches().SelectMany(l => l.Runnables).Where(r => !r.Web)
+            .DistinctBy(r => Path.GetFullPath(r.Project, collector.Root)).OrderBy(r => r.Name, StringComparer.Ordinal).ToList();
+        var named = host is null ? hosts : [.. hosts.Where(h => Names(h, host))];
+        DevRunnable chosen;
+        switch (named)
+        {
+            case [var one]:
+                chosen = one;
+                break;
+            case [] when hosts.Count == 0:
+                return Refused(StatusCodes.Status404NotFound, "No Host runs under the checkout's dotnet levee dev, and the model is a running Host's. Fix: dotnet levee dev, "
+                    + "or draw it from its build: dotnet levee diagram --json.");
+            case []:
+                return Refused(StatusCodes.Status404NotFound, $"No Host {host} runs under the checkout's dotnet levee dev. Fix: ?host={string.Join(", ?host=", hosts.Select(h => h.Name))}.");
+            default:
+                return Refused(StatusCodes.Status400BadRequest, $"The model is one Host's, and {named.Count} run ({string.Join(", ", named.Select(h => h.Name))}). "
+                    + $"Fix: name it, ?host={string.Join(", ?host=", named.Select(h => h.Name))}.");
+        }
+        ArchModel model;
+        try
+        {
+            // dev built the solution before it started the Hosts: the model is read from that build, never a build of its own.
+            model = await ArchModelReader.ReadAsync(chosen.Project, collector.Root, noBuild: true, ct);
+        }
+        catch (CliException e)
+        {
+            return Refused(StatusCodes.Status409Conflict, e.Message);
+        }
+        return format switch
+        {
+            "mermaid" => Results.Text(ArchMermaid.Render(model, view ?? "modules"), "text/plain; charset=utf-8"),
+            "c4" => Results.Text(ArchMermaid.C4(model), "text/plain; charset=utf-8"),
+            _ => Results.Text(ArchModelJson.Serialize(model), "application/json; charset=utf-8"),
+        };
+    }
+
+    /// <summary>A Host by its name in the run, or its project's (as its assembly is named by default).</summary>
+    private static bool Names(DevRunnable runnable, string host) =>
+        string.Equals(runnable.Name, host, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Path.GetFileNameWithoutExtension(runnable.Project), host, StringComparison.OrdinalIgnoreCase);
+
+    private static IResult Refused(int status, string message) => Results.Json(new { message }, DevJson.Served, statusCode: status);
 }

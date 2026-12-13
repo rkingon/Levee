@@ -146,7 +146,10 @@ proves it holds the run's token, and the route takes a replay only from it; the 
 
 ## Diagram
 
-To be written.
+The collector serves the running app's model ([seen whole](shape.md#seen-whole)) at `/model`, read from the build dev
+made, as `dotnet levee diagram --json` reads it: the one Host's, or with several, the one `?host=<name>` names (asked
+without, it answers 400 naming each). `?format=mermaid&view=modules|roles|operations|data` draws one view, `?format=c4`
+the containers.
 
 ## UI
 

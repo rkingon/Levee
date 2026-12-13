@@ -231,9 +231,42 @@ public sealed class DevCollectorTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task The_model_is_not_served_until_its_built()
+    public async Task The_model_is_a_running_Hosts()
     {
         Assert.Equal(HttpStatusCode.NotFound, (await Send(Request(HttpMethod.Get, "/model"))).StatusCode);
+    }
+
+    [Fact]
+    public async Task The_model_of_several_Hosts_names_each_to_choose_from()
+    {
+        _collector.Run.Add(new DevLaunch("two", DevProcess.Current, [
+            new DevRunnable("Api", Path.Combine(_root, "Api", "Api.csproj"), false, true, false, true, "http://localhost:5101"),
+            new DevRunnable("Worker", Path.Combine(_root, "Worker", "Worker.csproj"), false, false, false, true, null),
+            new DevRunnable("Site", Path.Combine(_root, "Site", "Site.csproj"), true, true, false, true, "http://localhost:5173")]));
+
+        var several = await Send(Request(HttpMethod.Get, "/model"));
+        var unknown = await Send(Request(HttpMethod.Get, "/model?host=Site"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, several.StatusCode);
+        var message = await several.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("?host=Api", message, StringComparison.Ordinal);
+        Assert.Contains("?host=Worker", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("Site", message, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        Assert.Contains("?host=Api", await unknown.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("/model?format=svg")]
+    [InlineData("/model?view=roles")]
+    [InlineData("/model?format=c4&view=roles")]
+    [InlineData("/model?format=mermaid&view=everything")]
+    public async Task A_model_asked_for_in_a_shape_it_has_none_of_is_refused_saying_which(string path)
+    {
+        var answer = await Send(Request(HttpMethod.Get, path));
+
+        Assert.Equal(HttpStatusCode.BadRequest, answer.StatusCode);
+        Assert.Contains("Fix: ?", await answer.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [Fact]
