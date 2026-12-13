@@ -88,12 +88,29 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller,
 ```
 <!-- end-snippet -->
 
-`generate` asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the
-scaffolded app's tests check (a summary),
-never overwrites, and writes a handler that answers `not_implemented` until it's written. `generate adapter` reads a port's
-signatures from its build and writes a vendor's adapter over `Levee.Http`, set up and selected, with a test over a fake of
-the vendor's wire that's red until the mapping is written; it previews the diff until `--write` ([docs/providers.md](providers.md#scaffolding-an-adapter)). `db` prints; migrations
-stay the app's.
+`dotnet levee generate operation` writes the contract, its handler and a test of it
+([its options](reference/cli.md#generate-operation)):
+
+```sh
+dotnet levee generate operation notes.create CreateNote --access member --summary "Writes a note." \
+    --scoped-by Tenant --writes --idempotency conflicts --result NoteView --errors notes.too_long
+```
+
+It asks up front for everything the build would otherwise refuse (scope, idempotency of a write) and what the scaffolded
+app's tests check (a summary), never overwrites, and writes a handler that answers `not_implemented` until it's written.
+`generate adapter` reads a port's signatures from its build and writes a vendor's adapter over `Levee.Http`, set up and
+selected, with a test over a fake of the vendor's wire that's red until the mapping is written; it previews the diff
+until `--write` ([docs/providers.md](providers.md#scaffolding-an-adapter)). `db` prints; migrations stay the app's.
+
+**Held:** an operation is a public record with `[Operation]`
+([LEVEE104](rules.md#levee104-operations-are-declared-whole)) with one handler and a name of its own
+([LEVEE101](rules.md#levee101-every-operation-has-a-handler),
+[LEVEE102](rules.md#levee102-every-operation-has-one-handler), [LEVEE103](rules.md#levee103-operation-names-are-unique)), fails with no literal or constant code it doesn't
+declare ([LEVEE110](rules.md#levee110-handlers-fail-only-with-the-errors-their-operation-declares); one from elsewhere
+is logged as it's returned) and never saves or commits
+([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); only generated code builds the catalog
+([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)). **You decide:** its name, its `Access` word and what the
+access policy grants for it, its summary, its result and the codes it fails with.
 
 ## An operation
 
@@ -113,19 +130,7 @@ stay the app's.
   that acts (LEVEE117), what it sends is held as a read's is, and a job is enqueued or a process started only from the
   handler that's running. A task a handler or a check left running after it ended sends nothing. Each is a bug, answered
   `internal` before the sent operation's handler runs.
-- Every operation declares one scope (LEVEE106): its input's (`IScopedOperation`), its caller's (`CallerScoped = true`, from
-  a principal that is an `IScopedPrincipal`: an API key issued to one tenant), none (`Unscoped = true`: it sees no tenant's
-  rows, only `Shared` tables), or every scope (`Platform = true`). The
-  dispatcher refuses a missing or blank scope key. A caller-scoped job runs in the scope its enqueuer was authorized in; an input-scoped job, in the scope its input names;
-  an unscoped job, in no scope; a platform job, at platform scope. `ScopeKey` sets `levee.scope` for the
-  transaction, and `LeveeSchema.Isolation(table, column)` is the RLS policy that holds a table to it (`Shared(table)` for one every scope
-  reads); a table the app's context maps without a policy, or a view it maps that reads one, fails the Host's start. Platform scope
-  (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
-  (`AccessRequest.Operation.Platform`). A key of two parts, a tenant and its mode, is made by
-  `WorkScope.Partitioned(partition, subscope)` and read back as `context.Scope.Partition` and `Subscope`, never parsed by
-  hand; a table every subscope of a partition shares is `EnableScopePartitionIsolation`. A partition under a parent (a
-  project under its organization) reads that parent's rows through `EnableScopeParentIsolation`, the parents named by
-  `EnableScopeParents` in the app's own table, never in the key ([Postgres](postgres.md#setup-as-the-owner)).
+- Every operation declares one scope, whose rows it sees ([its scope](#its-scope)).
 - Every committed write is audited in the operation's own transaction (`levee_audit`, append-only), its `[Secret]` and
   `[Personal]` values redacted ([Security](security.md#redaction)); each record names the aggregates its write saved, so
   `IAggregateHistory` answers who changed one ([Postgres & RLS](postgres.md)).
@@ -144,18 +149,141 @@ stay the app's.
   commit (409 `store.stale`). A change to a child row locks its root first and writes the root's row once per save that
   changes it, so a change anywhere in the aggregate is a change of the root; an edit held to what its caller saw is an
   `IVersionedOperation<TId>` ([Aggregates](aggregates.md)).
-- A write is retryable with an idempotency key (`SendAsync(operation, principal, key, ct)`, the `Idempotency-Key`
-  header): sent again, it answers the first result instead of writing twice, and equal requests at once make one write.
-  A key is held to the caller who signs in, so an anonymous caller's is `idempotency.invalid_key`. A client sends one
-  with `LeveeClient.SendAsync(operation, key, ct)` ([Clients](clients.md#a-typed-client)).
-- Only the dispatcher commits, but a handler or an adapter may flush: `IFlush` sends pending writes inside the open
-  transaction, so a later query or set-based statement sees them, and refuses outside an operation. A handler whose
-  answer carries what the save writes (a root's new `Version`) flushes before it answers
-  ([Aggregates](aggregates.md#what-a-save-does)). `SaveChanges` stays banned (LEVEE004).
+- A write says what its repeat does, and one sent again under its key answers its first result
+  ([a write sent again](#a-write-sent-again)).
+- Only the dispatcher commits, but a handler or an adapter may flush (`IFlush`), so a later query sees its writes or its
+  answer carries what the save wrote ([A flush](aggregates.md#a-flush)). `SaveChanges` stays banned (LEVEE004).
 - A test over an app with a Composition project adds its own operations on top: `AddLeveeOperations(...)` then the
   generated `AddLeveeTestOperations()`. Only generated code builds the catalog (LEVEE020).
-- An app's own attributes marked `[OperationMetadata]` are captured into the catalog (`descriptor.Get<T>()`) and shown by
-  `GET /ops` beside each operation's input and result schemas.
+
+## Its scope
+
+Every operation declares one scope ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)): its input's
+(`IScopedOperation`, its `ScopeKey` the tenant it names), its caller's (`CallerScoped = true`, from a principal that is an
+`IScopedPrincipal`: an API key issued to one tenant), none (`Unscoped = true`: it sees no tenant's rows, only shared
+tables), or every scope (`Platform = true`):
+
+<!-- snippet: operation-contract -->
+```csharp
+[Operation("notes.create", "member", Summary = "Writes a note.", Effects = Effects.Write, Idempotency = Idempotency.Conflicts,
+    Errors = ["notes.too_long"])]
+public sealed record CreateNote(Guid Id, string Tenant, string Text) : IOperation<NoteView>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+[Operation("tenants.list", "platform-admin", Summary = "Every tenant.", Platform = true)]
+public sealed record ListTenants : IOperation<IReadOnlyList<TenantView>>;
+```
+<!-- end-snippet -->
+
+Each table of one scope's rows is held to it in the migration that creates it, by row-level security
+([Postgres](postgres.md#you-write)):
+
+<!-- snippet: postgres-migration -->
+```csharp
+protected override void Up(MigrationBuilder migrationBuilder)
+{
+    migrationBuilder.AddLeveeSchema(); // Levee's functions and its audit, made where they're missing
+    migrationBuilder.CreateTable("notes", table => new
+    {
+        Id = table.Column<Guid>(type: "uuid"),
+        Tenant = table.Column<string>(type: "text"),
+        Text = table.Column<string>(type: "text"),
+        CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone"),
+    }, constraints: table => table.PrimaryKey("PK_notes", x => x.Id));
+    migrationBuilder.EnableScopeIsolation("notes", "Tenant"); // a tenant's operations see and write only its rows
+}
+```
+<!-- end-snippet -->
+
+- `ScopeKey` sets `levee.scope` for the transaction, and `EnableScopeIsolation(table, column)` is the policy that holds a
+  table to it (`ShareAcrossScopes(table)` for one every scope reads); a table the app's context maps without a policy, or
+  a view it maps that reads one, fails the Host's start. The dispatcher refuses a missing or blank scope key.
+- A caller-scoped job runs in the scope its enqueuer was authorized in; an input-scoped job, in the scope its input
+  names; an unscoped job, in no scope; a platform job, at platform scope.
+- Platform scope (`levee.platform`) sees every row, so the access policy decides who may run a platform operation
+  (`AccessRequest.Operation.Platform`).
+- A key of two parts, a tenant and its mode, is made by `WorkScope.Partitioned(partition, subscope)` and read back as
+  `context.Scope.Partition` and `Subscope`, never parsed by hand; a table every subscope of a partition shares is
+  `EnableScopePartitionIsolation`. A partition under a parent (a project under its organization) reads that parent's rows
+  through `EnableScopeParentIsolation`, the parents named by `EnableScopeParents` in the app's own table, never in the key
+  ([Postgres](postgres.md#setup-as-the-owner)).
+
+**Held:** exactly one scope per operation ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)); the
+dispatcher refuses a blank key, the Host doesn't start while a table the context maps has no policy, and Postgres's
+row-level security holds every statement to the transaction's scope, the table owner's included
+([Postgres & RLS](postgres.md#outside-an-operation)). **You decide:** what a scope is (a tenant, a team, an account), which
+tables are one scope's and which every scope shares, and who may run a platform operation.
+
+## A write sent again
+
+A write says what its repeat does
+([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)): an edit held to the version its caller
+saw is `Idempotent`, its repeat stale; a create whose caller picks the id is `Conflicts`, its repeat refused as a second
+insert of that id (`CreateNote`, [above](#you-write)); another write whose repeat is harmless is `Idempotent`; and one
+that acts outside the platform (`Effects.External`) is `Idempotent`, always. A caller that sends a write again itself,
+after its answer was lost, sends it under an idempotency key: sent again with it, the write answers its first result
+instead of writing twice, and equal requests at once make one write.
+
+<!-- snippet: client-send-again -->
+```csharp
+// The note's id is the caller's, and so is the key made of it: sent again after its answer was lost, it's answered what
+// the first send committed, where without the key the repeat would be refused as a second note of that id.
+public Task<Result<NoteView>> WriteAsync(Guid id, string tenant, string text, CancellationToken ct) =>
+    notes.SendAsync(new CreateNote(id, tenant, text), $"notes.create:{id}", ct);
+```
+<!-- end-snippet -->
+
+- **The key** goes as the `Idempotency-Key` header, `LeveeClient.SendAsync(operation, key, ct)`, or in process
+  `Dispatcher.SendAsync(operation, principal, key, ct)`. It's held to the caller who signs in, in the same scope, with the
+  same input, for `IdempotencyKeyLifetime` (24 hours); an anonymous caller's is `idempotency.invalid_key`, other input
+  under a key that committed is `idempotency.mismatch`, and a write refused kept nothing, so its key sent again is a new
+  write ([Clients](clients.md#a-typed-client)).
+- **A result carrying a `[Secret]`** isn't kept, so its repeat answers `idempotency.replayed`.
+- **`LeveeClient`** gives each write a key of its own by default, kept across its retries, so its own retries write once.
+
+**Held:** a write declares its idempotency, and an `External` one is `Idempotent`
+([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency)); a `Conflicts` create whose id is made
+each call is refused as it runs ([run-time checks](reference/run-time-checks.md#conflicts-repeatable)); a key is claimed in
+the write's own transaction, and its answer replayed only where and for whom it was sent
+([Postgres & RLS](postgres.md#per-operation)). **You decide:** what a repeat of each write does, and the key a caller
+sends: made of what durably names the write (the id it picks), never a new one per send.
+
+## The app's own facts about an operation
+
+An attribute of the app's marked `[OperationMetadata]`, put on an operation, is captured into the catalog with it: read
+back as `descriptor.Get<T>()` wherever a descriptor is (the access policy's `AccessRequest.Operation`, `ListsAsync`'s
+operation, an outcome's), and shown by `GET /ops` beside the operation's input and result schemas.
+
+<!-- snippet: operation-metadata -->
+```csharp
+// The app's own fact about an operation, declared where the operation is: the catalog keeps it, so the access policy, an
+// outcome and GET /ops each read it from there, never from a list of operation names kept beside it.
+[OperationMetadata]
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class FeatureAttribute(string name) : Attribute
+{
+    public string Name { get; } = name;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: operation-metadata-use -->
+```csharp
+[Operation("notes.schedule_reminder", "member", Summary = "Reminds the tenant's followers of a note tomorrow morning.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent)]
+[Feature("reminders")]
+public sealed record ScheduleReminder(Guid NoteId, string Tenant) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+**Held:** the generator writes it into the catalog from the contract, and only generated code builds the catalog
+([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)), so what's read is what the operation declares.
+**You decide:** the attribute, what it says, and what reads it: Levee shows it in `GET /ops` and decides nothing by it.
 
 ## A quota
 
@@ -211,6 +339,11 @@ public sealed record DeclineInvitation(Guid Invitation) : IOperation<bool>;
   platform down. Its problem still says `unavailable` and transient, so a client branches on its code as on any other.
 - A count of a call made from inside another call of the same quota (a handler sending one) waits on its sender's count,
   which isn't committed yet: past five seconds it's `store.contention`, never a wait forever.
+
+**Held:** a quota that can't be counted as declared, or one declared two ways, stops the Host ([startup
+checks](reference/startup-checks.md#operations)); a count is one statement in Postgres that two calls can't both pass at
+its last slot, a write's taken in its own transaction, so a rollback gives it back. **You decide:** the limit, the
+window, what it counts by, and whether a read whose count can't be taken runs (`WhenUncounted`).
 
 ### Counted across an organization or the platform
 
@@ -269,7 +402,43 @@ back, in a DI scope of its own. `OperationOutcome` carries the operation, its sc
 it committed), its input as the audit keeps it and, for a success, its `Result`: what the caller got, with every
 `[Secret]` and `[Personal]` value redacted as the audit's copy is ([Security](security.md#redaction)). The caller waits for
 the recorders, together, up to `LeveeOptions.OutcomeTimeout` (5 seconds); past it they're cancelled and logged. It runs as
-no call's: what it keeps, it keeps by dispatching an operation of its own.
+no call's: what it keeps, it keeps by dispatching an operation of its own
+([a record that outlives its operation's rollback](#a-record-that-outlives-its-operations-rollback)). Registered where the
+app composes (`services.AddRefusalLog()`), each recorder is told every operation:
+
+<!-- snippet: operation-outcome -->
+```csharp
+// Every refusal of a caller, by its feature: told after the unit of work rolled back, so nothing the refused call wrote can
+// take it back with it. It names the caller's subject and the code, never the input.
+internal sealed partial class RefusalLog(ILogger<RefusalLog> log) : IOperationOutcome
+{
+    public Task RecordAsync(OperationOutcome outcome, CancellationToken ct)
+    {
+        if (outcome.Error is { Kind: ErrorKind.Forbidden } refused)
+        {
+            Refused(log, outcome.Operation.Name, outcome.Operation.Get<FeatureAttribute>()?.Name, outcome.Principal.Subject, refused.Code);
+        }
+        return Task.CompletedTask;
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Operation} ({Feature}) refused {Subject}: {Code}")]
+    private static partial void Refused(ILogger logger, string operation, string? feature, string subject, string code);
+}
+
+public static class OutcomeComposition
+{
+    public static IServiceCollection AddRefusalLog(this IServiceCollection services) => services.AddScoped<IOperationOutcome, RefusalLog>();
+}
+```
+<!-- end-snippet -->
+
+The docs' Examples show it unregistered, so their tests run as an app with no recorder: with one, every call's result is
+also written as its contract and read back, redacted, for the recorder to be handed.
+
+**Held:** it's told after the unit of work commits or rolls back, so nothing it does is rolled back with the operation;
+the input and `Result` it's handed are redacted as the audit's ([Security](security.md#redaction)); one that throws is
+logged, and one past `OutcomeTimeout` cancelled and logged, the caller's answer unchanged. **You decide:** what it keeps
+and where (a row, through an operation of its own; a log; a metric), and `OutcomeTimeout`.
 
 ## A record that outlives its operation's rollback
 
@@ -380,6 +549,12 @@ what's sent, since the retry builds its input anew (`context.NewId()`, `context.
 something that moves between attempts is answered, in a place, what an earlier attempt's send there committed. A send with
 a key of its own keeps it, compared by what it's sent as a caller's is. A job's operation, run again by Oxbow, has no key,
 so what it sent runs again, as a repeat of what it declares allows.
+
+**Held:** only code where the app composes makes the `SystemPrincipal` it's sent as
+([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)), and Composition only sends
+it, calling no port ([LEVEE015](rules.md#levee015-composition-wires-the-application-never-drives-it)); `Internal = true`
+keeps it out of every client's projection; it commits in a unit of work of its own, so the parent's rollback leaves it.
+**You decide:** what the record holds, the interface the handler takes, and what the handler does when the record fails.
 
 ## What holds it
 

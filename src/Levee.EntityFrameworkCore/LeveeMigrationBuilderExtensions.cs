@@ -8,7 +8,7 @@ namespace Levee.EntityFrameworkCore;
 [Brief("Rows belonging above the tenant (an organization's members, read by each of its projects)",
     Shape = "Each parent's table EnableScopeParentIsolation(table, \"OrganizationId\"); the partitions' table, after its own policy (EnableScopePartitionReadOnly, say), EnableScopeParents(\"projects\", \"Id\", \"OrganizationId\"); the scope stays the partition's. Never ShareAcrossScopes for an organization's rows, nor a handler filtering by it.",
     Index = "`EnableScopeParents` and `EnableScopeParentIsolation`, in a migration",
-    Doc = "docs/postgres.md#Setup, as the owner")]
+    Doc = "docs/postgres.md#A parent's rows, read by its partitions")]
 [Brief("Rows the platform decides for a partition (its plan, its limits), which the partition only reads",
     Shape = "migrationBuilder.EnableScopePartitionReadOnly(table, column): every subscope of the partition reads its rows, no other partition does, and only a platform operation writes them. Never a check in the handler.",
     Index = "`EnableScopePartitionReadOnly`, in a migration",

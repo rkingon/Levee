@@ -94,7 +94,7 @@ refusing the wrong write), and the tests that prove it:
 ## Your way in
 
 - **An agent** reads `dotnet levee brief` inside the app before designing anything: an index of every need, a line each,
-  with the command that fetches it. `dotnet levee brief --need <name>` prints that need's every shape, the app's and its
+  under the command that prints a need's entry. `dotnet levee brief --need <name>` prints that need's every shape, the app's and its
   modules' among them, and `dotnet levee docs <page>#<heading>` any section, as markdown, from the version the app pins.
   Outside an app, [llms.txt](https://rkingon.github.io/Levee/llms.txt) indexes every page.
 - **A person** reads what Levee holds, above, each with what proves it, and decides the rest, one hook each: who may do

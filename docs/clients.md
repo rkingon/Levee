@@ -77,6 +77,12 @@ public static IMcpServerBuilder WithAgentTools(this IMcpServerBuilder mcp, IConf
 ```
 <!-- end-snippet -->
 
+**Held:** a Client project references only Kernel, Contracts and other Client projects
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); `SendAsync` refuses what the platform would before
+sending it, and a write retried under one key is written once. `dotnet levee diff` fails on every change `catalog.json`
+doesn't record. **You decide:** the authentication on the client's `HttpClient`, its retries and window
+(`LeveeClientOptions`), and which operations it sends.
+
 ## A typed client
 
 `MapLeveeOperations` (`/ops`) is the platform's own surface; `Levee.Client` is how its own clients reach it.
@@ -207,6 +213,13 @@ under `x-levee-operation`, `x-levee-access` and `x-levee-effects`, and the word'
 policy, not an OAuth scope: how a caller signs in is the app's, added in `AddLeveeOpenApi`'s `configure`. Which code
 answers which status isn't promised yet: a code's kind is chosen as it's returned.
 
+**Held:** a Projection references only Kernel, Contracts and other Projections
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), and makes no principal of its own
+([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)); as its routes are built, one
+returning an operation the catalog doesn't serve, a subscription, a write on GET or HEAD, or a body ASP.NET Core binds
+rather than `LeveeBody<T>` is refused ([What holds it](#what-holds-it)). **You decide:** the routes, their versions and
+names, the caller the Host supplies, and how the document says a caller signs in.
+
 ### A webhook
 
 A vendor's webhook (an inbound text, a payment's event) is a public route whose caller is its signature. The route is
@@ -332,6 +345,12 @@ public static IEndpointRouteBuilder MapNotesFormWebhook(this IEndpointRouteBuild
 ```
 <!-- end-snippet -->
 
+**Held:** the route's caller is the delegate the Host supplies, and a Projection that makes one of its own (a
+`SystemPrincipal` sending what the payload says) fails the build
+([LEVEE021](rules.md#levee021-who-an-operation-runs-as-is-decided-where-the-app-composes)); a body over the delegate's cap
+is 413 as it's read, before anything is sent. **You decide:** the vendor's signature scheme, where each connection's
+secret is kept, the cap, and what the policy grants the connection.
+
 ## The published catalog
 
 `catalog.json`, beside the Host, is what clients and queued jobs were built against, written one way (ordered,
@@ -382,6 +401,11 @@ has to run on the merged result before it lands: a merge queue, or a branch requ
 
 ### What's in it
 
+```sh
+dotnet levee catalog              # builds the Host and lists every operation it serves
+dotnet levee catalog --json       # what --write publishes, printed
+```
+
 What a target serves is what its composition root says: the generator writes on the Composition project, or on a Host
 that composes itself, the operations it serves, so a Contracts project the Host only calls (another platform's SDK) isn't
 in its catalog. Their contracts are read from the build (`LeveeContractAttribute`, written from the source, where a
@@ -424,6 +448,12 @@ reads one back whatever its case, never a number or names joined by commas, so `
 on an enum or its members, two members of one value, two names that differ only in case, and an enum behind a value
 object are refused. Every value a caller sends or reads is one the catalog lists.
 
+**Held:** a contract outside the wire's language, or a default it can't write and read back, fails the build
+([LEVEE104](rules.md#levee104-operations-are-declared-whole)) and the start
+([startup checks](reference/startup-checks.md#clients-catalog--mcp)); a reference restore placed elsewhere is an error,
+never a catalog quietly missing it. **You decide:** nothing: what's in it is what the composition root serves, as its
+contracts declare it.
+
 ### Field descriptions
 
 A member's description is its own `[Description]` (`[property: Description("...")]` on a positional record) or, without
@@ -458,7 +488,16 @@ means one thing across the contract, and a member that means something else take
 vocabulary stays closed. A term changed is a description changed. Synonyms and a term's type stay the app's: no schema
 has a place a client reads them ([why](decisions/vocabulary-describes-members-by-wire-name.md)).
 
+**Held:** a member's own `[Description]` that says otherwise than its term, and, under `Required = true`, a member with
+no term, fail the build ([LEVEE122](rules.md#levee122-a-contracts-vocabulary-describes-its-members)). **You decide:** the
+vocabulary's terms, and whether it's closed.
+
 ### What strands whom
+
+```sh
+dotnet levee diff                 # fails on each change catalog.json doesn't record, naming who it strands
+dotnet levee catalog --write      # records it, in the same change
+```
 
 `diff` judges an operation's name, access, scope and effects by what a caller and a job call it by, its version
 precondition by what refuses a client's stale edit, and its input and result by who writes them on one side of the
@@ -489,6 +528,10 @@ A Host's catalog also records what the app's tests assert of it, every test proj
 operation a test sends (`sent`), each declared code it asserts (`codes`), and each vendor status it answers (`vendors`).
 An outcome a test asserted that's still declared and none asserts now strands no client, but nothing holds it any more:
 `diff` lists it apart, as no longer asserted, whatever deleted the test, and `catalog --write` says so as it records it.
+
+**Held:** `dotnet levee diff` and `check` fail on every change `catalog.json` doesn't record, breaking or not, and name
+each that strands a client, a job or a kept answer, with its fix; no flag passes one otherwise. **You decide:** when to
+strand someone: recording a breaking change is the app's decision, made in review.
 
 #### Operations
 
@@ -557,8 +600,18 @@ it's upgraded, with the contracts unchanged, before the server adds a member to 
 A member removed from a record leaves its name behind: a job queued with it, an answer a key or a step kept, and a client
 built before it went each hold it as the type it had. Taken again by another shape, each step looks safe against the one
 before, but what was written before both is read as the new one: a keyed retry answers `internal`, and a resumed process
-is stuck. So the name stays retired on its record, as protobuf reserves a field (`[Retired("score")]`, above). `diff`
-refuses a member removed without its name retired, with the retirement as its fix, and a name no longer retired.
+is stuck. So the name stays retired on its record, as protobuf reserves a field. `diff` refuses a member removed without
+its name retired, with the retirement as its fix, and a name no longer retired.
+
+<!-- snippet: retired-name -->
+```csharp
+// Was PlayerView(Guid Id, string Name, int Score = 0)
+[Retired("score")]
+public sealed record PlayerView(Guid Id, string Name);
+```
+<!-- end-snippet -->
+
+Taken again by another shape, it fails the build:
 
 <!-- snippet: levee104-wrong -->
 ```csharp
@@ -587,6 +640,11 @@ gone, or its input renamed, cancels every run still queued; a step gone leaves w
 computed, when it's held by its result. Read back by its type alone, a step's result or a process's input takes null in its
 own type's arguments (`list<string?>` for a step answering a `List<string>`), as the wire holds it.
 
+**Held:** a member under a name its record retired fails the build and the start
+([LEVEE104](rules.md#levee104-operations-are-declared-whole)); `diff` refuses a member removed without its name retired,
+and a name no longer retired. **You decide:** nothing: a removed member's name is retired for good; a new shape is a new
+member, newly named.
+
 ### What it can't see
 
 The wire's shape, not what's done with it: a record's constructor or a value object's converter that refuses more than
@@ -597,7 +655,16 @@ with Levee's version).
 
 `Levee.Mcp` projects the catalog as MCP tools, for the platform's own agents. Like `/ops`, it's an internal surface; a
 third-party MCP client (a connector) reaches it as a member who consented to it, once the Host marks it a resource
-([Sign-in](sign-in.md#third-party-clients)).
+([Sign-in](sign-in.md#third-party-clients)). A Host serving it over HTTP makes each request's caller as `/ops` does:
+
+<!-- snippet: mcp-http-server -->
+```csharp
+// MCP over HTTP: each call as its request's own caller, made from its token as /ops makes it (a member's consented app's
+// delegate among them), through the pipeline.
+builder.Services.AddMcpServer().WithHttpTransport()
+    .WithLeveeOperations(request => ValueTask.FromResult(request.User is { } user ? LeveeSignIn.Principal(user) : null));
+```
+<!-- end-snippet -->
 
 - **One tool per operation a client may call**: not internal, answering once. Its name is the operation's with each dot
   an underscore (`notes.create` is `notes_create`); two operations that would share a name, or one over 64 characters,
@@ -613,6 +680,12 @@ third-party MCP client (a connector) reaches it as a member who consented to it,
   handed every tool it can never call. It only hides: a hidden tool called anyway is judged as before
   ([Security](security.md#what-a-caller-is-shown)). `GET /ops` lists the same way;
   the catalog a developer reads whole is the published `catalog.json`.
+
+**Held:** every call goes through the dispatcher's client path, authorized, scoped and audited, never to an internal
+operation; two operations that would share a tool's name, or one over 64 characters, refuse the start. Every call is
+still `AuthorizeAsync`'s, listed or hidden ([Security](security.md#what-a-caller-is-shown)). **You decide:** the
+transport, the `Principal` each session or request runs as, `Include`, and what the policy's `ListsAsync` shows each
+caller.
 
 ### Third-party clients
 

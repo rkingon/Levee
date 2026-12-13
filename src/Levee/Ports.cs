@@ -12,7 +12,7 @@ namespace Levee;
 [Brief("Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name",
     Shape = "A port: an interface in Application marked [Port], named for the need, implemented in an Adapter project. Several, chosen by a setting: [Port(SelectedBy = \"Providers:Name\")], [Adapter(\"name\")] on each.",
     Index = "`[Port]` on an interface in Application, `[Adapter(\"name\")]` on each implementation",
-    Doc = "docs/shape.md#Ports and adapters")]
+    Doc = "docs/providers.md#A port and its adapters")]
 public sealed class PortAttribute : Attribute
 {
     /// <summary>
@@ -87,7 +87,7 @@ public sealed class AdapterAttribute(string? name = null) : Attribute
 [Brief("An adapter's own setup (a typed client, its options, a vendor's SDK)",
     Shape = "An internal static method in the Adapter project marked [AdapterSetup], taking (IServiceCollection services, IConfiguration configuration), which every composition root's AddLeveeOperations calls: nothing registers its needs by hand.",
     Index = "an internal static `[AdapterSetup]` method in the Adapter project",
-    Doc = "LEVEE118")]
+    Doc = "docs/providers.md#Its setup")]
 public sealed class AdapterSetupAttribute : Attribute;
 
 /// <summary>
@@ -97,7 +97,7 @@ public sealed class AdapterSetupAttribute : Attribute;
 [Brief("Something from outside the application (data, a vendor, a store), or one of several adapters chosen by name",
     Shape = "[Port(Many = true)] with each adapter named ([Adapter(\"ecs\")]), taken as IAdapters<TPort> and asked for one by name, never a service locator; only some offered: [Port(Many = true, OfferedBy = \"<Your:Setting>\")], never a dummy key or nullable setting.",
     Index = "`[Port(Many = true)]`, taken as `IAdapters<TPort>` (a launcher per workbench)",
-    Doc = "docs/shape.md#Ports and adapters")]
+    Doc = "docs/providers.md#A port and its adapters")]
 public interface IAdapters<TPort>
     where TPort : class
 {

@@ -9,7 +9,7 @@ namespace Levee.EntityFrameworkCore;
 [Brief("A tenant the platform seeds, and its first member",
     Shape = "A verb the app writes in its Tool (the scaffold's has none): LeveeOwner.GrantMembershipAsync(transaction, tenant, subject, \"<top role>\", ct) in the owner's own transaction, into a tenant with no member yet; dotnet levee dev tool -- first-member <tenant> <subject> in development. Every later member through an operation.",
     Index = "`LeveeOwner.GrantMembershipAsync` in a verb of the Tool's",
-    Doc = "docs/postgres.md#Setup, as the owner")]
+    Doc = "docs/postgres.md#A tenant the platform seeds")]
 public static class LeveeOwner
 {
     // A count, not a flag: runs may nest and end in any order, and owner work lasts until the last has ended.

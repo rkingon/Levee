@@ -12,7 +12,7 @@ namespace Levee.EntityFrameworkCore;
 [Brief("A library with tables of its own (OpenIddict, an identity store)",
     Shape = "A context marked [SeparateContext(\"Library\")], registered with AddLeveeSeparateContext<T>, one per library (OpenIddict's, ASP.NET Core Identity's), outside every operation. Never held by the app's code, which reaches the store through a port.",
     Index = "`[SeparateContext(\"Library\")]`, registered with `AddLeveeSeparateContext<T>`",
-    Doc = "docs/postgres.md#Outside an operation")]
+    Doc = "docs/postgres.md#A library's own store")]
 public sealed class SeparateContextAttribute(string library) : Attribute
 {
     public string Library { get; } = library;

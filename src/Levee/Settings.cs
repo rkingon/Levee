@@ -17,7 +17,7 @@ namespace Levee;
 [Brief("Settings: a vendor's address and key, a limit, a feature's switch",
     Shape = "A record marked [Settings(\"Section\")] where it's taken, by constructor: never IConfiguration or IOptions.",
     Index = "`[Settings(\"Section\")]` on a sealed record, taken by constructor",
-    Doc = "docs/shape.md#Settings")]
+    Doc = "docs/providers.md#Its settings")]
 public sealed class SettingsAttribute(string section) : Attribute
 {
     public string Section { get; } = section;

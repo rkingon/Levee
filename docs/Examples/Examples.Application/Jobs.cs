@@ -34,6 +34,7 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
     {
         var note = Note.Create(operation.Id, operation.Tenant, operation.Text, context.Now);
         await notes.AddAsync(note, ct);
+        // begin-snippet: job-enqueue
         // Queued in this transaction: if the note rolls back, so does the job. The send id is made here, where the mail is
         // decided: followers hear of a note once, so the note names it.
         var queued = await jobs.EnqueueAsync(new NotifyFollowers(note.Id, note.Tenant, SendId: $"note-posted:{note.Id}"), new JobOptions(Queue: "mail"), ct);
@@ -41,6 +42,7 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
         {
             return queued.Error;
         }
+        // end-snippet
         // Delivered to watchers when this commits, never if it rolls back.
         await signals.RaiseAsync("notes.changed", note.Id.ToString(), ct);
         return new NoteView(note.Id, note.Text, note.CreatedAt);
