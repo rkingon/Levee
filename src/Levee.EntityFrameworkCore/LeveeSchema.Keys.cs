@@ -32,11 +32,14 @@ public static partial class LeveeSchema
               declare v_source record;
               declare v_stale bigint;
               declare v_was text := current_setting('levee.platform', true);
+              declare v_membered text := current_setting('levee.membered', true);
               begin
                 for v in
                   select p.polrelid::regclass::text as relation, p.polname::text as name, p.polcmd,
                     pg_catalog.pg_get_expr(p.polqual, p.polrelid) as qual, pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) as checked,
-                    a.attname::text as column_name, pg_catalog.quote_ident(a.attname) as printed
+                    a.attname::text as column_name, pg_catalog.quote_ident(a.attname) as printed, pg_catalog.format_type(a.atttypid, a.atttypmod) as type,
+                    a.atttypid in ('text'::regtype, 'character varying'::regtype) as spelled, a.atttypid = 'character varying'::regtype as varying,
+                    a.atttypid = 'uuid'::regtype as guid
                   from pg_catalog.pg_policy p
                   join pg_catalog.pg_attribute a on a.attrelid = p.polrelid
                     and a.attnum = (select min(d.refobjsubid) from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass
@@ -56,26 +59,21 @@ public static partial class LeveeSchema
                     else $k$NULLIF(levee_scope(), ''::text)$k$ end;
                   continue when v.checked is distinct from case when v.polcmd = '*' then v.qual end
                     or (v.name = 'levee_partition_read' and v_key not like '%split\_part(%');
-                  -- What an earlier installer printed: the owner as it is or as text, equal to the key as it is, cast to the
-                  -- column's type (its typmod too), or cast so and read back as text.
-                  v_rest := null;
-                  foreach v_owner in array array[v.printed, '(' || v.printed || ')::text'] loop
-                    if starts_with(v.qual, '(levee_platform() OR (' || v_owner || ' = ') and right(v.qual, 2) = '))' then
-                      v_rest := substr(v.qual, length('(levee_platform() OR (' || v_owner || ' = ') + 1);
-                      v_rest := left(v_rest, length(v_rest) - 2);
-                    end if;
-                  end loop;
-                  continue when v_rest is null;
-                  if v_rest <> v_key then
-                    if starts_with(v_rest, '((' || v_key || ')::') and right(v_rest, 7) = ')::text' then
-                      v_cast := substr(v_rest, length('((' || v_key || ')::') + 1);
-                      v_cast := left(v_cast, length(v_cast) - 7);
-                    elsif starts_with(v_rest, '(' || v_key || ')::') then
-                      v_cast := substr(v_rest, length('(' || v_key || ')::') + 1);
-                    else
-                      continue;
-                    end if;
-                    continue when v_cast !~ '^[a-z_ ."0-9]+(\([0-9,]+\))?$';
+                  -- What an earlier installer printed for this column, at this level, and nothing else: a text column as it is, a
+                  -- varchar's read as text, either equal to the key or to the key cast to varchar and read back as text; any other
+                  -- column as it is, equal to the key cast to the column's own type; and 0.14.0's declared Guid, its uuid read as
+                  -- text, equal to the whole scope's key.
+                  v_owner := case when v.varying then '(' || v.printed || ')::text' else v.printed end;
+                  v_rest := case when starts_with(v.qual, '(levee_platform() OR (' || v_owner || ' = ') and right(v.qual, 2) = '))'
+                    then left(substr(v.qual, length('(levee_platform() OR (' || v_owner || ' = ') + 1), -2) end;
+                  if v.spelled then
+                    v_cast := case when starts_with(v_rest, '((' || v_key || ')::') and right(v_rest, 7) = ')::text'
+                      then left(substr(v_rest, length('((' || v_key || ')::') + 1), -7) end;
+                    continue when v_rest is null or (v_rest <> v_key and coalesce(v_cast, '') !~ '^character varying(\([0-9]+\))?$');
+                  elsif v.guid and v.name = 'levee_scope' and v.qual = '(levee_platform() OR ((' || v.printed || ')::text = ' || $k$NULLIF(levee_scope(), ''::text)$k$ || '))' then
+                    null;
+                  else
+                    continue when v_rest is distinct from '(' || v_key || ')::' || v.type;
                   end if;
                   if v.name = 'levee_parent_read' then
                     execute format('alter policy %1$I on %2$s using ({{parent}})', v.name, v.relation, v.column_name);
@@ -92,7 +90,9 @@ public static partial class LeveeSchema
                 -- collation took as the same (a case-only rename) is mapped again.
                 select s.relation, s.partition_column, s.parent_column into v_source from {{schema}}.{{ScopeParentsSourceTable}} s;
                 if v_source.relation is not null then
+                  -- The whole table, past its policy: a migration's session a member's settings linger in would read part of it.
                   perform set_config('levee.platform', 'on', true);
+                  perform set_config('levee.membered', 'off', true);
                   execute format('select count(*) from ((select %1$I::text collate "C" as p, %2$I::text collate "C" as g from %3$s '
                     || 'except select partition collate "C", parent collate "C" from {{schema}}.{{ScopeParentTable}}) '
                     || 'union all (select partition collate "C", parent collate "C" from {{schema}}.{{ScopeParentTable}} '
@@ -107,6 +107,7 @@ public static partial class LeveeSchema
                     v_moved := v_moved + 1;
                   end if;
                   perform set_config('levee.platform', coalesce(v_was, ''), true);
+                  perform set_config('levee.membered', coalesce(v_membered, ''), true);
                 end if;
                 return v_moved;
               end $$;

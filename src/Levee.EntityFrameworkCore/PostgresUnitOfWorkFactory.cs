@@ -190,6 +190,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             refusals.AddRange(await DeclaredIsolationUnheldAsync(ct));
             refusals.AddRange(await KeysInexactAsync(names, theirs, ct));
         }
+        // Before 0.15.0's upgrade, a membership's owner was counted through its partition respelled as the parent mapping's
+        // column spells it: 01's last owner removable on the strength of 1's parent. Refused by every target, started or not.
+        if (await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select to_regprocedure('{Schema}.levee_partition_key(text)') is not null as \"Value\"")).SingleAsync(ct))
+        {
+            refusals.Add(PostgresChecks.KeysNotInstalled.Format(Schema));
+        }
         // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
         foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
         {
@@ -248,16 +255,16 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     /// </summary>
     private async Task<List<string>> KeysInexactAsync(string[] names, string[] theirs, CancellationToken ct)
     {
-        var keyed = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(Reached + """
-            select distinct c.oid::regclass::text as "Value" from reached
+        var keyed = await db.Database.SqlQuery<KeyedRelation>(System.Runtime.CompilerServices.FormattableStringFactory.Create(Reached + """
+            select distinct c.oid::int8 as "Oid", c.oid::regclass::text as "Name" from reached
             join pg_catalog.pg_class c on c.oid = reached.oid
             where c.relkind in ('r', 'p') and not (c.oid = any (select r from unnest({2}) t, pg_catalog.to_regclass(t) r where r is not null))
               and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_parent_read'))
             """, names, theirs, LeveeSchema.OwnPoliced(Schema))).ToListAsync(ct);
         var problems = new List<string>();
-        foreach (var relation in keyed.Order(StringComparer.Ordinal))
+        foreach (var relation in keyed.OrderBy(r => r.Name, StringComparer.Ordinal))
         {
-            problems.AddRange((await InboundRootIsolation.KeysUnheldAsync(db, relation, ct)).Select(p => $"{relation.Replace("\"", "", StringComparison.Ordinal)} ({p})"));
+            problems.AddRange((await InboundRootIsolation.KeysUnheldAsync(db, relation.Oid, ct)).Select(p => $"{relation.Name.Replace("\"", "", StringComparison.Ordinal)} ({p})"));
         }
         return problems.Count == 0 ? [] : [PostgresChecks.KeysInexact.Format(string.Join("; ", problems))];
     }
@@ -489,11 +496,13 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     private sealed record Unprotected(string Value, bool Oxbow);
 
+    private sealed record KeyedRelation(long Oid, string Name);
+
     /// <summary>How row-level security holds a table, policy by policy, with the columns each reads written as the policy writes them.</summary>
     private sealed record Policy(string Name, string Command, bool Permissive, string Roles, string[] Columns, string? Using, string? Check);
 
     /// <summary>A key from a child table to its root's, column to column, as the policies write their names.</summary>
-    private sealed record Reference(string[] Child, string[] Root, bool Valid);
+    private sealed record Reference(string[] Child, string[] Root, bool Valid, long[] Operators);
 
     /// <summary>
     /// Each child table held as its root is: its own policies the root's, over its own copy of the root's scope, and a key
@@ -526,7 +535,9 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             join pg_catalog.pg_attribute a on a.attrelid = c.confrelid and a.attnum = k.n order by k.i) as "Root",
                       -- A key not validated proves nothing of the rows before it, and one over a null column holds no row at all.
                       c.convalidated and not exists (select 1 from unnest(c.conkey) k(n)
-                        join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n where not a.attnotnull) as "Valid"
+                        join pg_catalog.pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.n where not a.attnotnull) as "Valid",
+                      -- What the key compares each pair with: an operator of the app's (a case-blind one) takes two spellings as one.
+                      array(select o::int8 from unnest(c.conpfeqop) o) as "Operators"
                     from pg_catalog.pg_constraint c
                     where c.contype = 'f' and c.conrelid = to_regclass({childTable}) and c.confrelid = to_regclass({rootTable})
                     """).ToListAsync(ct);
@@ -549,14 +560,19 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 if (held is not null && scope.Count > 0)
                 {
                     var childScope = scope.Select(r => held.Child[Array.IndexOf(held.Root, r)]).ToArray();
-                    var loose = await db.Database.SqlQuery<string>($"""
+                    var looseSql = """
                         select a.attrelid::regclass::text || '.' || a.attname || ' ' || pg_catalog.format_type(a.atttypid, a.atttypmod)
                           || coalesce(' collate ' || c.collname, '') as "Value"
                         from pg_catalog.pg_attribute a left join pg_catalog.pg_collation c on c.oid = a.attcollation
-                        where ((a.attrelid = to_regclass({rootTable}) and quote_ident(a.attname) = any ({scope.ToArray()}))
-                            or (a.attrelid = to_regclass({childTable}) and quote_ident(a.attname) = any ({childScope})))
-                          and (pg_catalog.format_type(a.atttypid, null) <> all ({LeveeSchema.KeyTypes}) or not coalesce(c.collisdeterministic, true))
-                        """).ToListAsync(ct);
+                        where ((a.attrelid = to_regclass({0}) and quote_ident(a.attname) = any ({1}))
+                            or (a.attrelid = to_regclass({2}) and quote_ident(a.attname) = any ({3})))
+                          and (a.atttypid not in (key_types) or not coalesce(c.collisdeterministic, true))
+                        union all
+                        select 'its key compares them by ' || o.oid::regoperator::text from pg_catalog.pg_operator o
+                        where o.oid = any ({4}) and o.oprnamespace <> 'pg_catalog'::regnamespace
+                        """.Replace("key_types", LeveeSchema.KeyTypeList, StringComparison.Ordinal);
+                    var loose = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                        looseSql, rootTable, scope.ToArray(), childTable, childScope, held.Operators)).ToListAsync(ct);
                     if (loose.Count > 0)
                     {
                         refusals.Add(PostgresChecks.ChildScopeLoose.Format(childTableName.Name, root.ClrType.Name, part.Navigation.Name, rootTableName.Name,

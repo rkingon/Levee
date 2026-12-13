@@ -130,7 +130,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   compares the key with the owner column's own text, byte for byte: a key is a string, and cast to the column's type or
   compared under its collation, two spellings of one value (`01` and `1`, a uuid upper case or in braces, text a
   case-insensitive collation takes as one) would reach the same rows. So a uuid's key is the Guid as `ToString()` spells
-  it, an integer's has no leading zero or sign, and text is matched as it's stored; any other spelling reads and writes
+  it, an integer's has no leading zeros or plus sign, and text is matched as it's stored; any other spelling reads and writes
   nothing. The column is a key's type, text or varchar, a uuid, or a smallint, integer or bigint, whose text is one
   spelling of each value; the installer refuses another (a timestamp, a numeric, citext), and takes no type: the third
   argument is `schema`, named, which LEVEE189 holds. Founding a partition judges its rows by the same key.

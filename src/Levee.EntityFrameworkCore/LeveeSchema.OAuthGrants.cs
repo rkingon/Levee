@@ -144,7 +144,7 @@ public static partial class LeveeSchema
                         where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = v_policy and d.refclassid = 'pg_catalog.pg_class'::regclass
                           and d.refobjsubid > 0 having count(distinct d.refobjsubid) = 1);
                 end if;
-                if v_column is not null and split_part(v_type, '(', 1) in ({{KeyTypeList}}) then
+                if v_column is not null and (select a.atttypid from pg_catalog.pg_attribute a where a.attrelid = v_relation and pg_catalog.quote_ident(a.attname) = v_column) in ({{KeyTypeList}}) then
                   -- The key compared with the owner's own text, byte for byte, as LeveeSchema.Keyed writes it.
                   v_owner := case when v_type = 'text' then v_column else '(' || v_column || ')::text' end;
                   foreach v_scope in array array['levee_scope()', $s$split_part(levee_scope(), ':'::text, 1)$s$] loop

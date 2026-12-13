@@ -23,8 +23,8 @@ bump: minor
 - **A scope key compared exactly in every isolation:** one scope's, a partition's, a partition's read-only rows and a
   parent's, installed or declared, compare the key with the owner column's own text under `"C"`, so two spellings of one
   value never reach the same rows. Each installer takes the place of Levee's own policies on its table and moves kept reads
-  on. The start refuses a policy under Levee's name that compares less exactly, a child keyed to its root over a scope
-  column a nondeterministic collation compares, and a schema from before this release; the inbound roots' and OAuth
+  on. The start refuses a policy under Levee's name that compares less exactly, two installers' policies on one table, a child keyed to its root over a scope
+  column a nondeterministic collation or an equality of the app's own compares, and a schema from before this release; the inbound roots' and OAuth
   grants' proofs of a table's policy recognise the exact predicate alone.
 
 ## Levee.Cli

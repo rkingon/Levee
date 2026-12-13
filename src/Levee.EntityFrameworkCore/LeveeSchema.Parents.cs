@@ -213,7 +213,7 @@ public static partial class LeveeSchema
                 select s.relation::text || '.' || a.attname || ' is ' || pg_catalog.format_type(a.atttypid, a.atttypmod) || ', which holds no key in one spelling'
                 from {{schema}}.{{ScopeParentsSourceTable}} s
                 join pg_catalog.pg_attribute a on a.attrelid = s.relation and a.attname in (s.partition_column, s.parent_column)
-                where pg_catalog.format_type(a.atttypid, null) not in ({{KeyTypeList}})
+                where a.atttypid not in ({{KeyTypeList}})
               $$;
             -- The app's table, statement by statement: each partition the statement touched is mapped again from the table as it
             -- now is, never from the statement's own rows, which a nested write (an app's trigger moving the row it inserted)
@@ -250,7 +250,7 @@ public static partial class LeveeSchema
                   perform pg_advisory_xact_lock(hashtextextended('{{ScopeParentTable}}:' || t.p, 0))
                     from (select distinct p from unnest(v_touched) p where p is not null order by p) t;
                   perform set_config('levee.platform', 'on', true);
-                  execute format('select string_agg(%1$I::text, '', '') from %3$s where %1$I::text collate "C" = any ($1) and nullif(%2$I::text, '''') is null',
+                  execute format('select string_agg(%1$I::text, '', '') from %3$s where %1$I::text = any ($1) and %1$I::text collate "C" = any ($1) and nullif(%2$I::text, '''') is null',
                     s.partition_column, s.parent_column, s.relation) into v_empty using v_touched;
                   if v_empty is not null then
                     raise exception 'A partition''s parent is never empty: %', v_empty using errcode = '23514';
@@ -258,7 +258,7 @@ public static partial class LeveeSchema
                   -- Taken for update, in one order: a write a caller held to a parent sends holds its partition's row for share from
                   -- its pin to its commit, so a move waits for it, never lands between its pin and its claims.
                   perform 1 from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) order by m.partition for update;
-                  execute format('select coalesce(array_agg(%1$I::text), ''{}''), coalesce(array_agg(%2$I::text), ''{}'') from %3$s where %1$I::text collate "C" = any ($1)',
+                  execute format('select coalesce(array_agg(%1$I::text), ''{}''), coalesce(array_agg(%2$I::text), ''{}'') from %3$s where %1$I::text = any ($1) and %1$I::text collate "C" = any ($1)',
                     s.partition_column, s.parent_column, s.relation) into v_partitions, v_parents using v_touched;
                   delete from {{schema}}.{{ScopeParentTable}} m where m.partition = any (v_touched) and not (m.partition = any (v_partitions));
                   insert into {{schema}}.{{ScopeParentTable}} (partition, parent) select * from unnest(v_partitions, v_parents)
@@ -337,7 +337,7 @@ public static partial class LeveeSchema
                 raise exception '% has no column {{partitionColumn}} or no column {{parentColumn}}', v_table;
               end if;
               if exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = v_table and a.attname in ('{{partitionColumn}}', '{{parentColumn}}')
-                         and pg_catalog.format_type(a.atttypid, null) not in ({{KeyTypeList}})) then
+                         and a.atttypid not in ({{KeyTypeList}})) then
                 raise exception '%''s {{partitionColumn}} and {{parentColumn}} must each hold a key in one spelling', v_table
                   using hint = 'Fix: text, varchar, uuid, smallint, integer or bigint: the mapping holds each as its own text.';
               end if;

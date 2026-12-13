@@ -315,8 +315,9 @@ public static partial class LeveeSchema
     /// <summary>The types a scope, partition or parent key is held in: those whose own text is one spelling of each value.</summary>
     internal static string[] KeyTypes => ["text", "character varying", "uuid", "smallint", "integer", "bigint"];
 
-    /// <summary><see cref="KeyTypes"/> as SQL's list of literals.</summary>
-    private static string KeyTypeList => string.Join(", ", KeyTypes.Select(t => $"'{t}'"));
+    /// <summary><see cref="KeyTypes"/> as SQL's list of their types, compared by oid: a name as printed depends on the session's quoting.</summary>
+    internal const string KeyTypeList =
+        "'pg_catalog.text'::regtype, 'pg_catalog.varchar'::regtype, 'pg_catalog.uuid'::regtype, 'pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype";
 
     /// <summary>
     /// <paramref name="column"/> owns the rows <paramref name="key"/> names: the column's own text compared with the key, byte
@@ -358,15 +359,15 @@ public static partial class LeveeSchema
         return $"""
             do $levee$
             declare v_table regclass := '{literal}'::regclass;
-            declare v_type text;
+            declare v_type regtype;
             begin
-              select pg_catalog.format_type(a.atttypid, null) into v_type from pg_catalog.pg_attribute a
+              select a.atttypid into v_type from pg_catalog.pg_attribute a
                 where a.attrelid = v_table and a.attname = '{column}' and a.attnum > 0 and not a.attisdropped;
               if v_type is null then
                 raise exception '% has no column {column}', v_table;
               end if;
               if v_type not in ({KeyTypeList}) then
-                raise exception '%.{column} is %, which holds no key in one spelling', v_table, v_type
+                raise exception '%.{column} is %, which holds no key in one spelling', v_table, pg_catalog.format_type(v_type, null)
                   using hint = 'Fix: a key column of text, varchar, uuid, smallint, integer or bigint: its own text is what the scope is compared with.';
               end if;
             {DropLevees("v_table")}
@@ -400,7 +401,7 @@ public static partial class LeveeSchema
                 from pg_catalog.pg_attribute a left join pg_catalog.pg_collation c on c.oid = a.attcollation
                 where a.attrelid in ('{child.Replace("'", "''", StringComparison.Ordinal)}'::regclass, '{parent.Replace("'", "''", StringComparison.Ordinal)}'::regclass)
                   and a.attname = '{column}'
-                  and (pg_catalog.format_type(a.atttypid, null) not in ({KeyTypeList}) or not coalesce(c.collisdeterministic, true));
+                  and (a.atttypid not in ({KeyTypeList}) or not coalesce(c.collisdeterministic, true));
               if v_loose is not null then
                 raise exception 'A child''s key to its root would take two spellings of a scope as one: %', v_loose
                   using hint = 'Fix: the scope column of a child and its root is text or varchar under a deterministic collation (alter column ... type text collate "default"), or a uuid or integer.';
@@ -561,7 +562,7 @@ public static partial class LeveeSchema
         """;
 
     /// <summary>Every policy one of Levee's installers writes on an app's table.</summary>
-    private static readonly string[] LeveePolicies =
+    internal static readonly string[] LeveePolicies =
         ["levee_scope", "levee_shared_read", "levee_shared_write", "levee_parent_read", "levee_parent_write", "levee_platform_only", "levee_partition_read", "levee_partition_write"];
 
     /// <summary><see cref="LeveePolicies"/> as SQL's list of literals.</summary>

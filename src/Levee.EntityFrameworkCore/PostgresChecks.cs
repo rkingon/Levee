@@ -228,7 +228,7 @@ internal static class PostgresChecks
     public static readonly StartupCheck KeysInexact = new(Area,
         "Levee's isolation on what the app's role reaches doesn't compare its key exactly: {0}. One installed before 0.15.0 casts the key to its "
         + "column's type or compares it under the column's collation, so a key spelled another way ('01' and '1', a uuid's case or braces, text a "
-        + "case-insensitive collation takes as one) reaches another tenant's rows. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the "
+        + "case-insensitive collation takes as one) reaches another tenant's rows; two installers' policies together admit a row either admits. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration the "
         + "owner runs, which moves each policy Levee's installer wrote; for one it leaves (written by hand, or changed since), the installer again in that "
         + "migration, which takes its place: migrationBuilder.EnableScopeIsolation(\"<your_table>\", \"<YourScopeColumn>\") (or "
         + "EnableScopePartitionIsolation, EnableScopePartitionReadOnly, EnableScopeParentIsolation, as the table was).");

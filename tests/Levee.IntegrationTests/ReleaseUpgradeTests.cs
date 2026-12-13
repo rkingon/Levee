@@ -446,8 +446,14 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
             alter table odd_rows force row level security;
             create policy levee_scope on odd_rows using (levee_platform() or tenant = nullif(levee_scope(), '') or tenant = 'everyone')
               with check (levee_platform() or tenant = nullif(levee_scope(), ''));
+            -- No installer's: a uuid read as text against a partition's key, which only the whole scope's declared Guid was.
+            create table partition_text_rows (id uuid primary key, tenant uuid not null);
+            alter table partition_text_rows enable row level security;
+            alter table partition_text_rows force row level security;
+            create policy levee_scope on partition_text_rows using (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''))
+              with check (levee_platform() or tenant::text = nullif(split_part(levee_scope(), ':', 1), ''));
             grant select, insert, update, delete on legacy_guids, legacy_numbers, legacy_plans, legacy_declared, legacy_projects, legacy_org_members,
-              custom_rows, odd_rows to app;
+              custom_rows, odd_rows, partition_text_rows to app;
             select set_config('levee.platform', 'on', false);
             insert into notes values (gen_random_uuid(), 'acme', 'kept', now());
             insert into legacy_guids values (gen_random_uuid(), '{org}');
@@ -458,10 +464,12 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
             insert into legacy_org_members values (gen_random_uuid(), '{org}');
             insert into custom_rows values (gen_random_uuid(), 'acme');
             insert into odd_rows values (gen_random_uuid(), 'acme');
+            insert into partition_text_rows values (gen_random_uuid(), '{org}');
             """);
         string Policy(string table, string name) =>
             $"select pg_get_expr(polqual, polrelid) || coalesce(' / ' || pg_get_expr(polwithcheck, polrelid), '') from pg_policy where polrelid = '{table}'::regclass and polname = '{name}'";
-        var (custom, odd) = (await OwnerScalarAsync(owner, Policy("custom_rows", "custom_scope")), await OwnerScalarAsync(owner, Policy("odd_rows", "levee_scope")));
+        var (custom, odd, partitionText) = (await OwnerScalarAsync(owner, Policy("custom_rows", "custom_scope")), await OwnerScalarAsync(owner, Policy("odd_rows", "levee_scope")),
+            await OwnerScalarAsync(owner, Policy("partition_text_rows", "levee_scope")));
         Assert.Equal(1L, await AppAsync(app, "ACME", "select count(*) from notes"));
         using var host = KeysHost(app);
 
@@ -478,11 +486,12 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         Assert.Equal(moved, await OwnerScalarAsync(owner, Generation));
         Assert.Equal(custom, await OwnerScalarAsync(owner, Policy("custom_rows", "custom_scope")));
         Assert.Equal(odd, await OwnerScalarAsync(owner, Policy("odd_rows", "levee_scope")));
+        Assert.Equal(partitionText, await OwnerScalarAsync(owner, Policy("partition_text_rows", "levee_scope")));
         var odds = Assert.Single(await KeysProblemsAsync(host));
-        Assert.Contains("odd_rows (levee_scope)", odds, StringComparison.Ordinal);
+        Assert.Contains("odd_rows (levee_scope); partition_text_rows (levee_scope)", odds, StringComparison.Ordinal);
 
         // The installer again takes the place of what it didn't write, as the start's Fix says.
-        await OwnerAsync(owner, LeveeSchema.Isolation("odd_rows", "tenant") + PostgresFixture.Grants);
+        await OwnerAsync(owner, LeveeSchema.Isolation("odd_rows", "tenant") + LeveeSchema.PartitionIsolation("partition_text_rows", "tenant") + PostgresFixture.Grants);
 
         Assert.Empty(await KeysProblemsAsync(host));
         foreach (var (table, own, alias) in new[]
@@ -542,8 +551,7 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
     private static async Task<IReadOnlyList<string>> KeysProblemsAsync(IHost host)
     {
         await using var scope = host.Services.CreateAsyncScope();
-        return [.. (await new IsolationAtStart<SampleDbContext>().ProblemsAsync(scope.ServiceProvider, Ct))
-            .Where(p => p.Contains("exactly", StringComparison.Ordinal) || p.Contains("from before 0.15.0", StringComparison.Ordinal))];
+        return await new IsolationAtStart<SampleDbContext>().ProblemsAsync(scope.ServiceProvider, Ct);
     }
 
     private async Task<string> InstalledAsync(string kind, string schema, string grants)

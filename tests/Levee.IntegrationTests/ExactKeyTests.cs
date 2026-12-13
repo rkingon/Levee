@@ -211,6 +211,117 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
         Assert.Contains("Fix: in a migration, the scope column of both tables text or varchar under a deterministic collation", loose, StringComparison.Ordinal);
     }
 
+    /// <summary>Deterministic text on both sides, keyed by an equality of the app's own that ignores case: the key holds ACME under acme.</summary>
+    [Fact]
+    public async Task A_child_keyed_to_its_root_by_an_equality_of_the_apps_own_is_refused()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create function caseless_eq(text, text) returns boolean language sql immutable as $$ select lower($1) = lower($2) $$;
+            create function caseless_lt(text, text) returns boolean language sql immutable as $$ select lower($1) < lower($2) $$;
+            create function caseless_le(text, text) returns boolean language sql immutable as $$ select lower($1) <= lower($2) $$;
+            create function caseless_gt(text, text) returns boolean language sql immutable as $$ select lower($1) > lower($2) $$;
+            create function caseless_ge(text, text) returns boolean language sql immutable as $$ select lower($1) >= lower($2) $$;
+            create function caseless_cmp(text, text) returns integer language sql immutable as $$ select bttextcmp(lower($1), lower($2)) $$;
+            create operator public.=~= (leftarg = text, rightarg = text, function = caseless_eq);
+            create operator public.<~< (leftarg = text, rightarg = text, function = caseless_lt);
+            create operator public.<=~ (leftarg = text, rightarg = text, function = caseless_le);
+            create operator public.>~> (leftarg = text, rightarg = text, function = caseless_gt);
+            create operator public.>=~ (leftarg = text, rightarg = text, function = caseless_ge);
+            create operator class caseless_ops for type text using btree as
+              operator 1 <~<, operator 2 <=~, operator 3 =~=, operator 4 >=~, operator 5 >~>, function 1 caseless_cmp(text, text);
+            drop policy levee_scope on {SampleDbContext.MembersTable};
+            alter table {SampleDbContext.MembersTable} drop constraint {SampleDbContext.MembersTable}_levee_root;
+            alter table {SampleDbContext.TeamsTable} drop constraint {SampleDbContext.TeamsTable}_levee_scope_key;
+            create unique index teams_caseless on {SampleDbContext.TeamsTable} (id, tenant caseless_ops);
+            alter table {SampleDbContext.MembersTable} add constraint {SampleDbContext.MembersTable}_levee_root foreign key (team_id, tenant)
+              references {SampleDbContext.TeamsTable} (id, tenant) on delete cascade;
+            {LeveeSchema.Isolation(SampleDbContext.MembersTable, "tenant")}
+            """);
+
+        var loose = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed to teams over a scope column", StringComparison.Ordinal));
+
+        Assert.Contains("its key compares them by =~=(text,text)", loose, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_owner_quoting_every_identifier_installs_each_isolation()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            set quote_all_identifiers = on;
+            create table quoted_texts (id uuid primary key, tenant text not null);
+            {LeveeSchema.Isolation("quoted_texts", "tenant")}
+            create table quoted_guids (id uuid primary key, tenant uuid not null);
+            {LeveeSchema.PartitionReadOnly("quoted_guids", "tenant")}
+            create table quoted_teams (id uuid primary key, tenant text not null);
+            create table quoted_members (id uuid primary key, team_id uuid not null, tenant text not null);
+            {LeveeSchema.ChildOf("quoted_members", "team_id", "quoted_teams", "id", "tenant")}
+            """);
+
+        Assert.Equal(2L, await OwnerScalarAsync(db, "select count(*) from pg_policy where polname in ('levee_scope', 'levee_partition_read')"
+            + " and polrelid in ('quoted_texts'::regclass, 'quoted_guids'::regclass)"));
+    }
+
+    /// <summary>A table the role reaches through a view alone, in a schema it can't name: proven by what the view reads, not by its name.</summary>
+    [Fact]
+    public async Task A_table_reached_only_through_a_view_in_a_schema_the_role_cant_name_is_proven()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create schema hidden;
+            create table hidden.rows (id uuid primary key, tenant text not null);
+            {LeveeSchema.Isolation("hidden.rows", "tenant")}
+            revoke all on schema hidden from app;
+            create view hidden_rows with (security_invoker = true) as select * from hidden.rows;
+            grant select on hidden_rows to app;
+            """);
+
+        var held = await ProblemsAsync(db);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, """
+            drop policy levee_scope on hidden.rows;
+            create policy levee_scope on hidden.rows using (levee_platform() or tenant = nullif(levee_scope(), '')::text)
+              with check (levee_platform() or tenant = nullif(levee_scope(), '')::text);
+            """);
+        var weak = await ProblemsAsync(db);
+
+        Assert.DoesNotContain(held, p => p.Contains("hidden.rows", StringComparison.Ordinal));
+        Assert.Contains(weak, p => p.Contains("hidden.rows (levee_scope)", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A partition's parent mapped under another spelling than its table's, beside a route of the partition and one of a
+    /// partition gone: the upgrade, run twice in a session a member's settings linger in, maps it again and keeps the route
+    /// that's still the partition's, and moves kept reads on once.
+    /// </summary>
+    [Fact]
+    public async Task The_upgrade_maps_a_stale_parent_again_whatever_the_session_says_and_keeps_the_routes_still_held()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create table projects (id text collate levee_test_caseless primary key, org text not null);
+            {LeveeSchema.PartitionReadOnly("projects", "id")}
+            {LeveeSchema.ScopeParents("projects", "id", "org")}
+            select set_config('levee.platform', 'on', false);
+            insert into projects values ('rocket', 'acme');
+            update levee_scope_parent set partition = 'ROCKET' where partition = 'rocket';
+            insert into levee_scope_parent values ('rocket-gone', 'acme');
+            insert into levee_partition_claim (parent, kind, key, partition) values ('acme', 'route', 'kept', 'rocket'), ('acme', 'route', 'gone', 'rocket-gone');
+            """);
+        const string Generation = $"select coalesce(sum(writes), 0) from {LeveeSchema.ReadGenerationTable} where partition = ''";
+        const string Upgrade = "select set_config('levee.membered', 'on', false), set_config('levee.platform', '', false);";
+        var before = await OwnerScalarAsync(db, Generation);
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, Upgrade + LeveeSchema.Upgrade());
+        var moved = await OwnerScalarAsync(db, Generation);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, Upgrade + LeveeSchema.Upgrade());
+
+        Assert.Equal("rocket:acme", await OwnerScalarAsync(db, "select string_agg(partition || ':' || parent, ',' order by partition) from levee_scope_parent"));
+        Assert.Equal("kept:rocket", await OwnerScalarAsync(db, "select string_agg(key || ':' || partition, ',' order by key) from levee_partition_claim"));
+        Assert.NotEqual(before, moved);
+        Assert.Equal(moved, await OwnerScalarAsync(db, Generation));
+    }
+
     /// <summary>
     /// An ordinary table the app maps, isolated as 0.14.0 isolated it: the key cast to the column's type. The start names it
     /// and the owner's upgrade, which moves it; a schema that predates the upgrade is refused whole.
@@ -231,6 +342,18 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
 
         await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.Upgrade());
         Assert.DoesNotContain(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
+
+        // Two installers' policies side by side: every scope reads what either admits.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"create policy levee_shared_read on {SampleDbContext.NotesTable} for select using (true);");
+        var together = Assert.Single(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
+        Assert.Contains($"{SampleDbContext.NotesTable} (levee_scope, levee_shared_read together)", together, StringComparison.Ordinal);
+        await PostgresFixture.ExecuteOnAsync(db.Owner, LeveeSchema.Isolation(SampleDbContext.NotesTable, "tenant"));
+        Assert.Empty(await ProblemsAsync(db));
+
+        // What 0.15.0's upgrade drops counts a membership's owners through a respelled partition: refused by every operation's check.
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "create function levee_partition_key(p text) returns text language sql as $$ select p $$;");
+        Assert.Contains(await ProblemsAsync(db), p => p.Contains("is from before 0.15.0", StringComparison.Ordinal));
+        await PostgresFixture.ExecuteOnAsync(db.Owner, "drop function levee_partition_key(text);");
 
         await PostgresFixture.ExecuteOnAsync(db.Owner, "drop function levee_keys_exact();");
         var before = Assert.Single(await ProblemsAsync(db), p => p.Contains("is from before 0.15.0", StringComparison.Ordinal));

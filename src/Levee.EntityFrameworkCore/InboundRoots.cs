@@ -523,16 +523,23 @@ internal static class InboundRootIsolation
     }
 
     /// <summary>
-    /// Each policy on <paramref name="relation"/> named as one of Levee's that compares a key (its scope's, its partition's, its
-    /// parent's), as it isn't what Levee's installer writes now, with its write policy beside a read one: none where all are.
-    /// Policies of other names are the app's own, not judged here.
+    /// Each policy on the table <paramref name="oid"/> names that's named as one of Levee's comparing a key (its scope's, its
+    /// partition's, its parent's), as it isn't what Levee's installer writes now, with its write policy beside a read one; and
+    /// Levee's policies there together, where they're more than one installer's, since Postgres admits a row any one of them
+    /// admits. None where all are. Policies of other names are the app's own, not judged here.
     /// </summary>
-    public static async Task<IReadOnlyList<string>> KeysUnheldAsync(DbContext db, string relation, CancellationToken ct)
+    public static async Task<IReadOnlyList<string>> KeysUnheldAsync(DbContext db, long oid, CancellationToken ct)
     {
-        var (problem, policies, platform, scope, parent) = await ReadAsync(db, relation, ct);
+        var (problem, policies, platform, scope, parent) = await ReadAsync(db, "", ct, oid);
         if (problem is not null)
         {
             return [problem];
+        }
+        var levees = policies.Select(p => p.Name).Where(LeveeSchema.LeveePolicies.Contains).Order(StringComparer.Ordinal).ToList();
+        string[][] installed = [["levee_scope"], ["levee_partition_read", "levee_partition_write"], ["levee_parent_read", "levee_parent_write"]];
+        if (!installed.Any(one => one.SequenceEqual(levees, StringComparer.Ordinal)))
+        {
+            return [$"{string.Join(", ", levees)} together"];
         }
         bool Writes(string name) => policies.Any(p => p.Name == name && Is(p, "*", [WritesPredicate], [], platform));
         return [.. policies.Where(p => p switch
@@ -548,7 +555,8 @@ internal static class InboundRootIsolation
         }).Select(p => p.Name)];
     }
 
-    private static async Task<(string? Problem, List<Policy> Policies, long Platform, long Scope, long Parent)> ReadAsync(DbContext db, string relation, CancellationToken ct)
+    private static async Task<(string? Problem, List<Policy> Policies, long Platform, long Scope, long Parent)> ReadAsync(DbContext db, string relation, CancellationToken ct,
+        long? oid = null)
     {
         var levee = db.LeveeSchemaName();
         await using var command = db.Database.GetDbConnection().CreateCommand();
@@ -561,7 +569,7 @@ internal static class InboundRootIsolation
               coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_platform()')::oid::int8, 0),
               coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_scope()')::oid::int8, 0),
               coalesce(pg_catalog.to_regprocedure(pg_catalog.quote_ident(@levee) || '.levee_parent()')::oid::int8, 0)
-            from pg_catalog.pg_class c where c.oid = pg_catalog.to_regclass(@relation);
+            from pg_catalog.pg_class c where c.oid = coalesce(@oid, pg_catalog.to_regclass(@relation));
             select p.polname::text, p.polcmd::text, p.polpermissive, p.polroles = '{0}'::oid[],
               not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
                 and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid))),
@@ -578,10 +586,12 @@ internal static class InboundRootIsolation
               where a.attrelid = p.polrelid and a.attnum in (select d.refobjsubid from pg_catalog.pg_depend d
                 where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjsubid > 0)
             ) c on true
-            where p.polrelid = pg_catalog.to_regclass(@relation) order by 1;
+            where p.polrelid = coalesce(@oid, pg_catalog.to_regclass(@relation)) order by 1;
             """;
         command.Parameters.Add(new NpgsqlParameter<string>("levee", levee));
         command.Parameters.Add(new NpgsqlParameter<string>("relation", relation));
+        // A table a view reaches in a schema the role can't name is found by its oid alone.
+        command.Parameters.Add(new NpgsqlParameter("oid", NpgsqlTypes.NpgsqlDbType.Oid) { Value = oid is { } known ? (uint)known : DBNull.Value });
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.NextResultAsync(ct);
         if (!await reader.ReadAsync(ct))
