@@ -3,7 +3,7 @@ bump: patch
 ---
 
 ## Docs
-- **The front page's guarantees say what holds:** the build refuses a failure code a handler's class returns that none
+- **The front page's guarantees, and failures.md's, say what holds:** the build refuses a failure code a handler's class returns that none
   of the operations it handles declares, and the dispatcher logs one its own operation doesn't declare and answers it
   as returned, or as `internal` under `RefuseUndeclaredErrors`. An action the vendor holds to no key, or an effect off
   HTTP, is never sent again blind while its marker is pending: the rerun acts again only where the action's read says

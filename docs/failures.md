@@ -63,7 +63,8 @@ caller gets the error, and nothing of the write commits.
 
 ## What holds it
 
-- **The build:** a handler fails only with the codes its operation declares, or Levee's own (LEVEE110); an access policy
+- **The build:** a failure code a handler's class returns is one an operation it handles declares, or Levee's own
+  (LEVEE110, which sees the codes written in source); an access policy
   or admission only with those its `[Refuses]` declares (LEVEE111).
 - **At run time:** a code the build can't see is logged when it's returned undeclared, and refused outright where tests
   set `RefuseUndeclaredErrors`.
