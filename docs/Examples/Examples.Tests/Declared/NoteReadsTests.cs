@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>A tenant's notes read every way the catalog offers, each as the member whose tenant they are.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class NoteReadsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

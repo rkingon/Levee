@@ -13,10 +13,10 @@ internal static partial class CatalogCommand
         await TestedAsync(project, await BuildAsync(project, noBuild, ct, properties), noBuild, ct, properties, solution);
 
     /// <summary>
-    /// A composition root's catalog (a Host's, a Tool's, a Composition's) with what the app's Test projects assert of it,
+    /// A composition root's catalog (a Host's, a Tool's, a Composition's) with what the app's test projects assert of it,
     /// every one's together, a secondary one's too: each built (or, with <paramref name="noBuild"/>, read where it was), and
     /// only its own assembly's published assertions read, by name and type, against what this build declares. Anything else's
-    /// catalog is what it declares alone. A Test project whose build can't be read fails the read: coverage left out would
+    /// catalog is what it declares alone. A test project whose build can't be read fails the read: coverage left out would
     /// read as coverage dropped.
     /// </summary>
     internal static async Task<CatalogView> TestedAsync(string project, Build build, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null,
@@ -56,7 +56,7 @@ internal static partial class CatalogCommand
                 }
                 continue;
             }
-            // By name and type: another app's operation of the same name, a Test project's own, is none of this one's.
+            // By name and type: another app's operation of the same name, a test project's own, is none of this one's.
             if (!declared.TryGetValue(assertion.Name, out var op) || op.Type != assertion.Type
                 || (assertion.Code is { } code && !op.Errors.Contains(code, StringComparer.Ordinal)))
             {
@@ -73,7 +73,7 @@ internal static partial class CatalogCommand
             vendors.ToDictionary(v => v.Key, v => (IReadOnlyList<int>)[.. v.Value], StringComparer.Ordinal));
     }
 
-    /// <summary>What a Test project's assembly publishes it asserts, read in a context of its own, so nothing of it joins the target's catalog.</summary>
+    /// <summary>What a test project's assembly publishes it asserts, read in a context of its own, so nothing of it joins the target's catalog.</summary>
     internal static List<Assertion> Assertions(Build test)
     {
         using var context = new MetadataLoadContext(new PathAssemblyResolver([.. Frameworks(), .. Graph(test.Target, test.Packages)]));
@@ -83,7 +83,7 @@ internal static partial class CatalogCommand
         }
         catch (FileNotFoundException e)
         {
-            throw new CliException($"Can't read what {Path.GetFileName(test.Target)} asserts: {e.Message} Fix: build it (dotnet build), so the catalog reads every Test project.");
+            throw new CliException($"Can't read what {Path.GetFileName(test.Target)} asserts: {e.Message} Fix: build it (dotnet build), so the catalog reads every test project.");
         }
 
         static Assertion? Of(CustomAttributeData data) => (data.AttributeType.FullName, data.ConstructorArguments.Select(a => a.Value).ToArray()) switch
@@ -96,10 +96,10 @@ internal static partial class CatalogCommand
     }
 
     /// <summary>
-    /// The app's Test projects that reach <paramref name="project"/>'s operations: among the solution's projects (the app's,
+    /// The app's test projects that reach <paramref name="project"/>'s operations: among the solution's projects (the app's,
     /// where the project was found in it; else the nearest solution's, else every project under the project's directory),
     /// each whose project references reach the project, or an Application or Composition project it reaches, and whose
-    /// evaluated <c>LeveeRole</c> is Test.
+    /// evaluated <c>LeveeRole</c> is a test's (UnitTest, PipelineTest, BrowserTest).
     /// </summary>
     private static async Task<List<string>> TestProjectsAsync(string project, string? solution, CancellationToken ct)
     {
@@ -110,7 +110,7 @@ internal static partial class CatalogCommand
         var composing = reached.Where((_, i) => reachedRoles[i] is "Application" or "Composition").Append(project).ToHashSet(StringComparer.Ordinal);
         var candidates = (solution is null ? SolutionProjects(project) : Files.SolutionProjects(solution)).Where(p => p != project && Closure(p).Overlaps(composing)).ToList();
         var roles = await RolesAsync(candidates, ct);
-        return [.. candidates.Where((_, i) => roles[i] == "Test").Order(StringComparer.Ordinal)];
+        return [.. candidates.Where((_, i) => roles[i] is "UnitTest" or "PipelineTest" or "BrowserTest").Order(StringComparer.Ordinal)];
     }
 
     /// <summary>Each project's evaluated <c>LeveeRole</c>, in order.</summary>

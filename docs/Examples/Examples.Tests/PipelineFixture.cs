@@ -15,12 +15,18 @@ using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 
+[assembly: AssemblyFixture(typeof(Examples.Tests.PipelineFixture))]
+
 namespace Examples.Tests;
 
 // begin-snippet: pipeline-fixture
 public sealed class PipelineFixture : IAsyncLifetime
 {
-    public const string Name = "Pipeline";
+    /// <summary>
+    /// The classes whose work reaches past their own tenant, run one at a time: one that queues answers on a wire this
+    /// fixture shares (its jobs' sends take them in turn), or that runs over every tenant. The rest run in parallel.
+    /// </summary>
+    public const string Shared = "Shared";
 
     private readonly WebApplicationFactory<Entry> _app = new();
     private LeveePostgres? _postgres;
@@ -130,6 +136,4 @@ public sealed class PipelineFixture : IAsyncLifetime
     }
 }
 
-[CollectionDefinition(PipelineFixture.Name)]
-public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
 // end-snippet

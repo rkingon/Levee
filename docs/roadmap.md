@@ -27,3 +27,6 @@ everywhere, what 0.14's trials and review left, and an agent's way in that grows
   architecture, each guarantee with how it's held ([its decision](decisions/the-docs-front-page-says-who-it-is-for.md)).
 - **An Examples test's schema made as the app makes it**
   ([its decision](decisions/an-examples-test-schema-made-as-the-app-makes-it.md)).
+- **Tests split by what they need:** a unit project run before every commit that reaches no database, container, Host
+  or browser, a pipeline project run in parallel on Postgres, and a browser project
+  ([its decision](decisions/tests-split-by-what-they-need.md)).

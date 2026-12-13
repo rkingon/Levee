@@ -42,7 +42,7 @@ internal static partial class GenerateWeb
         var name = args.Positional(1, "the web's name, as Site or Admin");
         var app = WebApp.Find(workingDirectory, name);
         var written = Write(app, name, args.Flag("public"), output);
-        var tests = app.Tests is null ? "" : $"\n  dotnet test --filter {app.Name}.Tests.{name}   # its pages, rendered against a platform stubbed on the wire";
+        var tests = $"\n  dotnet test --filter {Files.RootNamespace(app.Tests)}.{name}   # its pages, rendered against a platform stubbed on the wire";
         var webs = app.Webs().Count;
         output.WriteLine($"""
 
@@ -120,18 +120,17 @@ internal static partial class GenerateWeb
         {
             plan.Edit(central, text => GenerateAdapter.AddPackageVersion(GenerateAdapter.AddPackageVersion(text, "Levee.Web"), "Levee.Client"));
         }
-        if (app.Tests is not null)
+        var browser = BrowserTests(plan, app, signsIn);
+        plan.Edit(browser, text => GenerateAdapter.AddItem(text, "ProjectReference",
+            $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(browser)!, Path.Combine(app.Root, "src", $"{app.Name}.{name}", $"{app.Name}.{name}.csproj"))}" />"""));
+        var tests = Path.GetDirectoryName(browser)!;
+        // Shared by every web's tests, and the app's own once written: never refused, never rewritten.
+        if (Path.Combine(tests, "Webs", "StubPlatform.cs") is var stub && !File.Exists(stub))
         {
-            plan.Edit(app.Tests, text => GenerateAdapter.AddItem(text, "ProjectReference",
-                $"""<ProjectReference Include="{Relative(Path.GetDirectoryName(app.Tests)!, Path.Combine(app.Root, "src", $"{app.Name}.{name}", $"{app.Name}.{name}.csproj"))}" />"""));
-            var tests = Path.GetDirectoryName(app.Tests)!;
-            // Shared by every web's tests, and the app's own once written: never refused, never rewritten.
-            if (Path.Combine(tests, "Webs", "StubPlatform.cs") is var stub && !File.Exists(stub))
-            {
-                plan.Create(stub, Web.Stub(Files.RootNamespace(app.Tests)));
-            }
-            plan.Create(Path.Combine(tests, name, $"{name}PagesTests.cs"), web.Tests(Files.RootNamespace(app.Tests)));
+            plan.Create(stub, Web.Stub(Files.RootNamespace(browser)));
         }
+        plan.Create(Path.Combine(tests, name, $"{name}PagesTests.cs"), web.Tests(Files.RootNamespace(browser)));
+        plan.Create(Path.Combine(tests, name, $"{name}BrowserTests.cs"), web.BrowserTests(Files.RootNamespace(browser)));
         var uis = new[] { Path.Combine(Path.GetDirectoryName(shared)!, "ui") }.Where(ui => File.Exists(Path.Combine(ui, "package.json")))
             .Select(ui => Relative(app.Root, ui)).Append($"src/{app.Name}.{name}/ui").ToList();
         var workspace = Path.Combine(app.Root, "pnpm-workspace.yaml");
@@ -167,6 +166,55 @@ internal static partial class GenerateWeb
     {
         var first = new string([.. app.Split('.')[0].ToLowerInvariant().Where(char.IsAsciiLetterOrDigit)]);
         return first.Length > 0 && char.IsAsciiLetterLower(first[0]) ? first : "x";
+    }
+
+    /// <summary>
+    /// The app's BrowserTest project, where a web's tests are written: planned with the first web's (or the first a generator
+    /// writes into an app made before tests were split), beside the app's unit and pipeline projects, in its solution.
+    /// </summary>
+    internal static string BrowserTests(GenerateAdapter.Plan plan, WebApp app, bool signsIn)
+    {
+        var central = GenerateAdapter.Central(app.Solution, app.Root);
+        var levee = GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts));
+        // Without central package management, each reference names its version, as the app's other projects' do.
+        string Reference(string package) => central is not null ? $"""<PackageReference Include="{package}" />"""
+            : $"""<PackageReference Include="{package}" Version="{(package == "Levee.Testing" ? levee : NewApp.TestPackages.Single(p => p.Package == package).Version)}" />""";
+        List<string> packages = [.. signsIn ? ["Levee.Testing"] : Array.Empty<string>(), .. NewApp.TestPackages.Select(p => p.Package)];
+        if (!File.Exists(app.Tests))
+        {
+            plan.Create(app.Tests, NewApp.Project("BrowserTest", test: true));
+            plan.Edit(app.Solution, text => AddToTests(text, Relative(app.Root, app.Tests)));
+            if (central is not null)
+            {
+                plan.Edit(central, text => NewApp.TestPackages.Aggregate(text, (t, p) => t.Contains($"""<PackageVersion Include="{p.Package}" """, StringComparison.Ordinal) ? t
+                    : GenerateAdapter.AddItem(t, "PackageVersion", $"""<PackageVersion Include="{p.Package}" Version="{p.Version}" />""")));
+            }
+        }
+        var there = File.Exists(app.Tests) ? File.ReadAllText(app.Tests) : "";
+        foreach (var package in packages.Where(p => !there.Contains($"\"{p}\"", StringComparison.Ordinal)))
+        {
+            plan.Edit(app.Tests, text => GenerateAdapter.AddItem(text, "PackageReference", Reference(package)));
+        }
+        if (signsIn && central is not null)
+        {
+            plan.Edit(central, text => GenerateAdapter.AddPackageVersion(text, "Levee.Testing"));
+        }
+        return app.Tests;
+    }
+
+    /// <summary>The project listed after the solution's last test project, or in a /tests/ folder of its own.</summary>
+    private static string AddToTests(string text, string project)
+    {
+        if (text.Contains($"\"{project}\"", StringComparison.Ordinal))
+        {
+            return text;
+        }
+        if (TestProject().Matches(text) is { Count: > 0 } lines)
+        {
+            return text.Insert(lines[^1].Index + lines[^1].Length, $"{lines[^1].Groups["indent"].Value}<Project Path=\"{project}\" />\n");
+        }
+        var end = text.LastIndexOf("</Solution>", StringComparison.Ordinal);
+        return end < 0 ? text : text.Insert(end, $"  <Folder Name=\"/tests/\">\n    <Project Path=\"{project}\" />\n  </Folder>\n");
     }
 
     private static string AddToSolution(string text, IReadOnlyList<string> projects)
@@ -882,6 +930,71 @@ internal static partial class GenerateWeb
 
             """";
 
+        /// <summary>The web in a browser: served on a port, against the platform stubbed on the wire, Chromium loading its home page.</summary>
+        public string BrowserTests(string tests) => $$""""
+            using System.Net;
+            using Levee.Client;
+            using Microsoft.AspNetCore.Hosting;
+            using Microsoft.AspNetCore.Hosting.Server;
+            using Microsoft.AspNetCore.Hosting.Server.Features;
+            using Microsoft.AspNetCore.Mvc.Testing;
+            using Microsoft.AspNetCore.TestHost;
+            using Microsoft.Extensions.DependencyInjection;
+            using Microsoft.Playwright;
+            using {{tests}}.Webs;
+
+            namespace {{tests}}.{{Name}};
+
+            /// <summary>
+            /// The {{Name}} in a browser: served on a port of its own, against a platform stubbed on the wire, in Development,
+            /// where a page links Vite's dev server and none is started. Skipped where Chromium isn't installed, unless
+            /// LEVEE_BROWSERS=required, as the app's CI sets it beside installing Chromium.
+            /// </summary>
+            public sealed class {{Name}}BrowserTests : IAsyncDisposable
+            {
+                private readonly StubPlatform _platform = new();
+                private readonly WebApplicationFactory<{{Project}}.Entry> _web;
+
+                public {{Name}}BrowserTests() => _web = new WebApplicationFactory<{{Project}}.Entry>().WithWebHostBuilder(web =>
+                {
+                    web.UseEnvironment("Development");
+                    web.UseSetting("{{Dev.PlatformSetting}}", "http://platform.test");{{(SignsIn ? IdentitySettings : "")}}
+                    web.ConfigureTestServices(services => services.AddHttpClient(nameof(LeveeClient)).ConfigurePrimaryHttpMessageHandler(() => _platform));
+                });
+
+                public ValueTask DisposeAsync() => _web.DisposeAsync();
+
+                [Fact]
+                public async Task The_home_page_opens_in_a_browser()
+                {
+                    _web.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
+                    _web.StartServer();
+                    using var playwright = await Playwright.CreateAsync();
+                    await using var browser = await LaunchAsync(playwright);
+                    var page = await browser.NewPageAsync();
+
+                    await page.GotoAsync(_web.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+
+                    Assert.Equal("{{App.Name}}: {{Name}}", await page.TitleAsync());
+                }
+
+                private static async Task<IBrowser> LaunchAsync(IPlaywright playwright)
+                {
+                    try
+                    {
+                        return await playwright.Chromium.LaunchAsync();
+                    }
+                    catch (PlaywrightException e) when (Environment.GetEnvironmentVariable("LEVEE_BROWSERS") != "required"
+                        && e.Message.Contains("Executable doesn't exist", StringComparison.Ordinal))
+                    {
+                        Assert.Skip($"Chromium isn't installed here: pwsh {Path.Combine(AppContext.BaseDirectory, "playwright.ps1")} install chromium (--with-deps on Linux).");
+                        throw;
+                    }
+                }
+            }
+
+            """";
+
         // The provider the web signs in against, never asked: a test's session is the web's own cookie.
         private const string IdentitySettings = """
 
@@ -963,10 +1076,16 @@ internal static partial class GenerateWeb
     [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="src/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
     private static partial Regex SourceProject();
 
+    [GeneratedRegex("""^(?<indent>[ \t]*)<Project\s+Path="tests/[^"]*"[^\n]*/>[ \t]*\n""", RegexOptions.Multiline)]
+    private static partial Regex TestProject();
+
 }
 
-/// <summary>The app a web is written into: its solution, its Contracts project, and its tests', from the directory it's run in.</summary>
-internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string? Tests)
+/// <summary>
+/// The app a web is written into: its solution, its Contracts project, and its webs' tests' project (its BrowserTest project,
+/// or where one is made), from the directory it's run in.
+/// </summary>
+internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string Tests)
 {
     /// <summary>The app a new web <paramref name="web"/> joins: refused for a name that isn't one or is taken.</summary>
     public static WebApp Find(string workingDirectory, string web)
@@ -1013,9 +1132,20 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
         var name = Path.GetFileNameWithoutExtension(solution);
         var contract = contracts.FirstOrDefault(c => Path.GetFileNameWithoutExtension(c) == $"{name}.Contracts") ?? (contracts.Count == 1 ? contracts[0] : null)
             ?? throw new CliException($"The app has {contracts.Count} Contracts projects and none is {name}.Contracts, so which catalog the web's client is typed by isn't clear. Fix: run it in an app whose catalog is {name}.Contracts.");
-        var tests = Files.ProjectsOf(root, "Test");
-        return new(root, name, solution, contract,
-            tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.Tests") ?? (tests.Count == 1 ? tests[0] : null));
+        var tests = Files.ProjectsOf(root, "BrowserTest");
+        var conventional = Path.Combine(root, "tests", $"{name}.BrowserTests", $"{name}.BrowserTests.csproj");
+        var browser = tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.BrowserTests") ?? (tests.Count == 1 ? tests[0] : null);
+        if (browser is null && tests.Count > 1)
+        {
+            throw new CliException($"The app has {tests.Count} BrowserTest projects ({string.Join(", ", tests.Select(t => Path.GetRelativePath(root, t)))}) and none is {name}.BrowserTests, "
+                + $"so which holds the webs' tests isn't clear; nothing was written. Fix: name the one that does {name}.BrowserTests.");
+        }
+        if (browser is null && File.Exists(conventional))
+        {
+            throw new CliException($"{Path.GetRelativePath(root, conventional)} is there but isn't a BrowserTest project (<LeveeRole>BrowserTest</LeveeRole> in its own file), "
+                + "so the webs' tests aren't written into it; nothing was written. Fix: set its role there, or move it aside.");
+        }
+        return new(root, name, solution, contract, browser ?? conventional);
     }
 
     /// <summary>The app's webs: each project of the Web role whose ui/ has a Vite config, so never the shared Web project.</summary>

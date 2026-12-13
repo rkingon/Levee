@@ -111,7 +111,7 @@ public sealed class ScaffoldWebTests : IDisposable
 
             """);
         // Its generated test sends what its contract declares, as an app widening a contract widens its tests.
-        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Notes", "ArchiveNoteTests.cs"), "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"))",
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "Notes", "ArchiveNoteTests.cs"), "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"))",
             "new ArchiveNote(Unwritten<string>(\"the Tenant it's sent in\"), Guid.CreateVersion7(), 0)");
         await Levee(app, "generate", "action", "Archive", "--on", "Notes", "--operation", "ArchiveNote", "--web", "Site", "--confirm", "Archive this note?");
         // A form on the same page, sending a write generate operation writes, given what a reader types: text, a number, a
@@ -119,7 +119,7 @@ public sealed class ScaffoldWebTests : IDisposable
         await Levee(app, "generate", "operation", "notes.create", "CreateNote", "--writes", "--idempotency", "conflicts", "--scoped-by", "Tenant", "--result", "NoteView", "--access", "member", "--summary", "Writes a note.");
         await Edit(Path.Combine(app, "src", "Acme.Billing.Contracts", "Notes", "CreateNote.cs"), "CreateNote(string Tenant) : IOperation<NoteView>, IScopedOperation\n",
             "CreateNote(Guid Id, string Tenant, string Text, int Priority, NoteState State, DateOnly? Due, bool Pinned) : IOperation<NoteView>, IScopedOperation\n");
-        await Edit(Path.Combine(app, "tests", "Acme.Billing.Tests", "Notes", "CreateNoteTests.cs"), "new CreateNote(Unwritten<string>(\"the Tenant it's sent in\"))",
+        await Edit(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "Notes", "CreateNoteTests.cs"), "new CreateNote(Unwritten<string>(\"the Tenant it's sent in\"))",
             "new CreateNote(Guid.CreateVersion7(), Unwritten<string>(\"the Tenant it's sent in\"), \"Hello\", 1, NoteState.Open, null, false)");
         await Levee(app, "generate", "form", "NewNote", "--operation", "CreateNote", "--on", "Notes", "--web", "Site");
         await Levee(app, "generate", "operation", "health.ticks", "WatchTicks", "--subscription", "--result", "Pong", "--unscoped", "--access", "anyone", "--summary", "The platform's time as it passes.");
@@ -148,10 +148,10 @@ public sealed class ScaffoldWebTests : IDisposable
             f => File.ReadAllText(f).Contains("HTMLElementTagNameMap", StringComparison.Ordinal));
 
         var results = Path.Combine(_dir, "results.xml");
-        var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.Tests", "bin", Configuration, "net10.0", "Acme.Billing.Tests.dll"),
-            "-class", "Acme.Billing.Tests.Site.SitePagesTests", "-class", "Acme.Billing.Tests.Admin.AdminPagesTests",
-            "-class", "Acme.Billing.Tests.Site.NotesPageTests", "-class", "Acme.Billing.Tests.Admin.TicksPageTests", "-class", "Acme.Billing.Tests.Site.ArchiveActionTests",
-            "-class", "Acme.Billing.Tests.Site.NewNoteFormTests", "-class", "Acme.Billing.Tests.Portal.PortalPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
+        var tests = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.BrowserTests", "bin", Configuration, "net10.0", "Acme.Billing.BrowserTests.dll"),
+            "-class", "Acme.Billing.BrowserTests.Site.SitePagesTests", "-class", "Acme.Billing.BrowserTests.Admin.AdminPagesTests",
+            "-class", "Acme.Billing.BrowserTests.Site.NotesPageTests", "-class", "Acme.Billing.BrowserTests.Admin.TicksPageTests", "-class", "Acme.Billing.BrowserTests.Site.ArchiveActionTests",
+            "-class", "Acme.Billing.BrowserTests.Site.NewNoteFormTests", "-class", "Acme.Billing.BrowserTests.Portal.PortalPagesTests", "-xml", results], _steps.Next("web tests"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         var ran = XDocument.Load(results).Descendants("test").ToList();
         // The form's: a send, a refusal, and its five fields' keys and one as a path; and the anonymous call published. Each

@@ -9,6 +9,21 @@
     </PropertyGroup>
   </Target>
 
+  <!--
+    What a unit or pipeline test's run loads, by assembly name, for its role's rules (LEVEE193, LEVEE194): a package a
+    project reference keeps out of the compile (PrivateAssets="compile") still runs, and only the build knows it's there.
+  -->
+  <Target Name="_LeveeRuntimeReferences" BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun" DependsOnTargets="ResolveReferences"
+          Condition="'$(LeveeRole)' == 'UnitTest' or '$(LeveeRole)' == 'PipelineTest'">
+    <ItemGroup>
+      <!-- An assembly's satellites (its resources, a folder per culture) are its own, not another package's. -->
+      <_LeveeRuntimeReference Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(Filename)')" Condition="'%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''" />
+    </ItemGroup>
+    <PropertyGroup>
+      <LeveeRuntimeReferences>@(_LeveeRuntimeReference->Distinct(), ',')</LeveeRuntimeReferences>
+    </PropertyGroup>
+  </Target>
+
   <!-- What the configuration reads from the project's own directory, committed with it: a secret set there fails the build (LEVEE037). -->
   <ItemGroup Condition="'$(LeveeRole)' != ''">
     <AdditionalFiles Include="appsettings*.json" Exclude="@(AdditionalFiles)" />
@@ -45,11 +60,13 @@
     <ItemGroup>
       <_LeveeConfigOverride Include="@(_LeveeConfigLine)" Condition="$([System.String]::Copy('%(Identity)').Trim().ToLowerInvariant().StartsWith('build_property.levee'))" />
     </ItemGroup>
-    <Error Code="LEVEE006" Condition="'$(LeveeRole)' == 'Test' and ('$(IsTestProject)' != 'true' or '@(_LeveeTestFramework)' == '')"
-           Text="This project's role is Test, which the code rules don't hold, but it isn't a test project. Fix: give it the role it is; a test project sets IsTestProject and references a test framework (Microsoft.NET.Test.Sdk, xunit.v3, MSTest, NUnit, TUnit) (dotnet levee explain LEVEE006)" />
+    <Error Code="LEVEE001" Condition="'$(LeveeRole)' == 'Test'"
+           Text="This project's role is Test, which is split by what a test needs, each a project of its own. Fix: set &lt;LeveeRole&gt; to UnitTest for pure code run before every commit (no container, database, Host or browser), PipelineTest for operations sent through the Dispatcher on Postgres as the app's role, or BrowserTest for the app's pages in a browser (dotnet levee explain LEVEE001)" />
+    <Error Code="LEVEE006" Condition="('$(LeveeRole)' == 'UnitTest' or '$(LeveeRole)' == 'PipelineTest' or '$(LeveeRole)' == 'BrowserTest') and ('$(IsTestProject)' != 'true' or '@(_LeveeTestFramework)' == '')"
+           Text="This project's role is $(LeveeRole), which the code rules don't hold, but it isn't a test project. Fix: give it the role it is; a test project sets IsTestProject and references a test framework (Microsoft.NET.Test.Sdk, xunit.v3, MSTest, NUnit, TUnit) (dotnet levee explain LEVEE006)" />
     <!-- Only tests may reference TestSupport, which keeps it out of what ships; nothing references a process, so one is held by no rule at all. -->
     <Error Code="LEVEE006" Condition="'$(LeveeRole)' == 'TestSupport' and ('$(OutputType)' == 'Exe' or '$(OutputType)' == 'WinExe' or '$(IsTestProject)' == 'true')"
-           Text="This project's role is TestSupport, which the code rules don't hold, but it's a test project or an executable. Fix: TestSupport is a library the test projects share (fixtures, fakes, a harness): build it as a library, without IsTestProject or a test runner's package (reference xunit.v3.extensibility.core, not xunit.v3); tests themselves are Test, and anything that runs is the role it is (dotnet levee explain LEVEE006)" />
+           Text="This project's role is TestSupport, which the code rules don't hold, but it's a test project or an executable. Fix: TestSupport is a library the test projects share (fixtures, fakes, a harness): build it as a library, without IsTestProject or a test runner's package (reference xunit.v3.extensibility.core, not xunit.v3); tests themselves are UnitTest, PipelineTest or BrowserTest, and anything that runs is the role it is (dotnet levee explain LEVEE006)" />
     <Error Code="LEVEE006" Condition="'$(RunAnalyzers)' == 'false' or '$(RunAnalyzersDuringBuild)' == 'false'"
            Text="This project turns its analyzers off (RunAnalyzers or RunAnalyzersDuringBuild), and every Levee rule with them. Fix: remove the property; suppress one rule beside the code, with a reason (dotnet levee explain LEVEE006)" />
     <Error Code="LEVEE006" Condition="'@(_LeveeConfigOverride)' != ''"
@@ -60,11 +77,11 @@
 
   <!--
     The image dotnet levee dev runs (LeveeDevPostgresImage), carried into the test run's runtimeconfig, where LeveePostgres
-    reads it: the app's tests run on the Postgres its development does. In a target, so the value is the one evaluation ends
+    reads it: the app's pipeline and browser tests run on the Postgres its development does (a unit test runs none). In a target, so the value is the one evaluation ends
     with (Directory.Build.targets is imported after this), and before the runtimeconfig's inputs are hashed, so a change rewrites it.
   -->
   <Target Name="_LeveeDevPostgresImage" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache"
-          Condition="'$(LeveeRole)' == 'Test' and '$(LeveeDevPostgresImage.Trim())' != ''">
+          Condition="('$(LeveeRole)' == 'PipelineTest' or '$(LeveeRole)' == 'BrowserTest') and '$(LeveeDevPostgresImage.Trim())' != ''">
     <ItemGroup>
       <RuntimeHostConfigurationOption Include="Levee.DevPostgresImage" Value="$(LeveeDevPostgresImage.Trim())" />
     </ItemGroup>
@@ -87,7 +104,7 @@
     side door (adapters sharing code, a package admitted into Application). A test may reference anything.
   -->
   <Target Name="_LeveeEveryProjectHasARole" AfterTargets="ResolveProjectReferences"
-          Condition="'$(LeveeRole)' != '' and '$(LeveeRole)' != 'Test' and '$(LeveeRole)' != 'TestSupport' and '@(_MSBuildProjectReferenceExistent)' != ''">
+          Condition="'$(LeveeRole)' != '' and '$(LeveeRole)' != 'Test' and '$(LeveeRole)' != 'UnitTest' and '$(LeveeRole)' != 'PipelineTest' and '$(LeveeRole)' != 'BrowserTest' and '$(LeveeRole)' != 'TestSupport' and '@(_MSBuildProjectReferenceExistent)' != ''">
     <ItemGroup>
       <_LeveeReferenced Include="@(_MSBuildProjectReferenceExistent)"
                         Condition="'%(_MSBuildProjectReferenceExistent.ReferenceOutputAssembly)' != 'false' and '%(_MSBuildProjectReferenceExistent.OutputItemType)' == ''" />

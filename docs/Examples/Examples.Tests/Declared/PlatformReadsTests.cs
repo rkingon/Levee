@@ -8,7 +8,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>The rest of the catalog: what anyone may read, a member's keys, identity checks and devices, and the platform's own record.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class PlatformReadsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

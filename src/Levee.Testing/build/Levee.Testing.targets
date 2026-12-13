@@ -1,7 +1,10 @@
 <Project>
-  <!-- A container per test run: what ships never starts one. -->
+  <!--
+    A container per test run: what ships never starts one. A unit test is told by its own rule (LEVEE193), as its build
+    compiles; a project still on the one Test role, by Levee.targets' LEVEE001, which says what it's split into.
+  -->
   <Target Name="_LeveeTestingIsTests" BeforeTargets="CoreCompile"
-          Condition="'$(LeveeRole)' != '' and '$(LeveeRole)' != 'Test' and '$(LeveeRole)' != 'TestSupport'">
-    <Error Code="LEVEE002" Text="Levee.Testing is referenced by a $(LeveeRole) project. Fix: reference it from a Test or TestSupport project only (dotnet levee explain LEVEE002)" />
+          Condition="'$(LeveeRole)' != '' and '$(LeveeRole)' != 'Test' and '$(LeveeRole)' != 'UnitTest' and '$(LeveeRole)' != 'PipelineTest' and '$(LeveeRole)' != 'BrowserTest' and '$(LeveeRole)' != 'TestSupport'">
+    <Error Code="LEVEE002" Text="Levee.Testing is referenced by a $(LeveeRole) project. Fix: reference it from a PipelineTest, BrowserTest or TestSupport project only (dotnet levee explain LEVEE002)" />
   </Target>
 </Project>

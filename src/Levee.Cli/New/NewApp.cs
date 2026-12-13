@@ -13,6 +13,10 @@ namespace Levee.Cli;
 /// that ran, and its catalog written from the start as a placeholder, so its first contract change is already one
 /// <c>check</c> asks it to publish. Then restored and built, as its first <c>cd</c> would.
 /// </summary>
+[Brief("A test, in the project for what it needs",
+    Shape = "Three test projects, by what a test needs, which dotnet levee new scaffolds (the browser's with the first web). <App>.UnitTests (<LeveeRole>UnitTest</LeveeRole>): pure code (the domain's rules, a handler's logic, a contract's shape), run before every commit, so it references no Levee.Testing, Testcontainers, Npgsql, EF Core (in-memory and SQLite too), WebApplicationFactory or Playwright, nor a TestSupport carrying them (LEVEE193). <App>.PipelineTests (PipelineTest): operations sent through the Dispatcher on Postgres as the app's role, its PipelineFixture an assembly fixture, so classes run in parallel, each test on a tenant of its own; held to what the catalog declares (LEVEE127); no Playwright (LEVEE194). <App>.BrowserTests (BrowserTest): a web's pages, through WebApplicationFactory against the platform stubbed on the wire, and in Chromium with Playwright. A fake several share: a TestSupport project.",
+    Index = "`<App>.UnitTests` (`UnitTest`), `<App>.PipelineTests` (`PipelineTest`), `<App>.BrowserTests` (`BrowserTest`)",
+    Doc = "docs/testing.md#Three test projects")]
 internal static partial class NewApp
 {
     public const string Command = "new";
@@ -367,7 +371,8 @@ internal static partial class NewApp
                 {{(shape.Composition ? $"    <Project Path=\"src/{name}.Composition/{name}.Composition.csproj\" />\n" : "")}}    <Project Path="src/{{name}}.Host/{{name}}.Host.csproj" />
                 {{(shape.Tool ? $"    <Project Path=\"src/{name}.Tool/{name}.Tool.csproj\" />\n" : "")}}  </Folder>
                   <Folder Name="/tests/">
-                    <Project Path="tests/{{name}}.Tests/{{name}}.Tests.csproj" />
+                    <Project Path="tests/{{name}}.UnitTests/{{name}}.UnitTests.csproj" />
+                    <Project Path="tests/{{name}}.PipelineTests/{{name}}.PipelineTests.csproj" />
                   </Folder>
                 </Solution>
 
@@ -410,10 +415,7 @@ internal static partial class NewApp
                     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
                     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
 
-                    <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.15" />
-                    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
-                    <PackageVersion Include="xunit.v3" Version="3.2.2" />
-                    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.5" />
+                {{string.Join("\n", TestPackages.Select(p => $"    <PackageVersion Include=\"{p.Package}\" Version=\"{p.Version}\" />"))}}
                   </ItemGroup>
                 </Project>
 
@@ -494,8 +496,13 @@ internal static partial class NewApp
                 - **This app's own:** the access policy is `{{policy}}`; the published catalog is
                   `src/{{name}}.Host/catalog.json`, which `dotnet levee diff` (and `check`) holds the build to, merged entry by
                   entry once a clone runs `{{CatalogMerge.Setup}}` (from the app's directory where it's below the repository's root:
-                  `dotnet levee docs clients.md#changes-made-in-parallel`); the pipeline's
-                  tests share `tests/{{name}}.Tests/PipelineFixture.cs`, the Host on Postgres migrated as its owner migrates it.
+                  `dotnet levee docs clients.md#changes-made-in-parallel`).
+                - **Tests, a project for each thing they need** (`dotnet levee brief --need a-test-in-the-project-for-what-it-needs`):
+                  `tests/{{name}}.UnitTests`, pure code, run before every commit, no container, database, Host or browser
+                  (`dotnet test tests/{{name}}.UnitTests`); `tests/{{name}}.PipelineTests`, operations through the `Dispatcher`
+                  on Postgres as the app's role, sharing `PipelineFixture.cs` (the Host on Postgres migrated as its owner
+                  migrates it, one for the run, each test on a tenant of its own); and, with a web, `tests/{{name}}.BrowserTests`,
+                  its pages. The build refuses a test in the wrong one, and says where it goes.
                 - **Webs** (`dotnet levee generate web <Name>`, `src/{{name}}.<Name>`) serve pages and reach the platform only
                   through its typed client; what they share (the theme, the page-wide elements, elements more than one web
                   shows) is `src/{{name}}.Web`. `dotnet levee dev` runs every Host and web at once under `dotnet watch`.
@@ -586,9 +593,29 @@ internal static partial class NewApp
 
                 """,
 
-            [$"tests/{name}.Tests/{name}.Tests.csproj"] = Project("Test", references: [$"../../src/{name}.Host/{name}.Host.csproj"],
+            // Run before every commit, so it reaches no container, database, Host or browser (LEVEE193): the domain's rules, a
+            // handler's logic, a contract's shape.
+            [$"tests/{name}.UnitTests/{name}.UnitTests.csproj"] = Project("UnitTest", references: [$"../../src/{name}.Application/{name}.Application.csproj"],
+                packages: ["Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.runner.visualstudio"], test: true),
+            [$"tests/{name}.UnitTests/Health/PongTests.cs"] = $$""""
+                using System.Text.Json;
+                using Levee;
+                using {{name}}.Contracts.Health;
+
+                namespace {{name}}.UnitTests.Health;
+
+                public sealed class PongTests
+                {
+                    [Fact]
+                    public void A_pong_is_written_as_a_client_reads_it() =>
+                        Assert.Equal("""{"at":"2026-11-29T09:00:00+00:00"}""",
+                            JsonSerializer.Serialize(new Pong(new DateTimeOffset(2026, 11, 29, 9, 0, 0, TimeSpan.Zero)), LeveeJson.Options));
+                }
+
+                """",
+            [$"tests/{name}.PipelineTests/{name}.PipelineTests.csproj"] = Project("PipelineTest", references: [$"../../src/{name}.Host/{name}.Host.csproj"],
                 packages: ["Levee.Testing", "Microsoft.AspNetCore.Mvc.Testing", "Microsoft.NET.Test.Sdk", "xunit.v3", "xunit.runner.visualstudio"], test: true),
-            [$"tests/{name}.Tests/PipelineFixture.cs"] = $$"""
+            [$"tests/{name}.PipelineTests/PipelineFixture.cs"] = $$"""
                 using Levee;
                 using Levee.EntityFrameworkCore;
                 using Levee.Testing;
@@ -600,19 +627,20 @@ internal static partial class NewApp
                 using Npgsql;
                 using {{name}}.Adapters;
                 using {{name}}.Host;
+                using {{name}}.PipelineTests;
 
-                namespace {{name}}.Tests;
+                [assembly: AssemblyFixture(typeof(PipelineFixture))]
+
+                namespace {{name}}.PipelineTests;
 
                 /// <summary>
                 /// The Host as production composes it, on Postgres as production has it: migrated by the owner, the way the app's
-                /// Tool migrates it, and connected as the app's own role, held to row-level security. One for every pipeline test
-                /// (<c>[Collection(PipelineFixture.Name)]</c>), so a run starts one container and one Host, not one per class: each
-                /// test keeps to a tenant of its own instead of a database of its own.
+                /// Tool migrates it, and connected as the app's own role, held to row-level security. One for the whole run (an
+                /// assembly fixture, taken by a test class's constructor), so a run starts one container and one Host, and the
+                /// classes run in parallel: each test keeps to a tenant of its own instead of a database of its own.
                 /// </summary>
                 public sealed class PipelineFixture : IAsyncLifetime
                 {
-                    public const string Name = "Pipeline";
-
                     private readonly WebApplicationFactory<Entry> _app = new();
                     private LeveePostgres? _postgres;
 
@@ -676,18 +704,14 @@ internal static partial class NewApp
                     }
                 }
 
-                [CollectionDefinition(PipelineFixture.Name)]
-                public sealed class Pipeline : ICollectionFixture<PipelineFixture>;
-
                 """,
-            [$"tests/{name}.Tests/Health/PingTests.cs"] = $$"""
+            [$"tests/{name}.PipelineTests/Health/PingTests.cs"] = $$"""
                 using Levee;
                 using Microsoft.Extensions.DependencyInjection;
                 using {{name}}.Contracts.Health;
 
-                namespace {{name}}.Tests.Health;
+                namespace {{name}}.PipelineTests.Health;
 
-                [Collection(PipelineFixture.Name)]
                 public sealed class PingTests(PipelineFixture pipeline)
                 {
                     [Fact]
@@ -705,10 +729,10 @@ internal static partial class NewApp
                 }
 
                 """,
-            [$"tests/{name}.Tests/CatalogTests.cs"] = $$"""
+            [$"tests/{name}.PipelineTests/CatalogTests.cs"] = $$"""
                 using Levee.Generated;
 
-                namespace {{name}}.Tests;
+                namespace {{name}}.PipelineTests;
 
                 public sealed class CatalogTests
                 {
@@ -858,7 +882,17 @@ internal static partial class NewApp
     private static partial Regex PingType();
 
     /// <param name="tools">Packages a tool builds with (dotnet ef's design package), which flow to no project referencing this one.</param>
-    private static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false, bool exe = false,
+    /// <summary>The test projects' packages, at the versions a new app pins: a web's BrowserTest project, made later, adds any its app lacks.</summary>
+    internal static readonly (string Package, string Version)[] TestPackages =
+    [
+        ("Microsoft.AspNetCore.Mvc.Testing", "10.0.15"),
+        ("Microsoft.NET.Test.Sdk", "18.0.1"),
+        ("xunit.v3", "3.2.2"),
+        ("xunit.runner.visualstudio", "3.1.5"),
+        ("Microsoft.Playwright", "1.65.1"),
+    ];
+
+    internal static string Project(string role, string sdk = "Microsoft.NET.Sdk", string[]? references = null, string[]? packages = null, bool test = false, bool exe = false,
         string[]? visibleTo = null, string[]? tools = null)
     {
         var items = (references ?? []).Select(r => $"""    <ProjectReference Include="{r}" />""")

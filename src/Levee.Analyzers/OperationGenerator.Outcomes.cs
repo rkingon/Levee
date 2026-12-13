@@ -16,7 +16,7 @@ public sealed partial class OperationGenerator
     private const string ProviderActionAttribute = "Levee.Http.ProviderActionAttribute";
     private const string ProviderReplyType = "Levee.Http.ProviderReply";
 
-    /// <summary>The project's <c>LeveeSecondaryTests</c>: a test project beside the app's own, held to nothing but read for the catalog.</summary>
+    /// <summary>The project's <c>LeveeSecondaryTests</c>: a PipelineTest project beside the app's own, held to nothing but read for the catalog.</summary>
     private const string SecondaryTestsProperty = "build_property.LeveeSecondaryTests";
 
     /// <summary>Each status each of the assembly's vendor actions reads its answer by: (provider, action, status).</summary>
@@ -149,13 +149,14 @@ public sealed partial class OperationGenerator
     }
 
     /// <summary>
-    /// A test project's assertions, published for the catalog, whichever project it is; and, unless it's a secondary one or
-    /// reaches no Levee.Testing, each outcome in reach no test asserts (LEVEE127). An <c>Outcomes.Failed</c> that counts for
-    /// nothing is reported wherever it is (LEVEE128).
+    /// A test project's assertions, published for the catalog, whichever project it is; and, where it's <paramref name="held"/>
+    /// (the app's PipelineTest project, not a secondary one), each outcome in reach no test asserts (LEVEE127): whether it
+    /// references Levee.Testing or not, so leaving the package out isn't a way out of it. An <c>Outcomes.Failed</c> that
+    /// counts for nothing is reported wherever it is (LEVEE128).
     /// </summary>
-    private static void Outcomes(SourceProductionContext context, Compilation compilation, bool secondary, StringBuilder source)
+    private static void Outcomes(SourceProductionContext context, Compilation compilation, bool held, StringBuilder source)
     {
-        var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) is not (Role.None or Role.Test or Role.TestSupport)).ToList();
+        var referenced = compilation.SourceModule.ReferencedAssemblySymbols.Where(a => Roles.Of(a) is var theirs && theirs != Role.None && !Roles.IsTest(theirs)).ToList();
         // Only what the project references as handled counts, by its symbol: a test's own operation, or another app's, of the
         // same name is none of this one's.
         var declared = referenced.SelectMany(a => a.GetAttributes())
@@ -185,7 +186,7 @@ public sealed partial class OperationGenerator
         {
             source.AppendLine($"[assembly: global::Levee.LeveeAnswered({Literal(provider)}, {status})]");
         }
-        if (secondary || !compilation.ReferencedAssemblyNames.Any(a => a.Name == "Levee.Testing"))
+        if (!held)
         {
             return;
         }

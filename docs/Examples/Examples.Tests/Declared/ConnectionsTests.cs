@@ -7,7 +7,6 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Examples.Tests.Declared;
 
 /// <summary>A tenant's own Acme account: connected sealed, and an account that isn't connected unknown to every read of it.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class ConnectionsTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

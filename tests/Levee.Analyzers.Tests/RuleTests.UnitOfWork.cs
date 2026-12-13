@@ -326,7 +326,7 @@ public sealed partial class RuleTests
     [InlineData("Adapter", """Db.ExecuteSqlRaw("do $$ begin perform 1; end $$");""", false)]
     [InlineData("Adapter", """Db.ExecuteSqlRaw("select 'commit'; -- commit");""", false)]
     [InlineData("Adapter", """Db.ExecuteSqlRaw("set local search_path to app");""", false)]
-    [InlineData("Test", """Db.ExecuteSqlRaw("commit");""", false)]
+    [InlineData("PipelineTest", """Db.ExecuteSqlRaw("commit");""", false)]
     public async Task Raw_SQL_controls_no_transaction(string role, string statement, bool refused)
     {
         var output = await Compile(role, Sql + $"public static class Store {{ public static void Go() {{ {statement} }} }}");
@@ -495,7 +495,7 @@ public sealed partial class RuleTests
     [Theory]
     [InlineData("Adapter", "public sealed class Own : IUnitOfWorkFactory;")]
     [InlineData("Host", "public static class Bridge { public static Task Commit(IUnitOfWork unit) => unit.CommitAsync(CancellationToken.None); }")]
-    [InlineData("Test", "public static class Bridge { public static Task<IUnitOfWork> Open(IUnitOfWorkFactory factory) => factory.BeginAsync(new WorkScope(null, false), CancellationToken.None); }")]
+    [InlineData("PipelineTest", "public static class Bridge { public static Task<IUnitOfWork> Open(IUnitOfWorkFactory factory) => factory.BeginAsync(new WorkScope(null, false), CancellationToken.None); }")]
     public async Task The_unit_of_work_is_Levees_alone(string role, string declaration)
     {
         var output = await CompileWithCollections(role, declaration, "App");

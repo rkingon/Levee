@@ -24,7 +24,7 @@ public sealed partial class CliTests
         // does, with its token in the property and the environment.
         const string Token = "levee-cli-test";
         void Project(string name, string? role, params string[] references) =>
-            Write(name, role, $"<LeveeCheck>{Token}</LeveeCheck>{(role == "Test" ? "<IsTestProject>true</IsTestProject>" : "")}", references);
+            Write(name, role, $"<LeveeCheck>{Token}</LeveeCheck>{(role == "PipelineTest" ? "<IsTestProject>true</IsTestProject>" : "")}", references);
         void Write(string name, string? role, string properties, params string[] references)
         {
             Directory.CreateDirectory(Path.Combine(_dir, name));
@@ -43,12 +43,17 @@ public sealed partial class CliTests
         Project("Transport", "Infrastructure");
         Project("Vendors", "Adapter", "Plain");
         Project("Payments", "Adapter", "Transport");
-        Project("Tests", "Test", "Plain");
+        Project("Tests", "PipelineTest", "Plain");
         Write("Unanalyzed", "Adapter", "<RunAnalyzers>false</RunAnalyzers>");
         Write("Bare", "Adapter", "");
         Write("Forged", "Adapter", "<LeveeCheck>not-the-token</LeveeCheck><RunAnalyzers>false</RunAnalyzers>");
-        Write("Pretend", "Test", "");
-        Write("Labelled", "Test", "<IsTestProject>true</IsTestProject><OutputType>Exe</OutputType>");
+        Write("Pretend", "UnitTest", "");
+        Write("Labelled", "BrowserTest", "<IsTestProject>true</IsTestProject><OutputType>Exe</OutputType>");
+        // The one role tests had before they were split, told what it was split into before Levee.Testing's own check.
+        Write("Legacy", "Test", "<IsTestProject>true</IsTestProject><OutputType>Exe</OutputType>");
+        var legacy = Path.Combine(_dir, "Legacy", "Legacy.csproj");
+        File.WriteAllText(legacy, File.ReadAllText(legacy).Replace("</Project>",
+            $"""<Import Project="{Path.Combine(RepoRoot(), "src", "Levee.Testing", "build", "Levee.Testing.targets")}" /></Project>""", StringComparison.Ordinal));
         Write("SelfIssued", "Adapter", "<LeveeCheck>x</LeveeCheck><LEVEE_CHECK_TOKEN>x</LEVEE_CHECK_TOKEN><RunAnalyzers>false</RunAnalyzers>");
         Write("Reconfigured", "Adapter", "");
         Write("Runner", "TestSupport", "<OutputType>Exe</OutputType>");
@@ -56,7 +61,7 @@ public sealed partial class CliTests
         Write("Fixtures", "TestSupport", "");
         // A global config is found from the project's sources, so the stand-in has one.
         File.WriteAllText(Path.Combine(_dir, "Reconfigured", "Code.cs"), "internal static class Code { }");
-        File.WriteAllText(Path.Combine(_dir, "Reconfigured", ".globalconfig"), "is_global = true\nglobal_level = 1000\nbuild_property.LeveeRole = Test\n");
+        File.WriteAllText(Path.Combine(_dir, "Reconfigured", ".globalconfig"), "is_global = true\nglobal_level = 1000\nbuild_property.LeveeRole = PipelineTest\n");
 
         static Task<(int Code, string Output)> Build(string project) =>
             Processes.DotnetAsync(Path.GetDirectoryName(project)!, ["build", project, "-nologo", "-v:q", "-nodeReuse:false"], TimeSpan.FromMinutes(10),
@@ -73,13 +78,64 @@ public sealed partial class CliTests
         Assert.Contains("error LEVEE006: This project turns its analyzers off", (await Build(Path.Combine(_dir, "Unanalyzed", "Unanalyzed.csproj"))).Output, StringComparison.Ordinal);
         Assert.Contains("error LEVEE009: This project uses Levee without its analyzers", (await Build(Path.Combine(_dir, "Bare", "Bare.csproj"))).Output, StringComparison.Ordinal);
         Assert.Contains("error LEVEE006: This project turns its analyzers off", (await Build(Path.Combine(_dir, "Forged", "Forged.csproj"))).Output, StringComparison.Ordinal);
-        Assert.Contains("error LEVEE006: This project's role is Test", (await Build(Path.Combine(_dir, "Pretend", "Pretend.csproj"))).Output, StringComparison.Ordinal);
-        Assert.Contains("error LEVEE006: This project's role is Test", (await Build(Path.Combine(_dir, "Labelled", "Labelled.csproj"))).Output, StringComparison.Ordinal);
+        Assert.Contains("error LEVEE006: This project's role is UnitTest", (await Build(Path.Combine(_dir, "Pretend", "Pretend.csproj"))).Output, StringComparison.Ordinal);
+        Assert.Contains("error LEVEE006: This project's role is BrowserTest", (await Build(Path.Combine(_dir, "Labelled", "Labelled.csproj"))).Output, StringComparison.Ordinal);
+        var split = (await Build(legacy)).Output;
+        Assert.Contains("error LEVEE001: This project's role is Test, which is split by what a test needs", split, StringComparison.Ordinal);
+        Assert.DoesNotContain("LEVEE002", split, StringComparison.Ordinal);
         Assert.Contains("error LEVEE006: This project turns its analyzers off", (await Build(Path.Combine(_dir, "SelfIssued", "SelfIssued.csproj"))).Output, StringComparison.Ordinal);
         Assert.Contains("error LEVEE006: An analyzer config file sets what Levee's analyzers read", (await Build(Path.Combine(_dir, "Reconfigured", "Reconfigured.csproj"))).Output, StringComparison.Ordinal);
         Assert.Contains("error LEVEE006: This project's role is TestSupport", (await Build(Path.Combine(_dir, "Runner", "Runner.csproj"))).Output, StringComparison.Ordinal);
         Assert.Contains("error LEVEE006: This project's role is TestSupport", (await Build(Path.Combine(_dir, "Harness", "Harness.csproj"))).Output, StringComparison.Ordinal);
         Assert.DoesNotContain("role is TestSupport", (await Build(Path.Combine(_dir, "Fixtures", "Fixtures.csproj"))).Output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_unit_test_is_refused_the_database_a_project_it_references_keeps_out_of_its_compile()
+    {
+        var repo = RepoRoot();
+        var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+        var analyzers = Path.Combine(repo, "src", "Levee.Analyzers", "bin", configuration, "netstandard2.0", "Levee.Analyzers.dll");
+        // Only the test roles' rules are under test: check's token spares the stand-ins a test framework (LEVEE006).
+        const string Token = "levee-cli-test";
+        void Project(string name, string role, string items, string code)
+        {
+            Directory.CreateDirectory(Path.Combine(_dir, name));
+            File.WriteAllText(Path.Combine(_dir, name, $"{name}.csproj"), $"""
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <Import Project="{repo}/src/Levee/build/Levee.props" />
+                  <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework><LeveeRole>{role}</LeveeRole><LeveeCheck>{Token}</LeveeCheck>
+                    {(role == "UnitTest" ? "<OutputType>Exe</OutputType>" : "")}
+                    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+                  </PropertyGroup>
+                  <ItemGroup>
+                    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+                    <Reference Include="Levee" HintPath="{Path.Combine(AppContext.BaseDirectory, "Levee.dll")}" />
+                    <Analyzer Include="{analyzers}" />
+                    {items}
+                  </ItemGroup>
+                  <Import Project="{repo}/src/Levee/build/Levee.targets" />
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(_dir, name, "Code.cs"), code);
+        }
+        Task<(int Code, string Output)> Build(string name) =>
+            Processes.DotnetAsync(Path.Combine(_dir, name), ["build", $"{name}.csproj", "-nologo", "-v:q", "-nodeReuse:false"], TimeSpan.FromMinutes(10),
+                TestContext.Current.CancellationToken, new Dictionary<string, string> { ["LEVEE_CHECK_TOKEN"] = Token });
+        // A test is an executable, which copies its references' packages beside it: Npgsql inside a method alone, its package kept from what references the fixture compiles against: only the run loads it.
+        Project("Fixtures", "TestSupport", """<PackageReference Include="Npgsql" Version="10.0.4" PrivateAssets="compile" />""",
+            "public static class Database { public static System.Threading.Tasks.Task SeedAsync() { using var connection = new Npgsql.NpgsqlConnection(); return System.Threading.Tasks.Task.CompletedTask; } }");
+        Project("Unit", "UnitTest", """<ProjectReference Include="../Fixtures/Fixtures.csproj" />""",
+            "public static class Tests { public static System.Threading.Tasks.Task Seed() => Database.SeedAsync(); public static void Main() { } }");
+
+        var refused = await Build("Unit");
+        Project("Fixtures", "TestSupport", "", "public static class Database { public static System.Threading.Tasks.Task SeedAsync() => System.Threading.Tasks.Task.CompletedTask; }");
+        var pure = await Build("Unit");
+
+        Assert.NotEqual(0, refused.Code);
+        Assert.Contains("error LEVEE193: A UnitTest project references Npgsql", refused.Output, StringComparison.Ordinal);
+        Assert.Equal((0, ""), (pure.Code, pure.Output.Contains("LEVEE193", StringComparison.Ordinal) ? pure.Output : ""));
     }
 
     [Fact]

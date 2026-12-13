@@ -26,7 +26,7 @@ public sealed class ScaffoldOneLineTests : IDisposable
         ("every flag reaches new", TimeSpan.FromMinutes(3)), ("--jobs and --no-jobs", TimeSpan.FromMinutes(1)), ("--ask and --defaults", TimeSpan.FromMinutes(1)),
         ("pinned", TimeSpan.FromMinutes(12)),
         .. Quickstart.Commands(RepoRoot()).Where(c => c[0] != "cd").Select(c => (Quickstart.Line(c), Quickstart.Limit(c))),
-        ("brief", TimeSpan.FromMinutes(2)), ("diff", TimeSpan.FromMinutes(2)), ("pipeline test", TimeSpan.FromMinutes(4)),
+        ("brief", TimeSpan.FromMinutes(2)), ("diff", TimeSpan.FromMinutes(2)), ("pipeline test", TimeSpan.FromMinutes(4)), ("unit tests", TimeSpan.FromMinutes(1)),
     ]);
 
     private readonly Steps _steps = Plan();
@@ -149,10 +149,16 @@ public sealed class ScaffoldOneLineTests : IDisposable
         var diff = await Processes.DotnetAsync(shaped, ["levee", "diff", "--no-build"], _steps.Next("diff"), Ct, environment);
         Assert.True(diff.Code == 0, diff.Output);
         var results = Path.Combine(_dir, "results.xml");
-        var tests = await Processes.DotnetAsync(shaped, [Path.Combine(shaped, "tests", "Acme.Shaped.Tests", "bin", "Debug", "net10.0", "Acme.Shaped.Tests.dll"),
-            "-class", "Acme.Shaped.Tests.Health.PingTests", "-class", "Acme.Shaped.Tests.AccessPolicyTests", "-xml", results], _steps.Next("pipeline test"), Ct);
+        var tests = await Processes.DotnetAsync(shaped, [Path.Combine(shaped, "tests", "Acme.Shaped.PipelineTests", "bin", "Debug", "net10.0", "Acme.Shaped.PipelineTests.dll"),
+            "-class", "Acme.Shaped.PipelineTests.Health.PingTests", "-class", "Acme.Shaped.PipelineTests.AccessPolicyTests", "-xml", results], _steps.Next("pipeline test"), Ct);
         Assert.True(tests.Code == 0, tests.Output);
         // The policy's own tests, where the Composition project holds it: working no queue, it restores no job, so none of a job's.
         Assert.Equal(Enumerable.Repeat("Pass", 6), XDocument.Load(results).Descendants("test").Select(t => (string?)t.Attribute("result")));
+        // What the guide's pre-commit hook runs: the unit project alone, which runs its tests with no container.
+        var unit = Path.Combine(_dir, "unit.trx");
+        var hook = await Processes.DotnetAsync(shaped, ["test", Path.Combine("tests", "Acme.Shaped.UnitTests"), "--no-build", "--logger", $"trx;LogFileName={unit}"],
+            _steps.Next("unit tests"), Ct, environment);
+        Assert.True(hook.Code == 0, hook.Output);
+        Assert.Equal("1", XDocument.Load(unit).Descendants().Single(e => e.Name.LocalName == "Counters").Attribute("passed")?.Value);
     }
 }

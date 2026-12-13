@@ -3,7 +3,7 @@ using System.Text;
 using Examples.Projection;
 using Levee;
 
-namespace Examples.Tests;
+namespace Examples.UnitTests;
 
 /// <summary>The CMS's deliveries named by what its signature covers: a replay with any other header is the same event.</summary>
 public sealed class CmsInboundTests

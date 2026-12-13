@@ -13,7 +13,7 @@ using System.Net;
 namespace Examples.Tests;
 
 /// <summary>A person in several tenants: its memberships decide where it may work, and an owner adds others.</summary>
-[Collection(PipelineFixture.Name)]
+[Collection(PipelineFixture.Shared)]
 public sealed class MembersTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

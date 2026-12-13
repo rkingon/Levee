@@ -17,9 +17,23 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
 {
     private const string AllowedProperty = "build_property.LeveeAllowedReferences";
 
+    /// <summary>What the build resolved for the test's run (its copy-local assemblies), beside what it compiles against: a package a project reference keeps from the compile still runs.</summary>
+    private const string RuntimeProperty = "build_property.LeveeRuntimeReferences";
+
+    private static readonly string[] Browsers = ["Microsoft.Playwright"];
+
+    // By name, wherever it comes from: a project reference brings its packages with it, so a TestSupport or an Adapter
+    // carrying one carries it into the test too. Microsoft.Data.* by provider, as Microsoft.Data.Analysis is in-memory.
+    private static readonly string[] UnitTestRefuses =
+    [
+        "Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.SqlClient", "Microsoft.Data.Sqlite", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb",
+        "System.Data.SQLite", "SQLitePCLRaw", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
+        "Microsoft.AspNetCore.Mvc.Testing", .. Browsers,
+    ];
+
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
-        ImmutableArray.Create(Descriptors.NoRole, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.TestingReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
-            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries);
+        ImmutableArray.Create(Descriptors.NoRole, Descriptors.TestRoleSplit, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.TestingReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
+            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries, Descriptors.UnitTestReaches, Descriptors.PipelineTestBrowses);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -37,6 +51,11 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
         var global = context.Options.AnalyzerConfigOptionsProvider.GlobalOptions;
         var declared = Roles.Declared(global);
         var role = Roles.Parse(declared);
+        if (declared == "Test")
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.TestRoleSplit, Location.None));
+            return;
+        }
         if (role == Role.None)
         {
             var why = declared is null ? "declares no role." : $"its role '{declared}' isn't one.";
@@ -47,6 +66,10 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
         if (role == Role.Tool && context.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary or OutputKind.NetModule)
         {
             context.ReportDiagnostic(Diagnostic.Create(Descriptors.ToolProcess, Location.None));
+        }
+        if (role is Role.UnitTest or Role.PipelineTest)
+        {
+            Reached(context, role == Role.UnitTest ? UnitTestRefuses : Browsers, role == Role.UnitTest ? Descriptors.UnitTestReaches : Descriptors.PipelineTestBrowses);
         }
 
         var allowed = global.TryGetValue(AllowedProperty, out var list)
@@ -139,6 +162,35 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebPackage, Location.None, assembly.Name));
             }
         }
+    }
+
+    /// <summary>
+    /// What the test reaches of <paramref name="refused"/>: what it compiles against, what its run loads (a package a project
+    /// reference keeps out of the compile still runs), and the roled projects whose own references name one, so the message
+    /// says where it comes from.
+    /// </summary>
+    private static void Reached(CompilationAnalysisContext context, string[] refused, DiagnosticDescriptor descriptor)
+    {
+        static bool Named(string name, string[] names) => names.Any(r => name == r || name.StartsWith(r + ".", StringComparison.Ordinal));
+        bool Refused(string name) => Named(name, refused);
+        var referenced = context.Compilation.SourceModule.ReferencedAssemblySymbols;
+        var carriers = referenced.Where(a => Roles.Of(a) != Role.None)
+            .Select(a => (Assembly: a, Carried: a.Modules.SelectMany(m => m.ReferencedAssemblies).Select(r => r.Name).Where(Refused).ToList()))
+            .Where(c => c.Carried.Count > 0)
+            .ToList();
+        var run = context.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue(RuntimeProperty, out var listed)
+            ? listed.Split([';', ','], StringSplitOptions.RemoveEmptyEntries).Select(n => n.Trim())
+            : [];
+        var names = referenced.Select(a => a.Name).Concat(run).Where(Refused).Concat(carriers.SelectMany(c => c.Carried)).Distinct().OrderBy(n => n, StringComparer.Ordinal).ToList();
+        if (names.Count == 0)
+        {
+            return;
+        }
+        var through = carriers.Count == 0 ? " (directly or through a project it references)"
+            : ", through " + string.Join(", ", carriers.Select(c => $"{c.Assembly.Name} ({Roles.Of(c.Assembly)})").OrderBy(n => n, StringComparer.Ordinal));
+        var browser = names.Any(n => Named(n, Browsers));
+        context.ReportDiagnostic(Diagnostic.Create(descriptor, Location.None, string.Join(", ", names), through,
+            Descriptors.UnitTestMoves(data: names.Any(n => !Named(n, Browsers)), browser)));
     }
 
     private static readonly string[] Frameworks =

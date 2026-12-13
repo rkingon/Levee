@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Examples.Tests" />
+    <InternalsVisibleTo Include="Examples.UnitTests" />
     <!-- Where the app composes: it registers the admission that reads through a port, which LEVEE015 keeps it from calling. -->
     <InternalsVisibleTo Include="Examples.Composition" />
   </ItemGroup>

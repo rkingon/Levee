@@ -7,7 +7,6 @@ using Npgsql;
 namespace Examples.Tests;
 
 /// <summary>An operator's credential is held to the operators the platform keeps, which the Tool seeds first.</summary>
-[Collection(PipelineFixture.Name)]
 public sealed class OperatorAdmissionTests(PipelineFixture pipeline)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

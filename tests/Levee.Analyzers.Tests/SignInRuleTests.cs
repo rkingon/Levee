@@ -289,7 +289,7 @@ public sealed class GuestRecordTests
 
     [Theory]
     [InlineData("Host", Person, "App.Host, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
-    [InlineData("Test", Person, "App.Test, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
+    [InlineData("PipelineTest", Person, "App.PipelineTest, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
     // A guest's record left unmarked, and made nowhere: the mapping still has no guest.
     [InlineData("Host", Person + "\npublic sealed record Visitor(string Subject, string ScopeKey) : Principal(Subject), IGuestPrincipal;",
         "Visitor, the app's IGuestPrincipal in App.Host, isn't marked [SignedIn(Caller.Guest)]")]
@@ -401,7 +401,7 @@ public sealed class GuestRecordTests
         var composition = await CompositionAsync(Person + "\n" + Unmarked);
         var host = await Probe.CompileAsync("Host", "using Levee;\nnamespace App.Host\n{\npublic static class Program { }\n}", "App.Host", GeneratorTests.Levee, composition);
 
-        var output = await Compile("Test", code, "App.Tests", composition, ReferenceAssembly(host));
+        var output = await Compile("PipelineTest", code, "App.Tests", composition, ReferenceAssembly(host));
 
         Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
     }
@@ -430,7 +430,7 @@ public sealed class GuestRecordTests
             GeneratorTests.Levee, composition);
         Assert.DoesNotContain(support.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
 
-        var output = await Compile("Test", code, "App.Tests", composition, ReferenceAssembly(support));
+        var output = await Compile("PipelineTest", code, "App.Tests", composition, ReferenceAssembly(support));
 
         Assert.DoesNotContain(output.Errors, e => e.Id.StartsWith("CS", StringComparison.Ordinal));
         Assert.Equal(refused, output.Errors.Any(e => e.Id == "LEVEE178"));
@@ -442,7 +442,7 @@ public sealed class GuestRecordTests
         var host = await Probe.CompileAsync("Host", "using Levee;\n[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"App.Tests\")]\nnamespace App.Host\n{\n"
             + Person + "\n" + Unmarked + "\n}", "App.Host", GeneratorTests.Levee);
 
-        var output = await Compile("Test", "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
+        var output = await Compile("PipelineTest", "public static class Map { public static readonly System.Func<System.Security.Claims.ClaimsPrincipal, Principal?> Ops = "
             + "user => global::Levee.Generated.Own_App_Host.LeveeSignIn.Principal(user); }", "App.Tests", ReferenceAssembly(host));
 
         Assert.Contains("Visitor, the app's IGuestPrincipal in App.Host", Assert.Single(output.Errors, e => e.Id == "LEVEE178").GetMessage(CultureInfo.InvariantCulture),
@@ -465,7 +465,7 @@ public sealed class GuestRecordTests
     // The Host marks its own beside a Composition that marks none: they go where the others are, never where LEVEE044 would refuse them.
     [InlineData("Host", "Host", "App.Host, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
     // A test composing a Host whose records are its own: the Host's.
-    [InlineData("Test", "Host", "App.Host, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
+    [InlineData("PipelineTest", "Host", "App.Host, beside the app's other [SignedIn] records, [SignedIn(Caller.Guest)] public sealed record")]
     public async Task The_fix_names_the_assembly_that_marks_the_others(string role, string marks, string fix)
     {
         var composition = await CompositionAsync("internal sealed record Nobody(string Subject) : Principal(Subject);");
@@ -481,7 +481,7 @@ public sealed class GuestRecordTests
     public async Task A_test_composing_a_Host_whose_records_mark_a_guest_is_not_refused()
     {
         var host = await Probe.CompileAsync("Host", "using Levee;\nnamespace App.Host\n{\n" + Person + "\n" + Guest + "\n}", "App.Host", GeneratorTests.Levee);
-        var output = await Compile("Test", "", "App.Tests", ReferenceAssembly(host));
+        var output = await Compile("PipelineTest", "", "App.Tests", ReferenceAssembly(host));
 
         Assert.DoesNotContain(output.Errors, e => e.Id == "LEVEE178");
     }
