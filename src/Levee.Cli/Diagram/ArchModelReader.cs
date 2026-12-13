@@ -27,28 +27,21 @@ internal static class ArchModelReader
     /// <paramref name="noBuild"/>), a Host's assembly, or a build's directory holding one Host; by default the app's one Host.
     /// </summary>
     /// <param name="properties">What every build and evaluation is run with (<c>-p:Configuration=Release</c>), so each reads the same build.</param>
+    /// <remarks>Every build and evaluation runs in <paramref name="workingDirectory"/>, so the SDK its global.json names builds it.</remarks>
     public static async Task<ArchModel> ReadAsync(string? host, string workingDirectory, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null)
     {
         properties ??= [];
         var target = host is null ? null : Path.GetFullPath(host, workingDirectory);
-        var project = target switch
-        {
-            null => Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host", "name the one to draw: dotnet levee diagram <its .csproj>"),
-            _ when target.EndsWith(".csproj", StringComparison.Ordinal) => target,
-            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var only] => only,
-            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var first, ..] =>
-                throw new CliException($"{target} holds several projects. Fix: name the Host's: dotnet levee diagram {first}"),
-            _ => null,
-        };
+        var project = Project(host, workingDirectory);
         if (project is not null)
         {
-            var built = await CatalogCommand.BuildAsync(project, noBuild, ct, properties);
+            var built = await CatalogCommand.BuildAsync(project, noBuild, ct, properties, workingDirectory);
             if (built.Role is not "Host")
             {
                 throw new CliException($"{Path.GetFileName(project)} is a {built.Role ?? "project of no role"}, and the diagram is a Host's: what it serves, "
                     + "references and migrates. Fix: name a Host's .csproj (<LeveeRole>Host</LeveeRole>).");
             }
-            return await ReadAsync(built, SolutionOf(project), noBuild, properties, ct);
+            return await ReadAsync(built, SolutionOf(project), noBuild, properties, ct, workingDirectory);
         }
         if (File.Exists(target))
         {
@@ -69,8 +62,28 @@ internal static class ArchModelReader
         };
     }
 
+    /// <summary>
+    /// The Host project <paramref name="host"/> names: its .csproj, or a directory holding only it; by default the app's
+    /// one Host. Null where it names an assembly or a build's directory, which are read as built.
+    /// </summary>
+    public static string? Project(string? host, string workingDirectory)
+    {
+        var target = host is null ? null : Path.GetFullPath(host, workingDirectory);
+        return target switch
+        {
+            null => Files.OneProjectOf(Files.AppRoot(workingDirectory), "Host", "name the one to draw: dotnet levee diagram <its .csproj>"),
+            _ when target.EndsWith(".csproj", StringComparison.Ordinal) => target,
+            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var only] => only,
+            _ when Directory.Exists(target) && Directory.GetFiles(target, "*.csproj") is [var first, ..] =>
+                throw new CliException($"{target} holds several projects. Fix: name the Host's: dotnet levee diagram {first}"),
+            _ => null,
+        };
+    }
+
     /// <param name="solution">The solution the Host's project was found in: its projects outside the Host's references are read too.</param>
-    public static async Task<ArchModel> ReadAsync(CatalogCommand.Build build, string? solution, bool noBuild, IReadOnlyList<string> properties, CancellationToken ct)
+    /// <param name="directory">Where its Tool is built and its solution's projects evaluated.</param>
+    public static async Task<ArchModel> ReadAsync(CatalogCommand.Build build, string? solution, bool noBuild, IReadOnlyList<string> properties, CancellationToken ct,
+        string? directory = null)
     {
         var catalog = CatalogCommand.Read(build);
         var graph = CatalogCommand.Graph(build.Target, build.Packages).Order(StringComparer.Ordinal).ToList();
@@ -95,7 +108,7 @@ internal static class ArchModelReader
                 await evaluating.WaitAsync(ct);
                 try
                 {
-                    return await EvaluateAsync(p, properties, ct);
+                    return await EvaluateAsync(p, properties, directory, ct);
                 }
                 finally
                 {
@@ -124,7 +137,7 @@ internal static class ArchModelReader
                     CatalogCommand.Build tool;
                     try
                     {
-                        tool = await CatalogCommand.BuildAsync(project.Path, noBuild, ct, properties);
+                        tool = await CatalogCommand.BuildAsync(project.Path, noBuild, ct, properties, directory);
                     }
                     catch (CliException) when (noBuild)
                     {
@@ -341,10 +354,10 @@ internal static class ArchModelReader
     /// <param name="References">Its project references as evaluated (conditions and imports applied), but those whose assembly the build doesn't reference.</param>
     private sealed record Evaluated(string Path, string? Role, string AssemblyName, bool Process, IReadOnlyList<string> References);
 
-    private static async Task<Evaluated> EvaluateAsync(string project, IReadOnlyList<string> properties, CancellationToken ct)
+    private static async Task<Evaluated> EvaluateAsync(string project, IReadOnlyList<string> properties, string? directory, CancellationToken ct)
     {
         var ran = await Child.RunAsync(Child.Dotnet(["msbuild", project, .. Child.NoNodeReuse, .. properties, "-getProperty:LeveeRole", "-getProperty:OutputType",
-            "-getProperty:AssemblyName", "-getItem:ProjectReference", "-nologo"]), Child.Evaluate, ct);
+            "-getProperty:AssemblyName", "-getItem:ProjectReference", "-nologo"], directory), Child.Evaluate, ct);
         if (ran.Code != 0)
         {
             throw new CliException($"Reading {System.IO.Path.GetFileName(project)} failed:{Environment.NewLine}{ran.Said}".TrimEnd());

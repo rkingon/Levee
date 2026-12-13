@@ -146,3 +146,79 @@ with. A table's isolation is read from each migration's `Up` as compiled; raw SQ
 `MigrationBuilder`, a branch or a table named at run time leaves what it could change unknown, and a policy installed after
 it only declared, since what came before may have left another. [The examples' architecture](reference/architecture.md)
 is the docs' examples, drawn.
+
+### In a pull request
+
+`dotnet levee diagram --diff <ref>` says what a change does to that picture, as markdown for the pull request: each
+operation and subscription added, removed or changed (its access, effects, idempotency, scope, errors, policy), each table
+and its isolation, each port and its adapters, each vendor and what it uses in development, each project's references,
+each module's projects and each client's contracts, only the facts that changed. A reviewer reads it before the files.
+
+```sh
+dotnet levee diagram --diff origin/main
+```
+
+The Host is built at the ref in a temporary checkout of its own (a git worktree, removed after) and compared with the
+working tree. What a model doesn't know stays unknown, its reason a footnote, never compared as a change while it stays
+unknown; a known fact is compared by its value, not by the migration that last touched it. `dotnet levee diagram diff
+<BASE.json> <HEAD.json>` compares two models `diagram --json` wrote, where the two builds are made apart.
+
+In GitHub Actions, one job builds and compares with read access alone (the change's code runs in its build), and another,
+which runs none of it, posts the result as a comment it replaces on each push. The base is where the change branched
+from (`git merge-base`), so what the base branch gained since isn't read as the change taking it away. A pull request
+from a fork can't be commented on with the workflow's token; its job summary has the diff.
+
+```yaml
+name: Architecture
+on: pull_request
+concurrency: # a push's run replaces the one before it, so an older diff never lands after a newer one
+  group: architecture-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  diagram:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0 # --diff checks the base out from this history
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: dotnet tool restore
+      - run: dotnet levee diagram --diff "$(git merge-base ${{ github.event.pull_request.base.sha }} HEAD)" > diagram-diff.md
+      - run: |
+          if [ "$(wc -c < diagram-diff.md)" -lt 1000000 ]; then cat diagram-diff.md >> "$GITHUB_STEP_SUMMARY"
+          else { head -n 5 diagram-diff.md; echo "Too long for the summary: the diagram-diff artifact has it whole."; } >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diagram-diff
+          path: diagram-diff.md
+
+  comment:
+    needs: diagram
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: diagram-diff
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          # A comment holds 65,536 characters: past that, the counts and where the whole diff is.
+          if [ "$(wc -c < diagram-diff.md)" -gt 65000 ]; then
+            { head -n 5 diagram-diff.md; echo "Too long for a comment: [the run]($RUN) has it whole."; } > body.md
+          else cp diagram-diff.md body.md; fi
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" --paginate \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- levee:diagram-diff -->"))) | .id' | head -n 1)
+          if [ -n "$id" ]; then gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -F body=@body.md
+          else gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file body.md; fi
+```

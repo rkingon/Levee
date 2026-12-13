@@ -1,5 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Levee.Cli;
@@ -159,18 +160,74 @@ internal static class ArchModelJson
 
     public static string Serialize(ArchModel model) => JsonSerializer.Serialize(model, Options) + "\n";
 
-    /// <summary>A model read back: refused where its version isn't one this tool reads.</summary>
+    /// <summary>
+    /// A model read back: refused where it isn't JSON, its version isn't one this tool reads, or it isn't what v1 writes
+    /// whole (a member missing or one it doesn't know), since either would compare as a fact that changed.
+    /// </summary>
     public static ArchModel Parse(string text, string source)
     {
-        using (var document = JsonDocument.Parse(text))
+        try
         {
-            if (!document.RootElement.TryGetProperty("v", out var v) || v.ValueKind != JsonValueKind.Number || v.GetInt32() != ArchModel.Version)
+            // A member written twice would be read as either: it's refused, not guessed.
+            using (var document = JsonDocument.Parse(text, new JsonDocumentOptions { AllowDuplicateProperties = false }))
             {
-                throw new CliException($"{source} isn't an architecture model this version of Levee ({Cli.Version}) reads (v {ArchModel.Version}). "
-                    + "Fix: write it again with this version: dotnet levee diagram --json.");
+                if (document.RootElement.ValueKind != JsonValueKind.Object || !document.RootElement.TryGetProperty("v", out var v)
+                    || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var version) || version != ArchModel.Version)
+                {
+                    throw new CliException($"{source} isn't an architecture model this version of Levee ({Cli.Version}) reads (v {ArchModel.Version}). "
+                        + "Fix: write it again with this version: dotnet levee diagram --json.");
+                }
             }
+            var model = JsonSerializer.Deserialize<ArchModel>(text, Options) ?? throw new JsonException("it's null.");
+            var read = JsonNode.Parse(text);
+            if (Nulls(read).FirstOrDefault() is { } at)
+            {
+                throw new JsonException($"{at} is null, which v 1 never writes there.");
+            }
+            if (!JsonNode.DeepEquals(read, JsonNode.Parse(Serialize(model))))
+            {
+                throw new JsonException("it isn't what v 1 writes, whole: a member is missing, or one is there v 1 doesn't have.");
+            }
+            return model;
         }
-        return JsonSerializer.Deserialize<ArchModel>(text, Options) ?? throw new CliException($"{source} is null, not an architecture model.");
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException)
+        {
+            throw new CliException($"{source} isn't an architecture model: {e.Message} Fix: write it again: dotnet levee diagram --json.");
+        }
+    }
+
+    // v 1 writes null in two places alone: a table's child or parents known to be none, and a Host read without its solution.
+    private static IEnumerable<string> Nulls(JsonNode? node, string path = "$")
+    {
+        switch (node)
+        {
+            case null:
+                yield return path;
+                break;
+            case JsonObject members:
+                foreach (var (name, value) in members)
+                {
+                    if (value is null && ((name == "value" && (path.EndsWith(".child", StringComparison.Ordinal) || path.EndsWith(".parents", StringComparison.Ordinal)))
+                        || (name == "solution" && path == "$.host")))
+                    {
+                        continue;
+                    }
+                    foreach (var at in Nulls(value, $"{path}.{name}"))
+                    {
+                        yield return at;
+                    }
+                }
+                break;
+            case JsonArray items:
+                for (var i = 0; i < items.Count; i++)
+                {
+                    foreach (var at in Nulls(items[i], FormattableString.Invariant($"{path}[{i}]")))
+                    {
+                        yield return at;
+                    }
+                }
+                break;
+        }
     }
 }
 
@@ -188,11 +245,18 @@ internal sealed class EvidenceJson : JsonConverterFactory
         {
             using var document = JsonDocument.ParseValue(ref reader);
             var root = document.RootElement;
-            var known = root.TryGetProperty("known", out var k) && k.ValueKind == JsonValueKind.True;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("known", out var k) || k.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                throw new JsonException("a fact has no known: true or false.");
+            }
             var source = root.TryGetProperty("source", out var s) ? s.GetString() ?? "" : "";
-            return known && root.TryGetProperty("value", out var value)
+            if (k.ValueKind == JsonValueKind.False)
+            {
+                return new(false, source, default);
+            }
+            return root.TryGetProperty("value", out var value)
                 ? new(true, source, value.Deserialize<T>(options))
-                : new(known, source, default);
+                : throw new JsonException("a known fact has no value.");
         }
 
         public override void Write(Utf8JsonWriter writer, Evidence<T> value, JsonSerializerOptions options)

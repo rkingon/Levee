@@ -729,13 +729,14 @@ internal static partial class CatalogCommand
 
     /// <summary>Builds the project (unless told not to): its assembly, and the package folders its restore resolved.</summary>
     /// <param name="properties">Arguments the build was made with that move what it reads (<see cref="Check.Apart"/>).</param>
-    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null)
+    /// <param name="directory">Where it's built, so the SDK that directory's global.json names builds it; the tool's own where null.</param>
+    internal static async Task<Build> BuildAsync(string project, bool noBuild, CancellationToken ct, IReadOnlyList<string>? properties = null, string? directory = null)
     {
         // -getProperty alone only evaluates; with a target it reports the properties after running it, as JSON for two.
         string[] args = noBuild
             ? ["msbuild", project, .. Child.NoNodeReuse, .. properties ?? []]
             : ["build", project, "-t:Build", .. Child.NoBuildServers, .. properties ?? []];
-        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-getProperty:LeveeRole", "-nologo"]),
+        var ran = await Child.RunAsync(Child.Dotnet([.. args, "-getProperty:TargetPath", "-getProperty:ProjectAssetsFile", "-getProperty:LeveeRole", "-nologo"], directory),
             noBuild ? Child.Evaluate : Child.Build, ct);
         var (path, assets, role) = ran.Code == 0 ? Properties(ran.Output) : (null, null, null);
         if (path is null || !File.Exists(path))

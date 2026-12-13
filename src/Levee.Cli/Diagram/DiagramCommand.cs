@@ -1,13 +1,21 @@
 namespace Levee.Cli;
 
-/// <summary><c>dotnet levee diagram</c>: a Host's architecture, read from its build, as Mermaid or as the model itself.</summary>
+/// <summary><c>dotnet levee diagram</c>: a Host's architecture, read from its build, as Mermaid, as the model itself, or as what changed since a git ref.</summary>
 internal static class DiagramCommand
 {
     private static readonly string[] Formats = ["json", "mermaid", "c4"];
 
-    public static async Task RunAsync(Args args, string workingDirectory, TextWriter output, CancellationToken ct)
+    public static async Task<int> RunAsync(Args args, string workingDirectory, TextWriter output, TextWriter error, CancellationToken ct)
     {
         var formats = Formats.Where(args.Flag).ToList();
+        if (args.Option("diff") is { } reference)
+        {
+            if (formats.Count > 0 || args.Option("view") is not null)
+            {
+                throw new CliException($"--diff prints what changed since {reference}, as markdown: no picture or model beside it. Fix: drop {(formats.Count > 0 ? $"--{formats[0]}" : "--view")}.");
+            }
+            return await DiagramDiff.AgainstAsync(args, reference, workingDirectory, output, error, ct);
+        }
         if (formats.Count > 1)
         {
             throw new CliException($"--{formats[0]} and --{formats[1]} are each the whole output. Fix: one of --json, --mermaid or --c4.");
@@ -31,5 +39,6 @@ internal static class DiagramCommand
             "c4" => ArchMermaid.C4(model),
             _ => ArchMermaid.Render(model, view ?? "modules"),
         });
+        return 0;
     }
 }
