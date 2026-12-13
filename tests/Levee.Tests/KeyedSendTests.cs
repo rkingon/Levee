@@ -18,15 +18,15 @@ public sealed class KeyedSendTests
     {
         var store = new Store();
         var dispatcher = DispatcherTests.Services(store, new Outcomes()).GetRequiredService<Dispatcher>();
-        var (drifting, steady) = (new Wandering(Guid.NewGuid().ToString("N"), Steady: false), new Wandering(Guid.NewGuid().ToString("N"), Steady: true));
-        WanderingHandler.Made.Add(drifting, new());
+        var (wandering, steady) = (new Wandering(Guid.NewGuid().ToString("N"), Steady: false), new Wandering(Guid.NewGuid().ToString("N"), Steady: true));
+        WanderingHandler.Made.Add(wandering, new());
 
-        var (refused, nothing) = await dispatcher.SendKeyedAsync(drifting, Root, "wander-1", "acme", Ct);
+        var (refused, nothing) = await dispatcher.SendKeyedAsync(wandering, Root, "wander-1", "acme", Ct);
         var (sent, _) = await dispatcher.SendKeyedAsync(steady, Root, "wander-2", "acme", Ct);
 
         Assert.Equal((ErrorKind.Forbidden, LeveeErrors.ScopeViolation), (refused.Error!.Kind, refused.Error.Code));
         Assert.True(nothing);
-        Assert.False(WanderingHandler.Ran.ContainsKey(drifting.Tag));
+        Assert.False(WanderingHandler.Ran.ContainsKey(wandering.Tag));
         Assert.True(sent.IsSuccess);
         Assert.True(WanderingHandler.Ran.ContainsKey(steady.Tag));
     }
