@@ -291,7 +291,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guests_login_that_won_its_promotion_stays_when_the_promotion_only_failed_to_finish()
+    public async Task A_guests_merge_into_its_logins_own_account_that_only_failed_to_finish_is_finished_by_the_sweep()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Guests(m.ExternalLogins().EmailVouchedBy("Test", Vouched)), services: TestProviderAdded);
@@ -307,10 +307,11 @@ public sealed partial class IdentityHostTests
         await SweepAsync(app);
 
         Assert.Contains("be kept just now", await failed.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
-        Assert.Equal(subject, kept);
-        Assert.Equal(subject, await HolderOfAsync(app, key));
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
-        // The provider's word came with the login that won, before any other sign-in with it.
-        Assert.Equal([address.ToUpperInvariant()], await VerifiedOfAsync(app, subject));
+        Assert.NotNull(kept);
+        Assert.NotEqual(subject, kept);
+        Assert.Equal(kept, await HolderOfAsync(app, key));
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{kept}"]);
+        // The provider's word came with the login, before any other sign-in with it.
+        Assert.Equal([address.ToUpperInvariant()], await VerifiedOfAsync(app, kept!));
     }
 }

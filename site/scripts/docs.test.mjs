@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { decisions, manifest, pages, parseDecision, read, repo, root } from '../src/lib/source.mjs';
+import { decisions, front, manifest, pages, parseDecision, read, repo, root } from '../src/lib/source.mjs';
 import { leaks, quoted } from './leaks.mjs';
 import { expand, regions, snippets, uncompiled, unbuilt } from '../src/lib/snippets.mjs';
 import { ref, tool, versioned } from '../src/lib/llms.mjs';
@@ -88,6 +88,21 @@ test("a decision's release is a version, or next until a release stamps it", () 
 	const decision = (release) => ({ file: 'x.md', slug: 'x', title: 'X', body: '**Why:** A reason.', status: 'built', release, from: 'a trial' });
 	assert.deepEqual(decisionProblems([decision('0.7.0'), decision('next')]), []);
 	assert.deepEqual(decisionProblems([decision('soon')]), [`docs/decisions/x.md: release "soon" isn't a version, or next.`]);
+});
+
+test('every guarantee the front page shows links what holds it and a test that proves it', () => {
+	const holds = /^## What it holds\n([\s\S]*?)(?=^## )/m.exec(front())?.[1];
+	assert.ok(holds, "README.md's front block has no \"## What it holds\".");
+	const guarantees = holds.split(/^- /m).slice(1);
+	assert.ok(guarantees.length > 0);
+	for (const g of guarantees) {
+		const title = /^\*\*(.+?)\*\*/.exec(g)?.[1] ?? g.slice(0, 40);
+		assert.match(g, /\]\(docs\/[a-z/-]+\.md#/, `${title} links no rule, check or guide section.`);
+		assert.match(g, /\]\(https:\/\/github\.com\/rkingon\/Levee\/blob\/main\/tests\/[^)]+\.cs\)/, `${title} links no test that proves it.`);
+		for (const [, file] of g.matchAll(/\]\(https:\/\/github\.com\/rkingon\/Levee\/blob\/main\/([^)#]+)/g)) {
+			assert.ok(fs.existsSync(path.join(root, file)), `${title} links ${file}, which doesn't exist.`);
+		}
+	}
 });
 
 test("the start pages and the README show only compiled C#", () => {

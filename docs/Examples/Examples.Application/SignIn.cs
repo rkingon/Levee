@@ -72,9 +72,16 @@ internal sealed class SignedOutHandler : IOperationHandler<SignedOut, Unit>
 /// <summary>A tenant's own providers, each its row in the tenant's scope.</summary>
 public interface ITenantSignOns : IRepository<TenantSignOn>
 {
-    void Add(TenantSignOn provider);
-
     Task<TenantSignOn?> FindAsync(Guid id, CancellationToken ct);
+
+    /// <summary>
+    /// As <see cref="FindAsync"/>, in turn with every other configuring of <paramref name="id"/> in <paramref name="tenant"/>
+    /// until this one's transaction ends: two first configurings never both find none.
+    /// </summary>
+    Task<TenantSignOn?> FindConfiguringAsync(string tenant, Guid id, CancellationToken ct);
+
+    /// <summary>Writes a new provider now: false where another tenant's provider holds its id.</summary>
+    Task<bool> TryAddAsync(TenantSignOn provider, CancellationToken ct);
 }
 
 /// <summary>A tenant's claims on domains, each its row in the tenant's scope.</summary>
@@ -152,19 +159,21 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
         {
             return Error.Validation("sign_on.client_invalid", "The client id, and a secret where one is entered, are what the provider issued the app: neither is blank.");
         }
-        if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
-        {
-            provider = TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
-            providers.Add(provider);
-        }
-        else if (provider.Issuer != operation.Issuer)
+        var found = await providers.FindConfiguringAsync(operation.Tenant, operation.Provider, ct);
+        if (found is not null && found.Issuer != operation.Issuer)
         {
             return Error.Conflict("sign_on.issuer_changed", "That provider signs in at another issuer: configure the new one as a provider of its own.");
         }
+        var provider = found ?? TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
         provider.UseClient(operation.ClientId);
         if (operation.ClientSecret is { } secret)
         {
             provider.EnterSecret(secret);
+        }
+        // Another tenant's provider is a row this tenant can't read, so its key answers, as the row is written.
+        if (found is null && !await providers.TryAddAsync(provider, ct))
+        {
+            return Error.Conflict("sign_on.provider_taken", "Another tenant's provider has that id: configure yours under an id of its own.");
         }
         return new SignOnConfigured(scheme);
     }

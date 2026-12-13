@@ -291,7 +291,7 @@ internal sealed class SuppliedSchemeEvents(OpenIdConnectEvents app, ExternalSche
         await context.HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         // So the page the challenge named reads no external sign-in, and says so.
         var back = context.Properties?.RedirectUri ?? context.HttpContext.Items[Back] as string;
-        context.Response.Redirect(back is ['/', not '/' and not '\\', ..] ? back : context.Request.PathBase + SignInPages.Login);
+        context.Response.Redirect(back is not null && Addresses.Local(back) == back ? back : context.Request.PathBase + SignInPages.Login);
     }
 
     public override Task AuthenticationFailed(AuthenticationFailedContext context) => app.AuthenticationFailed(context);

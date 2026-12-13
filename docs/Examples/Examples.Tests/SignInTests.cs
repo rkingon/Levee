@@ -70,8 +70,9 @@ public sealed class SignInTests(PipelineFixture pipeline)
         var configured = await Dispatcher.SendAsync(new ConfigureSignOn(acme, provider, "https://login.acme.example/", "levee-app", secret), ada, Ct);
         var intoAnother = await Dispatcher.SendAsync(new ConfigureSignOn(globex, provider, "https://login.acme.example/", "levee-app"), ada, Ct);
         var before = (byte[]?)await AsAppAsync(acme, $"select \"Client\" from sign_on_providers where \"Id\" = '{provider}'");
-        // Another tenant's owner, naming acme's row in their own tenant: it isn't there to rotate.
+        // Another tenant's owner, naming acme's row in their own tenant: it isn't there to rotate, and its id is taken.
         var rotatedByAnother = await Dispatcher.SendAsync(new ConfigureSignOn(globex, provider, "https://login.acme.example/", "levee-app", "eves"), eve, Ct);
+        var underItsOwn = await Dispatcher.SendAsync(new ConfigureSignOn(globex, Guid.NewGuid(), "https://login.acme.example/", "levee-app", "eves"), eve, Ct);
         var reissued = await Dispatcher.SendAsync(new ConfigureSignOn(acme, provider, "https://login.elsewhere.example/", "levee-app"), ada, Ct);
         var unreachable = await Dispatcher.SendAsync(new ConfigureSignOn(acme, Guid.NewGuid(), "http://login.acme.example/", "levee-app"), ada, Ct);
         var found = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(acme, provider)), SignIn, Ct);
@@ -83,7 +84,8 @@ public sealed class SignInTests(PipelineFixture pipeline)
 
         Assert.Equal(new SignOnConfigured(SchemeName.Of(acme, provider)), configured.Value);
         Assert.Equal((ErrorKind.Forbidden, "scope.member"), (intoAnother.Error!.Kind, intoAnother.Error.Code));
-        Assert.Equal((ErrorKind.Conflict, LeveeErrors.Conflict), (rotatedByAnother.Error!.Kind, rotatedByAnother.Error.Code));
+        Outcomes.Failed(rotatedByAnother, ErrorKind.Conflict, "sign_on.provider_taken");
+        Assert.True(underItsOwn.IsSuccess, underItsOwn.Error?.Message);
         Outcomes.Failed(reissued, ErrorKind.Conflict, "sign_on.issuer_changed");
         Outcomes.Failed(unreachable, ErrorKind.Validation, "sign_on.issuer_invalid");
         Assert.Equal(before, stored);
@@ -240,10 +242,10 @@ public sealed class SignInTests(PipelineFixture pipeline)
         await Dispatcher.SendAsync(new ConfigureSignOn(acme, second, "https://login.acme-2.example/", "levee-app"), ada, Ct);
         var (same, other) = ($"same-{Guid.NewGuid():N}.example", $"other-{Guid.NewGuid():N}.example");
 
-        var (sameFirst, sameAgain) = await InTurnAsync(
+        var (sameFirst, sameAgain) = await InTurnAsync("sign_on_domains",
             () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, first, same), ada, Ct),
             () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, first, same), ada, Ct));
-        var (otherFirst, otherSecond) = await InTurnAsync(
+        var (otherFirst, otherSecond) = await InTurnAsync("sign_on_domains",
             () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, first, other), ada, Ct),
             () => Dispatcher.SendAsync(new ClaimSignOnDomain(acme, second, other), ada, Ct));
 
@@ -252,34 +254,58 @@ public sealed class SignInTests(PipelineFixture pipeline)
         Assert.Equal<(ErrorKind?, string?)>((ErrorKind.Conflict, "sign_on.domain_claimed"), (otherSecond.Error?.Kind, otherSecond.Error?.Code));
     }
 
-    /// <summary>
-    /// Both claims sent while the table takes no insert, each waiting before the second is sent, then let go: without their
-    /// turn, both find no claim before either writes one.
-    /// </summary>
-    private async Task<(Result<SignOnDomainClaim>, Result<SignOnDomainClaim>)> InTurnAsync(Func<Task<Result<SignOnDomainClaim>>> a, Func<Task<Result<SignOnDomainClaim>>> b)
+    [Fact]
+    public async Task First_configurings_of_a_provider_at_once_in_one_tenant_are_taken_in_turn()
     {
-        Task<Result<SignOnDomainClaim>> first, second;
+        var ada = new Person($"ada-{Guid.NewGuid():N}");
+        var (acme, same, other) = ($"acme-{Guid.NewGuid():N}", Guid.NewGuid(), Guid.NewGuid());
+        await Dispatcher.SendAsync(new FoundTenant(acme, "Core"), ada, Ct);
+
+        var (sameFirst, sameAgain) = await InTurnAsync("sign_on_providers",
+            () => Dispatcher.SendAsync(new ConfigureSignOn(acme, same, "https://login.acme.example/", "levee-app"), ada, Ct),
+            () => Dispatcher.SendAsync(new ConfigureSignOn(acme, same, "https://login.acme.example/", "levee-app", "secret"), ada, Ct));
+        var (otherFirst, otherSecond) = await InTurnAsync("sign_on_providers",
+            () => Dispatcher.SendAsync(new ConfigureSignOn(acme, other, "https://login.acme.example/", "levee-app"), ada, Ct),
+            () => Dispatcher.SendAsync(new ConfigureSignOn(acme, other, "https://login.elsewhere.example/", "levee-app"), ada, Ct));
+        var found = await Dispatcher.SendAsync(new ReadSignOnProvider(SchemeName.Of(acme, same)), SignIn, Ct);
+
+        Assert.True(sameFirst.IsSuccess && sameAgain.IsSuccess && otherFirst.IsSuccess, (sameFirst.Error ?? sameAgain.Error ?? otherFirst.Error)?.Message);
+        Assert.Equal(sameFirst.Value, sameAgain.Value);
+        Assert.True(found.Value!.Confidential);
+        Assert.Equal<(ErrorKind?, string?)>((ErrorKind.Conflict, "sign_on.issuer_changed"), (otherSecond.Error?.Kind, otherSecond.Error?.Code));
+    }
+
+    /// <summary>
+    /// Both writes sent while the table takes no insert, each waiting before the second is sent, then let go: without their
+    /// turn, both find no row before either writes one.
+    /// </summary>
+    private async Task<(Result<T>, Result<T>)> InTurnAsync<T>(string table, Func<Task<Result<T>>> a, Func<Task<Result<T>>> b)
+    {
+        Task<Result<T>> first, second;
         await using (var owner = new NpgsqlConnection(pipeline.Owner))
         {
             await owner.OpenAsync(Ct);
             await using var transaction = await owner.BeginTransactionAsync(Ct);
-            await using (var hold = new NpgsqlCommand("lock table sign_on_domains in share mode", owner, transaction))
+            await using (var hold = new NpgsqlCommand($"lock table {table} in share mode", owner, transaction))
             {
                 await hold.ExecuteNonQueryAsync(Ct);
             }
             first = a();
-            await WaitingAsync(owner, 1);
+            await WaitingAsync(owner, table, 1);
             second = b();
-            await WaitingAsync(owner, 2);
+            await WaitingAsync(owner, table, 2);
         }
         return (await first, await second);
     }
 
-    private static async Task WaitingAsync(NpgsqlConnection owner, long count)
+    private static async Task WaitingAsync(NpgsqlConnection owner, string table, long count)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        await using var waiting = new NpgsqlCommand("select count(*) from pg_locks where not granted and (locktype = 'advisory' or relation = 'sign_on_domains'::regclass)", owner);
+        await using var waiting = new NpgsqlCommand("select count(*) from pg_locks where not granted and (locktype = 'advisory' or relation = $1::regclass)", owner)
+        {
+            Parameters = { new() { Value = table } },
+        };
         while ((long)(await waiting.ExecuteScalarAsync(timeout.Token))! < count)
         {
             await Task.Delay(10, timeout.Token);

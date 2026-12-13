@@ -1,42 +1,30 @@
 ---
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { Code } from '@astrojs/starlight/components';
+// Generated from README.md's front block as the site syncs (src/lib/sync.mjs), relinked to this build's pages.
+import { Content as Front } from '../content/front.md';
 import { base } from '../lib/source.mjs';
 import { tagged, tool } from '../lib/llms.mjs';
 
-const title = 'Levee: the .NET framework that keeps your AI in check.';
-const description = "Levee makes the architecture decisions and holds them: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. What's the app's to decide is one hook each. Every agent, every repo, the same shape.";
-const tagline = `Levee makes the architecture decisions (one pipeline, project roles, aggregates, jobs in the unit of work) and holds them: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. What's yours to decide is one hook each: who may do what (<code>IAccessPolicy</code>, <code>IAdmission</code>), who the caller is, which adapter serves a port, your public API.`;
+const title = 'Built for agents. Governed by architecture.';
+const description = "Levee is a .NET framework for reliable agent-driven development within a constrained application architecture. It makes the architecture decisions and holds them: wrong code fails the build with the fix in the error, and what the build can't see, Postgres refuses. What's legitimately the app's to decide is one hook each.";
 const install = `dnx levee.cli --prerelease new Acme.Billing
 cd Acme.Billing`;
 // The newest leads; a release's own docs also give the line pinned to it.
 const pinned = tagged ? `dotnet tool exec ${tool()} new Acme.Billing` : null;
 ---
 
-<StarlightPage frontmatter={{ title, description, template: 'splash', hero: { tagline, actions: [{ text: 'Where you decide', link: base + 'why/#where-you-decide', variant: 'minimal', icon: 'right-arrow' }] }, editUrl: false }}>
+<StarlightPage frontmatter={{ title, description, template: 'splash', hero: {}, editUrl: false }}>
 	<div class="home-content not-content">
-		<section aria-labelledby="guarantees">
-			<h2 id="guarantees">One operation, from build to commit.</h2>
-			<div class="guarantees">
-				<div>
-					<h3>At build time</h3>
-					<p>Every operation declares its scope. A write declares what happens on retry. The build refuses a handler that saves or commits its own transaction.</p>
-					<a href={base + 'rules/'}>Browse the rules →</a>
-				</div>
-				<div>
-					<h3>In Postgres</h3>
-					<p>Read-only transactions refuse writes. Row-level security holds the runtime role to the operation’s declared scope. A write and its audit record commit together.</p>
-					<a href={base + 'postgres/'}>Set up Postgres →</a>
-				</div>
-			</div>
-			<p class="benchmark">What does dispatch add to a read or write? <a href={base + 'benchmarks/'}>See the benchmarks →</a></p>
+		<section class="front" id="guarantees">
+			<Front />
 		</section>
 		<section aria-labelledby="quick-start">
 			<h2 id="quick-start">Quick start</h2>
 			<p>Start with the .NET 10 SDK.</p>
 			<Code code={install} lang="sh" title="Shell" />
 			<p class="benchmark">Or, if <code>dnx</code> isn't on your PATH: <code>dotnet tool exec levee.cli --prerelease new Acme.Billing</code>. <code>dnx</code> is <code>dotnet tool exec</code> for short: it runs the CLI without installing it. <code>new</code> pins the app's tool manifest and packages to the version that ran, then restores and builds it, so inside the app <code>dotnet levee</code> is the version it was made with.{pinned && <> Pinned to this release: <code>{pinned}</code>.</>} Just after a release, the newest can still resolve the one before it, from NuGet's local cache of the package's versions; <code>dotnet nuget locals http-cache --clear</code> clears it.</p>
-			<p class="benchmark">Building with an agent? Inside the app, it reads <code>dotnet levee brief</code> before designing anything, and <code>dotnet levee docs</code> for any page or section, as markdown, from the version the app pins. Outside one, <a href={base + 'llms.txt'}>llms.txt</a> indexes every page.</p>
+			<p class="benchmark">What does dispatch add to a read or write? <a href={base + 'benchmarks/'}>See the benchmarks →</a></p>
 		</section>
 	</div>
 </StarlightPage>

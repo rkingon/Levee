@@ -19,10 +19,10 @@ they run until it's stopped; so is the Tool `dev tool` runs, until it exits.
 ## brief
 
 ```sh
-dotnet levee brief [HOST] [--no-build]
+dotnet levee brief [HOST] [--no-build] [--need NAME]...
 ```
 
-What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself. Inside an app, the app's own shapes beside Levee's: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.
+What an agent reads before it designs anything, this version's, from the tool itself: where to read what every need sits in, the command printing a need's entry, then an index of every need an app meets, a line each, its name and what to write for it. --need prints a need's entry, by the name its row begins with (or the need as written; once per need), every shape for it with the section to read before writing it. Inside an app, the app's own shapes beside Levee's, under the same needs: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.
 
 ## docs
 

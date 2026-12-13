@@ -77,7 +77,14 @@ internal static class Addresses
         _ => null,
     };
 
-    /// <summary>A local return URL, or the root: never another site's.</summary>
+    /// <summary>
+    /// A root-relative return URL, or the root: never another site's, and never one ASP.NET's <c>IsLocalUrl</c> refuses, so
+    /// <c>LocalRedirect</c> takes whatever this answers: a browser drops a tab or a newline from a URL, so <c>/</c>, a tab, <c>/</c>
+    /// is <c>//</c>, another host. <c>~/</c> is the app's root to ASP.NET alone, never to the browser a link is written for.
+    /// </summary>
     public static string Local(string? returnUrl) =>
-        returnUrl is { Length: > 0 } url && url[0] == '/' && (url.Length == 1 || url[1] is not ('/' or '\\')) ? url : "/";
+        returnUrl is ['/', ..] url && (url.Length == 1 || url[1] is not ('/' or '\\')) && !url.AsSpan().ContainsAnyInRange('\0', '\u001F')
+            && !url.AsSpan().ContainsAnyInRange('\u007F', '\u009F')
+            ? url
+            : "/";
 }

@@ -624,7 +624,8 @@ registers its redirect URI under:
 // is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
 // what the tenant registers its redirect URI under, /signin-external/<scheme>.
 [Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
-    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.provider_taken",
+        "sign_on.tenant_unnamed"])]
 public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
     : IOperation<SignOnConfigured>, IScopedOperation
 {
@@ -664,19 +665,21 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
         {
             return Error.Validation("sign_on.client_invalid", "The client id, and a secret where one is entered, are what the provider issued the app: neither is blank.");
         }
-        if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
-        {
-            provider = TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
-            providers.Add(provider);
-        }
-        else if (provider.Issuer != operation.Issuer)
+        var found = await providers.FindConfiguringAsync(operation.Tenant, operation.Provider, ct);
+        if (found is not null && found.Issuer != operation.Issuer)
         {
             return Error.Conflict("sign_on.issuer_changed", "That provider signs in at another issuer: configure the new one as a provider of its own.");
         }
+        var provider = found ?? TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
         provider.UseClient(operation.ClientId);
         if (operation.ClientSecret is { } secret)
         {
             provider.EnterSecret(secret);
+        }
+        // Another tenant's provider is a row this tenant can't read, so its key answers, as the row is written.
+        if (found is null && !await providers.TryAddAsync(provider, ct))
+        {
+            return Error.Conflict("sign_on.provider_taken", "Another tenant's provider has that id: configure yours under an id of its own.");
         }
         return new SignOnConfigured(scheme);
     }
@@ -684,7 +687,47 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
 ```
 <!-- end-snippet -->
 
-The Composition says where it's sealed, since it names the Domain root:
+The provider's id is the one the tenant's write picks, so a write may name an id another tenant's provider already
+holds: a row this tenant can't read, so nothing finds it first, and the table's key refuses it as it's written. Left to
+the commit's save, that's `conflict`, Levee's answer for any unique key taken, which tells the owner nothing they can act on; so the repository
+writes a new provider at once, through `IFlush`, and answers whether its key refused it, and the handler answers its
+declared `sign_on.provider_taken`. A save that failed fails the operation, whatever the handler does next, so nothing it
+wrote commits; any other key taken is still `conflict`. A provider is found in turn with the tenant's other configurings
+of its id (`FindConfiguringAsync`, a lock on the tenant and the id until the write's transaction ends), so of two first
+configurings at once the second finds the first's row once it commits, never its key:
+
+<!-- snippet: tenant-sign-on-kept -->
+```csharp
+internal sealed class EfTenantSignOns(AppDbContext db, IFlush flush) : ITenantSignOns
+{
+    public Task<TenantSignOn?> FindAsync(Guid id, CancellationToken ct) => db.Set<TenantSignOn>().SingleOrDefaultAsync(p => p.Id == id, ct);
+
+    // Read committed, so the read after the lock sees a provider committed while it waited.
+    public async Task<TenantSignOn?> FindConfiguringAsync(string tenant, Guid id, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('sign_on_providers:' || {tenant} || ':' || {id}, 0))", ct);
+        return await FindAsync(id, ct);
+    }
+
+    // Written now, so the key judges it here: refused, the operation fails, and nothing it wrote commits.
+    public async Task<bool> TryAddAsync(TenantSignOn provider, CancellationToken ct)
+    {
+        db.Set<TenantSignOn>().Add(provider);
+        try
+        {
+            await flush.FlushAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: SignOnModel.ProviderKey })
+        {
+            return false;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+The Composition says where the secret is sealed, since it names the Domain root:
 
 <!-- snippet: scheme-secrets-registration -->
 ```csharp
@@ -867,7 +910,7 @@ as their account is. The app's source answers the scheme `ProvisionedIn(<the ten
 `o.SignIn.Provisions(first => ...)` names the app's internal, idempotent write in that partition, which Levee sends as the
 system once Identity holds the account's login, before the person's cookie is written: what it makes is the app's (a
 membership, in the role the tenant configured). With `newWithoutAsking: true` a login no account holds isn't asked "new
-here, or add to an account?": its first sign-in makes the account, or keeps the guest on that browser, as "new here" does.
+here, or add to an account?": its first sign-in makes the account, the guest on that browser merged into it, as "new here" does.
 Other schemes keep the question, and adding the login to an account that's there is still the person's to do from that
 account, confirmed there ([An external login added to an account](#an-external-login-added-to-an-account)).
 
@@ -925,8 +968,10 @@ committed while its answer was lost is answered done when it's sent again, and a
 isn't granted again at the next sign-in. Identity attaching the login and the app's write are two transactions: a write
 that fails leaves the person unsigned-in, the page asking them to try again, the login theirs, and it's sent again at
 their next sign-in, or by [the provider's sweep](#the-providers-sweep) once it has waited five minutes. A login added on
-the Logins page or confirmed on an account is provisioned too, the person already signed in. A guest's login is
-provisioned once its promotion has finished, never before, and a login removed while its write is in flight waits for it.
+the Logins page or confirmed on an account is provisioned too, the person already signed in. A guest signing in by such a
+login is merged into the login's own account once that account's write commits, never before, so a write that fails or
+refuses leaves the guest as it was ([Guests](#guests)); a guest's own subject is never provisioned. A login removed while
+its write is in flight waits for it.
 The same login attached again to the same account is provisioned where it first was, or not again.
 
 It runs at the provider's sign-in, before any client asks the app's decision (`Decides` is asked as a client is signed
@@ -1029,6 +1074,21 @@ the last, and the link ends with the guest. Using it is using the guest, so it l
 person is signed into is refused the link. Anyone holding it is that guest, just as anyone holding its cookie is, so the
 page tells the guest to keep it to themselves. A credential one browser's attempt attached to the guest (a password set
 before its code) ends when the guest becomes a person by another.
+
+**A sign-in refused keeps the guest.** The guest's work moves last, once nothing else can refuse the sign-in that carries
+it: the account's provisioning committed ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)),
+Identity's own checks passed (not locked out, no confirmation it lacks), and the app's decision (`Decides`) admitting the
+person to the client the sign-in goes back to, asked as that authorization request asks it, on the person's own standing,
+before the guest's work is theirs. A sign-in one of them refuses, or that fails, signs no one in and leaves the guest as it
+was: its cookie, its tokens and its work, with nothing decided for the sweep to finish; signed in again once admitted, the
+guest moves then. A sign-in on the provider's own pages goes back to no client, so no decision is asked there; one for a
+client that isn't registered is refused. An external login is never attached to a guest: a guest signing in with one for
+the first time is merged into the login's own account, as a web's guest is, and a refusal leaves that account signed out
+for the login's next sign-in. The decision is asked once before the move, so one that answers otherwise at the
+authorization a moment later (unanswered just then, or reading the membership the move granted) is past it, and the
+guest's work is the person's. A guest promoted in place, by a password, a passkey or a code confirming an address, still
+has its promotion decided before the client's decision is asked
+([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
@@ -1342,6 +1402,11 @@ back to its client (an unknown client id, a redirect not registered): the error,
 id, in `ViewData["Error"]`, `["Description"]` and `["TraceId"]`, with the status OpenIddict gave it
 ([the decision](decisions/a-provider-error-with-no-client-to-return-to.md)). A request that doesn't take `text/html`
 is answered OpenIddict's plain text, and an error that can go back to the client still does.
+
+A page goes on to the return address it was given only where it's root-relative and the browser reads it as this site's:
+`/`, not then `/` or `\`, and no control character anywhere (a browser drops a tab or a newline, so `/`, a tab, `/` is
+another host), as ASP.NET's `IsLocalUrl` refuses them, and never `~/`, which only ASP.NET reads as its root. Any other
+goes home, `/`, never an error ([the decision](decisions/a-return-address-the-browser-reads-as-local.md)).
 
 A client that knows who's arriving says so with the authorization's `login_hint` (an email, or a phone number its `+`
 encoded as `%2B`): the Login page prefills the code field of its kind, for a code method the Host declares, and does
@@ -1807,7 +1872,7 @@ When the person signs in, the app mints a proof with the guest's access token (`
 opens the system browser at `/Identity/Account/GuestHandoff?<its authorization request's query>#<the proof>`. The proof rides
 after the `#`, so no server, log or referrer sees it: the page posts it, signs the browser in as the guest for fifteen
 minutes at most, and goes on to the authorization request, where the sign-in pages promote it as they promote a web's guest
-(a new address or credential keeps its subject, an account it signs into takes it in) and send the code to the app. A
+(a new address, password or passkey keeps its subject; an account it signs into, or an external login's own, takes it in) and send the code to the app. A
 browser a person is signed into is asked first, naming the app. The guest's tokens end with the promotion; the person's
 come from the code.
 
@@ -2391,7 +2456,8 @@ first token, as any client is, and read only by this release's Hosts.
   merged only by the web that made it, for a person signed in after its sign-in began; a password set where none is declared, keys or clients asked for outside a
   scope's write, and staff granted outside the platform's write or undeclared, throw ([run-time checks](reference/run-time-checks.md#security)).
 - **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
-  account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
+  account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a guest merged
+  only once its sign-in's provisioning has committed and the app's decision admits the person to its client; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
   its login's row, attached with it in one transaction and removed with it, never older than the one it replaces; a
   supplied scheme's name bound to its issuer by its first login, under a lock per name, never moved or freed; a

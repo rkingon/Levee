@@ -1,5 +1,7 @@
 using System.Security.Claims;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using OpenIddict.Abstractions;
@@ -103,6 +105,70 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
         return new(kind, StaffGrant: kind == Caller.Staff ? grant : null);
     }
 
+    /// <summary>
+    /// Whether the app admits <paramref name="attempt"/> to the client its sign-in is for, asked before a guest's work moves
+    /// into the person, as the authorization request the sign-in returns to asks it: that request's client, found through
+    /// the return addresses the provider's pages carry one inside another. A sign-in on the provider's own pages is for no
+    /// client, so nothing's asked; one for a client that isn't registered is refused, since no client could take it.
+    /// </summary>
+    public async Task<Admission> AdmitsAsync(HttpContext http, string returnUrl, SignInAttempt attempt, CancellationToken ct)
+    {
+        if (methods.Decider is null || ClientOf(http.Request.PathBase, returnUrl) is not { } client)
+        {
+            return Admission.Admitted;
+        }
+        var applications = services.GetRequiredService<IOpenIddictApplicationManager>();
+        if (client.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application)
+        {
+            return Admission.Refused;
+        }
+        // As the authorization request asks a third-party client's: a delegate's tokens carry no session, and only a person consents.
+        var thirdParty = ThirdParty.Kind(await applications.GetPropertiesAsync(application, ct)) is not null;
+        var decided = await DecideAsync(attempt with { Client = client, ThirdParty = thirdParty, Session = thirdParty ? null : attempt.Session }, ct);
+        return decided switch
+        {
+            { Unanswered: true } => Admission.Unanswered,
+            { Kind: null } => Admission.Refused,
+            { Kind: not Caller.Person } when thirdParty => Admission.Refused,
+            _ => Admission.Admitted,
+        };
+    }
+
+    /// <summary>
+    /// The client of the authorization request <paramref name="returnUrl"/> is, or that a page of the provider's own it goes
+    /// on to returns to in turn (Register's passkey, through Code, then Passkeys); "" for an authorization request naming
+    /// no one client, null for an address that's neither.
+    /// </summary>
+    internal static string? ClientOf(PathString pathBase, string? returnUrl)
+    {
+        var (authorize, pages) = (pathBase.Add("/" + IdentityEndpoints.Authorize).Value, pathBase.Add("/" + SignInPages.Area + "/Account/").Value!);
+        for (var depth = 0; depth < 4 && returnUrl is { Length: > 0 }; depth++)
+        {
+            var at = returnUrl.IndexOf('?', StringComparison.Ordinal);
+            var (path, query) = at < 0 ? (Reached(returnUrl), []) : (Reached(returnUrl[..at]), QueryHelpers.ParseQuery(returnUrl[at..]));
+            if (string.Equals(path.TrimEnd('/'), authorize, StringComparison.OrdinalIgnoreCase))
+            {
+                return query.TryGetValue(OpenIddictConstants.Parameters.ClientId, out var client) && client is [{ Length: > 0 } id] ? id : "";
+            }
+            // An app's own page's returnUrl is the app's to mean: only the provider's pages go on to theirs.
+            if (!path.StartsWith(pages, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+            returnUrl = query.TryGetValue("returnUrl", out var next) && next is [{ } inner] ? inner : null;
+        }
+        return null;
+    }
+
+    private static readonly Uri Here = new("https://levee.invalid/");
+
+    /// <summary>
+    /// The path a browser asks for, and the server routes, from one it's sent to: its dot segments resolved, a backslash read
+    /// as a slash, its escapes undone; so <c>/connect/./authorize/</c> is the authorization endpoint, as OpenIddict takes it.
+    /// </summary>
+    private static string Reached(string path) =>
+        Uri.TryCreate(Here, path.Split('#')[0], out var resolved) ? Uri.UnescapeDataString(resolved.AbsolutePath) : path;
+
     /// <summary>The kind admitted; with <see cref="StaffGrant"/>, the platform's grant a staff session is held to.</summary>
     public readonly record struct Decided(Caller? Kind, bool Unanswered = false, Guid? StaffGrant = null);
 
@@ -114,6 +180,16 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
 
     [LoggerMessage(LogLevel.Warning, "The sign-in decision {Operation} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string code, string message);
+}
+
+/// <summary>What the app's decision answered for a sign-in a guest's work would move into (<see cref="SignInDecisions.AdmitsAsync"/>).</summary>
+internal enum Admission
+{
+    Admitted,
+    Refused,
+
+    /// <summary>The app couldn't say just now: nothing refused for good.</summary>
+    Unanswered,
 }
 
 /// <summary>

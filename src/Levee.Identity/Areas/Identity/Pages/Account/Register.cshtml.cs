@@ -101,7 +101,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         var outcome = guest is not null
             ? await accounts.PromoteAsync(HttpContext, guest, "pwd", "password:" + guest.Id, ct)
-            : await accounts.SignInAsync(HttpContext, user, guest: null, "pwd", "password:" + user.Id, ct);
+            : await accounts.SignInAsync(HttpContext, user, guest: null, "pwd", "password:" + user.Id, Addresses.Local(ReturnUrl), ct);
         if (guest is not null && outcome == SignedIn.Lost)
         {
             await accounts.UndoAsync(guest.Id, "password:" + guest.Id);
@@ -156,7 +156,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         var proof = "passkey:" + Convert.ToBase64String(passkey.CredentialId);
         var outcome = guest is not null
             ? await accounts.PromoteAsync(HttpContext, guest, "passkey", proof, ct)
-            : await accounts.SignInAsync(HttpContext, user, guest: null, "passkey", proof, ct);
+            : await accounts.SignInAsync(HttpContext, user, guest: null, "passkey", proof, ReturnUrl, ct);
         if (guest is not null && outcome == SignedIn.Lost)
         {
             await accounts.UndoAsync(guest.Id, proof);
