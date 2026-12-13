@@ -450,7 +450,9 @@ Its people keep their accounts in three steps:
 1. Add it at start, under the name its logins were made by, its tokens held to the issuer they were made at (checked to
    be the provider that issued them) and its claims mapped as they were then, since a login is found by the key they
    gave; called back where its provider has it registered, outside `/signin-external/`, which is Levee's once a source is
-   declared. The app's other sign-in methods stay as they were.
+   declared. The app's other sign-in methods stay as they were. Its issuer is held by an `IssuerValidator` comparing it
+   byte for byte: `ValidIssuer` alone also takes whatever issuer the provider's discovery document names, and these
+   logins bind none, so a provider that came to name another would sign into the accounts they hold.
 2. Supply the tenant's provider under a new name, its row's own id, registering `/signin-external/<name>` at the provider
    and, for a confidential client, sealing its secret first ([Its client secret](#its-client-secret)). A person signed in
    by the old adds it on the Logins page, whose Add takes any name the source resolves posted as `Provider` (a form of the
@@ -465,6 +467,7 @@ Its people keep their accounts in three steps:
 // issuer they were made at and its claims mapped as they were then (a login is found by the key they gave), called
 // back outside /signin-external/ as its provider has it registered. Its people sign in as before while each links
 // the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+var issuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .ExternalLogins(name => new ReadSignOnProvider(name),
             (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
@@ -473,8 +476,12 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
             }))
     .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
     {
-        oidc.Authority = builder.Configuration["RetiringSignOn:Acme:Issuer"];
-        oidc.TokenValidationParameters.ValidIssuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+        oidc.Authority = issuer;
+        // Its logins bind no issuer, so a token is held to this one byte for byte: ValidIssuer alone also takes
+        // whatever issuer the provider's discovery names.
+        oidc.TokenValidationParameters.IssuerValidator = (named, _, _) => string.Equals(named, issuer, StringComparison.Ordinal)
+            ? named
+            : throw new SecurityTokenInvalidIssuerException($"The token's issuer {named} isn't {issuer}, the one its logins were made at.") { InvalidIssuer = named };
         oidc.ClientId = builder.Configuration["RetiringSignOn:Acme:ClientId"];
         oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
         oidc.CallbackPath = "/signin-acme-sso";
@@ -572,7 +579,7 @@ the tenant registers its redirect URI under:
 // is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
 // what the tenant registers its redirect URI under, /signin-external/<scheme>.
 [Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
-    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
 public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
     : IOperation<SignOnConfigured>, IScopedOperation
 {
@@ -601,10 +608,16 @@ internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperat
         {
             return Error.Validation("sign_on.tenant_unnamed", "Single sign-on needs a tenant key of lower-case letters, digits, - and _, at most 64.");
         }
-        // Checked before it's kept: the issuer is the row's for good, so one sign-in can't reach would strand it.
-        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
+        // Checked before it's kept, as sign-in checks the scheme it's made into: the issuer is the row's for good, so one
+        // sign-in can't reach would strand it.
+        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.UserInfo.Length > 0
+            || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
         {
             return Error.Validation("sign_on.issuer_invalid", "The issuer is the provider's https address, exactly as its tokens name it.");
+        }
+        if (string.IsNullOrWhiteSpace(operation.ClientId) || operation.ClientSecret is { } entered && string.IsNullOrWhiteSpace(entered))
+        {
+            return Error.Validation("sign_on.client_invalid", "The client id, and a secret where one is entered, are what the provider issued the app: neither is blank.");
         }
         if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
         {
