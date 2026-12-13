@@ -25,7 +25,10 @@ internal static class DevJobsCommand
             case ["retry", var id]:
                 {
                     using var client = DevClient.Open(directory);
-                    var retried = await client.PostAsync($"/jobs/{Id(id)}/retry", null, ct);
+                    // A rescue is asked for the attempt read here, so one that's started since isn't the one taken back.
+                    var seen = Read<DevJob>(await client.GetAsync($"/jobs/{Id(id)}", ct));
+                    var attempt = seen is { State: DevJobState.Running, AttemptedAt: { } at } ? $"?attemptedAt={Uri.EscapeDataString(at.ToString("O", CultureInfo.InvariantCulture))}" : "";
+                    var retried = await client.PostAsync($"/jobs/{Id(id)}/retry{attempt}", null, ct);
                     await output.WriteAsync(json ? Dev.Indented(retried) + "\n" : DevJobsText.Retried(Read<DevJob>(retried)));
                     return 0;
                 }
@@ -89,7 +92,7 @@ internal static class DevJobsText
         }
         if (list.Jobs.Count > 0)
         {
-            text.Append("dotnet levee dev jobs <id> shows one, with its attempts; dotnet levee dev jobs retry <id> runs one that isn't running again.\n");
+            text.Append("dotnet levee dev jobs <id> shows one, with its attempts; dotnet levee dev jobs retry <id> runs one that isn't running again, or asks Oxbow's rescuer for a stuck one.\n");
         }
         return text.ToString();
     }
@@ -116,15 +119,29 @@ internal static class DevJobsText
                 text.Append("  An app's own code is its attempt's call's: dotnet levee dev trace shows it; what was thrown is in the Worker's log.\n");
             }
         }
+        if (job is { State: DevJobState.Running, RescueRequestedAt: { } requested })
+        {
+            text.Append(CultureInfo.InvariantCulture, $"  {RescueRequested} (asked {Ago(requested, now)})\n");
+        }
         if (job.State != DevJobState.Running)
         {
             text.Append(CultureInfo.InvariantCulture, $"dotnet levee dev jobs retry {job.Id} runs it again.\n");
         }
+        else if (job is { Stuck: true, RescueRequestedAt: null })
+        {
+            text.Append(CultureInfo.InvariantCulture, $"dotnet levee dev jobs retry {job.Id} asks Oxbow's rescuer to take it back.\n");
+        }
         return text.ToString();
     }
 
-    public static string Retried(DevJob job) =>
-        string.Create(CultureInfo.InvariantCulture, $"Job {job.Id} ({Name(job)}) is {State(job)} now, attempt {job.Attempt} of {job.MaxAttempts} so far: a Worker takes it as Oxbow makes it available.\n");
+    public static string Retried(DevJob job) => job is { State: DevJobState.Running, RescueRequestedAt: not null }
+        ? string.Create(CultureInfo.InvariantCulture, $"Job {job.Id} ({Name(job)}) is {State(job)} on attempt {job.Attempt} of {job.MaxAttempts}: {RescueRequested}.\n")
+        : string.Create(CultureInfo.InvariantCulture, $"Job {job.Id} ({Name(job)}) is {State(job)} now, attempt {job.Attempt} of {job.MaxAttempts} so far: a Worker takes it as Oxbow makes it available.\n");
+
+    // Dev reads the queue without running a node of it, so whether the app's Host leads is Oxbow's to know, not dev's.
+    private const string RescueRequested =
+        "rescue requested; the app's leader applies it within ~30 s, once the app's Host runs and leads the queue, deciding as for any stuck job "
+        + "(retried, discarded when out of attempts, cancelled if a cancel was requested, or left running while its Worker's timeout holds it)";
 
     private static string State(DevJob job) => job.Stuck ? "stuck" : job.State.ToString().ToLowerInvariant();
 

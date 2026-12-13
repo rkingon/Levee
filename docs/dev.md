@@ -186,14 +186,14 @@ never takes it. A browser signed in already goes straight back as whoever it is:
 
 The collector reads the checkout's queue from the database dev made, as the jobs role, through Oxbow's own client: the
 jobs waiting, running, failed (another attempt coming) and dead (out of attempts, or ended for good), one job's
-attempts, and a retry.
+attempts, and a retry, or a stuck one's rescue.
 
 ```sh
 dotnet levee dev jobs              # newest first, all but the completed
 dotnet levee dev jobs --failed     # failed and dead
 dotnet levee dev jobs --stuck      # running, with no sign of their run for two minutes
 dotnet levee dev jobs 42           # its attempts, and the call that enqueued it
-dotnet levee dev jobs retry 42     # run it again now
+dotnet levee dev jobs retry 42     # run it again now, or ask Oxbow's rescuer for it if it's stuck
 ```
 
 A job's operation is named where its input isn't sealed. Each failed attempt says how it ended (it threw, timed out,
@@ -204,10 +204,20 @@ the call that enqueued it, and `dotnet levee dev trace` shows that call and each
 Stuck is a suspicion, not a verdict: Oxbow keeps no record of which process holds a run, so a running job is shown stuck
 once neither its attempt starting nor a heartbeat has been seen for two minutes. A retry is Oxbow's own: a job that isn't
 running is made available now (one out of attempts gets one more; a completed one runs again, its operation answering as
-it recorded); a running one is refused, since Oxbow's retry leaves it alone and its rescuer is what takes back a stuck
-one, once it's been quiet past `RescueStuckJobsAfter`. The routes are the collector's (`GET /jobs?state=`,
-`GET /jobs/{id}`, `POST /jobs/{id}/retry`), behind the run's token, a browser's retry behind the collector's origin and
-its session's antiforgery header ([the decision](decisions/dev-reads-the-queue-and-retries-a-job.md)).
+it recorded). Oxbow's retry leaves a running one alone, so a running one is asked of Oxbow's rescuer instead, for the
+attempt read and only once it's been quiet two minutes ([Rescuing a stuck job](https://github.com/rkingon/Oxbow/blob/main/docs/managing-jobs.md#rescuing-a-stuck-job)):
+the request is recorded on the job (`rescueRequestedAt`), and the app's leader applies it on its next pass (about 30
+seconds), deciding as for any stuck job: retried, discarded when out of attempts, cancelled if a cancel was requested,
+or left running while its Worker's timeout holds it. Dev reads the queue without running a node of it, so it can't see
+whether there's a leader: the rescue applies once the app's Host runs and leads the queue. A heartbeat or a new attempt
+voids the request, and one heard from lately, or past the attempt read, is refused.
+
+The routes are the collector's (`GET /jobs?state=`, `GET /jobs/{id}`, `POST /jobs/{id}/retry`), behind the run's token,
+a browser's retry behind the collector's origin and its session's antiforgery header
+([the decision](decisions/dev-reads-the-queue-and-retries-a-job.md)). A retry answers 200 with the job as Oxbow left
+it, 202 with the running job when a rescue was requested, 409 when it's running and no rescue was (or a live job holds
+its unique key), and 404 when it's gone; `?attemptedAt=` names the attempt a rescue is for, the job's `attemptedAt`
+exactly as served (URL-encoded, to the microsecond), and without it the attempt running is the one asked for.
 
 ## Providers
 
