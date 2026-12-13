@@ -371,7 +371,7 @@ public static partial class LeveeSchema
                 raise exception '%.{column} is %, which holds no key in one spelling', v_table, pg_catalog.format_type(v_type, null)
                   using hint = pg_catalog.format('Fix: a key column of text, varchar, uuid, smallint, integer or bigint, its own text compared with the scope. '
                     || 'Before this, in the migration: drop Levee''s policy on it where an earlier release installed one (Postgres alters no column a policy '
-                    || 'reads), then alter table %1$s alter column %2$I type %3$s using %2$I::%3$s%4$s (a parent''s column: the parent mapping column''s type), '
+                    || 'reads), then alter table %1$s alter column %2$I type %3$s using %2$I::%3$s%4$s (a parent''s with the parent mapping''s column, then EnableScopeParents again), '
                     || 'the entity''s property with it.', v_table, '{column}',
                     case when v_number then 'bigint' else 'text' end,
                     case when v_number then ' where every value is a whole number in its range (text, one spelling per owner, otherwise)' else ' in one spelling per owner' end);

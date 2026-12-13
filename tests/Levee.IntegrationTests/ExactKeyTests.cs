@@ -298,26 +298,19 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
     }
 
     /// <summary>
-    /// A numeric key column under 0.14.0's policy, its owners fractional, and a parent's: the start names the migration with the
-    /// type each moves to, its condition beside it, since a cast to bigint would take 1.1 and 1.2 as one owner, and a parent's
-    /// is the mapping's.
+    /// A numeric key column under 0.14.0's policy, its owners fractional: the start names the migration with the type it moves
+    /// to and its condition beside it, since a cast to bigint would take 1.1 and 1.2 as one owner.
     /// </summary>
-    [Theory]
-    [InlineData("scope")]
-    [InlineData("parent")]
-    public async Task A_key_column_of_no_keys_type_is_named_at_start_with_the_type_that_keeps_its_owners_apart(string isolation)
+    [Fact]
+    public async Task A_key_column_of_no_keys_type_is_named_at_start_with_the_type_that_keeps_its_owners_apart()
     {
         var db = await DatabaseAsync();
-        var (name, key, command, installer) = isolation == "parent"
-            ? ("levee_parent_read", "nullif((select levee_parent()), '')", "for select", "EnableScopeParentIsolation")
-            : ("levee_scope", "nullif(levee_scope(), '')", "", "EnableScopeIsolation");
-        var check = isolation == "parent" ? "" : $" with check (levee_platform() or owner = {key}::numeric)";
-        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+        await PostgresFixture.ExecuteOnAsync(db.Owner, """
             create table weighed (id uuid primary key, owner numeric not null);
             alter table weighed enable row level security;
             alter table weighed force row level security;
-            create policy {name} on weighed {command} using (levee_platform() or owner = {key}::numeric){check};
-            {(isolation == "parent" ? "create policy levee_parent_write on weighed for all using (levee_platform()) with check (levee_platform());" : "")}
+            create policy levee_scope on weighed using (levee_platform() or owner = nullif(levee_scope(), '')::numeric)
+              with check (levee_platform() or owner = nullif(levee_scope(), '')::numeric);
             grant select, insert, update, delete on weighed to app;
             select set_config('levee.platform', 'on', true);
             insert into weighed values (gen_random_uuid(), 1.1), (gen_random_uuid(), 1.2);
@@ -325,13 +318,57 @@ public sealed class ExactKeyTests(PostgresFixture postgres) : IClassFixture<Post
 
         var named = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed by a column whose text isn't one spelling", StringComparison.Ordinal));
 
-        Assert.Contains(isolation == "parent"
-            ? $"weighed.owner numeric ({name}): drop policy {name} on weighed; alter table weighed alter column owner type <the parent mapping column's type> "
-              + $"using owner::<the parent mapping column's type>; migrationBuilder.{installer}(\"weighed\", \"owner\")"
-            : $"weighed.owner numeric ({name}): drop policy {name} on weighed; alter table weighed alter column owner type bigint using owner::bigint where "
-              + $"every value is a whole number in its range (else text, one spelling per owner); migrationBuilder.{installer}(\"weighed\", \"owner\")",
-            named, StringComparison.Ordinal);
+        Assert.Contains("weighed.owner numeric (levee_scope): drop policy levee_scope on weighed; alter table weighed alter column owner type bigint using "
+            + "owner::bigint where every value is a whole number in its range (else text, one spelling per owner); "
+            + "migrationBuilder.EnableScopeIsolation(\"weighed\", \"owner\")", named, StringComparison.Ordinal);
         Assert.DoesNotContain(await ProblemsAsync(db), p => p.Contains("doesn't compare its key exactly", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A parent's rows keyed by a numeric column, and the parent mapping's column numeric with it, as 0.14.0 held them to one
+    /// type: the start names the migration that moves both, and following it starts clean, each parent's rows read by its
+    /// partitions alone.
+    /// </summary>
+    [Fact]
+    public async Task A_parents_key_column_of_no_keys_type_moves_with_its_mapping_as_the_start_says()
+    {
+        var db = await DatabaseAsync();
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            create table weighed_projects (id text primary key, org text not null);
+            {LeveeSchema.Shared("weighed_projects")}
+            {LeveeSchema.ScopeParents("weighed_projects", "id", "org")}
+            alter table weighed_projects alter column org type numeric using org::numeric;
+            create table weighed_members (id uuid primary key, org numeric not null, email text not null);
+            alter table weighed_members enable row level security;
+            alter table weighed_members force row level security;
+            create policy levee_parent_read on weighed_members for select using (levee_platform() or org = nullif((select levee_parent()), '')::numeric);
+            create policy levee_parent_write on weighed_members for all using (levee_platform()) with check (levee_platform());
+            grant select on weighed_projects to app;
+            grant select, insert, update, delete on weighed_members to app;
+            select set_config('levee.platform', 'on', true);
+            insert into weighed_projects values ('rocket', 1), ('comet', 2);
+            insert into weighed_members values (gen_random_uuid(), 1, 'ada@one.test'), (gen_random_uuid(), 2, 'zed@two.test');
+            """);
+
+        var named = Assert.Single(await ProblemsAsync(db), p => p.Contains("is keyed by a column whose text isn't one spelling", StringComparison.Ordinal));
+
+        Assert.Contains("weighed_members.org numeric (levee_parent_read): drop policy levee_parent_read on weighed_members; alter table weighed_members "
+            + "alter column org type bigint using org::bigint where every value is a whole number in its range (else text, one spelling per owner), and the "
+            + "parent mapping's parent column, where one is declared, to the same type; migrationBuilder.EnableScopeParentIsolation(\"weighed_members\", \"org\"), "
+            + "then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\") again", named, StringComparison.Ordinal);
+
+        await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
+            drop policy levee_parent_read on weighed_members;
+            alter table weighed_members alter column org type bigint using org::bigint;
+            alter table weighed_projects alter column org type bigint using org::bigint;
+            {LeveeSchema.ParentIsolation("weighed_members", "org")}
+            {LeveeSchema.ScopeParents("weighed_projects", "id", "org")}
+            {LeveeSchema.Grants("app")}
+            """);
+
+        Assert.Empty(await ProblemsAsync(db));
+        Assert.Equal("ada@one.test", (await AsAppAsync(db, "rocket", "select string_agg(email, ',') from weighed_members")).Answer);
+        Assert.Equal("zed@two.test", (await AsAppAsync(db, "comet", "select string_agg(email, ',') from weighed_members")).Answer);
     }
 
     /// <summary>

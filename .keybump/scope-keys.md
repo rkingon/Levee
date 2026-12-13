@@ -15,7 +15,8 @@ bump: minor
   hand, or changed since) is named at start, and the installer again in a migration takes its place. One keyed by a column
   of no key's type (a `numeric`, a `citext`) is left as it was, and named at start with the migration that moves it: its
   policy dropped, the column altered to a key's type that keeps each owner one value (`bigint` where every value is a
-  whole number, `text` in one spelling per owner otherwise, a parent's the mapping column's type), then the installer.
+  whole number, `text` in one spelling per owner otherwise; a parent's with the parent mapping's column, then
+  `EnableScopeParents` again), then the installer.
 - **Every key is compared exactly, as its column's own text:** an app that keyed a uuid table by a Guid spelled upper
   case or in braces, an integer's by `01`, or text under a case-insensitive collation by another case, now reads and
   writes none of those rows. A key is the column's spelling: `Guid.ToString()`, an integer's digits, text as stored.

@@ -198,8 +198,8 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
   installer again in a migration takes its place (each one drops Levee's own policies on the table first). One keyed by a
   column of no key's type is left too, and named with the migration that moves the column: its policy dropped (Postgres
   alters no column a policy reads), the column altered to a key's type that keeps each owner one value in one spelling
-  (`bigint` where every value is a whole number in its range, `text` in one spelling per owner otherwise, a parent's the
-  mapping column's type), then the installer. Until the owner upgrades, a Host doesn't start, and one reaching a policy
+  (`bigint` where every value is a whole number in its range, `text` in one spelling per owner otherwise; a parent's with
+  the parent mapping's column, then `EnableScopeParents` again), then the installer. Until the owner upgrades, a Host doesn't start, and one reaching a policy
   that compares its key through a cast or its column's collation, or a partition's or parent's write policy without its
   read, doesn't either. The old release's processes are stopped before the upgrade runs
   ([From 0.14 to 0.15](deploying.md#from-014-to-015)).

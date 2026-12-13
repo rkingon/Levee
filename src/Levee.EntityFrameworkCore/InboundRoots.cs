@@ -595,12 +595,16 @@ internal static class InboundRootIsolation
             "levee_parent_read" when Was(Parent, "r") => "EnableScopeParentIsolation",
             _ => null,
         };
-        // A type that keeps each owner one value: a parent's is the mapping's, and a number only a whole one's.
-        var (to, where) = p.Name == "levee_parent_read" ? ("<the parent mapping column's type>", "")
-            : p.Numbers[0] ? ("bigint", " where every value is a whole number in its range (else text, one spelling per owner)")
+        // A type that keeps each owner one value: bigint only where a number is a whole one.
+        var (to, where) = p.Numbers[0] ? ("bigint", " where every value is a whole number in its range (else text, one spelling per owner)")
             : ("text", " in one spelling per owner");
+        // A parent's column has its mapping's type, so neither moves alone, and the mapping is made again in the type both moved to.
+        var parent = p.Name == "levee_parent_read";
         return $"{table}.{p.Columns[0]} {p.Types[0]} ({p.Name}): drop policy {p.Name} on {relation}; alter table {relation} alter column {p.Printed[0]} type {to} "
-            + $"using {p.Printed[0]}::{to}{where}; " + (installer is null ? "the installer it was isolated with" : $"migrationBuilder.{installer}(\"{table}\", \"{p.Columns[0]}\"{named})");
+            + $"using {p.Printed[0]}::{to}{where}"
+            + (parent ? ", and the parent mapping's parent column, where one is declared, to the same type" : "") + "; "
+            + (installer is null ? "the installer it was isolated with" : $"migrationBuilder.{installer}(\"{table}\", \"{p.Columns[0]}\"{named})")
+            + (parent ? $", then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\"{named}) again" : "");
     }
 
     private static async Task<(string? Problem, List<Policy> Policies, long Platform, long Scope, long Parent)> ReadAsync(DbContext db, string relation, CancellationToken ct,
