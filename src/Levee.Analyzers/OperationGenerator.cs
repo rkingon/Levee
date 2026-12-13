@@ -70,6 +70,17 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             _ => [],
         };
         var setups = Setups(own, role, context);
+        // What the pipeline asks of a module, composed with it as its handlers are: its grants beside the handlers they answer
+        // for, its start checks beside what they check.
+        var grants = role == Role.Application ? own.Where(t => Asked(t, "Levee.IAccessGrants")).ToList() : [];
+        var checks = role is Role.Application or Role.Adapter ? own.Where(t => Asked(t, "Levee.IStartCheck")).ToList() : [];
+        foreach (var unnamed in grants.Concat(checks).Where(t => Uncomposable(t) is not null).Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default).ToList())
+        {
+            context.ReportDiagnostic(Diagnostic.Create(Descriptors.UnnamedPart, unnamed.Locations.FirstOrDefault() ?? Location.None, unnamed.ToDisplayString(),
+                Uncomposable(unnamed), unnamed.Name));
+            grants.Remove(unnamed);
+            checks.Remove(unnamed);
+        }
         // The composition root is the Composition project when there is one, which every Host shares; else the Host (or a test) itself.
         var referencedRoles = compilation.SourceModule.ReferencedAssemblySymbols.Select(Roles.Of).ToList();
         var composed = referencedRoles.Contains(Role.Composition);
@@ -78,7 +89,8 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         var settings = SettingsOf(own, role, composed, application, adapters, context);
         var credentials = CredentialsOf(own, context);
         var registration = "LeveeRegistration_" + Identifier(compilation.AssemblyName ?? "App");
-        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0;
+        var registers = handlers.Count > 0 || adapters.Count > 0 || processes.Count > 0 || helpers.Count > 0 || setups.Count > 0 || settings.Count > 0
+            || grants.Count > 0 || checks.Count > 0;
         var refusals = Refusals(own, context);
         var words = OwnWords(context, compilation, operations);
         var events = ProductEvents(own, role, compilation, context);
@@ -113,6 +125,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             source.AppendLine($"[assembly: global::Levee.LeveeEvent(typeof({declared.ToDisplayString(Global)}), {Literal(ContractShape.OfEvent(declared))})]");
         }
         PublishProcesses(source, processes, own, compilation);
+        PublishDeclarers(source, compilation, role);
         // A process's discard, declared on its input as a job's is on its operation: what its run is.
         foreach (var input in processes.Select(p => p.Input).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
             .Where(i => SymbolEqualityComparer.Default.Equals(i.ContainingAssembly, compilation.Assembly)))
@@ -180,6 +193,17 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
                 source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddScoped<"
                     + $"global::Levee.IProcess<{input.ToDisplayString(Global)}>, {process.ToDisplayString(Global)}>(services);");
             }
+            // Once per type, however many roots run this: a grant registered twice is refused at start as two answering its words.
+            foreach (var grant in grants)
+            {
+                source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddEnumerable(services, "
+                    + $"global::Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Singleton<global::Levee.IAccessGrants, {grant.ToDisplayString(Global)}>());");
+            }
+            foreach (var check in checks)
+            {
+                source.AppendLine("            global::Microsoft.Extensions.DependencyInjection.Extensions.ServiceCollectionDescriptorExtensions.TryAddEnumerable(services, "
+                    + $"global::Microsoft.Extensions.DependencyInjection.ServiceDescriptor.Scoped<global::Levee.IStartCheck, {check.ToDisplayString(Global)}>());");
+            }
             const string Di = "global::Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions";
             const string Resolve = "global::Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService";
             // One instance per adapter, however many ports it serves: its ports resolve to it, not to copies of it.
@@ -240,6 +264,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
             source.AppendLine("    }").AppendLine("}");
         }
         context.AddSource("Levee.Assembly.g.cs", source.ToString());
+        Modules(context, compilation, role, own, root: role == Role.Composition || (role is Role.Host or Role.Tool && !composed && application));
         PrintSettings(context, settings);
         PrintCredentials(context, credentials);
 
@@ -265,6 +290,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         {
             CatalogContracts(context, compilation, operations, words);
         }
+        CatalogWeb(context, compilation, role);
     }
 
     /// <summary>The codes this assembly's access policies and admissions declare they refuse with, each checked for shape.</summary>
@@ -371,7 +397,7 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         // Its own lines alone: a referenced project's line, copied in as text, would leave this assembly's metadata no trace of its owner.
         var publics = new HashSet<string>(operations.Where(o => !o.Internal).Select(o => o.Access), StringComparer.Ordinal);
         var lines = words.Where(w => publics.Contains(w.Word)).OrderBy(w => w.Word, StringComparer.Ordinal).ToList();
-        var ns = string.Join(".", (compilation.AssemblyName ?? "App").Split('.').Select(p => Identifier(p)).Select(p => char.IsDigit(p[0]) ? "_" + p : p));
+        var ns = ContractsNamespace(compilation.AssemblyName ?? "App");
         var source = new StringBuilder()
             .AppendLine("// <auto-generated/>")
             .AppendLine("#nullable enable")
@@ -391,6 +417,10 @@ public sealed partial class OperationGenerator : IIncrementalGenerator
         source.AppendLine(lines.Count == 0 ? "        });" : $"        }}, words: {WordsArgument(lines)});").AppendLine("    }").AppendLine("}");
         context.AddSource("Levee.Contracts.g.cs", source.ToString());
     }
+
+    /// <summary>Where a Contracts project's generated <c>LeveeCatalog</c> is: its assembly's name, made a namespace.</summary>
+    private static string ContractsNamespace(string assembly) =>
+        string.Join(".", assembly.Split('.').Select(p => Identifier(p)).Select(p => char.IsDigit(p[0]) ? "_" + p : p));
 
     /// <summary>The operation <paramref name="type"/> declares, or null. With a context, reports what's malformed about it.</summary>
     /// <param name="compilation">The compilation declaring <paramref name="type"/>, whose source its contract's shape is judged from; null

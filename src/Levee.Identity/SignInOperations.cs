@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Levee.Identity;
 
@@ -108,9 +109,9 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 /// The operations sign-in sends, held as the Host starts: each in the catalog, the platform's own, handled, of the scope it's
 /// sent in; a code's send never carrying the code where the audit keeps it whole.
 /// </summary>
-internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IAuthenticationSchemeProvider schemes) : IHostedService
+internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvider services, IOptions<AuthenticationOptions> authentication) : IHostedService
 {
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public Task StartAsync(CancellationToken cancellationToken)
     {
         if (methods.SecondFactor && !methods.Codes)
         {
@@ -125,7 +126,9 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         {
             throw new InvalidOperationException(SignInChecks.LifetimeTooShort.Format(lifetime, keyed, SignInCaller.ShortestLifetime));
         }
-        if (methods.ExternalDeclared && !(await schemes.GetAllSchemesAsync()).Any(s => !string.IsNullOrEmpty(s.DisplayName)))
+        // The composition's own schemes, never a registry the app could add to: the start sends none of the app's reads.
+        var offered = authentication.Value.Schemes.Where(s => !string.IsNullOrEmpty(s.DisplayName)).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
+        if (methods.ExternalDeclared && methods.Source is null && offered.Count == 0)
         {
             throw new InvalidOperationException(SignInChecks.ExternalWithoutScheme.Format());
         }
@@ -138,10 +141,14 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
         }
         foreach (var scheme in methods.Vouches.Keys)
         {
-            if (!methods.ExternalDeclared || await schemes.GetSchemeAsync(scheme) is not { DisplayName.Length: > 0 })
+            if (!methods.ExternalDeclared || !offered.Contains(scheme))
             {
                 throw new InvalidOperationException(SignInChecks.VouchUnoffered.Format(scheme));
             }
+        }
+        if (methods.SuppliedVouches is not null && methods.Source is null)
+        {
+            throw new InvalidOperationException(SignInChecks.VouchUnsupplied.Format());
         }
         var catalog = services.GetService<OperationCatalog>();
         var known = services.GetService<IServiceProviderIsService>();
@@ -157,9 +164,52 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
                 throw new InvalidOperationException(SignInChecks.CodeUnsealed.Format(delivery.Operation.Name, channel, why));
             }
         }
+        if (methods.Source is { } source)
+        {
+            if (methods.Localhost && services.GetService<IHostEnvironment>() is { } environment && !environment.IsDevelopment())
+            {
+                throw new InvalidOperationException(SignInChecks.LocalhostOutsideDevelopment.Format(environment.EnvironmentName));
+            }
+            // Asked wherever a scheme is needed, so a kept answer would outlive a provider withdrawn or replaced.
+            Held(catalog, known, source.Operation, "o.SignIn.ExternalLogins", "an internal read, never [Cached]: of no one's scope, Unscoped = true, or an IScopedOperation in the scope its name says",
+                d => !d.Platform && !d.CallerScoped && d.ReadOnly && d.Cached is null, source.Answer);
+            if (source.Listed is { } listed)
+            {
+                Held(catalog, known, listed, "o.SignIn.ExternalLogins", "an internal read of no one's scope, Unscoped = true, never [Cached]",
+                    d => d.Unscoped && !d.Platform && d.ReadOnly && d.Cached is null, typeof(IReadOnlyList<string>));
+            }
+        }
+        if (methods.Router is { } router)
+        {
+            if (!methods.ExternalDeclared || !methods.Codes)
+            {
+                throw new InvalidOperationException(SignInChecks.RouteWithoutWay.Format(router.Operation.Name));
+            }
+            // Asked at every code issued and redeemed, so a kept answer would outlive a route taken or withdrawn; of no one's
+            // scope or every one's, since an address names no tenant until its route does.
+            Held(catalog, known, router.Operation, "o.SignIn.RoutesAddresses", "an internal read of no one's scope or every one's, Unscoped = true or Platform = true, never [Cached]",
+                d => (d.Unscoped || d.Platform) && d.ReadOnly && d.Cached is null, typeof(string));
+        }
+        if (methods.SuppliedVouches is { } vouch)
+        {
+            // Asked each time an address is read, so a kept answer would outlive a domain's trust withdrawn; and sent by the
+            // system, which holds no parent's level.
+            Held(catalog, known, vouch.Operation, "o.SignIn.EmailVouchedBy", "an internal read, never [Cached]: of no one's scope, Unscoped = true, or an IScopedOperation in the scope its scheme says",
+                d => !d.Platform && !d.CallerScoped && d.Level == ScopeLevel.Partition && d.ReadOnly && d.Cached is null, typeof(bool));
+        }
         if (methods.Guest is { } promoter)
         {
             Held(catalog, known, promoter.Operation, "o.SignIn.Guests", "an internal, idempotent write in the guest's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
+                d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
+        }
+        if (methods.Provisioning is { } provisioner)
+        {
+            // Only a supplied scheme is bound to a partition.
+            if (methods.Source is null)
+            {
+                throw new InvalidOperationException(SignInChecks.ProvisionsUnsupplied.Format());
+            }
+            Held(catalog, known, provisioner.Operation, "o.SignIn.Provisions", "an internal, idempotent write in the scheme's partition, an IScopedOperation with Effects = Effects.Write, Idempotency = Idempotency.Idempotent",
                 d => !d.Platform && !d.Unscoped && !d.CallerScoped && d.Effects.HasFlag(Effects.Write) && d.Idempotency == Idempotency.Idempotent);
         }
         if (methods.Decider is { } decider)
@@ -186,6 +236,7 @@ internal sealed class SignInMethodsAtStart(SignInMethods methods, IServiceProvid
             Held(catalog, known, parents.Operation, "AdmitsParentClients", "an internal read at the parent's level, an IParentScopedOperation with Level = ScopeLevel.Parent, never [Cached]",
                 d => d.Level == ScopeLevel.Parent && d.ReadOnly && d.Cached is null, typeof(bool));
         }
+        return Task.CompletedTask;
     }
 
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
@@ -237,9 +288,20 @@ internal static class SignInChecks
         "AddLeveeIdentity declares guests and no way for one to verify who it is, so none could become a member. "
         + "Fix: declare passkeys or a code alongside them, o.SignIn.Passkeys().Guests(promotion => new <YourKeepGuestWork>(promotion.Partition, promotion.Member)).");
 
+    public static readonly StartupCheck LocalhostOutsideDevelopment = new(Area,
+        "AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is {0}: a tenant's provider "
+        + "reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).");
+
     public static readonly StartupCheck ExternalWithoutScheme = new(Area,
         "AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. "
-        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.");
+        + "Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); "
+        + "or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.");
+
+    public static readonly StartupCheck ProvisionsUnsupplied = new(Area,
+        "AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. "
+        + "Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => "
+        + "new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); "
+        + "or take Provisions out.");
 
     public static readonly StartupCheck NormalizerReplaced = new(Area,
         "The Host replaces Identity's ILookupNormalizer with {0}, and an address's account is found, claimed and held unique by Identity's own normalized form, which the Tool's LeveeIdentitySetup.PersonAsync and every Host compare alike. "
@@ -249,6 +311,15 @@ internal static class SignInChecks
         "AddLeveeIdentity's o.SignIn.EmailVouchedBy(\"{0}\", ...) names no external login the sign-in page offers, so none would ever vouch for an address. "
         + "Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy(\"{0}\", <YourVouchedEmail>) with "
         + "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(\"{0}\", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.");
+
+    public static readonly StartupCheck RouteWithoutWay = new(Area,
+        "AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by {0}, and the Host declares no code to send it or no external login to route it to, so it would route nothing. "
+        + "Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new {0}(address)); or take RoutesAddresses out.");
+
+    public static readonly StartupCheck VouchUnsupplied = new(Area,
+        "AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. "
+        + "Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); "
+        + "or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy(\"<YourScheme>\", <YourVouchedEmail>).");
 
     public static readonly StartupCheck LifetimeTooShort = new(Area,
         "IdempotencyKeyLifetime is {0}, and {1} sends the app's operation under a key that sign-in's sweep sends again, every ten minutes, "

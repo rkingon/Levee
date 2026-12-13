@@ -81,7 +81,9 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
             if (theirs != Role.None)
             {
                 // A Tool reaches a Projection or a Client through the Composition that maps them; what it names of theirs is held instead.
-                if (!Roles.MayReference(role, theirs) && !(role == Role.Tool && Roles.ToolMayCarry(theirs)))
+                // An Adapter references a module's Adapters for the model its context maps; what it names of them is held instead.
+                if (!Roles.MayReference(role, theirs) && !(role == Role.Tool && Roles.ToolMayCarry(theirs))
+                    && !(role == Role.Adapter && theirs == Role.Adapter && ModuleModels.Published(assembly, ModuleModels.ModelAttribute).Any()))
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Descriptors.RoleReference, Location.None, role, assembly.Name, theirs, Roles.MayReferenceOf(role)));
                 }
@@ -105,12 +107,12 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
             }
             if (web && assembly.Name is "Levee.AspNetCore" or "Levee.Mcp")
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebHosts, Location.None, assembly.Name));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebHosts, Location.None, assembly.Name, Descriptors.WebClientRegistration(context.Compilation)));
                 continue;
             }
             if (web && ReachesData(assembly.Name))
             {
-                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name));
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.WebData, Location.None, assembly.Name, Descriptors.WebClientRegistration(context.Compilation)));
                 continue;
             }
             if (web && Retries.Any(r => assembly.Name == r || assembly.Name.StartsWith(r + ".", StringComparison.Ordinal)) && !allowed.Any(a => Matches(a, assembly.Name)))

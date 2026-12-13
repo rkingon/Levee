@@ -27,6 +27,18 @@ internal enum ClaimOutcome
 /// <summary>What claiming an address came to, and the account it names (<see cref="ClaimOutcome.Made"/>, <see cref="ClaimOutcome.Held"/>).</summary>
 internal sealed record Claimed(ClaimOutcome Outcome, IdentityUser? User = null);
 
+/// <summary>Whether an account's external login signs it in now (<see cref="Accounts.StandingAsync"/>).</summary>
+internal enum LoginStanding
+{
+    WayIn,
+
+    /// <summary>Its scheme isn't offered now: withdrawn, or answered by another provider than the one its logins are.</summary>
+    Unoffered,
+
+    /// <summary>Its provisioning hasn't committed: waiting, or refused by the app's judgment of its sign-in.</summary>
+    Unadmitted,
+}
+
 /// <summary>What a sign-in came to.</summary>
 internal enum SignedIn
 {
@@ -38,6 +50,15 @@ internal enum SignedIn
 
     /// <summary>The guest's work didn't move to the member, so no one was signed in: the page says so, and asks again.</summary>
     Unpromoted,
+
+    /// <summary>
+    /// The app's provisioning of the login that proved it wasn't sent, or didn't commit, so no one was signed in: the login
+    /// is the account's, and its next sign-in, or the sweep, sends it again.
+    /// </summary>
+    Unprovisioned,
+
+    /// <summary>The app's provisioning refused the login's sign-in (an address outside its tenant's domains): no one was signed in.</summary>
+    Unadmitted,
 
     /// <summary>
     /// Unpromoted, and never will be by this attempt: another's decided the guest, or it's gone. What this attempt attached is
@@ -53,7 +74,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, IAuthenticationSchemeProvider schemes, LoginEvidence evidence)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -117,7 +138,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// person, takes a login this browser chose to link (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
     public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, CancellationToken ct,
-        bool existing = false, string? login = null)
+        bool existing = false, string? login = null, UserLoginInfo? provisions = null)
     {
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
         {
@@ -133,6 +154,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             {
                 return SignedIn.Unpromoted;
             }
+        }
+        if (provisions is not null && await provisionings.SendAsync(user.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
+        {
+            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var signedIn = await CookieAsync(http, user, method, login: login);
         if (existing && PendingLogin.Read(http) is { Subject: null } pending && await EstablishedAsync(user, ct))
@@ -167,7 +192,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// after the app's operation commits, under the reservation the decision holds.
     /// </summary>
     public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct, string? keeps = null,
-        string? login = null)
+        string? login = null, UserLoginInfo? provisions = null)
     {
         PendingLogin.End(http);
         if (await guests.DecideAsync(guest.Id, guest.Id, proof, ct, keeps) is not { } decided)
@@ -188,6 +213,11 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         if (!await FinishAsync(decided, guest, ct))
         {
             return SignedIn.Unpromoted;
+        }
+        // After the promotion: a guest's credential is its own only once no other attempt can take it.
+        if (provisions is not null && await provisionings.SendAsync(guest.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
+        {
+            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var promoted = await users.FindByIdAsync(guest.Id) ?? guest;
         await CookieAsync(http, promoted, method, login: login);
@@ -346,8 +376,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Takes <paramref name="way"/> off <paramref name="user"/> unless it's the last way in that still works (a declared method,
-    /// a scheme still added, a password a declared second factor can follow): the count and the removal under one lock per
-    /// account, so two pages removing the last two at once leave one. False when it stays.
+    /// a scheme still offered whose login's provisioning isn't waiting, a confirmed address no provider is routed for, a
+    /// password a declared second factor can follow):
+    /// the count and the removal under one lock per account, so two pages removing the last two at once leave one. False when
+    /// it stays.
     /// </summary>
     public async Task<bool> RemoveAsync(IdentityUser user, Way way, CancellationToken ct)
     {
@@ -360,11 +392,25 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         var passkeys = methods.PasskeysDeclared
             ? (await users.GetPasskeysAsync(current)).Count(p => way is not Way.Passkey removed || !p.CredentialId.AsSpan().SequenceEqual(removed.CredentialId))
             : 0;
-        var added = (await schemes.GetAllSchemesAsync()).Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
-        var logins = methods.ExternalDeclared
-            ? (await users.GetLoginsAsync(current)).Count(l => added.Contains(l.LoginProvider) && (way is not Way.External gone || (l.LoginProvider, l.ProviderKey) != (gone.Provider, gone.Key)))
-            : 0;
-        var addressed = methods.Email is not null && current.EmailConfirmed || methods.Sms is not null && current.PhoneNumberConfirmed;
+        var logins = 0;
+        if (methods.ExternalDeclared)
+        {
+            // Resolved under the lock, as the rest is counted: a provider withdrawn while this waited is no way in, nor a
+            // login whose sign-in would wait on its provisioning.
+            foreach (var login in await users.GetLoginsAsync(current))
+            {
+                if ((way is not Way.External gone || (login.LoginProvider, login.ProviderKey) != (gone.Provider, gone.Key))
+                    && await StandingAsync(current.Id, login, ct) == LoginStanding.WayIn)
+                {
+                    logins++;
+                }
+            }
+        }
+        // A confirmed address is a way in only while its route answers none: one its provider holds is that provider's login.
+        var addressed = methods.Email is not null && current.EmailConfirmed && await routes.AskAsync(CodeChannel.Email, current.Email, ct) is AddressRoute.None
+            // A phone number held in another form than a code's is no code's way in: the code finds its account by that form.
+            || methods.Sms is not null && current.PhoneNumberConfirmed && Addresses.Normalize(CodeChannel.Sms, current.PhoneNumber) == current.PhoneNumber
+                && await routes.AskAsync(CodeChannel.Sms, current.PhoneNumber, ct) is AddressRoute.None;
         var password = methods.PasswordsDeclared && await users.HasPasswordAsync(current) && (!methods.SecondFactor || addressed);
         if (passkeys + logins == 0 && !addressed && !password)
         {
@@ -385,17 +431,39 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>
-    /// <paramref name="login"/> added to <paramref name="user"/> with the provider's <paramref name="answer"/> it came with,
-    /// both or neither; false when the login is another account's.
+    /// Whether <paramref name="login"/> signs <paramref name="subject"/> in now: its scheme still offered, and nothing of its
+    /// provisioning waiting. What <see cref="RemoveAsync"/> counts, and what the Logins page shows beside each login.
     /// </summary>
-    public async Task<bool> AttachAsync(IdentityUser user, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct)
+    public async Task<LoginStanding> StandingAsync(string subject, UserLoginInfo login, CancellationToken ct) =>
+        await schemes.FindAsync(login.LoginProvider, ct) is not { } scheme ? LoginStanding.Unoffered
+        : await provisionings.SatisfiedAsync(subject, scheme, login.ProviderKey, ct) ? LoginStanding.WayIn
+        : LoginStanding.Unadmitted;
+
+    /// <summary>
+    /// <paramref name="login"/> of <paramref name="scheme"/> added to <paramref name="user"/> with the provider's
+    /// <paramref name="answer"/> it came with, and for a scheme the app provisions, its provisioning waiting with what the
+    /// provider said (<paramref name="said"/>, which such a scheme's attachment has unless the account's login was recorded
+    /// before) and the email it said (<paramref name="address"/>): all or none. False when the login is another account's, or
+    /// its scheme's name another provider's.
+    /// </summary>
+    public async Task<bool> AttachAsync(IdentityUser user, OfferedScheme scheme, UserLoginInfo login, LoginAnswer? answer, CancellationToken ct, string? said = null,
+        string? address = null)
     {
+        var provisioned = provisionings.Provisioned(scheme);
+        if (provisioned && said is null && !await provisionings.RecordedAsync(user.Id, scheme.Name, login.ProviderKey, ct))
+        {
+            throw new InvalidOperationException($"{scheme.Name} is provisioned, and its login was attached with nothing the provider said to provision it with.");
+        }
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        if (!(await users.AddLoginAsync(user, login)).Succeeded)
+        if (!await schemes.HoldAsync(scheme, login.ProviderKey, ct) || !(await users.AddLoginAsync(user, login)).Succeeded)
         {
             return false;
         }
         await evidence.AttachedAsync(user.Id, login, answer, ct);
+        if (provisioned)
+        {
+            await provisionings.HoldAsync(user.Id, scheme, login.ProviderKey, said, address, ct);
+        }
         await transaction.CommitAsync(ct);
         return true;
     }

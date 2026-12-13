@@ -40,15 +40,15 @@ internal static class Cli
 
     public static IReadOnlyList<Command> Commands { get; } =
     [
-        new(["dotnet levee brief"],
-            "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself.",
-            Done((_, _, output) => Brief.Run(output))),
+        new(["dotnet levee brief [HOST] [--no-build]"],
+            "What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself. Inside an app, the app's own shapes beside Levee's: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.",
+            Coded(async (a, directory, output, ct) => { await Brief.RunAsync(a, directory, output, ct); return 0; })),
         new(["dotnet levee docs [PAGE[#HEADING]]..."],
             "Every guide and reference page, as markdown, from the tool itself: with no page, each page and its sections; a page whole, or one section and what's under it, by its heading or anchor, read as a link in a page names it (jobs.md#steps). The API page (docs api) is every public signature.",
             Done((a, _, output) => Docs.Run(a, output))),
         new(["dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [--tool] [--web NAME]... [--output DIR]",
              "                       [--package-source SOURCE] [--no-build] [--ask | --defaults]"],
-            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
+            "An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). Its Host maps /health/live and /health/ready, for the orchestrator's probes. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.",
             (a, call) => NewApp.RunAsync(a, call.Directory, call.Output, call.Error, call.Terminal, call.Cancelled)),
         new(["dotnet levee generate web <Name> [--public]"],
             "A web of the app, src/<App>.<Name>: a process serving pages that reaches the platform only through Levee.Client (its catalog, and a DelegatingHandler forwarding the token the caller's sign-in saved, when they signed in, Development's sign-in at /_levee/sign-in until the app's own, its fields (sub and tenant) the claims the Host's Authentication reads; --public, none, for a site with no sign-in), Levee.Web, its Vite project with an element, a page sending health.ping, a form answering a 422, and a test of its pages against a stubbed platform; a live page is generate live's. The first web also writes src/<App>.Web, what the app's webs share: the theme, the handler forwarding credentials, the page-wide elements, and elements more than one web shows. Each web's ui/ joins the app's pnpm workspace (pnpm-workspace.yaml and package.json at its root, pinning pnpm), one install and one pnpm-lock.yaml for every web. Refuses a name that's taken, writing nothing.",

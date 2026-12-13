@@ -65,7 +65,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.PortPlacement, Descriptors.AdapterPlacement, Descriptors.CoreIo, Descriptors.CoreIoPort, Descriptors.CoreIoProcess, Descriptors.WebIo,
-            Descriptors.HostReach, Descriptors.CompositionSurface, Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses);
+            Descriptors.HostReach, Descriptors.CompositionSurface, Descriptors.CompositionDrives, Descriptors.ApplicationExposed, Descriptors.ToolUses, Descriptors.ModuleNamed);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -90,6 +90,16 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                 }
             }, SymbolKind.NamedType);
             var io = Roles.IsInner(role) || role == Role.Web;
+            if (role == Role.Adapter)
+            {
+                start.RegisterSyntaxNodeAction(c =>
+                {
+                    if (!Known.IsLeveeGenerated(c.Node.SyntaxTree))
+                    {
+                        OnModuleNamed(c, RoleOf);
+                    }
+                }, SyntaxKind.IdentifierName, SyntaxKind.GenericName);
+            }
             if (io || Roles.Drives(role))
             {
                 start.RegisterSyntaxNodeAction(c =>
@@ -110,7 +120,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                     if (method.GetDllImportData() is not null
                         || method.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "System.Runtime.InteropServices.LibraryImportAttribute"))
                     {
-                        c.ReportDiagnostic(IoIn(role, method.Locations.FirstOrDefault(), $"{method.Name} (native code)"));
+                        c.ReportDiagnostic(IoIn(role, c.Compilation, method.Locations.FirstOrDefault(), $"{method.Name} (native code)"));
                     }
                 }, SymbolKind.Method);
             }
@@ -188,6 +198,18 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         }
     }
 
+    /// <summary>What an Adapter names of a module's Adapters, which it references only for its context to map the module's model.</summary>
+    private static void OnModuleNamed(SyntaxNodeAnalysisContext context, Func<IAssemblySymbol, Role> roleOf)
+    {
+        if (context.Node is IdentifierNameSyntax { IsVar: true } || context.Node.IsPartOfStructuredTrivia()
+            || context.SemanticModel.GetSymbolInfo(context.Node, context.CancellationToken).Symbol is not { } symbol || symbol is INamespaceSymbol
+            || symbol.ContainingAssembly is not { } from || SymbolEqualityComparer.Default.Equals(from, context.Compilation.Assembly) || roleOf(from) != Role.Adapter)
+        {
+            return;
+        }
+        context.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleNamed, context.Node.GetLocation(), symbol.Name, from.Name));
+    }
+
     private static void OnName(SyntaxNodeAnalysisContext context, Role role, Func<IAssemblySymbol, Role> roleOf)
     {
         // A doc comment's cref names a type without using it.
@@ -225,7 +247,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         {
             if (!(role == Role.Web && KeyRing(symbol as INamedTypeSymbol ?? symbol.ContainingType, context.Node, context.SemanticModel, context.CancellationToken)))
             {
-                context.ReportDiagnostic(IoIn(role, context.Node.GetLocation(), io));
+                context.ReportDiagnostic(IoIn(role, context.SemanticModel.Compilation, context.Node.GetLocation(), io));
             }
         }
         // A web can't run the dispatcher or the queue: their unit of work is Levee.EntityFrameworkCore's, which it may not reference.
@@ -453,8 +475,8 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
         return false;
     }
 
-    private static Diagnostic IoIn(Role role, Location? location, string io) =>
-        role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, io) : Diagnostic.Create(Descriptors.CoreIo, location, io, role);
+    private static Diagnostic IoIn(Role role, Compilation compilation, Location? location, string io) =>
+        role == Role.Web ? Diagnostic.Create(Descriptors.WebIo, location, io, Descriptors.WebClientRegistration(compilation)) : Diagnostic.Create(Descriptors.CoreIo, location, io, role);
 
     /// <summary>
     /// The I/O a name reaches: a type that does it, or one of Environment's process-level members. A web is a process, so its
@@ -513,7 +535,7 @@ public sealed class HexagonAnalyzer : DiagnosticAnalyzer
                 && arguments.FirstOrDefault()?.Parameter?.Type.SpecialType == SpecialType.System_String);
         if (io && !(role == Role.Web && KeyRing(owner, context.Operation.Syntax, context.Operation.SemanticModel!, context.CancellationToken)))
         {
-            context.ReportDiagnostic(IoIn(role, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}"));
+            context.ReportDiagnostic(IoIn(role, context.Compilation, context.Operation.Syntax.GetLocation(), $"{owner!.Name}.{member}"));
         }
     }
 

@@ -481,8 +481,9 @@ internal static partial class NewApp
 
                 **Before designing anything, run `dotnet levee brief`.** It prints each need an app meets (an edit two people
                 make, work after a commit, a nightly run, a live screen, ...) with the shape Levee has for it, how every app
-                holds together, and every rule the build holds, whose fix its message says. Before writing a need, read the section its entry names with
-                `dotnet levee docs <page>#<heading>`. Both are read from the pinned tool, so they're Levee {{version}}'s.
+                holds together, and every rule the build holds, whose fix its message says, and beside them this app's own shapes (a
+                `[Brief]` in its code, each marked with its project). Before writing a need, read the section its entry names: Levee's with
+                `dotnet levee docs <page>#<heading>`, read from the pinned tool, so Levee {{version}}'s; the app's, the file it names, from the app's root.
 
                 {{Brief.Unlisted}}
 
@@ -548,7 +549,11 @@ internal static partial class NewApp
                     /// <summary>Every aggregate root's version is Postgres's xmin, so overlapping edits of one aggregate can't both commit.</summary>
                     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
 
-                    protected override void OnModelCreating(ModelBuilder modelBuilder) => modelBuilder.AddLeveeAudit();
+                    protected override void OnModelCreating(ModelBuilder modelBuilder)
+                    {
+                        modelBuilder.AddLeveeAudit();
+                        modelBuilder.MapModules(); // so a module this project comes to reference is mapped with no edit here
+                    }
                 }
 
                 """,

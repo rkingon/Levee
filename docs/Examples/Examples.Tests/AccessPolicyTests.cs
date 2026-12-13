@@ -1,3 +1,4 @@
+using Examples.Application;
 using Examples.Composition;
 using Levee;
 using Levee.Testing;
@@ -32,5 +33,25 @@ public sealed class AccessPolicyTests
     {
         Assert.True(await Policy.ListsAsync(new AnonymousPrincipal(), Operation("anyone"), Ct));
         Assert.False(await Policy.ListsAsync(new AnonymousPrincipal(), Operation("member"), Ct));
+    }
+
+    [Fact]
+    public async Task What_a_module_granted_the_app_accepts_and_nothing_else_of_its_words()
+    {
+        var asked = AccessRequests.For("sso", new SystemPrincipal("examples.sso"), new WorkScope(null, ReadOnly: true) { Unscoped = true });
+
+        Assert.Null(await Policy.AuthorizeAsync(asked with { ModuleGranted = true }, Ct));
+        Assert.Equal("access.denied", (await Policy.AuthorizeAsync(asked, Ct))?.Code);
+    }
+
+    [Fact]
+    public async Task The_modules_grant_is_its_system_in_no_ones_scope()
+    {
+        var grants = new SingleSignOnGrants();
+        var system = new SystemPrincipal("examples.sso");
+
+        Assert.True(await grants.GrantsAsync(AccessRequests.For("sso", system, new WorkScope(null, ReadOnly: true) { Unscoped = true }), Ct));
+        Assert.False(await grants.GrantsAsync(AccessRequests.For("sso", system, new WorkScope("acme", ReadOnly: true)), Ct));
+        Assert.False(await grants.GrantsAsync(AccessRequests.For("sso", new SystemPrincipal("directory"), new WorkScope(null, ReadOnly: true) { Unscoped = true }), Ct));
     }
 }

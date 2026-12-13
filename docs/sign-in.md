@@ -260,7 +260,8 @@ Each method is declared where the Host composes sign-in, on `o.SignIn`, and noth
 - **`Passwords()`:** hashed by Identity, every wrong one counted towards lockout. `Passwords(secondFactor: true)` follows a
   correct password with a code to the account's own confirmed address, so a password is never the only factor. A
   forgotten password is a code's sign-in and a new password set within ten minutes of it: there's no reset link.
-- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page. A login signs into the account it was
+- **`ExternalLogins()`:** each scheme the Host adds, offered on the sign-in page; with a read of the app's,
+  `ExternalLogins(name => ..., answer => ...)`, also those it supplies as it runs ([below](#external-logins-the-app-supplies)). A login signs into the account it was
   linked to. One no account holds asks the person: new here (an account of its own), or an account they have, which they
   sign into as they always do and then confirm adding the login to. An address a provider names is never matched to an
   account, since only a code (or the Tool, [below](#a-persona-the-tool-makes)) confirms one; a provider the app trusts to
@@ -333,7 +334,629 @@ waits in a short-lived cookie of that browser, bound to the account and the sign
 that confirmation: on a shared browser whoever signs in next is asked, and their no, any other sign-in, or signing out ends
 it. Signed in within the last ten minutes, a person adds a login on the Logins page, the provider's answer bound to their
 account, and removes one there or a passkey on the Passkeys page, never the last way in that still works (a method still
-declared, a scheme still added). A guest manages neither: its credentials come from verifying.
+declared, a scheme still added, a login whose provisioning has committed). Beside a login that isn't a way in now, the
+Logins page says why: its provider isn't offered here now, or it's waiting to be admitted here
+([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)). A guest manages neither: its credentials come
+from verifying.
+
+## External logins the app supplies
+
+A scheme added at start is the composition's: one Google, one Microsoft. A tenant's own provider is the app's data, added
+and withdrawn as it runs, so the app supplies it: `ExternalLogins(name => ..., answer => ...)` names its internal read of
+one scheme by name, which Levee sends as the system wherever it needs that scheme (a sign-in's challenge and its
+callback, a login added on the Logins page or by linking, the check that an account keeps a way in), on whichever replica
+the request lands and after any restart, and never at start. The read answers the app's own record, or null for none, and
+the Host makes the `ExternalScheme` from it: an OpenID Connect provider (the authorization code flow, PKCE, the browser
+sent back to `/signin-external/<name>` under the Host's address, the redirect URI the tenant registers at its provider).
+
+<!-- snippet: supplied-scheme-read -->
+```csharp
+// A tenant's single sign-on provider, read by its scheme's name wherever Levee needs it: its challenge, its callback, a
+// login added, a way in counted. In the tenant's scope the name says, so a name saying another tenant reads nothing of
+// this one's; null when there's none, or it was withdrawn.
+[Operation("sign_on.provider", "sign-in", Summary = "Reads a tenant's single sign-on provider by its scheme's name.", Internal = true)]
+public sealed record ReadSignOnProvider(string Scheme) : IOperation<SignOnProvider?>, IScopedOperation
+{
+    // A name of no tenant's has no scope, which the dispatcher refuses.
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Scheme) ?? "";
+}
+
+// Confidential where the tenant entered its client secret, which stays sealed on the provider's row and is never answered.
+public sealed record SignOnProvider(string Scheme, string Organization, string Issuer, string ClientId, bool Confidential = false);
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-scheme-handler -->
+```csharp
+internal sealed class ReadSignOnProviderHandler(ITenantSignOns providers) : IOperationHandler<ReadSignOnProvider, SignOnProvider?>
+{
+    // Read in the tenant's scope the name says, by the row's id it says: a row another tenant keeps isn't there to find.
+    public async Task<Result<SignOnProvider?>> HandleAsync(ReadSignOnProvider operation, OperationContext context, CancellationToken ct) =>
+        Result<SignOnProvider?>.Success(SchemeName.ProviderOf(operation.Scheme) is { } id && await providers.FindAsync(id, ct) is { } provider
+            ? new SignOnProvider(provider.Scheme, provider.Tenant, provider.Issuer, provider.ClientId, provider.Client is not null)
+            : null);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-schemes -->
+```csharp
+// Each tenant's provider a scheme of its own, resolved by name through the app's read on any replica, after any
+// restart; listed on no page, so a person reaches theirs by an address at a domain their tenant verified, or by its
+// name. Its provider sends them back to /signin-external/<name>, the redirect URI the tenant registers there.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .ExternalLogins(name => new ReadSignOnProvider(name),
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+        {
+            Confidential = provider.Confidential,
+        })
+    .ReachesLocalhost(builder.Environment.IsDevelopment())
+    .RoutesAddresses(address => new RouteSignInAddress(address)));
+```
+<!-- end-snippet -->
+
+The Login and Logins pages list the schemes added at start, and beside them only the names a second read answers,
+`ExternalLogins(name => ..., answer => ..., () => new <YourListedSchemes>())`, each read again by name: a tenant's provider
+isn't offered to everyone. One that isn't listed is still reached by its name, a form posting it as `Provider` to the
+ExternalLogin page. Either read is internal, a read and never `[Cached]`, granted to the system principal `levee.identity`
+like the other reads sign-in sends.
+
+A tenant's own provider is the tenant's row, in a table isolated as each of the tenant's is, so its owner's write
+configures it. Its scheme is named by the tenant's partition and the row's id, `SchemeName.Of(tenant, provider)`
+(`<partition>.<provider>`), and the read above is scoped by the partition that name says (`SchemeName.PartitionOf`, an
+`IScopedOperation`), its handler finding the row by the id it says (`SchemeName.ProviderOf`). Levee sends the read held to
+that partition: one the app makes for any other scope (no one's, every one's, a parent's, another key) is refused before
+its handler runs, and the scheme isn't offered; a read its handler sends, or a stream it opens or reads, runs in that
+partition or in no one's scope, and any other is refused before it runs. Nothing it sends is answered from a `[Cached]`
+read's kept result, nor kept: a result kept without the hold may hold what the hold refuses. A name saying another
+tenant's partition beside this row's id is read in that tenant's scope, where the row isn't. A name of no partition
+(`acme-sso`, a Guid) is read as the app's operation says, in no one's scope for a provider every scope shares. The
+partition is lower-case letters, digits, `-` and `_`, at most 64 (`SchemeName.Of` throws for any other key, before the
+tenant's write keeps anything); a scheme answered `ProvisionedIn` another partition than its name's isn't offered, logged.
+
+A scheme's name is one provider's for good: a login is found by its scheme's name and the provider's subject, so a name
+another provider answered for would sign that provider's people into the first's accounts. The name is the provider row's
+own: its id (lower-case letters, digits, `-` and `_`, at most 64), or its tenant's partition and its id as `SchemeName.Of`
+writes them; a provider replaced, or one deleted and added again, takes a new one, and so does a provider renamed from one
+form to the other, its logins made again under the new name (added on the Logins page as any scheme's). Levee holds the dangerous half: the first login attached under a supplied name binds it to the issuer
+answered (`Authority`, exactly as its tokens name it), for good, in a table the identity role can add to and never change.
+A bound name the source answers with another issuer resolves to nothing: its challenge goes back to Login, its callback
+too, and its logins count as no way in. A token naming another issuer than the scheme's, or a callback for a challenge
+sent under another, signs no one in, and the page says the sign-in didn't finish. A name whose logins a scheme added at
+start made is never the source's, and a bound one is never again a scheme added at start's. A provider withdrawn between
+its callback and the person's choice (new here, or the account they confirm it on) attaches nothing.
+
+A tenant's provider vouches for the addresses at its tenant's domains where the app trusts it to
+([An invitation's first sign-in](#an-invitations-first-sign-in)).
+
+The prefix `/signin-external/` is Levee's: a name there that resolves to nothing goes back to Login, never to another
+handler. Where a source is declared, ASP.NET's scheme registry takes nothing as the app runs: a scheme added then would be
+one replica's until it restarts, so it's refused.
+
+Each supplied provider's discovery, keys and tokens are fetched as [a tenant's endpoint](connections.md#a-tenants-endpoint)
+is sent to: https alone, every address its host resolves to judged as each connection is made, and no proxy, cookie or
+redirect, so an authority (or an endpoint its discovery names) at a private address, the cloud's metadata or this machine
+is reached by nothing, and its challenge goes back to Login, logged. A provider run beside the app as it's developed is
+reached with `ReachesLocalhost(builder.Environment.IsDevelopment())`, at its own authority alone, and the Host refuses to
+start with it anywhere but Development. Whatever the app configures for every OpenID Connect handler (a backchannel, a
+metadata address, a configuration) reaches no supplied provider; its events do, wrapped in Levee's checks.
+
+### A scheme 0.13.1 added as the app ran
+
+Before 0.14 an app reached a tenant's provider by adding a scheme to ASP.NET's registry as it ran, which the pages no
+longer offer. Its logins are held under its name with no issuer bound to it, and a name a login holds with no binding is
+never the source's (whoever answers it now may be another provider), so supplying the old name signs no one in, logged.
+Its people keep their accounts in three steps:
+
+1. Add it at start, under the name its logins were made by, its tokens held to the issuer they were made at (checked to
+   be the provider that issued them) and its claims mapped as they were then, since a login is found by the key they
+   gave; called back where its provider has it registered, outside `/signin-external/`, which is Levee's once a source is
+   declared. The app's other sign-in methods stay as they were. These logins bind no issuer, so a provider that came to
+   name another would sign into the accounts they hold, and the issuer is held byte for byte twice: its discovery
+   document is refused unless it names that issuer, before any endpoint or key it names is used (OpenID Connect Discovery
+   4.3; the token endpoint is where the code and the client secret go), and a token by an `IssuerValidator`, since
+   `ValidIssuer` alone takes whatever issuer the discovery names. A refresh it refuses leaves the last document that held
+   in service.
+2. Supply the tenant's provider under a new name, its row's own id, registering `/signin-external/<name>` at the provider
+   and, for a confidential client, sealing its secret first ([Its client secret](#its-client-secret)). A person signed in
+   by the old adds it on the Logins page, whose Add takes any name the source resolves posted as `Provider` (a form of the
+   app's own, or the page's button where the source lists it).
+3. Take the old out once each of its people has signed in by the new: a login added waits on its provisioning, where the
+   scheme is provisioned, before it signs anyone in. The old's logins stay, held by no scheme and counted as no way in; a
+   person who never signed in by the new signs in by another way their account has.
+
+<!-- snippet: supplied-scheme-retiring -->
+```csharp
+// The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its discovery and tokens
+// held to the issuer they were made at and its claims mapped as they were then (a login is found by the key they
+// gave), called back outside /signin-external/ as its provider has it registered. Its people sign in as before while
+// each links the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+var issuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+        .ExternalLogins(name => new ReadSignOnProvider(name),
+            (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+            {
+                Confidential = provider.Confidential,
+            }))
+    .AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
+    {
+        oidc.Authority = issuer;
+        // Its logins bind no issuer, so a token is held to this one byte for byte: ValidIssuer alone also takes
+        // whatever issuer the provider's discovery names.
+        oidc.TokenValidationParameters.IssuerValidator = (named, _, _) => string.Equals(named, issuer, StringComparison.Ordinal)
+            ? named
+            : throw new SecurityTokenInvalidIssuerException($"The token's issuer {named} isn't {issuer}, the one its logins were made at.") { InvalidIssuer = named };
+        oidc.ClientId = builder.Configuration["RetiringSignOn:Acme:ClientId"];
+        oidc.ClientSecret = builder.Configuration["RetiringSignOn:Acme:ClientSecret"];
+        oidc.CallbackPath = "/signin-acme-sso";
+        oidc.ResponseType = "code";
+    });
+// Its discovery document held to that issuer too, before any endpoint or key it names is used: the token endpoint the
+// code and the client secret are sent to among them. After ASP.NET's own, which makes the backchannel it's read by.
+builder.Services.PostConfigure<OpenIdConnectOptions>("acme-sso", oidc => oidc.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+    oidc.MetadataAddress, new DiscoveryOf(issuer!), new HttpDocumentRetriever(oidc.Backchannel) { RequireHttps = oidc.RequireHttpsMetadata })
+{
+    RefreshInterval = oidc.RefreshInterval,
+    AutomaticRefreshInterval = oidc.AutomaticRefreshInterval,
+});
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-scheme-retiring-discovery -->
+```csharp
+// A provider's discovery document taken only from the issuer it names (OpenID Connect Discovery 4.3): one naming another is
+// refused before its keys are fetched, and a refresh refused leaves the last that held in service.
+internal sealed class DiscoveryOf(string issuer) : IConfigurationRetriever<OpenIdConnectConfiguration>
+{
+    public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(string address, IDocumentRetriever retriever, CancellationToken cancel)
+    {
+        var document = await retriever.GetDocumentAsync(address, cancel);
+        // One issuer member, as the specification spells it: IdentityModel takes any casing of the name, the last one written.
+        using var json = JsonDocument.Parse(document);
+        var members = json.RootElement.EnumerateObject().Where(m => m.Name.Equals("issuer", StringComparison.OrdinalIgnoreCase)).ToList();
+        var named = members is [{ Name: "issuer", Value.ValueKind: JsonValueKind.String } member] ? member.Value.GetString() : null;
+        if (!string.Equals(named, issuer, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"The discovery document at {address} names the issuer {named ?? "ambiguously"}, not {issuer}, the one its logins were made at.");
+        }
+        return await OpenIdConnectConfigurationRetriever.GetAsync(address, new Read(address, document, retriever), cancel);
+    }
+
+    // The document judged is the one used, never read again.
+    private sealed class Read(string address, string document, IDocumentRetriever retriever) : IDocumentRetriever
+    {
+        public Task<string> GetDocumentAsync(string at, CancellationToken cancel) =>
+            at == address ? Task.FromResult(document) : retriever.GetDocumentAsync(at, cancel);
+    }
+}
+```
+<!-- end-snippet -->
+
+### Its client secret
+
+A provider that issues the app a client secret makes it a confidential client: the tenant enters the secret once, and it's
+sealed on the provider's own row, beside the issuer it was entered for, as [a tenant's vendor credential](connections.md)
+is. The row's key is the id the scheme's name carries, and it's read where the scheme's read ran: the tenant's own row, for a
+name saying its partition (`SchemeName.Of`), in a table isolated by the tenant; a row every scope shares
+(`ShareAcrossScopes`, written by the platform's operations alone), for a name that's the row's Guid and a read of no one's
+scope:
+
+<!-- snippet: scheme-secret-root -->
+```csharp
+// A tenant's client at its own provider: the issuer it was entered for sealed beside the secret, so a provider changed
+// without the secret entered again sends it nowhere.
+[Credential]
+public sealed partial record SignOnClient(string Issuer, [property: Secret] string Secret);
+
+// A tenant's single sign-on provider, its own row in a table isolated as each of the tenant's is: its scheme's name is the
+// tenant and this row's id (SchemeName.Of), so sign-in reads it, and its secret, in the tenant's scope. A provider replaced
+// is a row of its own.
+public sealed class TenantSignOn : IAggregateRoot
+{
+    private TenantSignOn(Guid id, string tenant, string issuer, string clientId)
+    {
+        Id = id;
+        Tenant = tenant;
+        Issuer = issuer;
+        ClientId = clientId;
+    }
+
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; }
+
+    public string Issuer { get; private set; }
+
+    public string ClientId { get; private set; }
+
+    public Sealed<SignOnClient>? Client { get; private set; }
+
+    public uint Version { get; private set; }
+
+    public string Scheme => SchemeName.Of(Tenant, Id);
+
+    public static TenantSignOn Add(Guid id, string tenant, string issuer, string clientId) => new(id, tenant, issuer, clientId);
+
+    // The issuer stays: another is another provider, a row and a scheme of its own, since a name's logins are its issuer's.
+    public void UseClient(string clientId) => ClientId = clientId;
+
+    public void EnterSecret(string secret) => Client = Sealed.Of(new SignOnClient(Issuer, secret));
+}
+```
+<!-- end-snippet -->
+
+Its table is the tenant's, keyed by the id the tenant's write picks (`ValueGeneratedNever()`, as [a connection's](connections.md)
+is: the secret is sealed to the row's key, so a key the store generates is refused as the migration holds the root), and
+isolated by the tenant in the migration as each of the tenant's tables is:
+
+<!-- snippet: tenant-sign-on-mapping -->
+```csharp
+// A tenant's provider, keyed by the id its scheme's name carries, which its sealed secret is bound to: picked by the
+// tenant's write, never by the store. Isolated by its tenant in the migration, as each of the tenant's tables is.
+public static void MapSignOn(this ModelBuilder modelBuilder) =>
+    modelBuilder.Entity<TenantSignOn>(e =>
+    {
+        e.ToTable(ProvidersTable);
+        e.HasKey(p => p.Id);
+        e.Property(p => p.Id).ValueGeneratedNever();
+    });
+```
+<!-- end-snippet -->
+
+<!-- snippet: tenant-sign-on-migration -->
+```csharp
+// A tenant's provider is its own: isolated as each of the tenant's tables is, so its owner's write keeps it and
+// sign-in reads it, and its secret, in the tenant's scope alone.
+migrationBuilder.EnableScopeIsolation(SignOnModel.ProvidersTable, "Tenant");
+migrationBuilder.HoldAggregates<AppDbContext>();
+```
+<!-- end-snippet -->
+
+The tenant's first owner is the person who founded it, signed in before any provider of its own was: their founding write
+declares `Joins = Join.Found` ([A tenant founded by a person](security.md#a-tenant-founded-by-a-person)). An owner
+configures the provider, in the tenant's scope, and enters the secret there; the answer is the scheme's name, which the tenant
+registers its redirect URI under:
+
+<!-- snippet: tenant-sign-on-configure -->
+```csharp
+// A tenant's owner configures its own provider, in the tenant's scope: its row is the tenant's, isolated as the rest of it
+// is. The client secret, where the provider issued one, is sealed on the row and never answered; the scheme's name is
+// what the tenant registers its redirect URI under, /signin-external/<scheme>.
+[Operation("sign_on.configure", "owner", Summary = "Configures the tenant's own single sign-on provider.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.client_invalid", "sign_on.issuer_changed", "sign_on.issuer_invalid", "sign_on.tenant_unnamed"])]
+public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer, string ClientId, [property: Secret] string? ClientSecret = null)
+    : IOperation<SignOnConfigured>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record SignOnConfigured(string Scheme);
+```
+<!-- end-snippet -->
+
+<!-- snippet: tenant-sign-on-configure-handler -->
+```csharp
+internal sealed class ConfigureSignOnHandler(ITenantSignOns providers) : IOperationHandler<ConfigureSignOn, SignOnConfigured>
+{
+    // Its client id and secret change on its row, a secret entered again rotating it. Another issuer is another provider: a
+    // row, and a name, of its own, so the logins the first made are never the second's.
+    public async Task<Result<SignOnConfigured>> HandleAsync(ConfigureSignOn operation, OperationContext context, CancellationToken ct)
+    {
+        // Named first: a tenant key no scheme's name can carry is refused before anything's written.
+        string scheme;
+        try
+        {
+            scheme = SchemeName.Of(operation.Tenant, operation.Provider);
+        }
+        catch (ArgumentException)
+        {
+            return Error.Validation("sign_on.tenant_unnamed", "Single sign-on needs a tenant key of lower-case letters, digits, - and _, at most 64.");
+        }
+        // Checked before it's kept, as sign-in checks the scheme it's made into: the issuer is the row's for good, so one
+        // sign-in can't reach would strand it.
+        if (!Uri.TryCreate(operation.Issuer, UriKind.Absolute, out var issuer) || issuer.Scheme != Uri.UriSchemeHttps || issuer.UserInfo.Length > 0
+            || issuer.Query.Length > 0 || issuer.Fragment.Length > 0)
+        {
+            return Error.Validation("sign_on.issuer_invalid", "The issuer is the provider's https address, exactly as its tokens name it.");
+        }
+        if (string.IsNullOrWhiteSpace(operation.ClientId) || operation.ClientSecret is { } entered && string.IsNullOrWhiteSpace(entered))
+        {
+            return Error.Validation("sign_on.client_invalid", "The client id, and a secret where one is entered, are what the provider issued the app: neither is blank.");
+        }
+        if (await providers.FindAsync(operation.Provider, ct) is not { } provider)
+        {
+            provider = TenantSignOn.Add(operation.Provider, operation.Tenant, operation.Issuer, operation.ClientId);
+            providers.Add(provider);
+        }
+        else if (provider.Issuer != operation.Issuer)
+        {
+            return Error.Conflict("sign_on.issuer_changed", "That provider signs in at another issuer: configure the new one as a provider of its own.");
+        }
+        provider.UseClient(operation.ClientId);
+        if (operation.ClientSecret is { } secret)
+        {
+            provider.EnterSecret(secret);
+        }
+        return new SignOnConfigured(scheme);
+    }
+}
+```
+<!-- end-snippet -->
+
+The Composition says where it's sealed, since it names the Domain root:
+
+<!-- snippet: scheme-secrets-registration -->
+```csharp
+// Where a confidential scheme's client secret is sealed: the provider's own row, its key the scheme's name. Levee opens it
+// as the code is redeemed and sends it to that issuer's token endpoint alone.
+public static IServiceCollection AddTenantsSignOnSecrets(this IServiceCollection services) =>
+    services.AddLeveeSchemeSecrets<TenantSignOn, SignOnClient>(p => p.Client, c => c.Issuer, c => c.Secret);
+```
+<!-- end-snippet -->
+
+and the Host's answer says which schemes are confidential (`Confidential = provider.Confidential` above). The secret is
+never in the read's answer ([LEVEE116](rules.md#levee116-a-read-answers-no-secret)), and nothing of the app's opens it:
+Levee reads the row as the code is redeemed, in the scope the scheme's read ran in, opens it, and adds it to that one
+token request (`client_secret`), sent to the token endpoint of the scheme's own issuer's discovery, through the transport
+above; the app's `ICredentialOpenings` is told of each opening, its provider the scheme's name. A secret entered for another
+issuer than the one the scheme answers now, copied from another row, or not there in the read's scope sends nothing: the
+sign-in doesn't finish, and the log says the tenant enters it again. A secret rotated is the next sign-in's. A name saying
+its partition opens a secret only in a table isolated by scope, from the row whose owner column is that partition byte for
+byte, whatever its type or collation compares equal: in a table every scope shares, or a parent's, it sends nothing. A
+confidential scheme's name that carries no row's key, or one with nowhere its secret is sealed, isn't offered. The provider's answer to a
+refused redemption is never logged or shown, and an answer carrying the secret back (in a token's key id, say) isn't read,
+since either could echo what it was sent.
+
+## An address routed to its provider
+
+A tenant whose people sign in by its provider has them type their address as anyone does. The app names a read that
+answers, for that address, the scheme it signs in by, or null for none: `RoutesAddresses(address => ...)`, beside a
+code and the external logins. Levee asks it wherever a code would be issued (the Code page's send, which Login's address
+fields post to, registering, a password's second factor) and again where one is redeemed, for the address in the one form
+sign-in keeps it (an email lower-cased, a phone number `+` and its digits).
+
+<!-- snippet: address-route-read -->
+```csharp
+// The scheme an address signs in by: its tenant's provider, where the domain it's at is one a tenant verified. Read across
+// every tenant's domains, a platform read; null for an address no tenant routes, which signs in by its code as any other.
+[Operation("sign_on.route", "sign-in", Summary = "Answers the single sign-on scheme an address signs in by, if any.", Internal = true, Platform = true)]
+public sealed record RouteSignInAddress([property: Personal] string Address) : IOperation<string?>;
+```
+<!-- end-snippet -->
+
+<!-- snippet: address-route-handler -->
+```csharp
+internal sealed class RouteSignInAddressHandler(ISignOnProviders providers) : IOperationHandler<RouteSignInAddress, string?>
+{
+    // A phone number is no domain's: it signs in by its code.
+    public async Task<Result<string?>> HandleAsync(RouteSignInAddress operation, OperationContext context, CancellationToken ct) =>
+        Result<string?>.Success(operation.Address.Split('@') is [_, var domain] ? await providers.RoutedAsync(domain, ct) : null);
+}
+```
+<!-- end-snippet -->
+
+The route reads one tenant's provider for a domain, so one tenant verifies it. A tenant's claims on its domains are its
+own rows, isolated as the rest of it is, so a tenant's write can't see another's verified claim to look before it writes:
+the database holds it, a unique index on the domain over verified claims alone, across every tenant's rows. Many tenants
+may claim a domain (each with a proof of its own to publish in the domain's DNS); the first to verify holds it. The index
+compares the domain as it's kept, so every read and write takes it in one form (its ASCII form, lower case, no trailing
+dot), or one domain would be two keys:
+
+<!-- snippet: sign-on-domain-mapping -->
+```csharp
+// One verified claim per domain, across every tenant: the database's unique index holds it, since no tenant's write can
+// see another's rows to look first. Claims stay one per tenant and domain, verified or not.
+public static void MapSignOnDomains(this ModelBuilder modelBuilder) =>
+    modelBuilder.Entity<SignOnDomain>(e =>
+    {
+        e.ToTable(DomainsTable);
+        e.HasKey(d => d.Id);
+        e.HasIndex(d => new { d.Tenant, d.Name }).IsUnique();
+        e.HasIndex(d => d.Name).IsUnique().HasFilter("\"Verified\"").HasDatabaseName(OneVerified);
+    });
+```
+<!-- end-snippet -->
+
+Verifying is the owner's write, and declares the refusal a client branches on:
+
+<!-- snippet: sign-on-domain-verify -->
+```csharp
+// Verifies the tenant's claim by the proof published at the domain: its addresses then sign in by the tenant's provider. One
+// tenant verifies a domain; another's claim on it is refused, taken.
+[Operation("sign_on.verify_domain", "owner", Summary = "Verifies a domain the tenant claimed, by the proof published in its DNS.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.domain_unclaimed", "sign_on.domain_unproven", "sign_on.domain_taken"])]
+public sealed record VerifySignOnDomain(string Tenant, string Domain) : IOperation<SignOnDomainClaim>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: sign-on-domain-verify-handler -->
+```csharp
+internal sealed class VerifySignOnDomainHandler(ISignOnDomains domains, IDomainProofs proofs) : IOperationHandler<VerifySignOnDomain, SignOnDomainClaim>
+{
+    public async Task<Result<SignOnDomainClaim>> HandleAsync(VerifySignOnDomain operation, OperationContext context, CancellationToken ct)
+    {
+        if (SignOnDomain.Canonical(operation.Domain) is not { } name || await domains.FindAsync(name, ct) is not { } claim)
+        {
+            return Error.NotFound("sign_on.domain_unclaimed", "Claim the domain first.");
+        }
+        if (!claim.Verified)
+        {
+            if (!await proofs.PublishedAsync(name, claim.Proof, ct))
+            {
+                return Error.Validation("sign_on.domain_unproven", "The domain's DNS doesn't publish the claim's proof yet.");
+            }
+            claim.Verify();
+            // Another tenant's verified claim is a row this tenant can't read, so the index answers, as the claim is written.
+            if (!await domains.KeepVerifiedAsync(ct))
+            {
+                return Error.Conflict("sign_on.domain_taken", "That domain is already verified.");
+            }
+        }
+        return SignOnDomains.View(claim);
+    }
+}
+```
+<!-- end-snippet -->
+
+The index refuses another tenant's verified claim as the row is written. Left to the commit's save, that's `conflict`,
+Levee's answer for any unique key taken, which a client can't tell from another. So the repository writes the
+verification at once, through `IFlush`, and answers whether that index refused it, and the handler answers its declared
+`sign_on.domain_taken`. A save that failed fails the operation, whatever the handler does next, so nothing it wrote
+commits. A claim is found in turn with the tenant's other claims on the domain (`FindClaimingAsync`, a lock on the
+tenant and the domain until the claim commits), so of two first claims at once the second finds the first's: its proof
+again, or `sign_on.domain_claimed` for another provider, never the unique key's `conflict`:
+
+<!-- snippet: sign-on-domain-verified -->
+```csharp
+internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDomains
+{
+    public void Add(SignOnDomain domain) => db.Set<SignOnDomain>().Add(domain);
+
+    public Task<SignOnDomain?> FindAsync(string name, CancellationToken ct) => db.Set<SignOnDomain>().SingleOrDefaultAsync(d => d.Name == name, ct);
+
+    // Read committed, so the read after the lock sees a claim committed while it waited.
+    public async Task<SignOnDomain?> FindClaimingAsync(string tenant, string name, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('sign_on_domains:' || {tenant} || ':' || {name}, 0))", ct);
+        return await FindAsync(name, ct);
+    }
+
+    // Written now, so the index judges it here: refused, the operation fails, and nothing it wrote commits.
+    public async Task<bool> KeepVerifiedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await flush.FlushAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: SignOnModel.OneVerified })
+        {
+            return false;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
+- **None:** the address signs in as any other, and Login keeps every declared method: codes, passkeys, passwords, a
+  client's hint, a guest's and a linking login's messages.
+- **A scheme:** no code is issued; the person is sent to that provider, back to the ExternalLogin page as its own button
+  sends them. A Login of the app's that posts to the Code page keeps the check, since it's asked where the code is issued.
+  A password's second code goes to the account's other confirmed address whose route answers none, or to the provider.
+- **A read that fails, or a scheme that isn't offered now:** no code, and the page says signing in with the address isn't
+  possible just now. A code issued before the route took effect signs no one in and isn't spent; one whose route can't be
+  read now waits, and the same code works once it can.
+
+Removing a passkey or a login counts a confirmed address as a way in, or as a password's second factor, only while its
+route answers none, so an account whose address is routed never removes its last way in. The route is read under the
+account's lock, as the rest is counted.
+
+The provider an address is sent to is visible to whoever types it, so the read routes by what isn't private: a domain a
+tenant verified, never whether an account exists. It's internal and never `[Cached]`, since a kept answer would outlive
+a route taken or withdrawn; in no one's scope (`Unscoped = true`) or, to read every tenant's verified domains, a platform
+read (`Platform = true`); granted to the system principal `levee.identity`.
+
+## A first sign-in the app provisions
+
+A tenant's provider vouches for its people, so a person signing in by it for the first time is the tenant's member, made
+as their account is. The app's source answers the scheme `ProvisionedIn(<the tenant's partition>)`, and
+`o.SignIn.Provisions(first => ...)` names the app's internal, idempotent write in that partition, which Levee sends as the
+system once Identity holds the account's login, before the person's cookie is written: what it makes is the app's (a
+membership, in the role the tenant configured). With `newWithoutAsking: true` a login no account holds isn't asked "new
+here, or add to an account?": its first sign-in makes the account, or keeps the guest on that browser, as "new here" does.
+Other schemes keep the question, and adding the login to an account that's there is still the person's to do from that
+account, confirmed there ([An external login added to an account](#an-external-login-added-to-an-account)).
+
+<!-- snippet: provisioned-sign-in -->
+```csharp
+// A person signing in by their organization's provider made its member: sent by Levee as the system, in the organization's
+// partition, once for each account and login, at the first sign-in after the login is theirs, and only once the
+// organization vouches for the address its provider answered then.
+[Operation("sign_on.member", "sign-in", Summary = "Makes a person signing in by their organization's provider its member.", Internal = true,
+    Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record ProvisionSignOnMember(string Organization, string Subject) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Organization;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: provisioned-sign-in-handler -->
+```csharp
+internal sealed class ProvisionSignOnMemberHandler(IMemberships memberships) : IOperationHandler<ProvisionSignOnMember, Unit>
+{
+    // Never sent again once it's granted, so a member the organization removes later stays removed.
+    public async Task<Result<Unit>> HandleAsync(ProvisionSignOnMember operation, OperationContext context, CancellationToken ct)
+    {
+        await memberships.GrantAsync(operation.Subject, "member", ct);
+        return Unit.Value;
+    }
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: provisioned-schemes -->
+```csharp
+// Each tenant's provider provisioned in the tenant's own partition: a login's first sign-in makes the account, never
+// asking "new here, or add to an account?", and the app's write makes it the tenant's member before the cookie, once
+// the tenant vouches for the address its provider answered (at a domain it verified).
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .ExternalLogins(name => new ReadSignOnProvider(name),
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+        {
+            Confidential = provider.Confidential,
+        }.ProvisionedIn(provider.Organization, newWithoutAsking: true))
+    .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
+        (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..]))
+    .Provisions(first => new ProvisionSignOnMember(first.Partition, first.Subject)));
+```
+<!-- end-snippet -->
+
+`FirstSignIn` carries the partition, the account's subject, the provider's key and what the provider answered at the
+sign-in that attached the login (`ExternalSignIn`, its `Provider` the scheme's name), the same at every send. Its write is
+done once for that account and login, for good: Levee claims it under a key of its own in the write's own transaction, kept
+with no lifetime, whatever operation the app makes for it later. So two callbacks at once make one effect, a write that
+committed while its answer was lost is answered done when it's sent again, and a membership the tenant revokes later
+isn't granted again at the next sign-in. Identity attaching the login and the app's write are two transactions: a write
+that fails leaves the person unsigned-in, the page asking them to try again, the login theirs, and it's sent again at
+their next sign-in, or by [the provider's sweep](#the-providers-sweep) once it has waited five minutes. A login added on
+the Logins page or confirmed on an account is provisioned too, the person already signed in. A guest's login is
+provisioned once its promotion has finished, never before, and a login removed while its write is in flight waits for it.
+The same login attached again to the same account is provisioned where it first was, or not again.
+
+It runs at the provider's sign-in, before any client asks the app's decision (`Decides` is asked as a client is signed
+into, and may admit only members, so the membership has to be there first). So Levee judges the sign-in before the write
+runs, wherever it's sent from (the sign-in, a login linked or added, the sweep): the scheme still resolves to its
+provider, provisioned in the partition the login was recorded in, and where the app trusts its schemes to vouch for an
+email (`EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)`, [An invitation's first
+sign-in](#an-invitations-first-sign-in)), its trust read vouches now for the address the provider answered at the sign-in
+that attached the login, read from that answer as it came and kept with the login's provisioning until it's done. An
+address it doesn't vouch for, none answered, or a scheme provisioned elsewhere now writes nothing and signs no one in,
+the page saying the sign-in isn't admitted here; the login's provisioning waits, and the organization verifying that
+domain admits them at their next sign-in. A trust read that fails, or a scheme that doesn't resolve, is the "try again"
+above. A write that committed before is answered done whatever the judgment says now. The write may still refuse
+(`ErrorKind.Forbidden`), the same as a refusal here. Without the trust declared, the write is the only judge of whom it
+grants: it reads what the provider answered (`first.Login`) itself, and that holds for a login already waiting when the
+trust is taken out. A scheme's partition is the tenant's whose provider it is, for good: a provider moved to another
+tenant takes a new name, as one replaced does. A name of `SchemeName.Of`'s holds this by itself: its trust read runs in
+the partition it says and it's provisioned in no other, so one tenant's trust never approves a grant in another's. A name
+of no partition has its trust read name the scheme alone, judged against the partition before and after it.
+
+A login whose provisioning hasn't committed isn't a way in until it does, so taking off another credential counts it as
+none ([An external login added to an account](#an-external-login-added-to-an-account)). The person sees it: adding the
+login, on the Logins page or by confirming it on their account, says it was added and isn't admitted here, or that it
+couldn't be finished just now, rather than going on as if it worked; and the Logins page lists it as waiting to be admitted
+here, so it doesn't sign them in yet, until a sign-in with it, or the sweep, commits its provisioning.
+
+Only a supplied scheme is provisioned: one added at start is bound to no partition. A partition holding `:` names a scope
+within one, and `ProvisionedIn` throws; a scheme answered provisioned where no `Provisions` is declared resolves to nothing,
+logged. What the provider answered is kept for its provisioning only until the write commits, held to what a sign-in's
+cookie keeps (2 KB).
 
 ## Guests
 
@@ -598,11 +1221,12 @@ page, plain, and the first sign-in through it lands the person in the tenant:
 - **Someone whose provider vouches for it** signs in with that login, where the app trusts that provider to: the
   invitation is theirs.
 
-A provider vouches for an email only where the app says it may, per scheme, and how its answer vouches is the app's to
-say. The address is matched by an invitation and by the platform's staff grants ([above](#staff-granted-by-the-platform)),
-an address's or its domain's, and nothing else: it never finds an account, signs anyone in by a code or links a login,
-and it isn't the account's confirmed address, which only a code makes. So a provider trusted to vouch for a domain's
-mailboxes makes staff of whoever it vouches for there, where the platform grants staff that domain.
+A provider vouches for an email only where the app says it may (per scheme added at start, once for those it supplies),
+and how its answer vouches is the app's to say. The address is matched by an invitation and by the platform's staff
+grants ([above](#staff-granted-by-the-platform)), an address's or its domain's, and nothing else: it never finds an
+account, signs anyone in by a code or links a login, and it isn't the account's confirmed address, which only a code
+makes. So a provider trusted to vouch for a domain's mailboxes makes staff of whoever it vouches for there, where the
+platform grants staff that domain.
 
 <!-- snippet: vouched-email -->
 ```csharp
@@ -636,6 +1260,73 @@ names one provider for good (Identity's logins are keyed by it), so a different 
 can each be vouched for the same address (one by a code and one by a provider, or two providers): trusting a provider is
 letting it say who an invitation is for.
 
+A tenant's own provider ([supplied as the app runs](#external-logins-the-app-supplies)) vouches as its tenant does: for
+the addresses at the domains that tenant has verified, which is the app's data. One trust covers every such scheme,
+`EmailVouchedBy((scheme, login) => ..., (scheme, address) => ...)`: the first reads the address the provider's last
+answer says, as the per-scheme delegate does; the second makes the app's internal read, which Levee sends as the system
+each time the addresses are read and which answers whether that scheme vouches for that address now:
+
+<!-- snippet: supplied-vouch-read -->
+```csharp
+// Whether a tenant's provider vouches for addresses at a domain: its tenant has verified that domain. Asked by Levee as the
+// system each time a person's verified addresses are read, so a domain no longer verified holds from the next read; in the
+// tenant's scope its scheme's name says. The domain alone, so nothing of the mailbox is kept.
+[Operation("sign_on.vouches", "sign-in", Summary = "Answers whether a tenant's provider vouches for addresses at a domain.", Internal = true)]
+public sealed record SignOnVouches(string Scheme, string Domain) : IOperation<bool>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => SchemeName.PartitionOf(Scheme) ?? "";
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-vouch-handler -->
+```csharp
+internal sealed class SignOnVouchesHandler(ISignOnProviders providers) : IOperationHandler<SignOnVouches, bool>
+{
+    public async Task<Result<bool>> HandleAsync(SignOnVouches operation, OperationContext context, CancellationToken ct) =>
+        await providers.VerifiedAsync(operation.Scheme, operation.Domain, ct);
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-vouched-email -->
+```csharp
+// One trust for every tenant's provider: the address its answer says is verified (the flag and the email of one
+// identity), at a domain its own tenant has verified, judged each time an invitation or a staff grant is matched.
+// It never finds or confirms an account.
+builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
+    .EmailCodes(code => new SendSignInEmail(code.Address, code.Code, code.Expires, $"sign-in:{code.Address}:{code.Expires.ToUnixTimeMilliseconds()}"))
+    .ExternalLogins(name => new ReadSignOnProvider(name),
+        (SignOnProvider provider) => new ExternalScheme(provider.Scheme, $"{provider.Organization}'s sign-on", new Uri(provider.Issuer), provider.ClientId)
+        {
+            Confidential = provider.Confidential,
+        })
+    .EmailVouchedBy((scheme, login) => login.Identities.FirstOrDefault(i => i.FindFirst("email_verified")?.Value == "true")?.FindFirst(ClaimTypes.Email)?.Value,
+        (scheme, address) => new SignOnVouches(scheme, address[(address.LastIndexOf('@') + 1)..])));
+```
+<!-- end-snippet -->
+
+It's judged from the login's own scheme, the provider's last answer kept with the login and the tenant's trust as the read
+answers it then, so a domain no longer verified vouches for nothing from the next read, with no sign-in between. A scheme
+with no tenant, a read that fails, an address outside the tenant's domains, or a name that no longer resolves to the
+provider its login was made with (withdrawn, or answered by another issuer) vouches for nothing. What's vouched is
+`Vouched`, never `Confirmed`, matched as any vouched address is and by nothing else. The read is internal, a read and
+never `[Cached]`, granted to `levee.identity`: for a scheme naming its tenant's partition, in that partition
+(`SchemeName.PartitionOf`, as above), held there as the scheme's read is, so one made for any other scope is refused
+before it runs and vouches for nothing; for any other scheme, of no one's scope; it answers whether, never
+the address, and one that takes the whole address rather than its domain marks it `[property: Personal]`. A write at a parent's level can't send it, so a person's
+addresses read there, where a supplied login would be judged, are refused, with the fix in the log.
+
+Vouching refuses no sign-in by a login an account holds and whose provisioning, if any, is done. A login's first sign-in by a scheme the app provisions
+is judged by this trust before its write runs, the address its provider answered then, and refused if it isn't vouched
+for ([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)); with `EmailVouchedBy` taken out, the
+write alone judges it, waiting ones included. Refusing a sign-in whose answer is outside its tenant's domains is the app's admission: its
+`Decides` ([above](#staff-and-who-signs-into-which-web)) reads the login's scheme and claims (`attempt.Login`) against that
+tenant's domains and answers `SignInAs.Refused`, so the person reaches no client and is issued no token, and the web
+answers its page for `access_denied`. A refusal of the provider's answer in its token's validation (`context.Fail` in the
+`OnTokenValidated` of every OpenID Connect handler's `Events`) is a page as well: the sign-in didn't finish, and no one is
+signed in.
+
 An app on [an external provider](#an-external-provider) reads them from its own caller instead
 ([Security](security.md#verified-addresses)).
 
@@ -666,8 +1357,8 @@ Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has n
 
 Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
 whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
-none, and is kept), guests unused past their lifetime, promotions decided and not finished, tokens still held by guests that
-are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
+none, and is kept), guests unused past their lifetime, promotions decided and not finished, provisionings whose write didn't commit, tokens
+still held by guests that are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
 (EF's `Microsoft.EntityFrameworkCore.Database.Command`), so the sweep stays out of a Host's Information log; a command that
 fails logs as any does.
 
@@ -1192,7 +1883,8 @@ app.MapMcp("/mcp").LeveeResource("Examples", "member");
 
 The token's caller is the app's `[SignedIn(Caller.Delegate)]` record, beside its others ([You write](#you-write)), named for
 what it is (`ConnectedApp`): never `Delegate`, which `System`, in every file's implicit usings, already names. A Host that
-takes third-party clients and marks no such record doesn't start. A person's consents are theirs to list and revoke from
+takes third-party clients, and whose mapping can make no such record, doesn't build
+([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)). A person's consents are theirs to list and revoke from
 their own unscoped operations, and a partition is named on the consent page by the app's own read, sent as the system in
 that partition:
 
@@ -1552,6 +2244,11 @@ steps, in this order, each building and its tests passing:
 
 `dotnet levee dev` then makes the identity role and gives the Host its login.
 
+Sign-in's own store is migrated by the Tool and `dev`; what the app keeps for it (a tenant's provider and its sealed
+client secret, [Its client secret](#its-client-secret); a module's tables, [A module](modules.md#its-parts)) is a
+migration of the app's context, which the scaffold hasn't set up: no migration, no `dotnet ef` and no design-time
+factory. Set up all three first, its first migration calling `AddLeveeSchema()` ([Migrations](postgres.md#migrations)).
+
 ## An external provider
 
 An app whose people sign in elsewhere (a hosted identity service, the company's single sign-on) registers no
@@ -1663,25 +2360,28 @@ first token, as any client is, and read only by this release's Hosts.
   ([LEVEE043](rules.md#levee043-sign-in-is-the-hosts)); a signed-in record of the wrong shape (staff that are members, or
   not recorded as operators, included), two of a kind, or outside where the app composes
   ([LEVEE044](rules.md#levee044-a-signed-in-caller-is-one-record-of-each-kind-where-the-app-composes)); guests declared
-  where the app's records mark none for them ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)); a principal made
+  where the app's mapping can make none ([LEVEE178](rules.md#levee178-guests-sign-in-as-a-record-the-app-marks)), and third-party
+  clients the same ([LEVEE180](rules.md#levee180-third-party-clients-act-as-a-record-the-app-marks)); a principal made
   anywhere else (LEVEE021); sign-in's owner setup outside a Tool (LEVEE018); a web's I/O of its own (LEVEE012); an access
   word's line anywhere but beside an operation of its word, twice, or not one line
   ([LEVEE154](rules.md#levee154-an-access-word-is-described-once-where-its-declared)).
-- **At start:** third-party clients with no https issuer, no `[SignedIn(Caller.Delegate)]` record, documents on this
+- **At start:** third-party clients with no https issuer, documents on this
   machine outside Development, a partition's name not an internal read in it, a resource marked for a word no operation
   declares or no line describes, or marked where none are taken ([startup checks](reference/startup-checks.md#security)); a store connecting as the app's role, or mapping anything but its library's entities
   ([startup checks](reference/startup-checks.md#postgres)); certificates unset outside Development, not yet valid, or a newer one an older
   outlives or expires with; staff declared where the database doesn't keep them; a second factor with no
-  code declared, guests with no way to verify, external logins with no scheme, a provider trusted to vouch for an email that
+  code declared, guests with no way to verify, external logins with no scheme added and none supplied, a provider trusted to vouch for an email that
   the sign-in page doesn't offer; a sign-in operation not in the catalog, not
   internal, unhandled, of the wrong scope, or keeping its code where the audit reads it; a sign-in decision that writes, is
-  scoped or is `[Cached]`; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
+  scoped or is `[Cached]`; a supplied scheme's read that writes, is caller-scoped or is `[Cached]`, or a listing's that's scoped; a provisioning declared with no supplied scheme, or that isn't an idempotent write in its partition; an address's route
+  that writes, is scoped to a caller or an input, or is `[Cached]`, or is declared with no code or no external login; a sign-out's operation that isn't an unscoped, idempotent write; a client's admission that writes, isn't in the client's scope or is `[Cached]`
   ([startup checks](reference/startup-checks.md#security)).
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
   none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
   alone: a scope's keys from that scope's operations, and a key's secret only as Levee's key unit; the registered clients'
   table the same way, a client read and activated only as Levee's clients unit.
-- **At run time:** a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
+- **At run time:** a code issued or redeemed only for an address the app's route answers none for;
+  a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
   than its own, is no one's (401); a token is issued only as the kind the app's decision answers for its client, every
   time; a credential presented that doesn't hold (a key unknown, revoked or expired, a token
   that doesn't verify, a guest's no longer one, a registered client's revoked, a sign-in ended, a staff grant revoked) is
@@ -1693,7 +2393,11 @@ first token, as any client is, and read only by this release's Hosts.
 - **The store:** a code, a guest's link, and an attested device, kept as a keyed HMAC; a native guest's proof spent once; a web's guest marked as its web's; a code spent once; a confirmed address held by one
   account; a promotion decided once, before its operation is sent, keeping only the credential that won it; a registration
   and its account made in one transaction; a last way in removed under a lock per account; a provider's answer kept on
-  its login's row, attached with it in one transaction and removed with it, never older than the one it replaces.
+  its login's row, attached with it in one transaction and removed with it, never older than the one it replaces; a
+  supplied scheme's name bound to its issuer by its first login, under a lock per name, never moved or freed; a
+  provisioning waiting from its login's attachment, in the same transaction, with the address its provider answered then,
+  until the app's write is recorded; that write sent only while its scheme provisions the partition recorded and the
+  tenant's trust vouches for that address, and claimed once for good in its own transaction.
 - **Where it stops:** a scheme of the app's own (a table, a hash, an operation that compares them) is ordinary code to the
   build where the operation says it signs in (`SignsIn = true`); any other operation carrying a secret, sent from the Host
   as a principal made there, is refused ([LEVEE045](rules.md#levee045-a-links-token-is-turned-into-a-principal-where-the-app-authenticates-never-checked-by-a-handler)),
@@ -1726,6 +2430,11 @@ first token, as any client is, and read only by this release's Hosts.
 - **A web's guests:** made on its server (`SignInAsGuestAsync`, the client registered `guests: true`), or by a link in the
   browser; when the app makes one is its own, on one action that needs a caller.
 - **The pages:** Levee's, restyled page by page or all at once by the layout, and the external logins offered.
+- **The providers a tenant brings:** the app's own table, read by `ExternalLogins(name => ..., answer => ...)`; which of
+  them the pages list, if any; which are provisioned in their tenant's partition, what that makes (`Provisions`), and
+  whether a first sign-in by one skips "new here?".
+- **Which addresses sign in by which provider:** `RoutesAddresses(address => ...)`, the app's read of its verified
+  domains, or none.
 - **The session:** how long the web's cookie lasts (`LeveeSignInOptions.SessionLifetime`) and how often its token is
   refreshed (`Recheck`).
 

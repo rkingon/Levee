@@ -98,6 +98,11 @@ public sealed partial class Dispatcher
         {
             return scope.Error;
         }
+        // What the caller is now may be one that couldn't open it.
+        if (HeldToParent(opened.Descriptor, now, "is kept open") is { } held)
+        {
+            return held;
+        }
         observed.Scoped(opened.Scope);
         try
         {
@@ -258,7 +263,8 @@ public sealed partial class Dispatcher
             HoldToSender(descriptor, observed);
             HoldToDelivery(descriptor, observed, principal);
             denied = !scoped.IsSuccess ? scoped.Error
-                : HeldToParent(descriptor, principal, "is opened") ?? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
+                : HeldToParent(descriptor, principal, "is opened") ?? HeldAway(observed.PartOf, descriptor, scoped.Value, "opened from")
+                ?? await AuthorizeAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
             if (denied is null && scoped.IsSuccess)
             {
                 denied = await AdmitAsync(descriptor, subscription, principal, scoped.Value, observed, ct);
@@ -321,7 +327,9 @@ public sealed partial class Dispatcher
         // Each enumeration's own: whose read it's part of is its reader's alone, however many read one opened stream.
         var context = new SubscriptionContext(authorized.Principal, authorized.Descriptor, authorized.Scope);
         var opened = time.GetTimestamp();
-        await using var closed = new Closing(() => Close(context, facts, opened, end.Error));
+        // This enumeration's own end once a pull of it was refused, which another of the same stream doesn't end with.
+        Error? ended = null;
+        await using var closed = new Closing(() => Close(context, facts, opened, ended ?? end.Error));
         await using var services = OwnedScope.Of(scopes, log, descriptor.Name);
         var current = services.ServiceProvider.GetRequiredService<CurrentSubscription>();
         current.Context = context;
@@ -335,23 +343,38 @@ public sealed partial class Dispatcher
             items = descriptor.SubscribeAsync(services.ServiceProvider, subscription, context, ct).GetAsyncEnumerator(ct);
         }
         var pulled = false;
+        // The hold every pull so far was read under, while they agree: what it read for a reader held to none, or to another
+        // partition, a held reader isn't handed.
+        ReadHold? pulledHeldTo = null;
         try
         {
             while (true)
             {
                 bool more;
+                var reader = Running;
+                ReadsIn(reader, context.Scope);
+                var away = HeldAway(reader, descriptor, context.Scope, "read from");
+                if (away is null && pulled && reader?.HeldTo is { } heldTo && pulledHeldTo != heldTo)
+                {
+                    away = Error.Forbidden(LeveeErrors.ScopeViolation,
+                        $"{descriptor.Name}, read from a read held to {heldTo}, was read before for a reader held to {pulledHeldTo?.ToString() ?? "none"}.");
+                }
+                if (away is not null)
+                {
+                    ended = away;
+                    throw new OperationFailedException(away);
+                }
                 try
                 {
                     // Its reader's, before the stream's own is entered: one opened elsewhere and read inside a fill is refused too. Read
                     // by another stream, or by an admission, it's part of what that one is part of.
                     HoldFromSharedFill(descriptor, AmbientOperation.Current as OperationContext, "read");
-                    var reader = Running;
-                    ReadsIn(reader, context.Scope);
                     // What its handler read for an earlier reader (a batch it holds) may be what this one is handed.
                     if (pulled && !ReferenceEquals(reader, context.Reader))
                     {
                         reader?.ReadsBeyondEveryPartition();
                     }
+                    pulledHeldTo = pulled && pulledHeldTo != reader?.HeldTo ? null : reader?.HeldTo;
                     (context.Reader, pulled) = (reader, true);
                     using (AmbientOperation.Enter(context, caller))
                     {
@@ -400,18 +423,54 @@ public sealed partial class Dispatcher
         }
         finally
         {
+            // Its cleanup is part of whatever ends it (a refused pull, a disposal), held as that is and as its last pull was: a
+            // held request never has it read another partition, nor an unheld one lift the hold it was read under. Ended under
+            // a fill kept across scopes, it takes that one's hold alone: none of a fill's ancestry is carried into a stream. What
+            // that cleanup reads is then no read's the fill is part of, so none of them keeps its result.
+            if (Running is { } ending && !ReferenceEquals(ending, context.Reader))
+            {
+                var held = ReadHold.Both(context.Reader?.HeldTo, ending.HeldTo);
+                var partOf = ending;
+                if (ending.AcrossScopesFill is not null)
+                {
+                    ending.ReadsBeyondEveryPartition();
+                    partOf = context.Reader;
+                }
+                context.Reader = held == partOf?.HeldTo
+                    ? partOf
+                    : new OperationContext(ending.Principal, ending.Descriptor, ending.Scope, ending.Now) { ReadFrom = partOf, HeldTo = held };
+            }
             using (AmbientOperation.Enter(context, caller))
             {
                 try
                 {
-                    await items.DisposeAsync();
+                    try
+                    {
+                        await items.DisposeAsync();
+                    }
+                    // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so,
+                    // and left to propagate.
+                    catch (Exception e) when (CleanupFailed(e))
+                    {
+                    }
                 }
-                // A handler whose cleanup throws is a bug of its stream's, however the stream had ended until then: told so, and
-                // left to propagate.
-                catch (Exception e) when (end.Failed(() => Unexpected(e, descriptor)))
+                finally
                 {
+                    // Its services' cleanup is its handler's too (a scoped dependency's may send), so it runs here, under the same
+                    // hold; the scope's own disposal as the stream ends finds them disposed.
+                    await services.DisposeAsync();
                 }
             }
+        }
+
+        bool CleanupFailed(Exception e)
+        {
+            if (ended is null)
+            {
+                return end.Failed(() => Unexpected(e, descriptor));
+            }
+            ended = Unexpected(e, descriptor);
+            return false;
         }
     }
 

@@ -26,11 +26,15 @@ A … project may not reference Levee.Http, the provider client: a vendor is rea
 ```
 
 ```text wrap
-A Web project may not reference …, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)); a process that serves /ops or MCP is a Host
+A Web project may not reference …, which projects the catalog through an in-process Dispatcher: a process that serves the operations holds the platform, so it's a Host, not a web. Fix: remove the reference; a web reaches the platform through Levee.Client (…); a process that serves /ops or MCP is a Host
 ```
 
 ```text wrap
 … is …'s, a … project, which a Tool may not use: a Tool drives the application in-process, as the database's owner when it must, so it neither serves the app's public API nor calls the app over the wire. Fix: call only the Composition's registration on IServiceCollection (services.<YourRegistration>()), never its mapping (app.<YourMapping>()) or a Projection's, even where the Composition maps one; a process serving routes is a Host, one calling the app over the wire a Client
+```
+
+```text wrap
+… is …'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes
 ```
 
 ## LEVEE003: Time comes from TimeProvider
@@ -82,7 +86,7 @@ Suppressing …: …. Fix: follow the rule. While an app migrates onto Levee (<L
 ## LEVEE008: The core and a web reference only the packages they may
 
 ```text wrap
-A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs
+A Web project may not reference …, which reaches the database or the queue: a web does no I/O of its own, and reaches the platform only through Levee.Client. Fix: remove the reference; send the operation that reads or writes it through the LeveeClient (…, a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler reaching the data through the unit of work, the queue through IJobs
 ```
 
 ```text wrap
@@ -122,7 +126,7 @@ Port … is declared in a … project. Fix: move it to Application; a port is wh
 ```
 
 ```text wrap
-… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
+… does I/O of its own in a Web project, which reaches the platform only through Levee.Client. Fix: send the operation that does it through the LeveeClient the web registers (…, a DelegatingHandler added to what that returns forwarding the browser's credentials), its handler doing the I/O through a port an Adapter implements; a file the web serves as it is, the framework reads (MapStaticAssets)
 ```
 
 ```text wrap
@@ -225,6 +229,10 @@ This Tool project builds a library, but a Tool is a process, run as the database
 
 ```text wrap
 … in a Projection project, deciding there who its route's caller is, apart from where the app authenticates its callers. Fix: take the caller as a delegate the Host or Composition supplies, as MapLeveeOperations does: <YourMapExtension>(this IEndpointRouteBuilder endpoints, Func<HttpContext, ValueTask<Principal>> caller), each route sending dispatcher.SendAsync(op, await caller(http), ct); the delegate, in Composition, makes from what the request carries (a bearer token, a link's token) a principal scoped to what it opens (<YourLinkPrincipal> for a link), never an AnonymousPrincipal with the token in the input
+```
+
+```text wrap
+… in a Host part, deciding there who a request's caller is, apart from the Host's one mapping of who signed in. Fix: take the caller as a delegate the Host supplies, as MapLeveeOperations does: public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller), mapping its routes with endpoints.MapLeveeApi("<your-prefix>", caller), each route returning the operation it sends, so a credential the Host refuses is answered 401 before anything is sent; the Host maps it with the delegate it gives MapLeveeOperations
 ```
 
 ```text wrap
@@ -652,7 +660,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ## LEVEE117: A check decides, it doesn't act
 
 ```text wrap
-… is …, and it holds … (…): an access policy or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
+… is …, and it holds … (…): an access policy, a module's grant or an admission decides whether a call runs, and what it would send, enqueue, cancel or call at a vendor runs for a call that may be refused, retried as a read, or never run, where the operation that does it declares those effects. Fix: decide from the request and what its ports read; send, enqueue, cancel jobs and call vendors from the handler of the operation that does it
 ```
 
 ```text wrap
@@ -660,7 +668,7 @@ Process input … is run by … processes (…), and a queued job names only its
 ```
 
 ```text wrap
-… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
+… is …, and what it holds as … reaches, through a port's adapter its own project doesn't see, what acts or resolves services (…): an access policy, a module's grant or an admission decides whether a call runs, and what it would do runs for a call that may be refused, retried as a read, or never run. Fix: the port's adapter reads, holding nothing that sends, enqueues or resolves services; what acts goes in the handler of the operation that does it
 ```
 
 ## LEVEE118: An adapter's setup is its registration's to call
@@ -989,4 +997,66 @@ AddLeveeIdentity declares guests (o.SignIn.Guests), and …, the app's IGuestPri
 
 ```text wrap
 … is given Rendered and content: its first paint is its fragment, rendered with the page, so the content would never show (and the region refuses it as it renders). Fix: give it no content, <HxRegion Get="…" Rendered="true" />; or drop Rendered, and the content is its first paint
+```
+
+## LEVEE180: Third-party clients act as a record the app marks
+
+```text wrap
+AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and none of the app's [SignedIn] records is a delegate's, so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: mark the delegate's record in …, beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] … sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal;
+```
+
+```text wrap
+AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: …
+```
+
+```text wrap
+AddLeveeIdentity takes third-party clients (o.ThirdPartyClients), and …, the app's IDelegatePrincipal in …, isn't marked [SignedIn(Caller.Delegate)], so the mapping makes the token a member consents to no caller: a client is listed tools and refused every call. Fix: move it into …, beside the app's other [SignedIn] records (one assembly marks them all), …
+```
+
+## LEVEE185: A module's model is its Adapters' to declare
+
+```text wrap
+… is marked [ModuleModel], but …: the app's context applies it through the module's generated mapping, nothing else. Fix: declare it in the module's Adapter project, [ModuleModel] internal static void …(ModelBuilder modelBuilder), in an internal or public static class
+```
+
+## LEVEE186: A module's model is mapped by the app's context
+
+```text wrap
+… references …, a module's Adapters, and … doesn't map its model: the module's tables would be in no model of the context, its repositories failing as they run and no migration making them. Fix: in …'s OnModelCreating, modelBuilder.MapModules() on the ModelBuilder it's given, which applies every module's model the project references
+```
+
+```text wrap
+AddLeveePostgres<…> makes … the unit of work, and …, a module's Adapters this project composes, has a model … doesn't map: its tables would be in no model of the unit of work, its repositories failing as they run. Fix: reference … from …, the project that declares …, and call modelBuilder.MapModules() in …'s OnModelCreating
+```
+
+```text wrap
+… composes …, a module's Adapters, and no context it composes maps …'s model: its tables would be in no model of the unit of work, its repositories failing as they run. Fix: reference … from the Adapter project that declares the app's context, and call modelBuilder.MapModules() in its OnModelCreating
+```
+
+## LEVEE188: A web's client sends every Contracts catalog it references
+
+```text wrap
+… types this web's client by …'s operations alone, and the web references … too: an operation of theirs is refused as it's sent (operation.unknown), not by the build. Fix: write LeveeWebCatalog.Catalog in its place (using Levee.Generated;), the catalog generated in this web over every Contracts project it references
+```
+
+```text wrap
+… types a client by …'s operations alone, in a shared Web project that references … too, and each web referencing it may reference more: an operation outside it is refused as it's sent (operation.unknown), not by the build. Fix: take the catalog as a parameter of the method that registers the client (OperationCatalog catalog), each web passing its own LeveeWebCatalog.Catalog (using Levee.Generated;)
+```
+
+## LEVEE196: A Host maps each Host part it references
+
+```text wrap
+… references …, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. Fix: …
+```
+
+## LEVEE197: A grant or start check its registration can name
+
+```text wrap
+… is …, and its project's generated registration, which composes it, can't name it: it would never be asked, and nothing would say so. Fix: declare it where the registration reaches it, internal sealed class … in the project's namespace, or nested only in internal or public types that aren't generic
+```
+
+## LEVEE198: A Host part's module is composed
+
+```text wrap
+… references …, a Host part sending …'s operations, and …, where it composes, serves none of …: the module isn't composed, so each is refused operation.unknown as it's sent. Fix: compose the module by one reference to its Adapters, <ProjectReference Include="<YourModuleAdapters>" />, from the Adapter project that declares the app's context where the module has tables, else from …
 ```

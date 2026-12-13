@@ -180,6 +180,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             refusals.AddRange(await ChildScopesAsync(ct));
             refusals.AddRange(await AggregatesUnheldAsync(ct));
+            refusals.AddRange(await DeclaredIsolationUnheldAsync(ct));
         }
         // What a package holds the role to on its own tables, asked on the role's own connection, in this transaction.
         foreach (var verify in owned.Select(o => o.Verify).OfType<Func<System.Data.Common.DbConnection, System.Data.Common.DbTransaction?, CancellationToken, Task<IReadOnlyList<string>>>>())
@@ -628,17 +629,22 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
 
     /// <summary>
     /// Sets the transaction's scope, and who it runs as (the caller a job it enqueues may name: Levee.Oxbow's insert policy),
-    /// and in the same round trip says where it resolves names.
+    /// and in the same round trip says where it resolves names. A call <paramref name="sent"/> from inside another's handler or
+    /// check waits on a lock at most 5s, or the session's own <c>lock_timeout</c> where that's shorter: its sender holds what it
+    /// locked while it waits on this one in-process, where Postgres sees no deadlock, so a lock queued behind the sender's (a
+    /// migration's, on a table both read) would hold this one forever.
     /// </summary>
     private Task<IsolationTarget> ScopeAsync(string key, string platform, Enqueuer caller, bool membered, string access, CancellationToken ct, bool guest = false,
-        string joining = "", string bound = "") => db.Database.SqlQuery<IsolationTarget>($"""
+        string joining = "", string bound = "", bool sent = false) => db.Database.SqlQuery<IsolationTarget>($"""
         select inet_server_addr()::text as "Address", inet_server_port()::text as "Port", extract(epoch from pg_postmaster_start_time())::text as "Started",
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
           set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
-          set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true)) as scoped
+          set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
+          case when {sent} then set_config('lock_timeout',
+            (extract(epoch from least(coalesce(nullif(current_setting('lock_timeout')::interval, '0'), '5s'), '5s')) * 1000)::bigint::text, true) end) as scoped
         """).SingleAsync(ct);
 
     /// <summary>
@@ -852,11 +858,38 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     }
 
     /// <summary>
+    /// Each table the model declares one scope's (HasScopeIsolation, a module's mapping among them) held by exactly that policy
+    /// on that column, wherever the context reaches it: another policy beside it, or one the app wrote of its own, would read
+    /// the table's rows as its mapping didn't say; a Guid's, by anything but its uuid compared as its text, under two spellings of a key.
+    /// </summary>
+    private async Task<List<string>> DeclaredIsolationUnheldAsync(CancellationToken ct)
+    {
+        static string Quote(string name) => $"\"{name.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+        var problems = new List<string>();
+        foreach (var (declared, table, column, columnType) in DeclaredIsolation.Of(db.Model))
+        {
+            // The table the mapping declares, as the migration isolated it: not its hierarchy's root's.
+            var relation = string.Join(".", table.Split('.').Select(Quote));
+            var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
+            if (isolation is not { Level: RootLevel.Scope } || isolation.Column != column || (columnType == "uuid" && !isolation.Exact))
+            {
+                problems.Add(PostgresChecks.DeclaredIsolationMissing.Format(declared.ClrType.Name, table, column,
+                    isolation is null ? problem
+                    : isolation is { Level: RootLevel.Scope } && isolation.Column == column
+                        ? "its policy isn't its uuid column compared as its own text with the scope, so a key spelled another way (its case, its braces) could read and write the same rows (a column that isn't a uuid is altered to one first, as its mapping stores it)"
+                    : $"its policy isn't scope isolation on {column}"));
+            }
+        }
+        return problems;
+    }
+
+    /// <summary>
     /// Each source connecting from a root, held at start to what its deliveries are read by: each root mapped, every column it
     /// names a column, its table isolated as one of Levee's own installers isolates one, so a binding is never guessed, and no two
     /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
     /// its own key to its own root.
     /// </summary>
+
     private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
     {
         var problems = new List<string>();
@@ -1013,7 +1046,8 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 principal is IMemberPrincipal && !(scope.Parent is not null && principal is IParentScopedPrincipal),
                 CredentialLimits.Stored(principal) is { } access ? System.Text.Json.JsonSerializer.Serialize(access) : "", ct, Guests.Confined(principal),
                 join is null || (scope.Key is null && !memberAtParent) ? "" : join.Kind == Join.Found ? "found" : "invited",
-                DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "");
+                DeliveryBound.Of(principal) is { } bound ? System.Text.Json.JsonSerializer.Serialize(bound) : "",
+                sent: witness is Observation { SentFrom.By: Sender.Kind.Handler or Sender.Kind.Check });
             await IsolatedAsync(target, ct);
             // Before the parent's pin, which reads levee_scope(): a member's transaction has none until its membership pins it, or
             // a person's joining write joins them.

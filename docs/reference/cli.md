@@ -19,10 +19,10 @@ they run until it's stopped; so is the Tool `dev tool` runs, until it exits.
 ## brief
 
 ```sh
-dotnet levee brief
+dotnet levee brief [HOST] [--no-build]
 ```
 
-What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself.
+What an agent reads before it designs anything: each need an app meets, the shape Levee has for it and its doc, then every rule. This version's, from the tool itself. Inside an app, the app's own shapes beside Levee's: each [Brief] in the projects and packages its Hosts build with (each Host the solution lists, or the one named), built first unless --no-build; a Host that doesn't build is named with its fix, and the rest still printed.
 
 ## docs
 
@@ -39,7 +39,7 @@ dotnet levee new <Name> [--surface http|mcp|both] [--no-jobs] [--composition] [-
                        [--package-source SOURCE] [--no-build] [--ask | --defaults]
 ```
 
-An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
+An app with a project per role, wired to Levee, its tool pinned at the version that ran, restored and built: HTTP, MCP or both, with or without jobs, a Composition project, a Tool project, and a web for each --web, each written as generate web writes it (as --public, with no sign-in, when the Host serves no HTTP). Its Host maps /health/live and /health/ready, for the orchestrator's probes. On a terminal, a missing name (or --ask) asks each choice, naming its flag, and prints the command that says it all; it never asks without one, or with --defaults.
 
 ## generate web
 

@@ -11,10 +11,10 @@ namespace Levee.Identity;
 /// <summary>
 /// Sign-in's own sweep, every ten minutes on one replica at a time (a session advisory lock on the identity role's
 /// connection), as the identity role: codes past their hour, registrations whose code never came, guests unused past their
-/// lifetime, promotions decided and not finished, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
+/// lifetime, promotions decided and not finished, provisionings not sent, tokens of guests gone, and OpenIddict's own expired tokens and authorizations. Stops between steps on shutdown.
 /// </summary>
 internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity,
-    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, ILogger<IdentitySweep> log) : BackgroundService
+    SignInMethods methods, TimeProvider time, IHostApplicationLifetime lifetime, SweepTurns turns, ILogger<IdentitySweep> log) : BackgroundService
 {
     public static readonly TimeSpan Every = TimeSpan.FromMinutes(10);
 
@@ -37,18 +37,29 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         {
             try
             {
-                await SweepAsync(stoppingToken);
+                await TurnAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 return;
             }
-            catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
-            {
-                LogFailed(log, e);
-            }
         }
         while (await Next(timer, stoppingToken));
+    }
+
+    /// <summary>One turn, as the loop takes it: its end is what the sweep's readiness reads.</summary>
+    internal async Task TurnAsync(CancellationToken ct)
+    {
+        try
+        {
+            var swept = await SweepAsync(ct);
+            turns.Returned(time.GetUtcNow(), swept);
+        }
+        catch (Exception e) when (e is NpgsqlException or InvalidOperationException)
+        {
+            turns.Failed(time.GetUtcNow());
+            LogFailed(log, e);
+        }
     }
 
     private static async Task<bool> Next(PeriodicTimer timer, CancellationToken ct)
@@ -88,6 +99,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             await ExpireGuestsAsync(scope.ServiceProvider, connection, now, ct);
             await ForgetClientsAsync(scope.ServiceProvider, ct);
             await scope.ServiceProvider.GetRequiredService<SessionEnds>().RetryAsync(ct);
+            await scope.ServiceProvider.GetRequiredService<Provisionings>().RetryAsync(ct);
             ct.ThrowIfCancellationRequested();
             await scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>().PruneAsync(now.AddDays(-1), ct);
             await scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>().PruneAsync(now.AddDays(-1), ct);

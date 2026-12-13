@@ -13,12 +13,21 @@ namespace Levee.Web;
 /// stream opens only when what it loaded changed since, and a region following the signal <see cref="Live"/> names fetches
 /// itself again on it, once as the stream follows and on each change. Or the fragment itself (<see cref="Rendered"/>),
 /// rendered with the page, which it never fetches again as it's shown. With none, it fetches its fragment once it's shown,
-/// but for a pushed region, which its stream fills as it opens.
+/// but for a pushed region, which its stream fills as it opens. Any but a pushed one fetches itself again on purpose, on
+/// Levee's <c>levee:refresh</c>: fired on it or inside it (<c>htmx.trigger(this, 'levee:refresh')</c>), or by a write's
+/// answer (<c>Http.Response.RefreshRegion(NoteActivity.For(Tenant))</c>); a click inside never fetches it.
 /// </summary>
 public sealed class HxRegion : ComponentBase
 {
     /// <summary>The attribute that marks a region, which an <see cref="HxButton"/> inside it targets.</summary>
     internal const string Marker = "data-levee-region";
+
+    /// <summary>
+    /// Levee's event a region fetches itself again on, and the nearest one only (<c>consume</c>): fired on it or anything
+    /// inside it (<c>htmx.trigger(element, 'levee:refresh')</c>), or by a write's answer
+    /// (<see cref="HtmxResponseExtensions.RefreshRegion"/>).
+    /// </summary>
+    internal const string Refresh = "levee:refresh consume";
 
     /// <summary>The fragment it shows: <c>Get="@NoteList.For(Tenant)"</c>.</summary>
     [Parameter, EditorRequired] public FragmentUrl Get { get; set; }
@@ -38,8 +47,8 @@ public sealed class HxRegion : ComponentBase
     /// <summary>
     /// Whether its first paint is its fragment, rendered with the page: <see cref="Get"/>'s component, given the values its
     /// <c>For</c> was given, loading as the page's caller inside the page's request (its failure is the page's), so it's
-    /// given no content. A plain region then fetches nothing of its own; with <see cref="Push"/> or <see cref="Live"/>, it's
-    /// that live region's first paint.
+    /// given no content. A plain region then fetches itself only when it's refreshed (<c>levee:refresh</c>); with
+    /// <see cref="Push"/> or <see cref="Live"/>, it's that live region's first paint.
     /// </summary>
     [Parameter] public bool Rendered { get; set; }
 
@@ -69,15 +78,17 @@ public sealed class HxRegion : ComponentBase
         var content = Rendered ? FragmentRenderer.Component(Get) : ChildContent;
         // A live region's content is what the page has now, as a rendered fragment is on any region; other content is a
         // placeholder, so it asks once it's shown. A pushed one in a live page doesn't: what it would fetch could be older
-        // than the stream's opening, which pushes it once it follows.
+        // than the stream's opening, which pushes it once it follows; nor is it refreshed, as what it fetched could land
+        // after a newer push.
         var trigger = (Live, Push, content) switch
         {
-            ({ } live, _, null) => $"load, sse:{live.Name}",
-            ({ } live, _, _) => $"sse:{live.Name}",
+            ({ } live, _, null) => $"load, sse:{live.Name}, {Refresh}",
+            ({ } live, _, _) => $"sse:{live.Name}, {Refresh}",
             (null, { }, { }) => null,
             (null, { }, null) when Page is not null => null,
-            (null, null, _) when Rendered => null,
-            _ => "load",
+            (null, { }, null) => "load",
+            (null, null, _) when Rendered => Refresh,
+            _ => $"load, {Refresh}",
         };
         if (Push is { } shown && content is not null && Page is { } page)
         {

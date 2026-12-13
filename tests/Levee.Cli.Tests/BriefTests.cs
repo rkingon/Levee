@@ -50,6 +50,9 @@ public sealed class BriefTests
         ["Levee.LeveeHeldSecretAttribute"] = Generated,
         ["Levee.LeveeSettingsAttribute"] = Generated,
         ["Levee.LeveeCredentialAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.ModuleModelAttribute"] = "A step of composing a module, read on its page (docs/postgres.md#A module's tables) where the module's shape sends an agent: the brief stays one read.",
+        ["Levee.EntityFrameworkCore.LeveeModuleModelAttribute"] = Generated,
+        ["Levee.EntityFrameworkCore.LeveeMapsModuleAttribute"] = Generated,
     };
 
     private static readonly IReadOnlyList<Brief.PublicType> Types = Brief.Types();
@@ -226,6 +229,20 @@ public sealed class BriefTests
         Brief.Shape Shape(string type, string? index = null) => new("A need", type, "A shape.", "LEVEE001", index ?? $"`{type}`");
 
         Assert.Equal(["`IA`", "writes `IB`"], Brief.Index([Shape("IB", "writes `IB`"), Shape("IA")]));
+    }
+
+    [Fact]
+    public void An_apps_shape_names_its_project_and_points_to_its_own_file_or_a_rule_never_to_Levees_docs()
+    {
+        var brief = Brief.Render([
+            new("A need", "IOurs", "Ours.", "docs/ours.md#Our heading", "`IOurs`", From: "Acme.Billing.Contracts"),
+            new("A need", "IRuled", "Ruled.", "LEVEE021", "`IRuled`", From: "Acme.Billing.Contracts"),
+            new("A need", "ILevees", "Levee's.", "docs/jobs.md#Scheduled work", "`ILevees`"),
+        ], [], "");
+
+        Assert.Contains("- `IOurs` (Acme.Billing.Contracts): Ours. (`docs/ours.md#Our heading`)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("- `IRuled` (Acme.Billing.Contracts): Ruled. (`LEVEE021`)\n", brief, StringComparison.Ordinal);
+        Assert.Contains("- `ILevees`: Levee's. (`jobs#scheduled-work`)\n", brief, StringComparison.Ordinal);
     }
 
     [Fact]

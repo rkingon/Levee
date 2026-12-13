@@ -113,7 +113,7 @@ public static partial class LeveeSchema
             -- How the row's table is isolated, proven from its policy as Levee's installers write it (InboundRootIsolation's proof):
             -- forced row-level security, one policy alone, levee_scope, for every command, permissive, to public, depending on
             -- levee_platform(), levee_scope() and one column of its own table and nothing else, its predicate exactly one that
-            -- EnableScopeIsolation or EnableScopePartitionIsolation prints for that column and its type. Never as a caller says:
+            -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column and its type. Never as a caller says:
             -- true where every subscope of a partition shares the table's rows.
             create or replace function {{schema}}.levee_oauth_grant_kind(p_schema text, p_table text) returns boolean language plpgsql stable security definer
               set search_path = {{schema}}, pg_temp set quote_all_identifiers = off
@@ -147,6 +147,10 @@ public static partial class LeveeSchema
                 end if;
                 if v_column is not null then
                   v_owners := case when v_type like 'character varying%' then array[v_column, '(' || v_column || ')::text'] else array[v_column] end;
+                  -- EnableDeclaredIsolation's for a uuid owner, its own text compared with the scope's: the whole scope's alone.
+                  if v_type = 'uuid' and v_using = '(levee_platform() OR ((' || v_column || $s$)::text = NULLIF(levee_scope(), ''::text)))$s$ then
+                    return false;
+                  end if;
                   foreach v_scope in array array[$s$NULLIF(levee_scope(), ''::text)$s$, $s$NULLIF(split_part(levee_scope(), ':'::text, 1), ''::text)$s$] loop
                     v_scopes := array[v_scope, '((' || v_scope || ')::character varying)::text']
                       || case when v_type <> 'text' and v_type not like 'character varying%' then array['(' || v_scope || ')::' || v_type] else array[]::text[] end;

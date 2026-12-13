@@ -65,6 +65,44 @@ public sealed class HtmxTests
         Assert.Equal("/notes/1", http.Response.Headers["HX-Push-Url"]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Regions_a_write_refreshes_add_up_into_one_entry_last_on_body_whichever_comes_first(bool refreshedFirst)
+    {
+        var http = Http.Context(htmx: true);
+        var activity = FragmentUrl.FromRoute(typeof(HtmxTests), "/{tenant}/notes/activity", FragmentMethod.Get, "acme");
+        var other = FragmentUrl.FromRoute(typeof(HtmxTests), "/{tenant}/notes/activity", FragmentMethod.Get, "globex");
+        if (refreshedFirst)
+        {
+            http.Response.RefreshRegion(activity).RefreshRegion(other).RefreshRegion(activity).Trigger(Saved, new NoteSaved("Ship it", 2));
+        }
+        else
+        {
+            http.Response.Trigger(Saved, new NoteSaved("Ship it", 2)).RefreshRegion(activity).RefreshRegion(other).RefreshRegion(activity);
+        }
+
+        await StartAsync(http);
+
+        // htmx fires every event after one naming a target on that target, so the app's stay the requester's.
+        var triggers = JsonDocument.Parse(http.Response.Headers["HX-Trigger"].ToString()).RootElement.EnumerateObject().ToList();
+        Assert.Equal(["note-saved", "levee/refresh-regions"], triggers.Select(t => t.Name));
+        Assert.Equal("""{"target":"body","urls":["/acme/notes/activity","/globex/notes/activity"]}""", triggers[1].Value.GetRawText());
+    }
+
+    [Fact]
+    public void A_region_refreshed_is_the_url_a_region_fetches()
+    {
+        var http = Http.Context(htmx: true);
+        var posted = FragmentUrl.FromRoute(typeof(HtmxTests), "/{tenant}/notes", FragmentMethod.Post, "acme");
+
+        var unmade = Assert.Throws<ArgumentException>(() => http.Response.RefreshRegion(default));
+        var post = Assert.Throws<ArgumentException>(() => http.Response.RefreshRegion(posted));
+
+        Assert.StartsWith("RefreshRegion is given a fragment URL never made", unmade.Message, StringComparison.Ordinal);
+        Assert.StartsWith("RefreshRegion is given /acme/notes, a fragment marked Method = FragmentMethod.Post", post.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Where_to_go_is_a_header_each()
     {

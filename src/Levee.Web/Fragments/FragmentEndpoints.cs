@@ -5,6 +5,9 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Constraints;
+using Microsoft.AspNetCore.Routing.Patterns;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 
 namespace Levee.Web;
@@ -18,13 +21,23 @@ internal static class FragmentEndpoints
 {
     private const BindingFlags Declared = BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
-    public static void Map(IEndpointRouteBuilder app, Assembly web) => Map(app, Fragments(web));
+    public static void Map(IEndpointRouteBuilder app, Assembly web) => Map(app, () => Fragments(web));
 
-    internal static void Map(IEndpointRouteBuilder app, IEnumerable<Type> fragments)
+    internal static FragmentSource Map(IEndpointRouteBuilder app, IEnumerable<Type> fragments) => Map(app, () => fragments);
+
+    internal static FragmentSource Map(IEndpointRouteBuilder app, Func<IEnumerable<Type>> fragments)
+    {
+        var source = new FragmentSource(app.ServiceProvider, fragments);
+        app.DataSources.Add(source);
+        return source;
+    }
+
+    internal static void MapEach(IEndpointRouteBuilder app, IEnumerable<Type> fragments)
     {
         foreach (var type in fragments)
         {
             var fragment = type.GetCustomAttribute<FragmentAttribute>()!;
+            Routable(app.ServiceProvider, type, fragment.Route);
             var parameters = type.GetProperties(Declared).Where(p => p.IsDefined(typeof(ParameterAttribute)) && p.CanWrite).ToList();
             var route = FragmentRoute.Parameters(fragment.Route).Select(name =>
                 parameters.FirstOrDefault(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) is { } parameter
@@ -43,6 +56,34 @@ internal static class FragmentEndpoints
             {
                 endpoint.Add(b => ((RouteEndpointBuilder)b).Order = -1);
             }
+        }
+    }
+
+    /// <summary>
+    /// The route parsed and each constraint made as the matcher makes them, which it does only once the endpoints are
+    /// published: a hot reload's refusal then would leave the endpoints swapped and the matcher on the last.
+    /// </summary>
+    private static void Routable(IServiceProvider services, Type type, string route)
+    {
+        var policies = services.GetRequiredService<ParameterPolicyFactory>();
+        try
+        {
+            var pattern = RoutePatternFactory.Parse(route);
+            foreach (var (name, references) in pattern.ParameterPolicies)
+            {
+                foreach (var reference in references)
+                {
+                    // A regex is parsed only once the matcher tries it on a sibling's literal segment.
+                    if (policies.Create(pattern.GetParameter(name), reference) is RegexRouteConstraint regex)
+                    {
+                        _ = regex.Constraint;
+                    }
+                }
+            }
+        }
+        catch (Exception refused) when (refused is RoutePatternException or RouteCreationException or InvalidOperationException or ArgumentException)
+        {
+            throw new InvalidOperationException(WebChecks.FragmentRouteRefused.Format(type.FullName, route, refused.Message), refused);
         }
     }
 

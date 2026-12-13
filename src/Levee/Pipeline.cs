@@ -139,6 +139,12 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal OperationContext? SentBy { get; init; }
 
     /// <summary>
+    /// What a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is every read
+    /// its handler sends: none of them reads another partition's rows, or every one's.
+    /// </summary>
+    internal ReadHold? HeldTo { get; init; }
+
+    /// <summary>
     /// The call whose admission sent this one, or, a stream's admission, what opened the stream: what that call's kept result
     /// depends on, holding no authority of it.
     /// </summary>
@@ -273,6 +279,20 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
             }
         }
     }
+}
+
+/// <summary>
+/// What a held read runs in: its partition's own key, or no one's scope. Held to two partitions at once (a stream's cleanup
+/// ended by a read held to another than its last pull's), it runs in no one's scope alone.
+/// </summary>
+internal sealed record ReadHold(string? Partition)
+{
+    public static ReadHold? Both(ReadHold? one, ReadHold? other) =>
+        one is null ? other : other is null || one == other ? one : new ReadHold((string?)null);
+
+    public bool Admits(WorkScope scope) => scope.Unscoped || Partition is { } partition && scope.Key == partition && scope.Parent is null;
+
+    public override string ToString() => Partition ?? "no one's scope alone";
 }
 
 public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext
@@ -418,7 +438,15 @@ public sealed record WorkScope(string? Key, bool ReadOnly)
     }
 }
 
-public sealed record AccessRequest(Principal Principal, OperationDescriptor Operation, IOperation Input, WorkScope Scope);
+public sealed record AccessRequest(Principal Principal, OperationDescriptor Operation, IOperation Input, WorkScope Scope)
+{
+    /// <summary>
+    /// The module's <see cref="IAccessGrants"/> that answers for the operation's access word granted it: the app's policy
+    /// accepts it by an arm of its own, after what it refuses everyone (<c>_ when request.ModuleGranted =&gt; null</c>), or
+    /// refuses it. False where no module answers the word, or it didn't grant.
+    /// </summary>
+    public bool ModuleGranted { get; init; }
+}
 
 /// <summary>The level an operation's scope is at: its declaration's (a partition's, its input's or its caller's; none; every scope), or its caller's parent's.</summary>
 public enum ScopeLevel
@@ -498,6 +526,25 @@ public interface IAccessPolicy
     /// operation listed and refused, or called unlisted, answers as it always did. Unanswered, every operation is listed.
     /// </summary>
     ValueTask<bool> ListsAsync(Principal principal, OperationDescriptor operation, CancellationToken ct) => ValueTask.FromResult(true);
+}
+
+/// <summary>
+/// A module's grants: who may run its operations, for the access words they alone declare. Asked before the app's
+/// <see cref="IAccessPolicy"/>, for those words only, which reads the answer as <see cref="AccessRequest.ModuleGranted"/>
+/// and still decides. A singleton, as the policy is, registered by its Application's generated registration; checked as the dispatcher is first resolved: every
+/// operation declaring one of its words is handled in its own assembly, and no other grant answers that word.
+/// </summary>
+[Brief("Who may do what",
+    Shape = "An internal IAccessGrants in the module's Application, composed with it: Words its operations alone declare, GrantsAsync deciding by caller and scope as a policy does; the app's policy accepts it, _ when request.ModuleGranted => null, below what it refuses everyone. It sends, enqueues or calls nothing.",
+    Index = "a module's `IAccessGrants`, accepted by `request.ModuleGranted`",
+    Doc = "docs/security.md#A module's grants")]
+public interface IAccessGrants
+{
+    /// <summary>The access words it answers for, as the module's <c>[Operation(name, access)]</c> declare them.</summary>
+    IReadOnlyCollection<string> Words { get; }
+
+    /// <summary>Whether it grants <paramref name="request"/>; false leaves the app's policy to decide it as any other.</summary>
+    ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct);
 }
 
 /// <summary>

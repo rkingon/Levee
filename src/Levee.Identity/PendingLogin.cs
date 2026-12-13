@@ -9,10 +9,12 @@ namespace Levee.Identity;
 /// An external login no account holds, which this browser chose to add to an account it has: first the login alone, then,
 /// once that browser signs into an account that was there before, bound to that account and that sign-in, so only an explicit
 /// confirmation by it adds the login. Kept in a cookie of the browser, protected and short-lived; any other sign-in ends it.
-/// <see cref="Answer"/> is the provider's answer at the callback, kept with the login once it's added.
+/// <see cref="Answer"/> is the provider's answer at the callback, kept with the login once it's added; <see cref="Authority"/>
+/// the issuer a supplied scheme's sign-in was sent to, which the scheme must still answer when the login is added;
+/// <see cref="Address"/> the email a supplied scheme's provider said, judged before the login is provisioned.
 /// </summary>
 internal sealed record PendingLogin(string Provider, string Key, string Display, string? Account, Guid Nonce, string ReturnUrl,
-    string? Subject = null, string? SignIn = null, string? Evidence = null, LoginAnswer? Answer = null)
+    string? Subject = null, string? SignIn = null, string? Evidence = null, LoginAnswer? Answer = null, string? Authority = null, string? Address = null)
 {
     private const string Cookie = ".Levee.Identity.Link";
 

@@ -228,7 +228,7 @@ internal static partial class JobsRoleChecks
     /// What Oxbow's worker needs, read from Oxbow's own grants (<c>OxbowSchema.GetGrants</c>) rather than listed here, so a
     /// release of Oxbow that needs more is checked for it.
     /// </summary>
-    private static (string Kind, string Object, string Privilege)[] WorkerGrants(string prefix) => [.. OxbowSchema.GetGrants("levee_jobs", "public", prefix)
+    internal static (string Kind, string Object, string Privilege)[] WorkerGrants(string prefix) => [.. OxbowSchema.GetGrants("levee_jobs", "public", prefix)
         .Split(';').Select(g => GrantStatement().Match(g)).Where(m => m.Success)
         .SelectMany(m => (m.Groups["kind"].Value.ToLowerInvariant() switch { "" => "table", var kind => kind }, m.Groups["objects"].Value) switch
         {
@@ -260,7 +260,7 @@ internal static partial class JobsRoleChecks
 /// The jobs role, as the Host starts, on Levee's start checks (before any hosted service, Oxbow's included): a data source that
 /// isn't it never works the queue. The app's role is held on its own connection by the isolation check (OwnedRelations.Verify).
 /// </summary>
-internal sealed class JobsRoleAtStart : IStartCheck
+internal sealed class JobsRoleAtStart : ILeveeStartCheck
 {
     public async Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {

@@ -24,8 +24,12 @@ public sealed partial class SnippetTests
         var (start, end) = Region(file, source);
 
         // As the project's ImplicitUsings has them, on a line of their own before the file's.
-        // As the solution builds its projects: nullable on, every warning an error.
-        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true), ImplicitUsings + "\n" + source, "Wrong", ReferencesOf(role));
+        // As the solution builds its projects: nullable on, every warning an error, but the SDK's own NoWarn (a reference built
+        // on another version of a package the project resolves, which the runtime unifies).
+        // A shape only wrong beside another project (a module's Contracts) gets one, as small as the shape needs.
+        MetadataReference[] beside = Beside().Match(source) is { Success: true } other ? [await ContractsBeside(other.Groups["assembly"].Value)] : [];
+        var output = await Probe.CompileAsync(new Probe.Settings(role, Path: file, WarningsAsErrors: true, NoWarn: ["CS1701", "CS1702"]), ImplicitUsings + "\n" + source,
+            "Wrong", [.. ReferencesOf(role), .. beside]);
 
         // A shape no rule can judge (where an invariant lives) compiles clean, so the page shows code that runs, wrong for the reason it gives.
         if (rule == Nothing)
@@ -66,6 +70,22 @@ public sealed partial class SnippetTests
     [GeneratedRegex(@"\A// fires: (?<rule>LEVEE\d{3}|nothing)\r?\n// role: (?<role>\w+)\r?\n")]
     private static partial Regex Header();
 
+    [GeneratedRegex(@"\A// fires: [^\n]*\n// role: [^\n]*\n// beside: (?<assembly>[\w.]+)\r?\n")]
+    private static partial Regex Beside();
+
+    /// <summary>A Contracts project of one public operation, named <paramref name="assembly"/>.</summary>
+    private static async Task<MetadataReference> ContractsBeside(string assembly)
+    {
+        var output = await Probe.CompileAsync("Contracts", $$"""
+            namespace {{assembly}}
+            {
+                [Levee.Operation("beside.ping", "member", Platform = true)] public sealed record Ping : Levee.IOperation<int>;
+            }
+            """, assembly, GeneratorTests.Levee);
+        Assert.Empty(output.Errors);
+        return output.Reference();
+    }
+
     /// <summary>
     /// What the example project of <paramref name="role"/> compiles against, as its build wrote it: a wrong shape sees what a
     /// right one in that role does, and nothing that would raise another rule.
@@ -73,12 +93,19 @@ public sealed partial class SnippetTests
     private static MetadataReference[] ReferencesOf(string role)
     {
         var examples = Path.Combine(Repo(), "docs", "Examples");
+        // The app's own project of the role (Examples.Adapters), not a module's beside it (Examples.Onboarding.Adapters).
         var project = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
+            .Where(p => Path.GetFileNameWithoutExtension(p).Count(c => c == '.') == 1)
             .SingleOrDefault(p => File.ReadAllText(p).Contains($"<LeveeRole>{role}</LeveeRole>", StringComparison.Ordinal))
             ?? throw new InvalidOperationException($"No project in docs/Examples is a {role}: a wrong shape's role is one an example has.");
         var written = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(project)!, "obj"), "references.*.txt").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
             ?? throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built: build the solution first.");
-        return [.. File.ReadAllLines(written).Where(l => l.Length > 0).Select(p => MetadataReference.CreateFromFile(p))];
+        // Less the Host parts a Host maps: a wrong shape shows one thing wrong, and a part it doesn't map would be another (LEVEE196).
+        var parts = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
+            .Where(p => role == "Host" && File.ReadAllText(p).Contains("<LeveeRole>HostPart</LeveeRole>", StringComparison.Ordinal))
+            .Select(p => Path.GetFileNameWithoutExtension(p) + ".dll")
+            .ToHashSet(StringComparer.Ordinal);
+        return [.. File.ReadAllLines(written).Where(l => l.Length > 0 && !parts.Contains(Path.GetFileName(l))).Select(p => MetadataReference.CreateFromFile(p))];
     }
 
     private static string Repo()

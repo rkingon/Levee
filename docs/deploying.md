@@ -168,19 +168,108 @@ Host runs beside the new ones. A login of the database's own that read an isolat
 - **The queue worked anywhere.** A process that works a queue runs Levee's periodic jobs too (processes' keys and
   expired idempotency keys swept, jobs' ends settled), on whichever replica takes them, so none is a singleton of its own.
 
+## A Host's health
+
+Every Host maps its orchestrator's probes, beside what it serves:
+
+<!-- snippet: host-health -->
+```csharp
+// The orchestrator's probes, which carry no credential: /health/live while the process answers, /health/ready while every
+// role the Host connects as reaches the database, and every check the app adds passes. Each answers its status alone.
+app.MapLeveeHealth().AllowAnonymous();
+```
+<!-- end-snippet -->
+
+- **`/health/live`** runs no check: it answers while the process does. A database that's down never restarts every
+  replica.
+- **`/health/ready`** runs every check ASP.NET Core's health checks hold, Levee's and the app's own, as each probe comes:
+  a replica refused while a role's connection is gone is ready again once it's back, with no restart. Levee.EntityFrameworkCore,
+  Levee.Oxbow and Levee.Identity register their checks themselves:
+  - **Each role the Host connects as** (the app's, sign-in's, the jobs role, a drain's): a statement run as that login,
+    its connection judged as an operation's is (verified TLS, its login's ceiling).
+  - **The queue, in a process that works it:** each of Oxbow's worker grants, and Levee's worker policy naming the jobs
+    role, as it holds them now; and each queue it works refreshed within 25 minutes, which its producers do
+    every 10. Then the queue's leader: a lease lapsed for more than 15 seconds, or none at all for 30 seconds (from the
+    Host's start, or the last lease its probes saw: a leader that resigns leaves none until the next is elected).
+  - **Sign-in, with Levee.Identity:** its store's tables as the identity role reaches them; and its sweep, whose last turn
+    here failed, or which has ended no turn in 20 minutes.
+- **Unhealthy (503)** is what this replica serves not working now: a role that doesn't reach the database, a queue its
+  producers can't work, a store no one signs in through. **Degraded (200)** is upkeep every replica shares stalling (the
+  queue's leader, sign-in's sweep): every replica is a candidate for it, so taking one out of rotation fixes nothing.
+  The orchestrator routes on the first; an operator alerts on the second.
+- **The answer is its status alone** (`Healthy`, `Degraded`, `Unhealthy`), never cached, naming no check, role or row.
+  What failed, and why, is in the Host's log: ASP.NET Core's health checks log each check that isn't healthy, by name,
+  with its reason. A check of Levee's that doesn't answer in 5 seconds is Unhealthy; an app's own check sets its own
+  timeout (`AddCheck`'s `timeout`).
+- **Its start is its own.** The [startup checks](reference/startup-checks.md) refuse a Host once, as it starts;
+  readiness asks again at every probe, so it says what's true now, a failure the Host started without included.
+
+An app's own check, one for what Levee doesn't reach (a vendor's API, a cache), is ASP.NET Core's:
+`builder.Services.AddHealthChecks().AddCheck<YourCheck>("your-vendor")` puts it in `/health/ready`. It reads nothing of
+a tenant's: outside every operation, the app's context refuses all but its probe.
+
+The orchestrator's probes, for example on Kubernetes:
+
+```yaml
+livenessProbe:
+  httpGet: { path: /health/live, port: 8080 }
+readinessProbe:
+  httpGet: { path: /health/ready, port: 8080 }
+  timeoutSeconds: 6
+```
+
+Kept off the public address, the probes are served on a port of their own that the ingress doesn't route (Kestrel
+listening on it, `RequireHost("*:8081")` on what `MapLeveeHealth` answers). `RequireHost` alone matches only the request's
+`Host` header, which a caller sets.
+
+## A start check of the app's own
+
+A Host composed so that a part of the app can't work (a module without what it needs, a drain without its client) refuses
+to start the way Levee's own checks refuse, so the rollout stops on it, not the first request that finds it. The check is
+an `IStartCheck`, answering a `StartProblem` for each problem: what's wrong, then what to write, which the start says as
+`<what's wrong> Fix: <what to write>`, both required, so no refusal goes out without its fix.
+
+<!-- snippet: start-check -->
+```csharp
+// The S3 drain's client is the Composition's to register: a Host composed without it would start, look healthy, and fail at
+// its first drain.
+internal sealed class S3DrainAtStart(IServiceProviderIsService composed) : IStartCheck
+{
+    public Task<IReadOnlyList<StartProblem>> ProblemsAsync(CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<StartProblem>>(composed.IsService(typeof(IAmazonS3)) ? [] :
+        [
+            new StartProblem("The workflows drain sends to S3 (Events:S3:Bucket is set), and no IAmazonS3 is composed, so its first drain would fail.",
+                "services.AddEventStorage(configuration) in the Composition, beside AddDrains."),
+        ]);
+}
+```
+<!-- end-snippet -->
+
+One in an Application or Adapter project (a module's) is composed with the project, by its generated registration,
+as its handlers and adapters are. Anywhere else it's registered where the part composes
+(`services.AddScoped<IStartCheck, S3DrainAtStart>()`), as the Composition registers this one only where the drain is.
+Either way it's taken by constructor. The start-check runner `AddLeveePostgres` installs runs it once, before any hosted service starts, after
+Levee's checks that gate the rest (the connection's verified TLS) and beside its others (the role's reach among them,
+so a check that reads the database can't count on the role having passed), every problem in one refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
+that's built but never started (a test resolving the dispatcher).
+
 ## What holds it
 
 - [LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed): a `[Secret]` setting in any appsettings file is
   refused, so a secret never reaches an image as a file the build copied.
 - The Host's start: no `Postgres:Host` or login, a connection that isn't verified TLS outside Development, a role
   row-level security doesn't bind, or a sealed credential without a key ring that seals and opens refuses to start,
-  naming the fix ([startup checks](reference/startup-checks.md)).
+  naming the fix ([startup checks](reference/startup-checks.md)); so does an app's own `IStartCheck`, in the same voice.
 - The Tool's own exit code, which the release's task reads.
+- Each Host's readiness, asked at every probe: a role that doesn't reach the database, a queue its producers can't work
+  or sign-in's store out of reach answers 503, and the rollout waits ([a Host's health](#a-hosts-health)).
 
 ## Your choice
 
 The base image, the registry, the orchestrator and how the release task runs; where the key ring is kept and what
-protects its keys; where the settings and secrets come from.
+protects its keys; where the settings and secrets come from. Where the probes answer (`MapLeveeHealth("/<your-prefix>")`)
+and who reaches them (`.AllowAnonymous()` for an orchestrator, `.RequireAuthorization()`, a port of their own); the
+app's own checks.
 
 ## Not here
 

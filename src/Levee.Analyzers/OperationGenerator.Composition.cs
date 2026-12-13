@@ -401,6 +401,25 @@ public sealed partial class OperationGenerator
         return ports;
     }
 
+    /// <summary>
+    /// A concrete implementation of <paramref name="contract"/> (Levee's), a struct among them: one the registration can't
+    /// compose is told so (<see cref="Uncomposable"/>), never left out unsaid.
+    /// </summary>
+    private static bool Asked(INamedTypeSymbol type, string contract) =>
+        type.TypeKind is TypeKind.Class or TypeKind.Struct && !type.IsAbstract && type.AllInterfaces.Any(i => i.ToDisplayString() == contract);
+
+    /// <summary>Why the generated registration can't compose <paramref name="type"/>; null where it can.</summary>
+    private static string? Uncomposable(INamedTypeSymbol type) =>
+        type.TypeKind == TypeKind.Struct ? "a struct, which the container composes only as a class" : Unnameable(type);
+
+    /// <summary>Why the generated registration can't name <paramref name="type"/>; null where it can.</summary>
+    private static string? Unnameable(INamedTypeSymbol type) =>
+        type.IsFileLocal ? "file-local"
+        : type.IsGenericType ? "generic, with nothing to close it"
+        : type.DeclaredAccessibility is not (Accessibility.Internal or Accessibility.Public) ? "private to the type it's in"
+        : type.ContainingType is { } outer ? Unnameable(outer) is { } why ? $"in a type that's {why}" : null
+        : null;
+
     private static IEnumerable<HandlerModel> Handled(INamedTypeSymbol type)
     {
         if (type.TypeKind != TypeKind.Class || type.IsAbstract || type.IsGenericType || type.DeclaredAccessibility == Accessibility.Private)

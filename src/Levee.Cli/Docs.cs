@@ -20,7 +20,7 @@ internal static partial class Docs
     /// The repository's tree for the tool's own version, as the build named it (<c>LeveeTree</c> in Directory.Build.props): a
     /// release's tag, <c>main</c> for a local build. Declared before the pages, which are cleaned with it as they load.
     /// </summary>
-    private static string Tree { get; } = typeof(Docs).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+    internal static string Tree { get; } = typeof(Docs).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
         .Single(a => a.Key == "LeveeTree").Value!;
 
     public sealed record Page(string Slug, string Title, string Markdown);

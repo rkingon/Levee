@@ -22,9 +22,11 @@ internal enum RootLevel
 
 /// <summary>
 /// A root's table's isolation, proven from its policies: the level, the column that names the owner (none for the platform's),
-/// and whether only platform operations write its rows, so the caller a row binds can read it and never write it.
+/// and whether only platform operations write its rows, so the caller a row binds can read it and never write it. Exact where
+/// its <c>levee_scope</c> policy compares a uuid column as its own text with the scope, as a declared Guid's is: cast to a
+/// uuid instead, two spellings of one key share its rows.
 /// </summary>
-internal sealed record RootIsolation(RootLevel Level, string? Column, bool OnlyPlatformWrites);
+internal sealed record RootIsolation(RootLevel Level, string? Column, bool OnlyPlatformWrites, bool Exact = false);
 
 /// <summary>
 /// A connection root read by Levee, in the read-only unit <see cref="InboundSource.ConnectAsync"/> opens as the platform, one
@@ -588,10 +590,11 @@ internal static class InboundRootIsolation
         switch (policies)
         {
             case [{ Name: "levee_scope", Columns: [var column], Printed: [var printed], Types: [var type] } only]:
-                return Is(only, "*", Owned(printed, type, "NULLIF(levee_scope(), ''::text)"), [column], platform, scope) ? (new(RootLevel.Scope, column, false), "")
+                return Is(only, "*", Exact(printed, type), [column], platform, scope) ? (new(RootLevel.Scope, column, false, Exact: true), "")
+                    : Is(only, "*", Owned(printed, type, "NULLIF(levee_scope(), ''::text)"), [column], platform, scope) ? (new(RootLevel.Scope, column, false), "")
                     : Is(only, "*", Owned(printed, type, Partition), [column], platform, scope)
                         ? (new(RootLevel.Partition, column, false), "")
-                    : (null, "its levee_scope policy isn't the one EnableScopeIsolation or EnableScopePartitionIsolation writes");
+                    : (null, "its levee_scope policy isn't the one EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation writes");
             case [{ Name: "levee_parent_read", Columns: [var column], Printed: [var printed], Types: [var type] } read, { Name: "levee_parent_write" } write]:
                 return Is(read, "r", Owned(printed, type, "NULLIF(( SELECT levee_parent() AS levee_parent), ''::text)"), [column], platform, parent)
                     && Is(write, "*", [Writes], [], platform)
@@ -618,7 +621,8 @@ internal static class InboundRootIsolation
     /// <summary>
     /// The predicates Levee's installers write for an owner column of <paramref name="type"/>, as Postgres prints them: the
     /// scope cast to the installer's column type (text, the column's own, or varchar, read back as text), compared with the
-    /// column as it is, or as text where it's a varchar. Each compares the owner's text with the scope's, exactly.
+    /// column as it is, or as text where it's a varchar. Each compares the owner's text with the scope's, exactly, but the
+    /// one cast to a uuid, which reads a key spelled another way (its case, its braces) as the same.
     /// </summary>
     private static HashSet<string> Owned(string column, string type, string scope)
     {
@@ -631,6 +635,10 @@ internal static class InboundRootIsolation
         }
         return [.. owners.SelectMany(o => scopes.Select(s => $"(levee_platform() OR ({o} = {s}))"))];
     }
+
+    /// <summary>The one EnableDeclaredIsolation writes for a uuid owner: the column's own text compared with the scope's.</summary>
+    private static HashSet<string> Exact(string column, string type) =>
+        type == "uuid" ? [$"(levee_platform() OR (({column})::text = NULLIF(levee_scope(), ''::text)))"] : [];
 
     /// <summary>The predicate with Levee's schema left off its functions, as Postgres prints them when it's on the search path; the dependencies say which functions they are.</summary>
     private static string Unqualified(string predicate, string levee) => predicate.Replace($"{levee}.levee_", "levee_", StringComparison.Ordinal);

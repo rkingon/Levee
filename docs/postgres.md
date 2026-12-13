@@ -59,6 +59,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
+        modelBuilder.MapSignOn();
+        modelBuilder.MapSignOnDomains();
+        modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
@@ -760,6 +763,72 @@ server's settings and the owner's password, which runs `MigrateAsync`; in develo
 `dotnet levee dev tool`, [in development](#in-development)), or `dotnet ef database update --connection "<the owner's>"` by hand, then the runtime role's grants
 again (`dotnet levee db grants`) for the tables it added. `Levee.Testing` applies them the same way for a test.
 
+## A module's tables
+
+A module of the app's own (billing, onboarding, a tenant's settings, as four projects of its own composed by the app)
+keeps its records in the app's database and the app's one context: its writes are the operation's transaction, held by
+row-level security and audited as the app's are. It declares its part of the model in its Adapters, a method marked
+`[ModuleModel]`, each table's isolation on its mapping (`HasScopeIsolation`, the property its scope is in, a string or a
+Guid):
+
+<!-- snippet: module-model -->
+```csharp
+internal static class OnboardingModel
+{
+    [ModuleModel]
+    internal static void Map(ModelBuilder modelBuilder) =>
+        modelBuilder.Entity<Checklist>(e =>
+        {
+            e.ToTable("onboarding_checklists");
+            e.HasKey(c => c.Id);
+            e.Property(c => c.Id).ValueGeneratedNever(); // the id the module assigns: a row keeping a sealed credential refuses a key the store generates
+            e.HasScopeIsolation(c => c.Tenant); // installed by the app's migration, held to at the Host's start
+        });
+}
+```
+<!-- end-snippet -->
+
+Its repositories take `DbContext`: the module can't name the app's context, and `AddLeveePostgres<AppDbContext>()`
+registers `DbContext` as the operation's own instance of it, nothing besides.
+
+<!-- snippet: module-repository -->
+```csharp
+// The app's context, which the module can't name: DbContext is the operation's own instance of it.
+internal sealed class EfChecklists(DbContext db) : IChecklists
+{
+    public void Add(Checklist checklist) => db.Set<Checklist>().Add(checklist);
+
+    public Task<Checklist?> FindAsync(Guid id, CancellationToken ct) => db.Set<Checklist>().SingleOrDefaultAsync(c => c.Id == id, ct);
+}
+```
+<!-- end-snippet -->
+
+The app's context maps it. The Adapters project that declares the context references the module's Adapters (LEVEE002
+admits that reference, and holds the app's code to naming nothing of them), and its `OnModelCreating` calls
+`modelBuilder.MapModules()`, generated there, which applies every module the project references ([the context
+above](#you-write)). So every model of the context has the module: the Host's, the Tool's owner context, `dotnet ef`'s as
+it writes a migration, and `HoldAggregates<AppDbContext>()`'s, built by the same design-time factory. Then a migration is
+written as any is, `dotnet ef migrations add Onboarding` (with `--context AppDbContext` where the project has a library's
+store beside it), and the module's tables are in it; their isolation and holds are two lines in its `Up`. An app with no
+migration yet (the scaffold has none, nor `dotnet ef` or the design-time factory) sets them up first, as
+[Migrations](#migrations) says, its first migration calling `AddLeveeSchema()` too:
+
+<!-- snippet: module-migration -->
+```csharp
+migrationBuilder.EnableDeclaredIsolation(TargetModel); // each table's isolation, as its mapping declared it when this was written
+migrationBuilder.HoldAggregates<AppDbContext>(); // the module's aggregate held, as the app's are
+```
+<!-- end-snippet -->
+
+`EnableDeclaredIsolation(TargetModel)` reads the model `dotnet ef` wrote beside the migration (its Designer), so a
+migration replayed later installs what was declared when it was written: on each table declaring its scope, the scope's
+policy on that column, in place of any isolation of Levee's it had (a policy of the app's own beside it fails the
+migration), and cached reads move on. A string column is compared whole, as text, whatever its length; a Guid's as its
+own text, so its scope's key is the Guid as `ToString()` spells it, and another spelling (upper case, braces) reads and
+writes none of its rows. A migration written by hand has no Designer, and is told to name each table whose scope is a
+string instead (`EnableScopeIsolation`). The Host's start holds each declaring table to exactly that policy, on that
+column; a child table of a declaring root declares its scope too, so its policy is its root's.
+
 ## The runtime role
 
 The app connects as a role that is no superuser, owns nothing and doesn't bypass row-level security, granted only what
@@ -907,7 +976,15 @@ record from before keeps it null. Until it's run, alpha.6 audits through the wri
 2. `levee.scope` (the operation's scope key) and `levee.platform` (`on` for a platform operation), local to the
    transaction; then, for a member (`IMemberPrincipal`), its membership of the partition pinned (or refused
    `scope.member`); then, where parents are declared, the partition's parent pinned (for a caller held to a parent, held
-   to its own, or refused `scope.parent`), or a parent-level read's parent.
+   to its own, or refused `scope.parent`), or a parent-level read's parent. A call sent from inside another's handler
+   or check waits on a lock at most 5s, or the session's own `lock_timeout` where that's shorter
+   ([its decision](decisions/a-fill-and-a-migration-never-wait-on-each-other.md)): its sender holds what it locked while
+   it waits on this call in-process, where Postgres sees no deadlock, so a migration's exclusive lock queued behind the
+   sender, and this call's queued behind the migration, would wait as long as the sender, which is forever. Past it,
+   the call is `store.contention`, transient; its sender's handler is answered that, and returning it ends the sender's
+   transaction, so the migration takes its lock and a retry reads past it (sent again inside the same sender, it
+   queues again). Postgres times each lock asked for, so each
+   wait is bounded, not the call. A call nothing sent waits as its session does, and the quota count keeps its own 5s.
 3. The admissions (`IAdmission`), each in the transaction, in registration order; one that refuses ends the operation.
 4. With an idempotency key, for a write: the key claimed, or what its first request committed answered without running
    the handler again; an equal request in flight is waited for, so equal requests at once make one write. After the
@@ -938,7 +1015,7 @@ Postgres's refusals come back as Levee's errors:
 | A unique key taken | `conflict` |
 | Any other constraint or trigger | `store.constraint` |
 | A value its column's type refuses | `store.invalid_value` |
-| Serialization failure, deadlock, unreachable database | `Unavailable`, transient: a job retries it |
+| Serialization failure, deadlock, a lock waited on past its bound, unreachable database | `Unavailable`, transient: a job retries it |
 
 A set-based `ExecuteUpdate` or `ExecuteDelete` runs as called, past the change tracker, answering how many rows it
 changed (checked by a handler that needs one); it's rolled back and audited with the operation, but the record doesn't
@@ -1176,10 +1253,13 @@ a join or `SelectMany` can repeat a row, a projection loses its key, and an orde
 - **The build:** only the dispatcher saves and commits, and SQL of the app's own is the context's (LEVEE004); nothing
   locates the context (LEVEE005); no connection, data source, context factory or `new` context of the app's own outside a
   Tool, and no separate context held (LEVEE018); no data source from a connection string, only `LeveeDataSource.Create`
-  (LEVEE040). [The rules](rules.md) have each one's why and shape.
+  (LEVEE040); a module's model declared in its Adapters, internal to them (LEVEE185), mapped by the app's context and by
+  the unit of work the app composes (LEVEE186), its Adapters named by nothing of the app's (LEVEE002). [The rules](rules.md)
+  have each one's why and shape.
 - **The Host's start:** outside Development, every data source over verified TLS
   ([TLS to Postgres](#tls-to-postgres)); one data source of each login with a ceiling ([A login's connections](#a-logins-connections)); the contexts registered and how each is configured, and the role and every
-  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them; an
+  table and view it reaches ([startup checks](reference/startup-checks.md#postgres)), a feed's triggers among them, and
+  each table a mapping declares one scope's held to that policy alone; an
   aggregate's mapping too ([Aggregates](reference/startup-checks.md#aggregates)).
 - **At run time:** a command outside an operation, a name Levee can't write into SQL, a page of a query that isn't a
   feed's set filtered ([run-time checks](reference/run-time-checks.md#postgres)); what start didn't reach, by the first
@@ -1194,7 +1274,8 @@ The schema is the app's: its tables, its migrations, which tables are one scope'
 subscope of one partition shares (`EnableScopePartitionIsolation`) or only reads (`EnableScopePartitionReadOnly`), which every partition of one parent reads
 (`EnableScopeParentIsolation`, the parents named by `EnableScopeParents`), which every scope reads
 (`ShareAcrossScopes`) and which only platform operations reach (`EnablePlatformOnly`), the scope column's name and type. Where the server's CA is (`Postgres:RootCertificate`), what verifies the server where TLS doesn't
-(`VerifiedElsewhere`, with why), and a login's connections (`Postgres:Logins:<login>:MaxConnections`) are the deployment's. Everything else (one transaction per operation, the role, the guard,
+(`VerifiedElsewhere`, with why), a login's connections (`Postgres:Logins:<login>:MaxConnections`) and a shorter bound on a sent call's lock waits (the role's
+`lock_timeout`) are the deployment's. Everything else (one transaction per operation, the role, the guard,
 the audit, verified TLS outside Development) is Levee's, on purpose: each is what holds isolation, and none has a second
 right shape.
 

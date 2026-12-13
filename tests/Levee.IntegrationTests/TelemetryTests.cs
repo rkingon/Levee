@@ -248,6 +248,11 @@ public sealed class TelemetryTests(OwnPostgresFixture postgres) : IClassFixture<
         // The first attempt's failure is transient, an outcome the job retries on: not an error.
         Assert.Equal(("probe.flaky", ActivityStatusCode.Unset), (Tag(attempts[0], "levee.error.code"), attempts[0].Status));
         Assert.Null(Tag(attempts[1], "levee.error.code"));
+        // What an operator reads of it: the operation's calls a job sent, its failure and then its recovery.
+        var measured = attempts.Select(a => Assert.Single(_traced.MeasuredUnder(a, "levee.operation.duration")).Tags).ToList();
+        Assert.All(measured, m => Assert.Equal(("probe.flaky_once", "job"), (m["levee.operation"], m["levee.entry"])));
+        Assert.Equal([("probe.flaky", "rolled_back"), (null, "committed")],
+            measured.Select(m => (m.GetValueOrDefault("levee.error.code"), m.GetValueOrDefault("levee.transaction.outcome"))));
         await host.StopAsync(Ct);
     }
 

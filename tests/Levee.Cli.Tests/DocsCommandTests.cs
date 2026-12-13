@@ -116,14 +116,23 @@ public sealed class DocsCommandTests
         }
     }
 
-    /// <summary>A link to main's files on GitHub reads the tree the tool was built from, as the site's pages do.</summary>
-    [Fact]
-    public void A_link_to_mains_files_reads_the_tools_own_tree()
+    /// <summary>
+    /// A link to main's files on GitHub reads the tree the tool was built from, as the site's pages do: a release's tag, main
+    /// for a local build (which tree a version names is DocsTests').
+    /// </summary>
+    [Theory]
+    [InlineData("v0.12.1")]
+    [InlineData("main")]
+    public void A_link_to_mains_files_reads_the_tools_own_tree(string tree)
     {
-        Assert.Equal("[the changelog](https://github.com/rkingon/Levee/blob/v0.12.1/CHANGELOG.md), [d](https://github.com/rkingon/Levee/tree/v0.12.1/docs)",
-            Docs.OwnTree("[the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md), [d](https://github.com/rkingon/Levee/tree/main/docs)", "v0.12.1"));
-        // A local build is of no release: main is its tree.
-        Assert.Contains("https://github.com/rkingon/Levee/blob/main/CHANGELOG.md", Docs.Read("deploying#upgrading"), StringComparison.Ordinal);
+        Assert.Equal($"[the changelog](https://github.com/rkingon/Levee/blob/{tree}/CHANGELOG.md), [d](https://github.com/rkingon/Levee/tree/{tree}/docs)",
+            Docs.OwnTree("[the changelog](https://github.com/rkingon/Levee/blob/main/CHANGELOG.md), [d](https://github.com/rkingon/Levee/tree/main/docs)", tree));
+    }
+
+    [Fact]
+    public void A_shipped_page_links_the_tree_the_tool_was_built_from()
+    {
+        Assert.Contains($"https://github.com/rkingon/Levee/blob/{Docs.Tree}/CHANGELOG.md", Docs.Read("deploying#upgrading"), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -608,13 +608,25 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Child policies
 
 ```text wrap
-…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
+…, where …'s … are kept, isn't held by the policies … is, so a … that loads could load only some of its …. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
 ```
 
 ### Child unkeyed
 
 ```text wrap
-…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope.
+…, where …'s … are kept, has no validated key to …, over columns that can't be null, of …'s id and its scope (…), so a … of another scope could sit under a …, and a … would load without it. Fix: give … its own copy of …'s scope column, isolated as … is (EnableScopeIsolation("…", "…")), and a key to the root over its id and scope (HoldChildToRoot("…", "…", "…", "…", "…"), LeveeSchema.ChildOf), with … setting a …'s scope as it adds one; where …'s scope is its own key, isolate … on its key to it instead (EnableScopeIsolation("…", "…")), which the key EF writes holds, with no copy of the scope; where … declares its scope (HasScopeIsolation), … declares its own too, e.HasScopeIsolation(x => x.<YourScopeProperty>), and migrationBuilder.EnableDeclaredIsolation(TargetModel) installs both.
+```
+
+### Context not scoped
+
+```text wrap
+… is registered …, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, AddDbContext<…>(...) with no contextLifetime argument.
+```
+
+### Declared isolation missing
+
+```text wrap
+… declares its table … one scope's by … (HasScopeIsolation), but …. Fix: in a migration (dotnet ef migrations add, then in its Up), migrationBuilder.EnableDeclaredIsolation(TargetModel), which installs the policy its mapping declares, replacing the one it has.
 ```
 
 ### Feed unheld
@@ -900,7 +912,25 @@ AddLeveeIdentity has no … certificate (Identity:…:Path) in …, so it can't 
 ### External without scheme
 
 ```text wrap
-AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>), or take ExternalLogins() out.
+AddLeveeIdentity declares external logins and the Host adds none, so the sign-in page would offer nothing. Fix: add each on what AddLeveeIdentity answers, builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle(<YourGoogleOptions>); or supply them as the app runs, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or take ExternalLogins() out.
+```
+
+### Granted elsewhere
+
+```text wrap
+… answers the access word '…', and … declares it with no handler in …: a module's grants answer only for its own operations, never the app's or Levee's, which the app's policy decides. Fix: give the module's operations a word they alone declare, [Operation("<your.operation>", "<your-module-access>")], answered by an IAccessGrants in the project that handles them; leave '…' to the app's IAccessPolicy.
+```
+
+### Granted twice
+
+```text wrap
+The access word '…' is answered by … and by …, and an operation's word is one module's to grant. Fix: answer it in one IAccessGrants, the one in the project whose handlers handle its operations.
+```
+
+### Granted undeclared
+
+```text wrap
+… answers the access word '…', which no operation in the catalog declares, so it would grant nothing. Fix: answer the words its module's operations declare, [Operation("<your.operation>", "…")], and compose that module's operations.
 ```
 
 ### Guests unverifiable
@@ -924,13 +954,25 @@ IdempotencyKeyLifetime is …, and … sends the app's operation under a key tha
 ### Localhost outside development
 
 ```text wrap
+AddLeveeIdentity's supplied external logins reach a provider on this machine (ReachesLocalhost(true)), and the environment is …: a tenant's provider reaches no address of the platform's own outside Development. Fix: o.SignIn.ExternalLogins(...).ReachesLocalhost(builder.Environment.IsDevelopment()).
+```
+
+### Localhost outside development
+
+```text wrap
 AddLeveeIdentity fetches third-party clients' metadata documents from this machine (ThirdPartyClients(localhost: true)), and the environment is …, its issuer and what it listens on …: a client's document reaches no address of the platform's own except in Development, with the provider on loopback alone. Fix: take it in Development alone, o.ThirdPartyClients(localhost: builder.Environment.IsDevelopment()), the issuer https://localhost:<your-port>/ there.
 ```
 
-### No delegate
+### No source
 
 ```text wrap
-AddLeveeIdentity takes third-party clients, and the app marks no [SignedIn(Caller.Delegate)] record, so a token a member consents to makes no caller: a client would be listed tools and refused every call. Fix: declare it beside the app's other [SignedIn] records, [SignedIn(Caller.Delegate)] internal sealed record <YourConnectedApp>(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access) : Principal(Subject), IDelegatePrincipal; and grant it in the access policy what a member may let a client do.
+AddLeveeSchemeSecrets says where the secrets of …'s providers are sealed, and AddLeveeIdentity supplies no scheme as it runs, so none is ever sent. Fix: o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>) { Confidential = <YourHasSecret> }); or take AddLeveeSchemeSecrets out.
+```
+
+### No store
+
+```text wrap
+AddLeveeSchemeSecrets says the secrets are sealed on …, and the Host has no store of Levee's that reads a sealed column. Fix: builder.Services.AddLeveePostgres<<YourDbContext>>(), the context mapping ….
 ```
 
 ### Normalizer replaced
@@ -957,6 +999,18 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Provisions unsupplied
+
+```text wrap
+AddLeveeIdentity declares o.SignIn.Provisions and no external logins the app supplies, so no scheme is provisioned in a partition. Fix: supply them, and answer each provisioned in its partition, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>).ProvisionedIn(<YourPartition>)).Provisions(first => new <YourProvision>(first.Partition, first.Subject)); or take Provisions out.
+```
+
+### Route without way
+
+```text wrap
+AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and the Host declares no code to send it or no external login to route it to, so it would route nothing. Fix: declare both beside it, o.SignIn.EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)).RoutesAddresses(address => new …(address)); or take RoutesAddresses out.
+```
+
 ### Second factor without code
 
 ```text wrap
@@ -975,6 +1029,12 @@ The resource … offers '…', and no [assembly: AccessWord] describes it, so a 
 The resource … is marked for '…', which no operation declares, so a client consented to it could do nothing it names. Fix: mark it for the access words its operations declare, .LeveeResource("…", "<your.access>").
 ```
 
+### Unmapped
+
+```text wrap
+AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
+```
+
 ### Untaken
 
 ```text wrap
@@ -985,6 +1045,12 @@ The resource … is marked (.LeveeResource), and AddLeveeIdentity takes no third
 
 ```text wrap
 AddLeveeIdentity's o.SignIn.EmailVouchedBy("…", ...) names no external login the sign-in page offers, so none would ever vouch for an address. Fix: declare external logins and add the scheme it names, o.SignIn.ExternalLogins().EmailVouchedBy("…", <YourVouchedEmail>) with builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, <YourSignIn>).AddGoogle("…", <YourGoogleOptions>) or its provider's own, or take EmailVouchedBy out.
+```
+
+### Vouch unsupplied
+
+```text wrap
+AddLeveeIdentity's o.SignIn.EmailVouchedBy(email, (scheme, address) => ...) trusts the schemes the app supplies, and it supplies none, so none would ever vouch for an address. Fix: supply them, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)); or, for a scheme added at start, o.SignIn.ExternalLogins().EmailVouchedBy("<YourScheme>", <YourVouchedEmail>).
 ```
 
 ## Settings
@@ -1220,6 +1286,12 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 
 ```text wrap
 … is a post fragment ([Fragment("…", Method = FragmentMethod.Post)]) whose [Parameter] … is a …, which no field of a form binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, a Nullable<T> of one, or a T[], IReadOnlyList<T>, IReadOnlyCollection<T> or IEnumerable<T> of one): [Parameter] public string? … { get; set; }; what isn't the form's (child content, a setting of the page) goes on the component that renders the form. LEVEE158 refuses this in the build.
+```
+
+### Fragment route refused
+
+```text wrap
+… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(...) of a pattern .NET's Regex parses) given the arguments it takes, or your own registered before builder.Build(): builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
 ```
 
 ### Fragment unbound

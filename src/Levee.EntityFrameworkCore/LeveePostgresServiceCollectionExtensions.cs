@@ -56,6 +56,11 @@ public static class LeveePostgresServiceCollectionExtensions
         services.TryAddSingleton<IReadCache, HybridReadCache>();
         services.ConfigureDbContext<TContext>(o => o.AddInterceptors(OutsideOperationGuard.Instance, Aggregates.Instance)
             .ReplaceService<Microsoft.EntityFrameworkCore.Storage.IExceptionDetector, LeveeExceptionDetector>());
+        // A module's repositories can't name the app's context, so they take DbContext: the operation's own instance.
+        if (typeof(TContext) != typeof(DbContext))
+        {
+            services.AddScoped(typeof(DbContext), ContextAlias<TContext>.Resolve);
+        }
         // The guard is on TContext alone: a second context would reach the database around every operation.
         services.AddSingleton<IValidateOptions<OneContext>>(provider =>
             new OneContextValidation(services, typeof(TContext), provider.GetRequiredService<IServiceScopeFactory>(), Validated.Log(provider)));
@@ -81,9 +86,27 @@ public static class LeveePostgresServiceCollectionExtensions
         StartChecks.Add(services, OAuthGrantStoreAtStart.Instance);
         StartChecks.Add(services, OAuthKeyRingAtStart.Instance);
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, StartChecksHost>());
+        // Readiness, as the Host runs: each connection held above, and every one another package holds, probed as its role.
+        HostStartedAt(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, HeldConnectionChecks>());
         return services;
+    }
+
+    /// <summary>ASP.NET's health checks, and when the Host started, which a check's grace is counted from.</summary>
+    internal static void HostStartedAt(IServiceCollection services)
+    {
+        services.AddHealthChecks();
+        services.TryAddSingleton<HostStarted>();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<Microsoft.Extensions.Hosting.IHostedService, HostStartedMark>());
     }
 
     internal static HeldDatabase Held<TContext>(IServiceProvider services) where TContext : DbContext =>
         DatabaseTls.Of(services.GetRequiredService<TContext>());
+}
+
+/// <summary>DbContext as the app's own context, registered by AddLeveePostgres alone: the one-context check knows it by this.</summary>
+internal static class ContextAlias<TContext>
+    where TContext : DbContext
+{
+    public static readonly Func<IServiceProvider, object> Resolve = provider => provider.GetRequiredService<TContext>();
 }

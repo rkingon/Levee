@@ -110,8 +110,12 @@ internal sealed class HandedRefused : JsonConverterFactory
     }
 }
 
-/// <summary>A sealed column as a long step's handover read it: where it's kept, its ciphertext (null where there's no row, or none in it) and its row's endpoint.</summary>
-internal sealed record SealedRead(Type Root, SealedSlot Slot, byte[]? Ciphertext, string? Origin);
+/// <summary>
+/// A sealed column as a long step's handover read it: where it's kept, its ciphertext (null where there's no row, or none in
+/// it, or it isn't the owner's it was asked for) and its row's endpoint; and whether its table is isolated by the reader's
+/// scope (or its partition), rather than shared or a parent's.
+/// </summary>
+internal sealed record SealedRead(Type Root, SealedSlot Slot, byte[]? Ciphertext, string? Origin, bool ByScope);
 
 /// <summary>
 /// The app's store, reading one sealed column of one row for a long step's handover (Postgres's): in Levee's own unit, as the
@@ -119,7 +123,15 @@ internal sealed record SealedRead(Type Root, SealedSlot Slot, byte[]? Ciphertext
 /// </summary>
 internal interface ISealedRows
 {
-    Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct);
+    /// <summary>
+    /// The row keyed by <paramref name="key"/>; with <paramref name="owner"/>, only where its table is isolated by scope and its
+    /// owner column, as text, is byte for byte that: a policy comparing under the column's own type or collation (an integer's
+    /// <c>01</c> and <c>1</c>, a collation ignoring punctuation) shows a row another key names.
+    /// </summary>
+    Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct, string? owner = null);
+
+    /// <summary>The context that doesn't map <paramref name="root"/>'s <paramref name="column"/> as a sealed column <see cref="ReadAsync"/> reads, or null where it does.</summary>
+    string? Unmapped(Type root, string column);
 }
 
 /// <summary>The key ring a sealed credential is opened with, outside Levee's core: Data Protection's.</summary>

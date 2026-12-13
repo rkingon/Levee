@@ -193,7 +193,7 @@ internal static class VerifiedAddresses
 /// An invitation's delivery, held as the Host starts: the app's operation in the catalog and handled, internal and of no one's
 /// scope, the address it's made with carried to it and kept out of the audit, and jobs to enqueue it with.
 /// </summary>
-internal sealed class InvitationDeliveryAtStart : IStartCheck
+internal sealed class InvitationDeliveryAtStart : ILeveeStartCheck
 {
     public static InvitationDeliveryAtStart Instance { get; } = new();
 

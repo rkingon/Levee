@@ -42,8 +42,9 @@ caller gets the error, and nothing of the write commits.
 - **Retries.** `Error.Transient` says whether the same call, unchanged, may succeed later; everything that retries reads
   it: a client within its key, window and budget ([Clients](clients.md#a-typed-client)), a job with Oxbow's backoff or
   after the error's `RetryAfter`, cancelled otherwise ([Jobs](jobs.md#an-operation-as-a-job)). Transient are
-  `Unavailable` (the store's contention: serialization failures, deadlocks; an unreachable database; a vendor's wait,
-  `Error.Unavailable(code, message, retryAfter)`) and an ordinary `internal`, since a handler that threw may not again;
+  `Unavailable` (the store's contention: serialization failures, deadlocks, a lock waited on past its bound; an
+  unreachable database; a vendor's wait, `Error.Unavailable(code, message, retryAfter)`) and an ordinary `internal`,
+  since a handler that threw may not again;
   an `internal` the same call meets every time (an aggregate loaded in part,
   [Aggregates](aggregates.md#concurrency-case-by-case)) says it isn't, so nothing retries it. A vendor's failures through
   `Levee.Http` are `provider.*` codes, transient wherever sending again may help, every action being safe to send again;

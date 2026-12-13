@@ -25,11 +25,15 @@ public sealed class SignInMethods
 
     internal bool ExternalDeclared { get; private set; }
 
+    internal SchemeSource? Source { get; private set; }
+
     internal CodeDelivery? Email { get; private set; }
 
     internal CodeDelivery? Sms { get; private set; }
 
     internal GuestPromoter? Guest { get; private set; }
+
+    internal Provisioner? Provisioning { get; private set; }
 
     internal SignInDecider? Decider { get; private set; }
 
@@ -39,10 +43,17 @@ public sealed class SignInMethods
 
     internal ParentClientAdmitter? ParentClientAdmission { get; private set; }
 
+    internal AddressRouter? Router { get; private set; }
+
     private readonly Dictionary<string, Func<ClaimsPrincipal, string?>> _vouches = new(StringComparer.Ordinal);
 
     /// <summary>Each scheme the app trusts to vouch for an email, and how it reads that from the provider's answer.</summary>
     internal IReadOnlyDictionary<string, Func<ClaimsPrincipal, string?>> Vouches => _vouches;
+
+    /// <summary>How the schemes the app supplies vouch for an email, one for them all; null where none does.</summary>
+    internal SuppliedVouch? SuppliedVouches { get; private set; }
+
+    internal bool Vouching => _vouches.Count > 0 || SuppliedVouches is not null;
 
     /// <summary>
     /// How long a guest lasts unused: its refresh token's lifetime, after which the guest and its tokens are removed. What it
@@ -96,6 +107,67 @@ public sealed class SignInMethods
     }
 
     /// <summary>
+    /// The external logins added at start, and those the app supplies as it runs (a tenant's provider, from its own table):
+    /// <paramref name="scheme"/> makes the app's internal read from a scheme's name, which Levee sends as the system wherever
+    /// it needs that scheme (its challenge and callback, a login added, the check that an account keeps a way in), on any
+    /// replica and after a restart, and which answers the app's own record, or null for none; <paramref name="answer"/> makes
+    /// the <see cref="ExternalScheme"/> from it. None is listed on the sign-in pages: a person reaches one by its name. Each
+    /// provider's discovery, keys and tokens are fetched as a tenant's endpoint is sent to, never from an address of the
+    /// platform's own (<see cref="ReachesLocalhost"/>).
+    /// </summary>
+    public SignInMethods ExternalLogins<TScheme, TAnswer>(Func<string, TScheme> scheme, Func<TAnswer, ExternalScheme> answer)
+        where TScheme : IOperation<TAnswer?> where TAnswer : class
+    {
+        ArgumentNullException.ThrowIfNull(scheme);
+        ArgumentNullException.ThrowIfNull(answer);
+        ExternalDeclared = true;
+        Source = new(typeof(TScheme), typeof(TAnswer), name => new Asked<TAnswer>(scheme(name), answer), null, null);
+        return this;
+    }
+
+    /// <summary>
+    /// Whether a supplied provider whose authority is on this machine is reached (a provider run beside the app as it's
+    /// developed), at that authority alone: <c>ReachesLocalhost(builder.Environment.IsDevelopment())</c>, refused at start
+    /// anywhere but Development.
+    /// </summary>
+    public SignInMethods ReachesLocalhost(bool localhost)
+    {
+        Localhost = localhost;
+        return this;
+    }
+
+    internal bool Localhost { get; private set; }
+
+    /// <summary>
+    /// As <see cref="ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>, and
+    /// <paramref name="listed"/> makes the app's internal, unscoped read of the names the Login and Logins pages list beside
+    /// those added at start, each then read by <paramref name="scheme"/>; a name it doesn't answer isn't listed.
+    /// </summary>
+    public SignInMethods ExternalLogins<TScheme, TAnswer, TListed>(Func<string, TScheme> scheme, Func<TAnswer, ExternalScheme> answer, Func<TListed> listed)
+        where TScheme : IOperation<TAnswer?> where TAnswer : class where TListed : IOperation<IReadOnlyList<string>>
+    {
+        ArgumentNullException.ThrowIfNull(listed);
+        ExternalLogins(scheme, answer);
+        Source = Source! with { Listed = typeof(TListed), List = () => listed() };
+        return this;
+    }
+
+    /// <summary>
+    /// Which external login an address signs in by (a tenant's verified domain, its provider): <paramref name="route"/> makes
+    /// the app's internal read from the address as sign-in keeps it (an email lower-cased, a phone number <c>+</c> and its
+    /// digits), which Levee sends as the system and which answers the scheme's name, or null for none. It's asked wherever a
+    /// code would be issued (the Code page's send, registering, a password's second factor) and again where one is redeemed:
+    /// only null issues or honors a code; a scheme sends the person to it; a read that fails, or a scheme that doesn't
+    /// resolve, issues none. An address it routes counts as no way in when a login or passkey is removed.
+    /// </summary>
+    public SignInMethods RoutesAddresses<TRoute>(Func<string, TRoute> route) where TRoute : IOperation<string?>
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        Router = new(typeof(TRoute), address => route(address));
+        return this;
+    }
+
+    /// <summary>
     /// Trusts the external login <paramref name="scheme"/> to vouch for an email (<c>IVerifiedAddresses</c>) that an invitation
     /// and the platform's staff grants match (an address's grant, or its domain's), and nothing else: the address never finds,
     /// signs into or links an account, since only a code confirms one. <paramref name="email"/> reads the provider's last
@@ -111,6 +183,29 @@ public sealed class SignInMethods
         {
             throw new ArgumentException($"{scheme} already vouches for an email: one delegate per scheme.", nameof(scheme));
         }
+        return this;
+    }
+
+    /// <summary>
+    /// Trusts each scheme the app supplies (<see cref="ExternalLogins{TScheme, TAnswer}(Func{string, TScheme}, Func{TAnswer, ExternalScheme})"/>)
+    /// to vouch for an email as its tenant does, matched as <see cref="EmailVouchedBy(string, Func{ClaimsPrincipal, string?})"/>'s
+    /// is and never more. <paramref name="email"/> reads the provider's last answer for a login of the scheme it names (its
+    /// claims, as its handler made them) and answers the address it says, or null; <paramref name="trusts"/> makes the app's
+    /// internal read from the login's scheme and that address (as sign-in keeps it, lower case), which Levee sends as the
+    /// system and which answers whether that scheme vouches for it now ("its tenant has verified the domain"). Both are asked
+    /// each time the addresses are read, the read only while the scheme still resolves to the provider the login was made
+    /// with, so a domain's trust withdrawn holds at once, with no sign-in between.
+    /// </summary>
+    public SignInMethods EmailVouchedBy<TOperation>(Func<string, ClaimsPrincipal, string?> email, Func<string, string, TOperation> trusts)
+        where TOperation : IOperation<bool>
+    {
+        ArgumentNullException.ThrowIfNull(email);
+        ArgumentNullException.ThrowIfNull(trusts);
+        if (SuppliedVouches is not null)
+        {
+            throw new ArgumentException("The schemes the app supplies already vouch for an email: one delegate for them all.", nameof(trusts));
+        }
+        SuppliedVouches = new(typeof(TOperation), email, (scheme, address) => trusts(scheme, address));
         return this;
     }
 
@@ -145,6 +240,22 @@ public sealed class SignInMethods
     {
         ArgumentNullException.ThrowIfNull(promote);
         Guest = new(typeof(TOperation), promotion => promote(promotion));
+        return this;
+    }
+
+    /// <summary>
+    /// What a login's first sign-in makes, for a scheme the app supplies provisioned in a partition
+    /// (<see cref="ExternalScheme.ProvisionedIn"/>): <paramref name="provision"/> makes the app's internal, idempotent write in
+    /// that partition (a tenant's membership, <c>IMemberships.GrantAsync(first.Subject, ...)</c>), which Levee sends as the
+    /// system once Identity holds the account's login, before the person's cookie is issued. It's sent until it commits,
+    /// done once for that account and login for good, recorded in its own transaction: two callbacks at once, or one sent
+    /// again after the first's answer was lost, make one effect, and what the app revokes later isn't granted again at the
+    /// next sign-in.
+    /// </summary>
+    public SignInMethods Provisions<TOperation>(Func<FirstSignIn, TOperation> provision) where TOperation : IOperation<Unit>, IScopedOperation
+    {
+        ArgumentNullException.ThrowIfNull(provision);
+        Provisioning = new(typeof(TOperation), first => provision(first));
         return this;
     }
 
@@ -204,6 +315,35 @@ public sealed class SignInMethods
         return this;
     }
 
+    internal sealed record SchemeSource(Type Operation, Type Answer, Func<string, SchemeRead> Make, Type? Listed, Func<IOperation<IReadOnlyList<string>>>? List);
+
+    /// <summary>
+    /// The app's read of one scheme, and how its answer, typed as the app declared it, is sent and made a scheme: answered with
+    /// the scope the read ran in, and whether it took one at all.
+    /// </summary>
+    internal abstract record SchemeRead(object Operation)
+    {
+        public abstract Task<(Result<(ExternalScheme? Scheme, WorkScope Scope)> Answer, bool Scoped)> SendAsync(Dispatcher dispatcher, Principal principal, string? within,
+            CancellationToken ct);
+    }
+
+    private sealed record Asked<TAnswer>(IOperation<TAnswer?> Read, Func<TAnswer, ExternalScheme> Answer) : SchemeRead(Read) where TAnswer : class
+    {
+        public override async Task<(Result<(ExternalScheme? Scheme, WorkScope Scope)> Answer, bool Scoped)> SendAsync(Dispatcher dispatcher, Principal principal,
+            string? within, CancellationToken ct)
+        {
+            var (answered, scoped) = await dispatcher.SendTakingScopeAsync(Read, principal, ct, within);
+            if (!answered.IsSuccess)
+            {
+                return (answered.Error, scoped);
+            }
+            var (value, scope) = answered.Value;
+            return ((value is null ? null : Answer(value), scope), scoped);
+        }
+    }
+
+    internal sealed record SuppliedVouch(Type Operation, Func<string, ClaimsPrincipal, string?> Email, Func<string, string, IOperation<bool>> Make);
+
     internal sealed record CodeDelivery(Type Operation, Func<SignInCode, IOperation<Unit>> Make);
 
     internal sealed record SignOutTeller(Type Operation, Func<SessionEnded, IOperation<Unit>> Make);
@@ -214,7 +354,11 @@ public sealed class SignInMethods
 
     internal sealed record ParentClientAdmitter(Type Operation, Func<ParentClientAttempt, IOperation<bool>> Make);
 
+    internal sealed record AddressRouter(Type Operation, Func<string, IOperation<string?>> Make);
+
     internal sealed record GuestPromoter(Type Operation, Func<GuestPromotion, IOperation<Unit>> Make);
+
+    internal sealed record Provisioner(Type Operation, Func<FirstSignIn, IOperation<Unit>> Make);
 }
 
 /// <summary>A provider sign-in a person ended by signing out: whose, and the session (<c>sid</c>) every token of it carried.</summary>
@@ -229,6 +373,14 @@ public sealed record SignInCode(string Address, string Code, DateTimeOffset Expi
 /// verified address or credential already belonged to).
 /// </summary>
 public sealed record GuestPromotion(string Partition, string Member);
+
+/// <summary>
+/// A login's first sign-in, as the app's provisioning (<see cref="SignInMethods.Provisions{TOperation}"/>) is sent it:
+/// <see cref="Partition"/> the one its scheme is provisioned in, where the operation runs; <see cref="Subject"/> the account
+/// that holds the login; <see cref="ProviderKey"/> the provider's subject; and <see cref="Login"/> what the provider answered
+/// at the sign-in that attached it, its <c>Provider</c> the scheme's name. The same at every send for that account and login.
+/// </summary>
+public sealed record FirstSignIn(string Partition, string Subject, string ProviderKey, ExternalSignIn Login);
 
 /// <summary>
 /// A person or a guest signing into one of the app's clients, as the app's decision (<see cref="SignInMethods.Decides{TOperation}"/>)

@@ -87,9 +87,28 @@ public sealed class MessageTests
 
         Assert.StartsWith("Fix: ", fix, StringComparison.Ordinal);
         Assert.Contains("through the LeveeClient", fix, StringComparison.Ordinal);
-        Assert.Contains("services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>)", fix, StringComparison.Ordinal);
-        Assert.Contains("a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
+        Assert.Contains("({1}, a DelegatingHandler added to what that returns", fix, StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData(true, "Fix: send the operation that does it through the LeveeClient the web registers (using Levee.Generated; then services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = <YourPlatformUri>), a DelegatingHandler")]
+    [InlineData(false, "(services.AddLeveeClient(catalog, http => http.BaseAddress = <YourPlatformUri>) in a method taking OperationCatalog catalog, each web passing its LeveeWebCatalog.Catalog, a DelegatingHandler")]
+    public async Task A_webs_client_is_registered_with_its_own_catalog_and_a_shared_projects_with_the_one_its_web_passes(bool exe, string registration)
+    {
+        var output = await Probe.CompileAsync(new Probe.Settings("Web", Exe: exe), """
+            public static class Calls
+            {
+                public static object Go() => new System.Net.Http.HttpClient();
+                public static void Main() { }
+            }
+            """, "App.Site", GeneratorTests.Levee, MetadataReference.CreateFromFile(typeof(global::Levee.Client.LeveeClient).Assembly.Location));
+
+        Assert.Contains(registration, Shown(Assert.Single(output.Errors, d => d.Id == "LEVEE012")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_web_that_serves_the_catalog_is_told_its_clients_registration_as_the_web_it_is() =>
+        Assert.Contains("through Levee.Client ({1})", Fix("LEVEE002", "projects the catalog through an in-process Dispatcher"), StringComparison.Ordinal);
 
     [Fact]
     public void A_webs_package_is_told_where_a_vendor_a_pure_library_and_a_browser_script_go()
@@ -779,6 +798,36 @@ public sealed class MessageTests
         Assert.Empty(output.Errors);
     }
 
+    [Fact]
+    public async Task Third_party_clients_with_no_delegates_record_are_told_the_record_that_makes_their_Host_build_clean()
+    {
+        const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesClients;
+        var refused = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person, "App.Composition"));
+
+        var record = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE180")),
+            @"in App\.Composition, beside the app's other \[SignedIn\] records, (?<code>\[SignedIn\(Caller\.Delegate\)\] internal sealed record <YourConnectedApp>"
+            + @"\(string Subject, string ScopeKey, string Client, IReadOnlySet<string> Access\) : Principal\(Subject\), IDelegatePrincipal;)",
+            ("<YourConnectedApp>", "ConnectedApp"));
+        var output = await MappingRuleTests.ConsumerAsync("Host", Host, await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person + "\n" + record, "App.Composition"));
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public async Task An_unmarked_delegates_record_is_told_the_mark_that_makes_its_Host_build_clean()
+    {
+        const string Host = GuestRecordTests.Maps + "\n" + MappingRuleTests.TakesClients;
+        var refused = await MappingRuleTests.ConsumerAsync("Host", Host,
+            await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person + "\n" + MappingRuleTests.UnmarkedConnected, "App.Composition"));
+
+        var mark = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE180")),
+            @"mark it where it is, as the app's other \[SignedIn\] records are, (?<code>\[SignedIn\(Caller\.Delegate\)\]) on ConnectedApp");
+        var output = await MappingRuleTests.ConsumerAsync("Host", Host,
+            await MappingRuleTests.PartAsync("Composition", GuestRecordTests.Person + "\n" + mark + " " + MappingRuleTests.UnmarkedConnected, "App.Composition"));
+
+        Assert.Empty(output.Errors);
+    }
+
     private const string Events = """
         namespace App;
         [Operation("orders.create", "member", Unscoped = true)] public sealed record CreateOrder : IOperation<int>;
@@ -1143,6 +1192,52 @@ public sealed class MessageTests
         var message = Rules.Where(r => r.Id == id).Select(r => r.MessageFormat.ToString(CultureInfo.InvariantCulture))
             .Single(m => saying is null || m.Contains(saying, StringComparison.Ordinal));
         return message[message.IndexOf("Fix: ", StringComparison.Ordinal)..];
+    }
+
+    [Fact]
+    public void A_modules_model_and_its_mapping_name_their_conventional_shapes()
+    {
+        Assert.Contains("[ModuleModel] internal static void {2}(ModelBuilder modelBuilder)", Fix("LEVEE185"), StringComparison.Ordinal);
+        Assert.Contains("in {2}'s OnModelCreating, modelBuilder.MapModules() on the ModelBuilder it's given", Fix("LEVEE186", "doesn't map its model"), StringComparison.Ordinal);
+        Assert.Contains("call modelBuilder.MapModules() in {0}'s OnModelCreating", Fix("LEVEE186", "AddLeveePostgres<{0}>"), StringComparison.Ordinal);
+        Assert.Contains("map the module with modelBuilder.MapModules() and name nothing else of it", Fix("LEVEE002", "another Adapter project"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_contexts_unmapped_module_is_mapped_by_the_line_its_fix_shows()
+    {
+        var module = await ModuleModelTests.Module();
+        const string Context = "namespace Acme.Adapters;\npublic sealed class AcmeDb : DbContext\n{\n    protected override void OnModelCreating(ModelBuilder modelBuilder) { {0} }\n}";
+        var refused = await ModuleModelTests.Compile("Adapter", "Acme.Adapters", Context.Replace("{0}", "", StringComparison.Ordinal), module);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE186")), @"^Fix: in AcmeDb's OnModelCreating, (?<code>modelBuilder\.MapModules\(\)) on the ModelBuilder");
+        var output = await ModuleModelTests.Compile("Adapter", "Acme.Adapters", Context.Replace("{0}", line + ";", StringComparison.Ordinal), module);
+
+        Assert.Empty(output.Errors);
+    }
+
+    [Fact]
+    public void A_Host_parts_fixes_name_their_conventional_shapes()
+    {
+        Assert.Contains("public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)",
+            Fix("LEVEE021", "in a Host part"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: {2} ", Fix("LEVEE196"), StringComparison.Ordinal);
+        Assert.Contains("internal sealed class {2} in the project's namespace", Fix("LEVEE197"), StringComparison.Ordinal);
+        Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Host_parts_unmapped_part_is_mapped_by_the_line_its_fix_shows()
+    {
+        var part = await HostPartTests.PartAsync();
+        const string Host = "using Acme.Billing.Host;\nnamespace Acme.Host;\npublic static class Program { public static void Map(WebApplication app) { {0} } }";
+        var refused = await HostPartTests.Compile("Host", "Acme.Host", Host.Replace("{0}", "", StringComparison.Ordinal), part);
+
+        var line = Pasted(Shown(Assert.Single(refused.Errors, d => d.Id == "LEVEE196")), @"beside MapLeveeOperations: (?<code>app\.MapBilling\(<YourCaller>\))",
+            ("<YourCaller>", "http => null"));
+        var output = await HostPartTests.Compile("Host", "Acme.Host", Host.Replace("{0}", line + ";", StringComparison.Ordinal), part);
+
+        Assert.Empty(output.Errors);
     }
 
     [Fact]

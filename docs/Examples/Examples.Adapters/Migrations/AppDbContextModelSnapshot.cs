@@ -18,7 +18,7 @@ namespace Examples.Adapters.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -78,6 +78,38 @@ namespace Examples.Adapters.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("campaigns", (string)null);
+
+                    b.HasAnnotation("Levee:Inputs:estimate", "Rate,Allowance");
+                });
+
+            modelBuilder.Entity("Examples.Domain.DriveConnection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("Attempt")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("Grant")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Member")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("drive_connections", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.Member", b =>
@@ -320,7 +352,7 @@ namespace Examples.Adapters.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<uint>("xmin")
+                    b.Property<uint>("Version")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("xid")
@@ -329,6 +361,45 @@ namespace Examples.Adapters.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("sent_messages", (string)null);
+                });
+
+            modelBuilder.Entity("Examples.Domain.SignOnDomain", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Provider")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Verified")
+                        .HasColumnType("boolean");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("sign_on_domains_one_verified")
+                        .HasFilter("\"Verified\"");
+
+                    b.HasIndex("Tenant", "Name")
+                        .IsUnique();
+
+                    b.ToTable("sign_on_domains", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.Subscription", b =>
@@ -424,18 +495,19 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("tenant_connections", (string)null);
                 });
 
-            modelBuilder.Entity("Examples.Domain.DriveConnection", b =>
+            modelBuilder.Entity("Examples.Domain.TenantSignOn", b =>
                 {
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid");
 
-                    b.Property<Guid?>("Attempt")
-                        .HasColumnType("uuid");
+                    b.Property<byte[]>("Client")
+                        .HasColumnType("bytea");
 
-                    b.Property<Guid>("Grant")
-                        .HasColumnType("uuid");
+                    b.Property<string>("ClientId")
+                        .IsRequired()
+                        .HasColumnType("text");
 
-                    b.Property<string>("Member")
+                    b.Property<string>("Issuer")
                         .IsRequired()
                         .HasColumnType("text");
 
@@ -451,7 +523,7 @@ namespace Examples.Adapters.Migrations
 
                     b.HasKey("Id");
 
-                    b.ToTable("drive_connections", (string)null);
+                    b.ToTable("sign_on_providers", (string)null);
                 });
 
             modelBuilder.Entity("Examples.Domain.TenantWebhook", b =>
@@ -523,6 +595,35 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("text_lines", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Onboarding.Domain.Checklist", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Done")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<uint>("xmin")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("onboarding_checklists", (string)null);
+
+                    b.HasAnnotation("Levee:ScopeIsolation", "Tenant");
+                });
+
             modelBuilder.Entity("Levee.EntityFrameworkCore.LeveeAuditRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -537,6 +638,10 @@ namespace Examples.Adapters.Migrations
                     b.Property<DateTimeOffset>("At")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("at");
+
+                    b.Property<string>("Client")
+                        .HasColumnType("text")
+                        .HasColumnName("client");
 
                     b.Property<string>("Credential")
                         .HasColumnType("text")

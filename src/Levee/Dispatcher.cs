@@ -47,6 +47,100 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     }
 
     /// <summary>
+    /// As <see cref="SendAsync{TResult}(IOperation{TResult}, Principal, CancellationToken)"/>, answered with the scope it ran in:
+    /// what a read of Levee's own beside it (a scheme's sealed secret) is held to, never the operation's scope taken again.
+    /// With <paramref name="within"/>, refused before its handler runs unless that scope is exactly that partition.
+    /// </summary>
+    internal async Task<Result<(TResult Value, WorkScope Scope)>> SendScopedAsync<TResult>(IOperation<TResult> operation, Principal principal, CancellationToken ct,
+        string? within = null) =>
+        (await SendTakingScopeAsync(operation, principal, ct, within)).Answer;
+
+    /// <summary>
+    /// As <see cref="SendScopedAsync"/>, and whether it took a scope at all: false where it was refused before, so a
+    /// <see cref="LeveeErrors.ScopeMissing"/> is its own input's, never one a read its handler sent answered.
+    /// </summary>
+    internal async Task<(Result<(TResult Value, WorkScope Scope)> Answer, bool Scoped)> SendTakingScopeAsync<TResult>(IOperation<TResult> operation, Principal principal,
+        CancellationToken ct, string? within = null)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return (Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."), false);
+        }
+        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        observed.Within = within;
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key: null, observed, ct);
+        if (!result.IsSuccess)
+        {
+            return (result.Error, observed.Scope is not null);
+        }
+        return observed.Scope is { } scope
+            ? (((TResult)result.Value!, scope), true)
+            : throw new InvalidOperationException($"{descriptor.Name} answered with no scope taken.");
+    }
+
+    /// <summary>
+    /// <paramref name="operation"/> done once for good under <paramref name="once"/>, in <paramref name="partition"/> alone,
+    /// whatever operation is made for it later: the claim is Levee's, named apart from every operation, kept with no lifetime,
+    /// and committed in the write's own transaction, so a send after one that committed (concurrent, retried, or of an
+    /// operation since renamed or reshaped) is answered <see cref="OnceSent.DoneBefore"/> and never runs. A write only.
+    /// </summary>
+    internal async Task<OnceSent> SendOnceAsync(IOperation<Unit> operation, Principal principal, string partition, string once, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrEmpty(partition);
+        ArgumentException.ThrowIfNullOrEmpty(once);
+        if (catalog.Find(operation.GetType()) is not { } descriptor)
+        {
+            return new OnceSent.Failed(Error.NotFound(LeveeErrors.UnknownOperation, $"{operation.GetType().Name} isn't in the catalog."));
+        }
+        if (descriptor.ReadOnly)
+        {
+            throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent once.");
+        }
+        using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        var claim = new SentOnce(once, partition);
+        observed.Once = claim;
+        var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, once, observed, ct);
+        if (observed.Claim is IdempotencyClaim.Kept or IdempotencyClaim.Replayed or IdempotencyClaim.Mismatch)
+        {
+            return new OnceSent.DoneBefore();
+        }
+        if (result.IsSuccess)
+        {
+            return new OnceSent.Done();
+        }
+        // Refused before its claim was read (an admission that reads what the first send made, an input whose wire resolves
+        // another scope now): whether one committed is the claim's to say, in the partition it's kept in, never the refusal's.
+        return observed.Claim is null && await SentOnceAsync(principal, partition, once, ct)
+            ? new OnceSent.DoneBefore()
+            : new OnceSent.Failed(result.Error);
+    }
+
+    /// <summary>
+    /// Whether a once-send under <paramref name="once"/> committed in <paramref name="partition"/>, as
+    /// <see cref="SendOnceAsync"/> claims it: so a send that won't run now still acknowledges one that did.
+    /// </summary>
+    internal Task<bool> SentOnceAsync(Principal principal, string partition, string once, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrEmpty(partition);
+        ArgumentException.ThrowIfNullOrEmpty(once);
+        return ClaimedAsync(new WorkScope(partition, ReadOnly: false), principal, new SentOnce(once, partition), ct);
+    }
+
+    /// <summary>Whether <paramref name="claim"/> was committed in <paramref name="scope"/>: asked in a transaction that commits nothing.</summary>
+    private async Task<bool> ClaimedAsync(WorkScope scope, Principal principal, SentOnce claim, CancellationToken ct)
+    {
+        await using var services = OwnedScope.Of(scopes, log, OnceSent.Operation);
+        var factory = services.ServiceProvider.GetRequiredService<IUnitOfWorkFactory>();
+        await using var unit = await factory.BeginAsync(scope, principal, Unwitnessed.Instance, ct);
+        return await unit.ClaimAsync(claim.Key(principal), ct) is not IdempotencyClaim.Claimed;
+    }
+
+    /// <summary>
     /// An operation by name, its input and result as JSON, in-process: internal operations included (jobs run them).
     /// <paramref name="entry"/> is the entry point sending it, as every internal send names its own.
     /// </summary>
@@ -434,6 +528,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 + "outside the scope its process was started in.")
             : scoped;
 
+    /// <summary>
+    /// What a read held to a partition (<see cref="OperationContext.HeldTo"/>) refuses of what it sends, opens or reads: anything
+    /// but that partition's own key or no one's scope.
+    /// </summary>
+    private static Error? HeldAway(OperationContext? reader, OperationDescriptor descriptor, WorkScope scope, string how) =>
+        reader?.HeldTo is { } heldTo && !heldTo.Admits(scope)
+            ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, {how} a read held to {heldTo}, would run in {scope.Key ?? "every scope"}.")
+            : null;
+
     // wire: the input as it was received, for an operation sent as JSON, which is answered as JSON; null for one sent typed,
     // which answerWire answers as JSON too.
     private async Task<Result<object?>> RunAsync(OperationDescriptor descriptor, IOperation operation, Principal principal,
@@ -472,6 +575,20 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         {
             observed.Scoped(scoped.Value);
             ReadsIn(observed.PartOf, scoped.Value);
+            // Judged on the operation as it runs, read back from its wire: a claim kept in another partition would be another claim.
+            if (observed.Once is { } sentOnce && scoped.Value.Key != sentOnce.Partition)
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent once in {sentOnce.Partition}, would run in {scoped.Value.Key ?? "no partition"}.");
+            }
+            if (observed.Within is { } within && (scoped.Value.Key != within || scoped.Value.Unscoped || scoped.Value.Parent is not null))
+            {
+                refused ??= Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, sent for {within} alone, would run in {scoped.Value.Key ?? "no partition"}.");
+            }
+            // Both holds at once: a send for a partition of its own, from inside a held read, narrows that hold and never moves it.
+            if (HeldAway(observed.PartOf, descriptor, scoped.Value, "sent from") is { } away)
+            {
+                refused ??= away;
+            }
         }
         // Redacted once, for the audit and the outcome both.
         string? input = null;
@@ -603,8 +720,15 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         catch (Exception e) when (descriptor.ReadOnly && quota.WhenUncounted == Uncounted.Allow && e is not OperationCanceledException)
         {
             LogUncounted(log, e, descriptor.Name, quota.Name);
+            Telemetry.Quota(quota.Name, descriptor.Name, "uncounted", log);
             return null;
         }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Telemetry.Quota(quota.Name, descriptor.Name, "failed", log);
+            throw;
+        }
+        Telemetry.Quota(quota.Name, descriptor.Name, wait is null ? "counted" : "exceeded", log);
         return wait is { } until
             ? Error.Unavailable(LeveeErrors.QuotaExceeded, $"{descriptor.Name}'s quota {quota.Name} allows {quota.Limit} calls in {quota.WindowSeconds} seconds; try again once this window ends.", until)
             : null;
@@ -703,6 +827,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
+                HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
@@ -719,9 +844,9 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     return refused;
                 }
             }
-            // What its admissions read beyond its partition, its handler may answer from: nothing kept under its key, nor another's
-            // fill, is its answer.
-            if (context.ReadsBeyondItsPartition)
+            // What its admissions read beyond its partition, its handler may answer from; and a held read's answer, kept or filled
+            // without its hold, may hold what the hold refuses: nothing kept under its key, nor another's fill, is its answer.
+            if (context.ReadsBeyondItsPartition || context.HeldTo is not null)
             {
                 keeping = null;
             }
@@ -778,6 +903,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var claimed = step is not null
                 ? new IdempotencyKey(principal.Subject, descriptor.Name, step.Key, step.Input, Lifetime: null, Replayable: true)
                 : child is not null ? child.Claim
+                : observed.Once is { } once && !scope.ReadOnly
+                    ? once.Key(principal)
                 : key is not null && !scope.ReadOnly
                     ? new IdempotencyKey(principal.Subject, descriptor.Name, key, KeptHash(scope, operation, descriptor.InputType, sent), options.IdempotencyKeyLifetime,
                         Replayable: Declared.KeptByKey(descriptor.Effects, descriptor.Streams, replayable: !DeclaresSecret(descriptor)))
@@ -1049,6 +1176,33 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 /// and the hash of the write's canonical input, which it's compared by.
 /// </summary>
 internal sealed record StepKey(ProcessStep Step, string Operation, string Scope, string Key, byte[] Input);
+
+/// <summary>The claim a once-send takes, kept for good, and the partition it's held to.</summary>
+internal sealed record SentOnce(string Once, string Partition)
+{
+    public IdempotencyKey Key(Principal principal) =>
+        new(principal.Subject, OnceSent.Operation, Once, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Once)), Lifetime: null, Replayable: true);
+}
+
+/// <summary>What a once-send came to (<see cref="Dispatcher.SendOnceAsync"/>), read from its claim, never from an answer.</summary>
+internal abstract record OnceSent
+{
+    /// <summary>The claims' operation: a space, which no operation's name holds, so no caller's key shares one.</summary>
+    public const string Operation = "levee once";
+
+    private OnceSent()
+    {
+    }
+
+    /// <summary>This send committed.</summary>
+    public sealed record Done : OnceSent;
+
+    /// <summary>One under the same claim committed before, so this one ran nothing.</summary>
+    public sealed record DoneBefore : OnceSent;
+
+    /// <summary>Nothing committed under the claim: what the send answered.</summary>
+    public sealed record Failed(Error Error) : OnceSent;
+}
 
 /// <summary>A send's key of its parent's, and the seal what it keeps is sealed with, as its parent's is.</summary>
 internal sealed record ChildKey(IdempotencyKey Claim, ResultSeal? Seal);

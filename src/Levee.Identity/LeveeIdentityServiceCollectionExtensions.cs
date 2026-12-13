@@ -1,6 +1,7 @@
 using System.Security.Cryptography.X509Certificates;
 using Levee.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -23,10 +24,10 @@ namespace Levee.Identity;
 /// connection of the app's reads a password's hash. An operation sees only the principal made from the token's claims.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup.",
-    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host",
+    Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider's first sign-in: .ProvisionedIn(partition), o.SignIn.Provisions(...).",
+    Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host; `o.SignIn.Provisions(...)`",
     Doc = "docs/sign-in.md")]
-public static class LeveeIdentityServiceCollectionExtensions
+public static partial class LeveeIdentityServiceCollectionExtensions
 {
     /// <summary>
     /// The scheme every request authenticates with by default: Identity's own pages by its cookie, everything else (an
@@ -95,6 +96,7 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
         services.AddScoped<SessionEnds>();
+        services.AddScoped<Provisionings>();
         services.AddScoped<ClientAdmissions>();
         services.AddSingleton<IPostConfigureOptions<OpenIddict.Server.OpenIddictServerOptions>, ClientScopes>();
         services.TryAddSingleton<RegisteredClientUnit>();
@@ -105,6 +107,9 @@ public static class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<IVerifiedAddresses, IdentityVerifiedAddresses>();
         services.AddScoped<IAddressHolders, IdentityAddressHolders>();
         services.AddHostedService<IdentitySweep>();
+        services.TryAddSingleton<SweepTurns>();
+        LeveePostgresServiceCollectionExtensions.HostStartedAt(services);
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckServiceOptions>, SignInHealthChecks>());
         services.AddHostedService<SignInMethodsAtStart>();
         services.AddRazorPages(o => SignInPages.Compose(o, methods, options.ThirdParty is not null)).ConfigureApplicationPartManager(parts =>
         {
@@ -210,6 +215,18 @@ public static class LeveeIdentityServiceCollectionExtensions
             // An external provider's callback signs in to Identity's external cookie, which the ExternalLogin page reads.
             o.DefaultSignInScheme = IdentityConstants.ExternalScheme;
         });
+        services.AddScoped<ExternalSchemes>();
+        services.AddScoped<AddressRoutes>();
+        if (methods.Source is not null)
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAuthenticationSchemeProvider, SuppliedSchemeProvider>());
+            services.TryAddSingleton<SuppliedSchemeOptions>();
+            services.TryAddSingleton<IEndpointResolver, DnsEndpointResolver>();
+            services.TryAddSingleton<EndpointGuard>();
+            services.TryAddSingleton(provider => new SuppliedSchemeWire(localhost => GuardedTransport.Make(provider.GetRequiredService<EndpointGuard>(), localhost)));
+            // What AddOpenIdConnect adds at start, for handlers whose options are built as the app runs.
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IPostConfigureOptions<OpenIdConnectOptions>, OpenIdConnectPostConfigureOptions>());
+        }
         authentication.AddIdentityCookies(cookies =>
         {
             cookies.ApplicationCookie?.Configure(o =>

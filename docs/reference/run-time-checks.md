@@ -907,6 +907,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 … has no design-time factory in its assembly, nor a constructor that takes only its DbContextOptions<…>, so its model can't be read to hold its aggregates. Fix: beside …, the factory dotnet ef makes it with, configured as AddDbContext configures it and calling the constructor … has, with what else it takes: internal sealed class DesignTime… : IDesignTimeDbContextFactory<…> { public … CreateDbContext(string[] args) => new(new DbContextOptionsBuilder<…>().UseNpgsql("Host=localhost").Options, <YourOtherArguments>); }
 ```
 
+### Isolation untargeted
+
+```text wrap
+EnableDeclaredIsolation(TargetModel) was given a target model that maps nothing: the migration has no Designer file, so what its tables declare as it was written isn't known. Fix: write the migration with dotnet ef migrations add, which writes its Designer beside it, or name each table whose scope is a string: migrationBuilder.EnableScopeIsolation("<your_table>", "<YourScopeColumn>", schema: "…"); a Guid's is compared as its text, which only the Designer's model installs.
+```
+
 ### Membership not installed
 
 ```text wrap
@@ -959,6 +965,12 @@ Work at …'s level runs as …, a member (IMemberPrincipal), and …'s Levee sc
 
 ```text wrap
 The quota … can't be counted: …'s Levee schema has no … the runtime role may run. Fix: migrationBuilder.UpgradeLeveeSchema() in a migration of the owner's (LeveeSchema.Upgrade), then Levee's grants again.
+```
+
+### Scope column type
+
+```text wrap
+… declares its scope in …, stored as …: a scope is text, so its column holds a string, or a Guid as a uuid. Fix: HasScopeIsolation(e => e.<YourScopeProperty>) on a string property (a typed id converted to one), or a Guid.
 ```
 
 ### Step keys not installed
@@ -1085,6 +1097,18 @@ The Tool registered the client …, whose id leads '…', which is Levee's own (
 The Tool registered the client …, and a registered client's row holds it (IRegisteredClients, or LeveeOwner.AdoptClientAsync), so its row, not the Tool, holds it. Fix: give the Tool's client an id of its own, <YourClientId>.
 ```
 
+### Column not sealed
+
+```text wrap
+AddLeveeSchemeSecrets names … as where the secret is sealed, which isn't one of …'s own Sealed<…> properties: Levee reads it from the row's own column, never a value computed from it. Fix: name the property itself, r => r.<YourSecretColumn>.
+```
+
+### Declared twice
+
+```text wrap
+AddLeveeSchemeSecrets is called twice, and a confidential scheme's secret is sealed in one place: its provider's row. Fix: call it once, in the Composition, services.AddLeveeSchemeSecrets<<YourProviderRoot>, <YourClientCredential>>(r => r.<YourSecretColumn>, c => c.<YourIssuer>, c => c.<YourSecret>).
+```
+
 ### Found outside parent level
 
 ```text wrap
@@ -1143,6 +1167,12 @@ IInvitations was asked to … outside an operation's handler (an access policy, 
 
 ```text wrap
 … invited until …, which isn't after the operation's time, so no one could accept it. Fix: invite until a time ahead, context.Now.AddDays(<YourDays>).
+```
+
+### Issuer not a member
+
+```text wrap
+AddLeveeSchemeSecrets reads the issuer as …, which isn't one of …'s members, or is a [Secret]: the issuer the secret was entered for is read from the opened record by name and compared with the scheme's. Fix: name the member itself, c => c.<YourIssuer>, a positional parameter of … that isn't [Secret].
 ```
 
 ### List cached
@@ -1307,10 +1337,28 @@ IRegisteredClients was asked to … outside an operation's handler (an access po
 A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in the ways it declares (a passkey, a code).
 ```
 
+### Scheme added as it runs
+
+```text wrap
+The sign-in scheme … was added to (or taken from) the Host's schemes as it runs, where AddLeveeIdentity's o.SignIn.ExternalLogins(...) supplies them: a scheme added on one replica is unknown to the others and gone after a restart, and the sign-in pages never offer it. Fix: supply it from the app's read, o.SignIn.ExternalLogins(name => new <YourReadScheme>(name), (<YourProvider> provider) => new ExternalScheme(<YourName>, <YourDisplayName>, new Uri(<YourIssuer>), <YourClientId>)), or add it at start on what AddLeveeIdentity answers.
+```
+
 ### Scoped
 
 ```text wrap
 … asked IConsents to … from a scope: a person's consents are theirs across every partition. Fix: declare the operation [Operation(..., Unscoped = true)], with no scope key.
+```
+
+### Secret not a member
+
+```text wrap
+AddLeveeSchemeSecrets reads the secret as …, which isn't one of …'s members: it's read from the opened record by name, never computed. Fix: name the member itself, c => c.<YourSecret>, one of …'s positional parameters.
+```
+
+### Secret not secret
+
+```text wrap
+AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a client secret is never printed, answered or audited. Fix: mark it, [property: Secret] string …, in …, the client's own [Credential] record.
 ```
 
 ### Undeclared
@@ -1329,6 +1377,12 @@ A password was set, and AddLeveeIdentity declares no passwords, so none is hashe
 
 ```text wrap
 … granted the role '…', which LeveeOptions.Membership doesn't declare, so it would grant nothing. Fix: grant one of the declared roles (…), or declare it with the access it grants.
+```
+
+### Vouched in parent write
+
+```text wrap
+…, a write at a parent's level, read its caller's verified addresses, and an address a supplied scheme vouches for is judged by sending its source's read and …, which a parent's write can't send: it could wait on a membership row the write holds until it commits. Fix: read the caller's verified addresses (ICallerAddresses.MineAsync) in an operation that can send: a read, or a partition's write, an IScopedOperation.
 ```
 
 ## Subscriptions

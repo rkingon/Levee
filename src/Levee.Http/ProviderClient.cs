@@ -759,6 +759,7 @@ public sealed class ProviderClient<TClient>
                 if (recorded is { } sent)
                 {
                     await _ledger!.SentAsync(sent.Id, ended!, billedFor);
+                    Telemetry.BilledSend(_provider.Name, action.Name, ended!.Outcome, ended.MayHaveReached, _log);
                 }
             }
         }

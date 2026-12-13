@@ -26,7 +26,8 @@ A project of the `Web` role that references `Levee.Web` (`dotnet levee generate 
 ```
 
 Its composition: the web's plumbing, the platform's typed client with the browser's credentials forwarded, and the
-pages mapped after the app's own sign-in:
+pages mapped after the app's own sign-in. The client is typed by `LeveeWebCatalog.Catalog` (`using Levee.Generated;`),
+generated in the web over every Contracts project it references ([A module's operations](#a-modules-operations)):
 
 <!-- snippet: web-compose -->
 ```csharp
@@ -39,7 +40,7 @@ builder.Services.AddLeveeWeb();
 <!-- snippet: web-client -->
 ```csharp
 // The platform is reached only through its typed client, and the signed-in user's token goes with each call.
-builder.Services.AddLeveeClient(LeveeCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
+builder.Services.AddLeveeClient(LeveeWebCatalog.Catalog, http => http.BaseAddress = new Uri(builder.Configuration["Levee:Platform"]!))
     .AddHttpMessageHandler<ForwardAccessToken>();
 builder.Services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
 ```
@@ -204,10 +205,10 @@ Levee.Web's components wire htmx to a fragment and to the page's stream, and own
 
 | Component | Writes | For |
 |---|---|---|
-| `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it |
+| `<HxRegion Get="@NoteList.For(Tenant)">` | `hx-get`, `hx-trigger="load, levee:refresh consume"`, `hx-swap="morph:innerHTML"` | a part of the page that fetches itself into itself, so it stays the element that fetches, its trigger with it; again when it's [refreshed on purpose](#a-region-refreshed-on-purpose) |
 | `<HxRegion ... Push="@NoteEvents.Changed">` | `sse-swap="notes"` | the same, kept up to date by what its page's stream pushes, the fragment rendered on the server; its first paint (`Rendered="true"`, or its content) is pushed again as the stream opens only if it changed since, and without one its stream fills it as it opens |
-| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes"` (and `load` without a first paint) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
-| `<HxRegion ... Rendered="true" />` | `hx-swap="morph:innerHTML"`, its marker; no `hx-get` of its own | a region whose first paint is its fragment itself, rendered with the page, which it never fetches as it's shown; with `Push` or `Live`, that live region's first paint ([below](#what-a-region-shows-first)) |
+| `<HxRegion ... Live="@NoteEvents.Changed">` | `hx-trigger="sse:notes, levee:refresh consume"` (and `load` without a first paint) | the same, fetched again on its page's stream's signal ([which, when](#live-pages)) |
+| `<HxRegion ... Rendered="true" />` | `hx-get`, `hx-trigger="levee:refresh consume"` | a region whose first paint is its fragment itself, rendered with the page, which it never fetches as it's shown, only when it's refreshed; with `Push` or `Live`, that live region's first paint ([below](#what-a-region-shows-first)) |
 | `<HxLive Stream="@($"/{Tenant}/notes/live")">` | `hx-ext="sse"`, `sse-connect` | the page's one stream, which every region and feed inside follows; its URL says what each pushed region's first paint loaded (`levee-seen`) |
 | `<HxFeed Html="@ReplyEvents.Written">` | `sse-swap`, `hx-swap="beforeend"` | an element each piece of HTML the stream makes as it goes is added to the end of (a reply as it's written) |
 | `<HxForm Post="@SaveNote.For(Tenant)">` | `hx-post`, `hx-target="this"`, `hx-swap="outerHTML"` | a form answered in its own place, a 422 as a success; `On="sorted"` sends it on an element's event instead of its submit |
@@ -234,8 +235,10 @@ One of three, which Levee can't tell apart, so the page says which:
 
 <main class="mx-auto flex max-w-2xl flex-col gap-4 p-4">
     <h1 class="font-heading text-2xl font-semibold">Overview</h1>
-    @* The chart is the first paint, rendered with the page; the region fetches nothing once it's shown. *@
+    @* The chart is the first paint, rendered with the page: the region fetches itself again only when it's refreshed. *@
     <HxRegion Get="@NoteActivity.For(Tenant)" Rendered="true" class="rounded-card bg-card p-4 text-card-foreground" />
+    @* Here so a save's answer has the chart to refresh (SaveNote). *@
+    <NoteForm Tenant="@Tenant" />
 </main>
 
 @code {
@@ -247,11 +250,47 @@ One of three, which Levee can't tell apart, so the page says which:
 A rendered region renders `Get`'s component itself, given the values its `For` was given, so the page never writes the
 fragment twice. It loads inside the page's request, as the page's caller, before the page is sent: a failed load is the
 page's failure (the status alone to a navigation, the problem to htmx), the fragment sees the page's route and htmx
-headers, and a response header it sets is the page's. A plain one writes no `hx-get`, so it never asks for itself (htmx
-would fetch a `<div>` with no trigger on a click, which bubbles from every button inside); it stays the region an
-`<HxButton>` inside morphs. With `Push` or `Live` it's that live region's first paint, as a live page writes it
+headers, and a response header it sets is the page's. A plain one's one trigger is Levee's own event, so it asks for
+itself only when it's [refreshed on purpose](#a-region-refreshed-on-purpose), never on a click (htmx fetches a `<div>`
+with no trigger on a click, which bubbles from every button inside); it stays the region an `<HxButton>` inside morphs.
+With `Push` or `Live` it's that live region's first paint, as a live page writes it
 ([Live pages](#live-pages)). Content beside it would never show, so the region refuses it as it renders, and the build
 refuses it first ([LEVEE179](rules.md#levee179-a-rendered-region-is-its-fragment-alone)).
+
+### A region refreshed on purpose
+
+A region fetches itself again on Levee's own event, `levee:refresh`, the nearest region only: a write's answer names
+the regions it changed, wherever the page shows them, and the page fires it on a region or anything inside it.
+
+<!-- snippet: web-region-refreshed-by-a-write -->
+```razor
+// The overview's chart counts what was just written: its region, wherever the page shows it, fetches itself again.
+Http.Response.RefreshRegion(NoteActivity.For(Tenant));
+```
+<!-- end-snippet -->
+
+<!-- snippet: web-region-refreshed-from-the-page -->
+```ts
+// Back on the tab, the region the chart is in fetches what changed while it was hidden, morphing in newer points.
+this.on(document, 'visibilitychange', () => {
+  if (document.visibilityState === 'visible') htmx.trigger(this, 'levee:refresh');
+});
+```
+<!-- end-snippet -->
+
+- **A write's answer** names a region by the fragment it shows, `Http.Response.RefreshRegion(NoteActivity.For(Tenant))`:
+  each region showing that URL refreshes once the answer arrives, whatever the answer swaps (a 204's included), and
+  even if what sent it is gone by then. A page that doesn't show it does nothing, so a fragment answering on several
+  pages names it on all of them. Calls add up, with `Trigger`'s; the app's own events still fire where the request
+  came from. A post fragment's URL is refused as it's named: no region fetches one.
+- **The page** fires it with `htmx.trigger(element, 'levee:refresh')` (`import { htmx } from 'levee'`), on the region
+  or inside it: the nearest region around it refreshes, and one around that doesn't.
+- **A pushed region doesn't refresh,** since what it fetched could land after a newer push: its stream keeps it. A
+  refresh fired inside one is the refreshing region's around it, if there is one.
+- **What overlaps a write is read again.** A refresh in flight as a button inside posts, or two buttons' answers, can
+  land in any order; once the last write into the region ends, a region whose requests overlapped it fetches itself
+  once more, so it ends as the platform is now. A write alone answers with the region as it is after it, and nothing
+  else is fetched.
 
 ## Events a response raises
 
@@ -347,6 +386,30 @@ Each web's calls say which web sent them: product events' `ui.web` is its applic
 (`IHostEnvironment.ApplicationName`, its assembly's unless it's set), beside the page's route template and the htmx
 trigger ([Product events](events.md#two-sources)).
 
+### A module's operations
+
+A module of the app's own (its operations in a Contracts project of its own) is sent through the same client as the app's:
+the web references the module's Contracts project beside the app's, and its `LeveeWebCatalog` holds the public operations
+of both, composed from the catalog each Contracts project publishes, so `SendAsync` and a fragment send a module's
+operation as they do the app's. An operation two of them name fails the web's build
+([LEVEE103](rules.md#levee103-operation-names-are-unique)). A client given one Contracts project's `LeveeCatalog`
+where the web references several would refuse the others' operations as they're sent, so the build refuses it
+([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)).
+
+A web that runs gets its `LeveeWebCatalog`; the shared Web project gets none, since it can't know which webs reference
+it. When it holds the client's registration, it takes the catalog as a parameter, and each web passes its own
+(`builder.Services.AddPlatform(LeveeWebCatalog.Catalog, platform)`):
+
+<!-- snippet: web-shared-client -->
+```csharp
+public static IServiceCollection AddPlatform(this IServiceCollection services, OperationCatalog catalog, Uri platform)
+{
+    services.AddLeveeClient(catalog, http => http.BaseAddress = platform).AddHttpMessageHandler<ForwardAccessToken>();
+    return services.AddTransient<ForwardAccessToken>().AddHttpContextAccessor();
+}
+```
+<!-- end-snippet -->
+
 ## The dev loop
 
 One command to a signed-in page: `dotnet levee dev` at the app's root, with Docker running and nothing configured. It
@@ -370,10 +433,12 @@ projects they share together ([the CLI](reference/cli.md)). On macOS, a `dotnet 
 (many worktrees' `dev` at once, or watches left running) warns without end and never builds:
 `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([the decision](decisions/dev-with-many-worktrees-on-macos.md)).
 
-A web maps its fragments' routes once, as it starts. `dotnet watch` applies a new `[Fragment]` component, or a changed
-route, to the running web without restarting it, so its route isn't mapped until the web starts again:
-stop `dotnet levee dev` and run it again (`dotnet watch` alone restarts on Ctrl+R)
-([why](decisions/a-new-fragment-routed-without-a-restart.md)).
+A web maps its fragments as it starts, and again the same way on each hot reload: a `[Fragment]` component `dotnet watch`
+adds, or a route or parameter it changes, answers without a restart. A change the start would refuse (a route value no
+`[Parameter]` binds, a route, a constraint or a regex pattern ASP.NET's routing can't read) is logged with its `Fix:`, mapping nothing of
+it: the last mapping that held stays in service, each fragment at its route and bindings as they were then, until a save
+fixes it
+([the decision](decisions/a-new-fragment-mapped-as-it-hot-reloads.md)).
 
 No port is fixed. Each process `dev` runs listens on its own: `--port Site=5101`'s, else the one its
 `launchSettings.json`'s `applicationUrl` names, else the one it had last time (remembered in the app's
@@ -407,7 +472,8 @@ HRESULT in hex too) and its last 20 lines but an exception's frames, with a `Fix
 under its watch before it listened (or, not listening, started), or whose build fails, leaves the rest running, since
 the watch builds and starts it again on the save that fixes it. A `dotnet watch` that itself ends before its process
 was up stops the rest, and `dev` exits with its code, since nothing would start it again. One that ends after it was up
-is said, and the rest go on.
+is said, and the rest go on. An app that exits once it was up (stopped, killed) waits on its watch, which starts it again
+on the next save of a file it builds: `dev` passes `--non-interactive`, so there's no Ctrl+R.
 
 `dotnet levee check` runs beside `dev`: its builds go to `bin/levee-check` and `obj/levee-check`, so they never race the
 watches' builds of the same projects in `bin` and `obj`.
@@ -566,7 +632,7 @@ changes through an attribute the element observes:
 <!-- snippet: web-chart -->
 ```ts
 import { BarController, BarElement, CategoryScale, Chart, LinearScale } from 'chart.js';
-import { LeveeElement } from 'levee';
+import { htmx, LeveeElement } from 'levee';
 
 interface Point {
   readonly label: string;
@@ -600,6 +666,10 @@ export default class XChart extends LeveeElement {
     signal.addEventListener('abort', () => {
       chart.destroy();
       this.#chart = null;
+    });
+    // Back on the tab, the region the chart is in fetches what changed while it was hidden, morphing in newer points.
+    this.on(document, 'visibilitychange', () => {
+      if (document.visibilityState === 'visible') htmx.trigger(this, 'levee:refresh');
     });
   }
 
@@ -1136,6 +1206,8 @@ else
         {
             Http.Response.Trigger(LeveeEvents.Toast, new ToastDetail("Saved."))
                 .Trigger(NoteEvents.Saved, new NoteSaved(created.Value.Id, created.Value.Text, created.Value.CreatedAt));
+            // The overview's chart counts what was just written: its region, wherever the page shows it, fetches itself again.
+            Http.Response.RefreshRegion(NoteActivity.For(Tenant));
         }
         return created;
     }
@@ -1569,7 +1641,9 @@ export default class XEditor extends LeveeElement {
   ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)); its packages are an allowlist of what serving
   pages takes, so a vendor's SDK, EF Core, Npgsql or Polly fails the build
   ([LEVEE008](rules.md#levee008-the-core-and-a-web-reference-only-the-packages-they-may)); it does no I/O of its own but
-  the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)). Why: [a web is a driving
+  the key ring ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own)); its client is typed by every
+  Contracts catalog it references, never one of several
+  ([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)). Why: [a web is a driving
   adapter](decisions/a-web-is-a-driving-adapter.md).
 - **`Levee.Web`'s rules, in a project that references it.** In the build: static rendering, never streamed
   ([LEVEE025](rules.md#levee025-a-web-renders-on-the-server-statically)), no scoped CSS
@@ -1636,8 +1710,6 @@ export default class XEditor extends LeveeElement {
 - [An editor-heavy screen rendered in the browser](decisions/web-editor-heavy-screens.md): an island in an element
   that owns its children, or a separate frontend under the `Web` role
   ([When not to use Levee.Web](#when-not-to-use-leveeweb)).
-- [A new fragment routed without a restart](decisions/a-new-fragment-routed-without-a-restart.md): restart the web
-  after adding a fragment or changing its route ([The dev loop](#the-dev-loop)).
 - [`dotnet levee dev` failing with many worktrees on macOS](decisions/dev-with-many-worktrees-on-macos.md): the SDK's
   watcher; `DOTNET_USE_POLLING_FILE_WATCHER=1` where `dev` runs ([The dev loop](#the-dev-loop)).
 - [A region's own content on a failed fetch](decisions/a-regions-own-failure.md): the layout's `<levee-failure>`, or the

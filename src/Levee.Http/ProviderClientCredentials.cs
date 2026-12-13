@@ -295,7 +295,7 @@ internal static class ClientCredentialsChecks
 /// Each provider's client credentials as a Host starts: read from the app's settings record, the token endpoint held to
 /// https, so a deployment that would send a secret in the clear stops at the start, not at its first call.
 /// </summary>
-internal sealed class ClientCredentialsAtStart : IStartCheck
+internal sealed class ClientCredentialsAtStart : ILeveeStartCheck
 {
     public static readonly ClientCredentialsAtStart Instance = new();
 

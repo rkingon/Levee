@@ -1,0 +1,19 @@
+@attribute [Fragment("/notes/pin-first", Method = FragmentMethod.Post)]
+@inherits Fragment<Unit>
+@inject LeveeClient Platform
+
+@* The form again: the list is another region, which the answer refreshes. *@
+<PinFirstForm />
+
+@code {
+    protected override async Task<Result<Unit>> LoadAsync(CancellationToken ct)
+    {
+        var notes = await Platform.SendAsync(new ListNotes("acme"), ct).OrFail();
+        var pinned = await Platform.SendAsync(new PinNote("acme", notes[0].Id, Pinned: true), ct);
+        if (pinned.IsSuccess)
+        {
+            Http.Response.RefreshRegion(NoteList.For());
+        }
+        return pinned;
+    }
+}

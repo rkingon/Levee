@@ -106,3 +106,12 @@ static Levee.EntityFrameworkCore.LeveeSchema.PartitionReadOnly(string! table, st
 static Levee.EntityFrameworkCore.LeveeOwner.AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 static Levee.EntityFrameworkCore.LeveeOwner.AdoptClientAsync(System.Data.Common.DbTransaction! transaction, string! scopeKey, System.Guid id, string! clientId, byte[]! secretSha256, System.Collections.Generic.IReadOnlyCollection<string!>! access, string! schema, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<bool>!
 static Levee.EntityFrameworkCore.LeveeFeedExtensions.NowAsync<T>(this Microsoft.EntityFrameworkCore.DbSet<T!>! feed, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task<Levee.FeedCursor>!
+Levee.EntityFrameworkCore.LeveeIsolationExtensions
+Levee.EntityFrameworkCore.LeveeMapsModuleAttribute
+Levee.EntityFrameworkCore.LeveeMapsModuleAttribute.LeveeMapsModuleAttribute(System.Type! model) -> void
+Levee.EntityFrameworkCore.LeveeModuleModelAttribute
+Levee.EntityFrameworkCore.LeveeModuleModelAttribute.LeveeModuleModelAttribute(System.Type! model) -> void
+Levee.EntityFrameworkCore.ModuleModelAttribute
+Levee.EntityFrameworkCore.ModuleModelAttribute.ModuleModelAttribute() -> void
+static Levee.EntityFrameworkCore.LeveeIsolationExtensions.HasScopeIsolation<T>(this Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>! entity, System.Linq.Expressions.Expression<System.Func<T!, object?>!>! column) -> Microsoft.EntityFrameworkCore.Metadata.Builders.EntityTypeBuilder<T!>!
+static Levee.EntityFrameworkCore.LeveeMigrationBuilderExtensions.EnableDeclaredIsolation(this Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder! migrationBuilder, Microsoft.EntityFrameworkCore.Metadata.IModel! targetModel, string! schema = "public") -> Microsoft.EntityFrameworkCore.Migrations.MigrationBuilder!

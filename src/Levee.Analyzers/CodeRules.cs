@@ -28,7 +28,7 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.WallClock, Descriptors.WebWallClock, Descriptors.Transaction, Descriptors.ScopeSetting, Descriptors.ServiceLocation, Descriptors.SideConnection, Descriptors.OperationConnection, Descriptors.HandlerClock, Descriptors.HelperClock,
-            Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller,
+            Descriptors.SeparateContextReach, Descriptors.ByName, Descriptors.Reflected, Descriptors.SignalByHand, Descriptors.ProcessSends, Descriptors.PrincipalMade, Descriptors.PrincipalHeld, Descriptors.ProjectionCaller, Descriptors.HostPartCaller,
             Descriptors.OwnerRun, Descriptors.CatalogByHand, Descriptors.SettingsByHand, Descriptors.StoredShape, Descriptors.JobQueueReach, Descriptors.OxbowChannel, Descriptors.CancelByHand);
 
     public override void Initialize(AnalysisContext context)
@@ -60,10 +60,15 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             start.RegisterSymbolAction(c => OnHandlerClock(c, role), SymbolKind.NamedType);
             // A Client's or a Web's principal goes nowhere: it holds no dispatcher, and the platform makes the caller from the
             // credentials it forwards.
-            if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter or Role.Projection)
+            if (role is Role.Kernel or Role.Contracts or Role.Domain or Role.Application or Role.Adapter or Role.Projection or Role.HostPart)
             {
                 start.RegisterOperationAction(c => Known.Unless(c, () => OnPrincipalMade(c, role)), OperationKind.ObjectCreation, OperationKind.With);
                 start.RegisterSymbolAction(c => OnPrincipalHeld(c, role), SymbolKind.NamedType);
+            }
+            if (role == Role.HostPart)
+            {
+                start.RegisterOperationAction(c => Known.Unless(c, () => OnEndpointCaller(c)), OperationKind.AnonymousFunction, OperationKind.MethodReference);
+                start.RegisterSymbolAction(OnHandlerCaller, SymbolKind.NamedType);
             }
             start.RegisterSymbolAction(OnSeparateContext, SymbolKind.Method, SymbolKind.Property, SymbolKind.Field);
             // A Tool administers the queue as the owner; everything else reaches it through IJobs.
@@ -188,7 +193,8 @@ public sealed partial class CodeRules : DiagnosticAnalyzer
             return;
         }
         // Public only because the root's generated composition, in another assembly, calls it.
-        var generatedRegistration = method.ContainingType.Name.StartsWith("LeveeRegistration_", StringComparison.Ordinal)
+        var generatedRegistration = (method.ContainingType.Name.StartsWith("LeveeRegistration_", StringComparison.Ordinal)
+                || method.ContainingType.Name.StartsWith("LeveeModule_", StringComparison.Ordinal))
             && method.ContainingType.ContainingNamespace?.ToDisplayString() == "Levee.Generated";
         if ((IsLevee(method.ContainingType, "OperationDescriptor") && method.Name is "Create" or "CreateJoining" or "CreateSubscription" or "HoldingResult")
             || (IsLevee(method.ContainingType, "LeveeServiceCollectionExtensions") && method.Name == "AddLeveePart")

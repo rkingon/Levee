@@ -87,6 +87,7 @@ internal sealed class AccessPolicy : IAccessPolicy
             ("system", JobPrincipal { System: true }) when request.Input is QueueStaleEstimates => null,
             ("member", JobPrincipal { System: true }) when request.Input is ReadCampaign or PublishEstimate => null,
             ("anyone", _) when request.Scope is { Unscoped: true, Key: null } => null,
+            _ when request.ModuleGranted => null, // a module's own words, as its grant decided them: an arm above refuses what it grants
             var (access, _) => Error.Forbidden("access.denied", $"Nothing grants '{access}' here."),
         });
 
@@ -171,6 +172,7 @@ What someone who has each can and can't do:
 | An API key, or a registered client's token | Run what the policy grants its record, among the access words it was issued, in its own scope key whole; until it's revoked or expires, at once for a key and a client a scope registered, within the token's lifetime for the Tool's client | Reach another scope key or another mode of its own, an operation whose access it wasn't given, or every scope, whatever the policy grants; issue a key or register a client with more than it holds ([Sign-in](sign-in.md#registered-clients)) |
 | A forged input (another tenant's key, a subject) | Nothing the policy didn't grant: the scope it names is what the policy judges | Choose its own principal: the Host made it from credentials |
 | A parent's credentials (an organization's webhook secret) | Run what the policy grants its principal in any partition under that parent, and read the parent's own rows and its routes | Reach a partition under another parent, or one moved away since its transaction opened; read a partition's rows at the parent's level; enqueue, start a process, open a stream or run across every scope |
+| A tenant's say over its own single sign-on provider (its authority, its client secret) | Have its people sent to any https issuer it names, and the secret it entered sent to that issuer's token endpoint as their code is redeemed | Have the platform fetch its discovery, keys or tokens from a private address, the cloud's metadata or the platform's own machine; have a secret sent to an issuer it wasn't entered for, or read back ([External logins the app supplies](sign-in.md#external-logins-the-app-supplies)) |
 | Code of the app's that's wrong, not hostile | What the build doesn't refuse | Commit, open a connection, set the scope, make a principal, write the audit or a job's end or skip the pipeline by any shape the build knows; reach a table of its own that has no policy; read, change or remove a queued job but its own transaction's, cancel one but from a write's handler or of another scope, learn whether another caller's job is queued, enqueue one that runs as anyone but its caller, where its caller may run, or notify Oxbow's channels |
 | Code running as the app's role that means harm (reflection, a raw connection, SQL the build can't see), or a dependency the app trusts | Set the scope settings and read or write every tenant's rows the grants reach, unaudited; add a misleading audit record through `levee_audit_write`; set `levee.job_end` and record or refuse any job's end; with jobs, set the caller settings too and enqueue a job that runs as anyone, anywhere, and cancel any queued job of Levee's through `levee_oxbow_cancel_job`; send Oxbow's control messages (cancel, pause, resume), which Postgres grants no channel against; in a process that works the queue, reach the jobs role's data source it holds | Change, remove or backdate an audit record; reach a table the grants don't name; read a queued job but its own transaction's, or change or remove one but by cancelling it; change the schema or the grants |
 | The runtime role's password | The same as the line above, from outside the app | The same |
@@ -227,7 +229,7 @@ keeps it (an input, a result, a declared event) as it's serialized; the audit ke
 | `IOperationOutcome`'s input and `Result` | `[secret]` | `[personal]` |
 | A product event, observed or committed ([Events](events.md#redaction-and-erasure)) | `[secret]` | `[personal]` |
 | An audited child row's column | Kept as its marker; its value is never selected | The same |
-| An entity's column | As it is, with the audit's marker; a vendor credential an entity keeps is a `Sealed<TCredential>`, its column ciphertext under the app's key ring, opened only as an adapter sends it ([A tenant's vendor connection](connections.md)) | As it is |
+| An entity's column | As it is, with the audit's marker; a vendor credential an entity keeps is a `Sealed<TCredential>`, its column ciphertext under the app's key ring, opened only as an adapter sends it, or as Levee redeems a confidential sign-in scheme's code ([A tenant's vendor connection](connections.md), [Its client secret](sign-in.md#its-client-secret)) | As it is |
 | Every schema the catalog shows | Write-only on an input | As it is |
 | A job's stored input | Refused, unless jobs seal it (`AddLeveeJobs(sealSecrets: true)` with Oxbow's `AddArgsEncryption` and its `UniqueKeySecret`, which [the Host refuses to start without](jobs.md#an-operation-as-a-job)) | As it is, or sealed with the rest of the input where jobs seal |
 | A key's input hash (`levee_idempotency`) | The wire as received, hashed with the secret as its marker, so no digest of it is kept to try values against: a repeat under the key that differs only in it is the same request | As it is |
@@ -339,6 +341,61 @@ internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmissio
   `ListsAsync` unimplemented, and its operations stay listed: their calls are refused as before.
 - **It only hides.** What it answers beyond what it was handed is ignored, and an operation it hides but would admit
   still runs when called.
+
+## A module's grants
+
+A module of the app's own (a tenant's single sign-on, billing) declares its operations in access words of its own, and
+says who may run them: an `IAccessGrants` in the module's Application, beside the handlers of those operations,
+composed with them by the project's generated registration, as they are, so it's registered by nothing else
+([A module](modules.md)). The
+dispatcher asks it for those words alone, before the app's policy, and hands its answer to the policy as
+`request.ModuleGranted`, so the app's one policy still decides every call, and composing a module never rewrites it.
+
+<!-- snippet: module-grants -->
+```csharp
+internal sealed class SingleSignOnGrants : IAccessGrants
+{
+    public IReadOnlyCollection<string> Words => ["sso"];
+
+    // The module's own system, in no one's scope: what the Host sends as SystemPrincipal("examples.sso").
+    public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct) =>
+        ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "examples.sso" } && request.Scope is { Unscoped: true, Key: null });
+}
+```
+<!-- end-snippet -->
+
+The app accepts what its modules grant with one arm, `_ when request.ModuleGranted => null`, below any arm that refuses
+whatever a module grants (a tenant suspended, the platform closed for maintenance), as the policy [above](#you-write)
+does and the scaffold's has.
+
+- **Its own words alone.** As the dispatcher is first resolved, a grant is refused where an operation declaring one of
+  its words has no handler in the grant's own assembly (the app's, another module's, Levee's), where two grants answer
+  one word, and where no operation declares it ([startup checks](reference/startup-checks.md#security)). So a module
+  never answers for the app's words, and its operations need a word their own handlers alone handle.
+- **The app still decides.** Where the module didn't grant, `ModuleGranted` is false and the policy decides the call as
+  any other: its own arm may grant the module's word (to its operators), and a refusal is the policy's, by its own code.
+- **Everything else still holds.** Where the caller may act at all is judged first (an anonymous caller across every
+  scope, a guest outside its partition), a credential's access words after, a member's role (the word granted by a role
+  of `LeveeOptions.Membership`), then the app's admissions in the operation's transaction. A job's enqueue is asked as
+  its enqueuer, its run afresh as whoever the app restores; a stream as it opens and at each recheck.
+- **It decides by scope, and acts on nothing.** A grant reads the scope's key in `GrantsAsync` or what it calls, as a
+  policy does (LEVEE113), and holds nothing that sends, enqueues or resolves services (LEVEE117).
+- **A listing is the app's.** What a caller is shown is the policy's `ListsAsync` and the admissions', as for any word.
+
+A grant to the module's system in whatever tenant the input names fails the build (LEVEE113):
+
+<!-- snippet: levee113-grant-wrong -->
+```csharp
+internal sealed class SingleSignOnGrants : IAccessGrants
+{
+    public IReadOnlyCollection<string> Words => ["sso"];
+
+    // The module's system, in whatever tenant the input names
+    public ValueTask<bool> GrantsAsync(AccessRequest request, CancellationToken ct) =>
+        ValueTask.FromResult(request.Principal is SystemPrincipal { Subject: "examples.sso" });
+}
+```
+<!-- end-snippet -->
 
 ## Work handed from a parent to one of its partitions
 
@@ -1105,11 +1162,13 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   connection of its own, setting the scope settings, writing the audit, locating services, I/O in the core, calling the
   application from a Host, making or holding a principal outside where the app composes (LEVEE004, LEVEE005, LEVEE012,
   LEVEE013, LEVEE018, LEVEE021), or, in a Host, sending a secret's operation other than a sign-in as a principal made there
-  (LEVEE045). An access policy reads the scope's key (LEVEE113) and refuses only with the codes it
-  declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
+  (LEVEE045). An access policy, and a module's grant, reads the scope's key (LEVEE113); a policy refuses only with the
+  codes it declares (LEVEE111); a check decides and doesn't act (LEVEE117); a read answers no secret (LEVEE116), and one found by a
   secret isn't cached (LEVEE121), nor one that reads a verified address (LEVEE162); a parent's level only reads (LEVEE124); a partition is joined in its own write (LEVEE129). Turning the rules
   off is refused too (LEVEE006, LEVEE009): by property, by severity or a global config's `build_property.Levee*`, by a
   generated-file header, or by a Test role on a project with no test framework.
+- **The dispatcher, as it's first resolved,** refuses a module's grant answering a word an operation it doesn't handle
+  declares, a word two grants answer, or one no operation declares ([startup checks](reference/startup-checks.md#security)).
 - **The Host's start** refuses a second context, a context the guard can't reach, a separate context connecting as the
   app's role, a role row-level security doesn't bind, and a table or view it reaches that row-level security doesn't
   hold: connected as the app's role, before any hosted service starts, so the Host doesn't start
@@ -1164,6 +1223,8 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
   own tests hold it: the scaffold's test its default (a member granted by kind, whom the database holds to their
   memberships; an owner's work only in a tenant or at a parent's level; an anonymous caller refused), and `Levee.Testing`'s `AccessRequests.For`
   makes the request for each grant the app adds.
+- **What a module's operations need:** the module's `IAccessGrants`, for its own words, and the policy's arm that
+  accepts what it grants, or refuses it.
 - **Who a job runs as:** an `IJobPrincipals`, restoring the enqueuer as they are now.
 - **Where a parent's work goes:** the routing (keywords, a conversation's first project) is the app's; a caller held to
   a parent is an `IParentScopedPrincipal`, and its keys are claimed through `IPartitionClaims`.

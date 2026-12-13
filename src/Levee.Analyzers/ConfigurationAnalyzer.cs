@@ -74,7 +74,7 @@ public sealed class ConfigurationAnalyzer : DiagnosticAnalyzer
     /// <summary>Why this place may not read one, or null where the app composes.</summary>
     private static string? Composing(IOperation operation, ISymbol member, Role role)
     {
-        if (role is not (Role.Adapter or Role.Composition or Role.Host or Role.Tool))
+        if (role is not (Role.Adapter or Role.Composition or Role.Host or Role.HostPart or Role.Tool))
         {
             return $"in a {role} project, which composes nothing";
         }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Examples.Application;
 using Examples.Contracts;
 using Examples.Domain;
@@ -33,6 +34,9 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         modelBuilder.MapWebhookAccounts();
         modelBuilder.MapWebhooks();
         modelBuilder.MapDrive();
+        modelBuilder.MapSignOn();
+        modelBuilder.MapSignOnDomains();
+        modelBuilder.MapModules(); // every module's model this project references (Onboarding's)
         modelBuilder.Entity<Subscription>(e => e.ToTable("subscriptions"));
         modelBuilder.Entity<Reminder>(e => e.ToTable("reminders"));
         modelBuilder.Entity<RestoreAttempt>(e => e.ToTable("restore_attempts"));
@@ -86,6 +90,14 @@ internal sealed class EfRestoreAttempts(AppDbContext db) : IRestoreAttempts
 internal sealed class EfNoteCounts(AppDbContext db) : INoteCounts
 {
     public Task<int> CountAsync(CancellationToken ct) => db.Notes.CountAsync(ct);
+}
+
+// The example's DNS: the proofs published at each domain, none until one is. A deployment's reads the domain's TXT records.
+internal sealed class ExampleDns : IDomainProofs
+{
+    public static readonly ConcurrentDictionary<(string Domain, string Proof), bool> Published = new();
+
+    public Task<bool> PublishedAsync(string domain, string proof, CancellationToken ct) => Task.FromResult(Published.ContainsKey((domain, proof)));
 }
 
 internal sealed class FixedTenants : ITenants

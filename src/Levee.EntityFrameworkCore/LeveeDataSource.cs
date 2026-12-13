@@ -15,7 +15,7 @@ namespace Levee.EntityFrameworkCore;
 /// (<c>SSL Mode=VerifyFull</c>) unless the environment is Development.
 /// </summary>
 [Brief("The app's database logins (the app, the jobs, a Tool's owner), over verified TLS",
-    Shape = "LeveeDataSource.Create(configuration, environment, \"app\") where the app composes, one per login (\"jobs\" for AddLeveeOxbow, \"owner\" in a Tool), from Postgres:Host, Database, RootCertificate and Logins:<login>:Username/Password (and :MaxConnections, the process's ceiling for the login, made once and handed to each holder). Never NpgsqlDataSource.Create from a connection string.",
+    Shape = "LeveeDataSource.Create(configuration, environment, \"app\") where the app composes, one per login (\"jobs\" for AddLeveeOxbow, \"owner\" in a Tool), from Postgres:Host, Database, RootCertificate and Logins:<login>:Username/Password (and :MaxConnections, the process's ceiling for it). Never NpgsqlDataSource.Create from a connection string.",
     Index = "`LeveeDataSource.Create(configuration, environment, \"app\")` where the app composes",
     Doc = "docs/postgres.md#TLS to Postgres")]
 public static class LeveeDataSource
@@ -316,7 +316,7 @@ internal static class DatabaseTls
 /// Every data source Levee is handed, as a Host starts outside Development: each one that isn't verified TLS (and doesn't say
 /// what verifies it instead) named in one refusal. It gates the start's other checks, which connect.
 /// </summary>
-internal sealed class TlsAtStart : IStartCheck
+internal sealed class TlsAtStart : ILeveeStartCheck
 {
     public bool Gates => true;
 
@@ -354,7 +354,7 @@ internal sealed class TlsAtStart : IStartCheck
 /// bounds each data source's pools alone, so the ceiling holds the process only where the Host holds one data source of the
 /// login's, every holder handed it. More than one is refused, naming each login's holders at once.
 /// </summary>
-internal sealed class CeilingAtStart : IStartCheck
+internal sealed class CeilingAtStart : ILeveeStartCheck
 {
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {

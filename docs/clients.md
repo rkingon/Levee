@@ -10,7 +10,8 @@ customers rely on, is the app's own, a `Projection`, its routes answered and doc
 
 ## You write
 
-A client, in a project of the Client role, typed by the Contracts project's own catalog:
+A client, in a project of the Client role, typed by the Contracts project's own catalog (a web's is typed by every
+Contracts project it references, [Webs](web.md#a-modules-operations)):
 
 <!-- snippet: client-setup -->
 ```csharp

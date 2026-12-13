@@ -14,18 +14,14 @@ namespace Levee.EntityFrameworkCore;
 internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
     where TContext : DbContext
 {
-    public async Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct)
+    public async Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct, string? owner = null)
     {
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Name}'s credential is read for a handover only in Levee's own unit of work.");
-        var type = db.Model.FindEntityType(root);
-        var property = type?.FindProperty(column);
-        // A table of its own: a split or inherited mapping's column may be in another table than the one read here.
-        if (type is null || property is null || !SealedColumns.IsSealed(property.ClrType) || type.GetTableName() is not { } table
-            || type.IsAbstract() || type.GetMappingFragments(StoreObjectType.Table).Any() || !sealing.Schemas.TryGetValue(type, out var schema)
-            || property.GetColumnName(StoreObjectIdentifier.Table(table, type.GetSchema())) is not { } name)
+        if (Mapped(root, column) is not { } mapping || !sealing.Schemas.TryGetValue(mapping.Type, out var schema))
         {
             throw new RepeatedBugException(SealedChecks.HandedRootUnmapped.Format(root.Name, typeof(TContext).Name, column));
         }
+        var (type, table, name) = mapping;
         var mapped = type.GetSchema() is { } declared ? $"{Identifiers.Quote(declared)}.{Identifiers.Quote(table)}" : Identifiers.Quote(table);
         var relation = $"{Identifiers.Quote(schema)}.{Identifiers.Quote(table)}";
         await ExecuteAsync($"lock table {mapped} in access share mode", ct);
@@ -42,12 +38,18 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
         {
             throw new RepeatedBugException(SealedChecks.HandedTableUnisolated.Format(root.Name, relation, problem));
         }
+        var byScope = isolation.Level is RootLevel.Scope or RootLevel.Partition;
         var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
         var endpoint = SealedColumns.EndpointsOf(type) is [var held] ? $"{Identifiers.Quote(Column(type, held))}::text" : "null::text";
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
-        command.CommandText = $"select {Identifiers.Quote(name)}, {endpoint} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key";
+        var owned = owner is null ? "" : byScope ? $" and {Identifiers.Quote(isolation.Column!)}::text collate pg_catalog.\"C\" = @levee_owner" : " and false";
+        command.CommandText = $"select {Identifiers.Quote(name)}, {endpoint} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key{owned}";
         command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
+        if (owner is not null)
+        {
+            command.Parameters.Add(new NpgsqlParameter<string>("levee_owner", owner));
+        }
         byte[]? ciphertext = null;
         string? origin = null;
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -58,8 +60,19 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
                 origin = await reader.IsDBNullAsync(1, ct) ? null : SealedColumns.OriginOf(reader.GetString(1));
             }
         }
-        return new SealedRead(root, new SealedSlot(sealing.Database, schema, table, name, key), ciphertext, origin);
+        return new SealedRead(root, new SealedSlot(sealing.Database, schema, table, name, key), ciphertext, origin, byScope);
     }
+
+    public string? Unmapped(Type root, string column) =>
+        Mapped(root, column) is null ? typeof(TContext).Name : null;
+
+    // A table of its own: a split or inherited mapping's column may be in another table than the one read here.
+    private (IEntityType Type, string Table, string Column)? Mapped(Type root, string column) =>
+        db.Model.FindEntityType(root) is { } type && type.FindProperty(column) is { } property && SealedColumns.IsSealed(property.ClrType)
+        && type.GetTableName() is { } table && !type.IsAbstract() && !type.GetMappingFragments(StoreObjectType.Table).Any()
+        && property.GetColumnName(StoreObjectIdentifier.Table(table, type.GetSchema())) is { } name
+            ? (type, table, name)
+            : null;
 
     private async Task ExecuteAsync(string sql, CancellationToken ct)
     {

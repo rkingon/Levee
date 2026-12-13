@@ -49,6 +49,7 @@ public sealed class KeptReadFillTests
     [Fact]
     public async Task Concurrent_misses_wait_on_one_run_and_each_caller_is_counted_once_holding_nothing_meanwhile()
     {
+        using var traced = Traced.Metrics();
         var dispatcher = Build();
         var (tag, gate) = Gate.New();
 
@@ -61,6 +62,10 @@ public sealed class KeptReadFillTests
         Assert.All(answered, a => Assert.Equal((1, "ada"), (a.Value.Run, a.Value.Subject)));
         Assert.Equal((1, 4), (gate.Entered, _store.Counted));
         Assert.Single(_kept.Sets);
+        // One fill, its waiters answered what it kept, the store handed it once: as an operator reads it.
+        Assert.Equal(["hit", "hit", "hit", "miss"], traced.Measurements.Select(m => (string)m.Tags["levee.read_cache"]!).Order(StringComparer.Ordinal));
+        Assert.Equal("stored", Assert.Single(traced.Counts("levee.read_cache.writes"))["levee.read_cache.write"]);
+        Assert.Equal(["counted", "counted", "counted", "counted"], traced.Counts("levee.quota.calls").Select(t => t["levee.quota.outcome"]));
     }
 
     [Fact]
