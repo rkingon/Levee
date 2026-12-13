@@ -18,6 +18,8 @@ bump: minor
 - **A child's and its root's scope column under a nondeterministic collation is refused**, by `HoldChildToRoot` and at
   start: alter it to a deterministic one (`collate "default"`).
 - **Founding judges a partition by its key as spelled:** a partition `01` is no longer taken by rows or a parent of `1`'s.
+- **`levee_partition_key` is gone:** a Tool that looked a partition's parent up through it (a first member's seed)
+  compares the mapping with the partition as spelled, `where partition = $1`.
 
 ## Levee.EntityFrameworkCore
 - **A scope key compared exactly in every isolation:** one scope's, a partition's, a partition's read-only rows and a

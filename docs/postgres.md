@@ -267,7 +267,7 @@ if (args is ["first-member", var tenant, var member])
     {
         await using var held = new NpgsqlCommand("""
             select (select count(*) from public.levee_membership where partition = $1) > 1
-              or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+              or exists (select 1 from public.levee_scope_parent where partition = $1)
             """, connection, seed) { Parameters = { new() { Value = tenant } } };
         if ((bool)(await held.ExecuteScalarAsync(ct))!)
         {
@@ -457,7 +457,7 @@ public static async Task RunAsync(NpgsqlDataSource owner, string app, string job
         {
             await using var held = new NpgsqlCommand("""
                 select (select count(*) from public.levee_membership where partition = $1) > 1
-                  or exists (select 1 from public.levee_scope_parent where partition = public.levee_partition_key($1))
+                  or exists (select 1 from public.levee_scope_parent where partition = $1)
                 """, connection, seed) { Parameters = { new() { Value = tenant } } };
             if ((bool)(await held.ExecuteScalarAsync(ct))!)
             {
