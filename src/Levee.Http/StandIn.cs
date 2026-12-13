@@ -1,0 +1,235 @@
+using System.ComponentModel;
+using System.Net;
+using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+namespace Levee.Http;
+
+/// <summary>
+/// What a stand-in is asked: the request its action sent, as it reached the wire, its credentials left out (no header is
+/// shown, and a credential's place in the path reads <c>{credential}</c>).
+/// </summary>
+public sealed class StandInRequest
+{
+    private readonly ProviderCall _call;
+
+    internal StandInRequest(ProviderCall call, string? scenario)
+    {
+        _call = call;
+        Scenario = scenario;
+        var relative = call.Request.Base.MakeRelativeUri(call.Request.Shown).OriginalString;
+        var query = relative.IndexOf('?', StringComparison.Ordinal);
+        Path = query < 0 ? relative : relative[..query];
+        _query = query < 0 ? "" : relative[(query + 1)..];
+    }
+
+    private readonly string _query;
+
+    public HttpMethod Method => _call.Request.Method;
+
+    /// <summary>The path under the provider's base address, as the action wrote it (escaped), without its query.</summary>
+    public string Path { get; }
+
+    /// <summary>The scenario the run chose, or null for the provider's stand-in.</summary>
+    public string? Scenario { get; }
+
+    /// <summary>Which attempt of the call this is, from 1: a retry asks again.</summary>
+    public int Attempt => _call.Attempts;
+
+    /// <summary>The query parameter's value, or null where it isn't sent; never a credential's.</summary>
+    public string? Query(string name)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(name);
+        if (_call.Request.Credential?.Parts.Any(p => p.Name == name) == true)
+        {
+            return null;
+        }
+        return _query.Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .Where(pair => Uri.UnescapeDataString(pair[0]) == name)
+            .Select(pair => pair.Length == 2 ? Uri.UnescapeDataString(pair[1]) : "")
+            .FirstOrDefault();
+    }
+
+    /// <summary>The body it sent, read on the provider's wire as <typeparamref name="T"/>.</summary>
+    public T Body<T>()
+        where T : notnull
+    {
+        var body = _call.Request.Body ?? throw new InvalidOperationException($"{_call.Provider.Name} {_call.Action.Name} sent no body.");
+        return JsonSerializer.Deserialize<T>(body.Bytes, _call.Provider.Wire)
+            ?? throw new InvalidOperationException($"{_call.Provider.Name} {_call.Action.Name}'s body is null, not {typeof(T).Name}.");
+    }
+}
+
+/// <summary>A vendor's failure as a stand-in answers it (<see cref="Vendor"/>): sent back through the pipeline as the vendor's would be.</summary>
+public sealed class VendorFailure
+{
+    internal VendorFailure(VendorFailureKind kind, HttpStatusCode status, TimeSpan? retryAfter = null, object? record = null, Type? recordType = null)
+    {
+        Kind = kind;
+        Status = status;
+        RetryAfter = retryAfter;
+        Record = record;
+        RecordType = recordType;
+    }
+
+    internal VendorFailureKind Kind { get; }
+    internal HttpStatusCode Status { get; }
+    internal TimeSpan? RetryAfter { get; }
+    internal object? Record { get; }
+    internal Type? RecordType { get; }
+}
+
+internal enum VendorFailureKind
+{
+    Status,
+    Timeout,
+    BadAnswer,
+    Recorded,
+}
+
+/// <summary>The vendor's failures a stand-in answers with, each what the wire would carry, so the action's own read takes it.</summary>
+public static class Vendor
+{
+    /// <summary>A 404: the action's read says what none means.</summary>
+    public static VendorFailure NotFound() => new(VendorFailureKind.Status, HttpStatusCode.NotFound);
+
+    /// <summary>A 429, naming its wait when <paramref name="retryAfter"/> is given: the caller's to keep.</summary>
+    public static VendorFailure RateLimited(TimeSpan? retryAfter = null) => new(VendorFailureKind.Status, HttpStatusCode.TooManyRequests, retryAfter);
+
+    /// <summary>No answer: the attempt's timeout ends it, and the provider's retries try again.</summary>
+    public static VendorFailure Timeout() => new(VendorFailureKind.Timeout, HttpStatusCode.RequestTimeout);
+
+    /// <summary>A 503 naming no wait: tried again within the call, then the vendor unavailable.</summary>
+    public static VendorFailure Down() => new(VendorFailureKind.Status, HttpStatusCode.ServiceUnavailable);
+
+    /// <summary>A 200 whose body isn't what the action reads: the vendor's answer unexpected.</summary>
+    public static VendorFailure BadAnswer() => new(VendorFailureKind.BadAnswer, HttpStatusCode.OK);
+
+    /// <summary>The vendor's refusal: <paramref name="status"/>, with its record as the body where the action reads one (a 422's errors).</summary>
+    public static VendorFailure Refuses<TRecord>(HttpStatusCode status, TRecord record)
+        where TRecord : notnull => new(VendorFailureKind.Status, status, record: record, recordType: typeof(TRecord));
+
+    /// <summary>The vendor's refusal: <paramref name="status"/>, with no body.</summary>
+    public static VendorFailure Refuses(HttpStatusCode status) => new(VendorFailureKind.Status, status);
+
+    /// <summary>
+    /// What <c>dotnet levee dev --record &lt;provider&gt;</c> saved for this request, replayed; nothing saved is refused, saying
+    /// how to record it.
+    /// </summary>
+    public static VendorFailure Recorded() => new(VendorFailureKind.Recorded, HttpStatusCode.OK);
+}
+
+/// <summary>
+/// A stand-in's answer as the wire carries it: a status and a body the action's own read takes, for an action whose answer
+/// Levee can't type from its send (its own read, an SDK's request, a stream).
+/// </summary>
+public sealed class StandInAnswer
+{
+    private StandInAnswer(HttpStatusCode status, object? record, Type? recordType, byte[]? body, string? contentType, VendorFailure? failure)
+    {
+        Status = status;
+        Record = record;
+        RecordType = recordType;
+        Bytes = body;
+        ContentType = contentType;
+        Failure = failure;
+    }
+
+    internal HttpStatusCode Status { get; }
+    internal object? Record { get; }
+    internal Type? RecordType { get; }
+    internal byte[]? Bytes { get; }
+    internal string? ContentType { get; }
+    internal VendorFailure? Failure { get; }
+
+    /// <summary><paramref name="record"/>, one of the vendor's, written on the provider's wire.</summary>
+    public static StandInAnswer Json<TRecord>(HttpStatusCode status, TRecord record)
+        where TRecord : notnull => new(status, record, typeof(TRecord), null, null, null);
+
+    /// <summary><paramref name="status"/> with no body.</summary>
+    public static StandInAnswer Empty(HttpStatusCode status) => new(status, null, null, null, null, null);
+
+    /// <summary>A body as the vendor writes it (an SDK's XML, say), under its media type.</summary>
+    public static StandInAnswer Body(HttpStatusCode status, string contentType, byte[] body)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(contentType);
+        ArgumentNullException.ThrowIfNull(body);
+        return new(status, null, null, body, contentType, null);
+    }
+
+    /// <summary>A 200 of server-sent events, each a frame (<c>event: done\ndata: {}</c>, or a bare JSON data line), in order, then the stream's end.</summary>
+    public static StandInAnswer Events(params string[] frames)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        var written = string.Concat(frames.Select(f => (f.Contains("data:", StringComparison.Ordinal) || f.Contains("event:", StringComparison.Ordinal) ? f : $"data: {f}") + "\n\n"));
+        return new(HttpStatusCode.OK, null, null, System.Text.Encoding.UTF8.GetBytes(written), "text/event-stream", null);
+    }
+
+    public static implicit operator StandInAnswer(VendorFailure failure)
+    {
+        ArgumentNullException.ThrowIfNull(failure);
+        return new(failure.Status, null, null, null, null, failure);
+    }
+
+    internal static StandInAnswer Of(HttpStatusCode status, object? record, Type? recordType) => new(status, record, recordType, null, null, null);
+}
+
+/// <summary>
+/// A stand-in's answer to an action that sends a typed request and reads its 2xx as <typeparamref name="T"/>: a value, sent as
+/// the vendor's 200 on the provider's wire (<c>Unit</c>, none), or a vendor's failure.
+/// </summary>
+[System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "CA2225", Justification = "Written as a value or a Vendor failure; the conversions are the shape.")]
+public sealed class StandInAnswer<T>
+    where T : notnull
+{
+    private readonly StandInAnswer _answer;
+
+    private StandInAnswer(StandInAnswer answer) => _answer = answer;
+
+    public static implicit operator StandInAnswer<T>(T value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        return new(typeof(T) == typeof(Unit) ? StandInAnswer.Empty(HttpStatusCode.OK) : StandInAnswer.Of(HttpStatusCode.OK, value, typeof(T)));
+    }
+
+    public static implicit operator StandInAnswer<T>(VendorFailure failure) => new(failure);
+
+    public static implicit operator StandInAnswer(StandInAnswer<T> answer)
+    {
+        ArgumentNullException.ThrowIfNull(answer);
+        return answer._answer;
+    }
+}
+
+/// <summary>Generated: a project's stand-ins, registered by its generated registration. Never called by hand (LEVEE020).</summary>
+[EditorBrowsable(EditorBrowsableState.Never)]
+public static class StandInRegistry
+{
+    /// <summary>
+    /// <paramref name="standIn"/> as <typeparamref name="TClient"/>'s stand-in (or its <paramref name="scenario"/>), each action
+    /// answered by <paramref name="answer"/> from the action's name.
+    /// </summary>
+    public static void Add<TClient>(IServiceCollection services, Type standIn, string? scenario, Func<object, string, StandInRequest, StandInAnswer?> answer)
+        where TClient : class
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(standIn);
+        ArgumentNullException.ThrowIfNull(answer);
+        if (services.Any(d => d.ImplementationInstance is StandInRegistration { } held && held.Client == typeof(TClient) && held.Scenario == scenario))
+        {
+            if (services.Any(d => d.ImplementationInstance is StandInRegistration { } same && same.StandIn == standIn && same.Scenario == scenario))
+            {
+                // A second root composing the same project registers it again: one registration stands.
+                return;
+            }
+            throw new InvalidOperationException(ProviderDevChecks.StandInTwice.Format(typeof(TClient).Name, scenario is null ? "its stand-in" : $"its scenario '{scenario}'", standIn.Name));
+        }
+        services.AddSingleton(new StandInRegistration(typeof(TClient), standIn, scenario, answer));
+        services.TryAddSingleton(standIn);
+    }
+}
+
+/// <summary>One stand-in as registered: for which typed client, which scenario (null: the stand-in), and its generated dispatch.</summary>
+internal sealed record StandInRegistration(Type Client, Type StandIn, string? Scenario, Func<object, string, StandInRequest, StandInAnswer?> Answer);

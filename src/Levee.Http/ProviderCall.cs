@@ -96,6 +96,22 @@ internal sealed partial class ProviderCall
     /// <summary>The job's mark that its run handed this send over, committed at the edge before each attempt leaves; null where none is kept.</summary>
     public Func<CancellationToken, Task>? Reach { get; init; }
 
+    /// <summary>
+    /// How Development answered it (<see cref="ProviderDev"/>): <c>captured</c> (a stand-in's, a delivery's or a drop's
+    /// answer), <c>passedThrough</c> (recorded on its way to the vendor), <c>refused</c> (off, or no answer to give); null
+    /// where nothing of Development's met it, which is the vendor's own path.
+    /// </summary>
+    public string? DevDisposition { get; set; }
+
+    /// <summary>
+    /// The answer Development made in place of sending it (<see cref="DevUses.Drop"/>): where that answer is the one read, a
+    /// <c>Unit</c> action succeeds whatever status its read takes.
+    /// </summary>
+    public HttpResponseMessage? Dropped { get; set; }
+
+    /// <summary>The record its 2xx is read as, where the action reads it by Levee's read (<c>SendAsync&lt;T&gt;(request, ct)</c>); null for its own read.</summary>
+    public Type? Reads { get; init; }
+
     /// <summary>Whether any attempt of it was handed to the wire, but one whose connection was never made.</summary>
     public bool EverReached => Volatile.Read(ref _everReached) > 0;
 
