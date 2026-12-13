@@ -37,7 +37,9 @@ bump: major
   subject is read from its row, never its id's spelling.
 - **The owner's write of any schema's leads, `LeveeSchema.Create`/`Upgrade` and `LeveeOwner.AdoptClientAsync` take one
   database-wide lock first**, so an adoption and a schema's first leads, each in flight, wait for each other rather than
-  both committing what either alone would refuse.
+  both committing what either alone would refuse. `Create` and `Upgrade` take it in a DO block, so an app's migrations
+  still apply as EF's idempotent script (`dotnet ef migrations script --idempotent`), over a fresh database or an earlier
+  deploy's, and again.
 - **A Host checks the database's leads as it starts**, refusing with the migration that writes its own, and refusing a
   database holding a client or a live key under a lead it doesn't list.
 
@@ -52,9 +54,10 @@ bump: major
 - **`levee new` declares the app's leads from its name** (`acme_`, `acmec_`, `acmek_`), once, `<App>Credentials.Leads` in
   its Contracts, which its composition passes and its Tool and pipeline fixture write; `dotnet levee dev` writes the leads an app declares where neither its migrations nor its
   Tool do, and `dotnet levee db leads` prints the owner's SQL that writes them; both read the composition's own
-  declaration (in the call, or the property it names, declared in its project or one it references, each lead a plain
-  literal), never a migration's, and write nothing
-  where they can't read it whole.
+  declaration (in the lambda `AddLeveeOperations` is passed, or the property it names, declared in its project or one it
+  references, each lead a plain literal), never a migration's, and write nothing where they can't read it whole, nor
+  where it's declared on a condition (a branch, `#if`, a loop, `?`, a `try` with a `catch`, an earlier `return`), which
+  `db leads` says.
 
 ## Docs
 - **[Sign-in](docs/sign-in.md#your-credentials-prefix):** the app's credential prefixes, and registering them with a

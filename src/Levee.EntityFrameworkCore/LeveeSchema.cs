@@ -44,7 +44,7 @@ public static partial class LeveeSchema
         Identifier(schema, nameof(schema));
         // The leads' lock before any DDL, for Upgrade's reason; Upgrade's own taking of it again changes nothing.
         return $"""
-            select {CredentialLeadsLock};
+            {TakeCredentialLeadsLock}
             {ScopeFunction(schema)}
             create or replace function {schema}.levee_append_only() returns trigger language plpgsql
               as $$ begin raise exception '% is append-only', tg_table_name; end $$;
@@ -86,7 +86,7 @@ public static partial class LeveeSchema
         // transaction's parent (idempotency keys, generations); the once markers before what a job's end reads of them. The leads'
         // lock before all of it: a write of the leads in the same transaction takes it after this DDL locks the tables another
         // schema's write of its leads, holding the lock, would scan.
-        return $"select {CredentialLeadsLock};\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + CredentialLeadsTable(schema) + "\n" + RegisteredClients(schema) + "\n" + Joins(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema);
+        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + CredentialLeadsTable(schema) + "\n" + RegisteredClients(schema) + "\n" + Joins(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema);
     }
 
     /// <summary>

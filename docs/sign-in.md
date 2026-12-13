@@ -2590,8 +2590,10 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 
 `dotnet levee dev` writes the leads an app declares where neither its migrations nor its Tool do; `dotnet levee db leads`
 prints the owner's SQL that writes them. Both read the composition's declaration alone (written in the call, or in the
-property it names, declared in its project or one it references, each lead a plain literal), never a migration's, and
-write nothing where they can't read it whole. A scaffold with no Tool keeps its fixture's write only until a migration
+property it names, declared in its project or one it references, each lead a plain literal, in the lambda
+`AddLeveeOperations` is passed), never a migration's, and write nothing where they can't read it whole, nor where it's
+declared on a condition (`if (builder.Environment.IsDevelopment())`, `#if`, an earlier `return`): the database holds one
+set of leads, the same however the Host runs. A scaffold with no Tool keeps its fixture's write only until a migration
 writes the leads: then it goes, so a migration missing fails the pipeline tests as it would the Host's start.
 
 - **What carries it:** an API key is `<keys' lead><public id>_<secret>`; a registered client's id is `<clients' lead><public id>`

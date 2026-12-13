@@ -14,6 +14,12 @@ public static partial class LeveeSchema
     internal const string CredentialLeadsLock = "pg_advisory_xact_lock(hashtextextended('levee_credential_leads', 0))";
 
     /// <summary>
+    /// <see cref="CredentialLeadsLock"/> as a statement of a migration's: in a DO block, since EF's idempotent script runs each
+    /// migration's SQL inside PL/pgSQL, where a bare select has nowhere to put its row.
+    /// </summary>
+    internal const string TakeCredentialLeadsLock = $"do $levee$ begin perform {CredentialLeadsLock}; end $levee$;";
+
+    /// <summary>
     /// The app's credential leads (0.15.0): a row per lead, its kind's and whether credentials are issued under it, written by the
     /// owner alone (<see cref="CredentialLeads(Levee.CredentialLeads, string)"/>) and empty until then. A write registers a client only
     /// under its kind's issued lead, and the owner adopts no id starting with any; the runtime role reads them through

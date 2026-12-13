@@ -123,7 +123,8 @@ internal static partial class DevDatabase
     /// </summary>
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
-        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null)
+        bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
+        bool LeadsConditional = false)
     {
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
@@ -146,6 +147,15 @@ internal static partial class DevDatabase
         var owned = string.Concat(tools.SelectMany(Owned).Select(File.ReadAllText));
         var sources = projects.SelectMany(p => Owned(p).Select(f => (Project: p, Text: File.ReadAllText(f)))).ToList();
         var composing = Files.ProjectsOf(root, "Composition").Concat(Files.ProjectsOf(root, "Host")).ToHashSet(StringComparer.Ordinal);
+        // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it; what
+        // it names may be declared in a project it references.
+        var leads = composing.Any(p => Referenced([p]).Any(r => CompilesOtherwise(r, root))) ? (Leads: (Levee.CredentialLeads?)null, Conditional: false)
+            : ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
+            {
+                var reached = Referenced([p]);
+                return new ComposedLeads.Composer([.. sources.Where(f => f.Project == p).Select(f => f.Text)],
+                    [.. sources.Where(f => f.Project != p && reached.Contains(f.Project)).Select(f => f.Text)]);
+            }));
         return new(Path.GetFileNameWithoutExtension(solution),
             Jobs: projects.Any(p => File.ReadAllText(p).Contains("Include=\"Levee.Oxbow\"", StringComparison.Ordinal)),
             tools,
@@ -166,14 +176,8 @@ internal static partial class DevDatabase
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                     && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
-            // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it; what
-            // it names may be declared in a project it references.
-            Leads: composing.Any(p => Referenced([p]).Any(r => CompilesOtherwise(r, root))) ? null : ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
-            {
-                var reached = Referenced([p]);
-                return new ComposedLeads.Composer([.. sources.Where(f => f.Project == p).Select(f => f.Text)],
-                    [.. sources.Where(f => f.Project != p && reached.Contains(f.Project)).Select(f => f.Text)]);
-            })));
+            Leads: leads.Leads,
+            LeadsConditional: leads.Conditional);
     }
 
     private static readonly string[] BuildFiles = ["Directory.Build.props", "Directory.Build.targets"];
@@ -202,7 +206,7 @@ internal static partial class DevDatabase
     }
 
     /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>
-    internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources);
+    internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources).Leads;
 
     /// <summary>
     /// The projects <paramref name="project"/> compiles against: a reference that's built only (<c>ReferenceOutputAssembly</c>
