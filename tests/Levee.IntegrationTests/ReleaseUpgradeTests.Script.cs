@@ -97,7 +97,7 @@ public sealed partial class ReleaseUpgradeTests
 
         Assert.Equal(2L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
         Assert.Equal(4L, await OwnerScalarAsync(owner, "select count(*) from pg_class where relname like 'script\\_%' and relkind = 'r' and relforcerowsecurity"));
-        Assert.Equal("api_key:acmek_ api_key:lvk_ registered_client:acme_ registered_client:lvs_", await OwnerScalarAsync(owner, Leads));
+        Assert.Equal("api_key:acmek_:true api_key:lvk_:false registered_client:acme_:true registered_client:lvs_:false", await OwnerScalarAsync(owner, Leads));
     }
 
     /// <summary>
@@ -131,12 +131,12 @@ public sealed partial class ReleaseUpgradeTests
         await OwnerAsync(owner, kept);
 
         Assert.Equal(2L, await OwnerScalarAsync(owner, "select count(*) from \"__EFMigrationsHistory\""));
-        Assert.Equal("api_key:acmek_ api_key:lvk_ registered_client:acme_ registered_client:lvs_", await OwnerScalarAsync(owner, Leads));
+        Assert.Equal("api_key:acmek_:true api_key:lvk_:false registered_client:acme_:true registered_client:lvs_:false", await OwnerScalarAsync(owner, Leads));
         Assert.Equal("lvk_", await OwnerScalarAsync(owner, "select lead from levee_api_key"));
         Assert.Equal(0L, await OwnerScalarAsync(owner, "select count(*) from pg_class where relname like 'script\\_%'"));
     }
 
-    private const string Leads = "select string_agg(kind || ':' || lead, ' ' order by kind, lead) from levee_credential_lead";
+    private const string Leads = "select string_agg(kind || ':' || lead || ':' || issued, ' ' order by kind, lead) from levee_credential_lead";
 
     private static string Script<TContext>(Func<DbContextOptions<TContext>, TContext> context) where TContext : DbContext
     {

@@ -73,7 +73,7 @@ internal static class ComposedLeads
                 {
                     shadowed.Add(tokens[i].Text);
                 }
-                if (Assigned(tokens, i))
+                if (Assigned(tokens, pairs, i))
                 {
                     assigned.Add((i >= 2 && tokens[i - 1].Text == "." && tokens[i - 2] is (Token.Name, var on and not "this") ? on : type, tokens[i].Text));
                 }
@@ -193,6 +193,12 @@ internal static class ComposedLeads
             {
                 return Reached.Elsewhere;
             }
+            // A generic method's type arguments, whose commas separate no arguments of a call around it.
+            if (text == ">" && i + 1 < tokens.Count && tokens[i + 1].Text == "(" && TypeArguments(tokens, i) is var opened and >= 0)
+            {
+                i = opened;
+                continue;
+            }
             if (text is ")" or "]" || (text == "}" && pairs[i] >= 0 && Opens(tokens, pairs, pairs[i]) == Block.Expression))
             {
                 if (pairs[i] < 0)
@@ -216,7 +222,15 @@ internal static class ComposedLeads
             {
                 break;
             }
-            registered |= Registers(open);
+            if (tokens[open].Text == "(" && !registered)
+            {
+                // The lambda is the registration's own argument, not one a call of the app's hands on (or doesn't).
+                if (!Registers(open))
+                {
+                    return Reached.Elsewhere;
+                }
+                registered = true;
+            }
             if (tokens[open].Text == "{")
             {
                 var block = Opens(tokens, pairs, open);
@@ -247,7 +261,33 @@ internal static class ComposedLeads
         return registered ? Reached.Composed : Reached.Elsewhere;
     }
 
-    /// <summary>The <c>;</c> ending the statement at <paramref name="at"/>, past the groups in it.</summary>
+    /// <summary>The <c>&lt;</c> opening the type arguments whose <c>&gt;</c> is at <paramref name="at"/>, or -1 where it isn't one.</summary>
+    private static int TypeArguments(List<(Token Kind, string Text)> tokens, int at)
+    {
+        var depth = 0;
+        for (var i = at; i >= 0; i--)
+        {
+            switch (tokens[i])
+            {
+                case (Token.Punctuation, ">"):
+                    depth++;
+                    break;
+                case (Token.Punctuation, "<"):
+                    if (--depth == 0)
+                    {
+                        return i > 0 && tokens[i - 1].Kind == Token.Name ? i : -1;
+                    }
+                    break;
+                case (Token.Name, _):
+                case (Token.Punctuation, "," or "." or "::" or "?" or "[" or "]"):
+                    break;
+                default:
+                    return -1;
+            }
+        }
+        return -1;
+    }
+
     private static int StatementEnd(List<(Token Kind, string Text)> tokens, int[] pairs, int at)
     {
         for (var i = at + 1; i < tokens.Count; i++)
@@ -265,26 +305,37 @@ internal static class ComposedLeads
     }
 
     /// <summary>
-    /// Whether the name at <paramref name="at"/> is given a value (<c>=</c>, <c>??=</c>, <c>ref</c> or <c>out</c>) other than in its
-    /// own declaration, whose type is written before it.
+    /// Whether the name at <paramref name="at"/> is given a value (<c>=</c>, <c>??=</c>, a deconstruction, <c>ref</c> or <c>out</c>)
+    /// other than in its own declaration, whose type is written before it.
     /// </summary>
-    private static bool Assigned(List<(Token Kind, string Text)> tokens, int at)
+    private static bool Assigned(List<(Token Kind, string Text)> tokens, int[] pairs, int at)
     {
         if (tokens[at].Kind != Token.Name || (at > 0 && tokens[at - 1].Text is nameof(CredentialLeads) or "?"))
         {
             return false;
         }
-        var start = at >= 2 && tokens[at - 1].Text == "." ? at - 2 : at;
+        var start = at;
+        while (start >= 2 && tokens[start - 1].Text == "." && tokens[start - 2].Kind == Token.Name)
+        {
+            start -= 2;
+        }
         if (start > 0 && tokens[start - 1] is (Token.Name, "ref" or "out"))
         {
             return true;
         }
-        var i = at + 1;
-        if (i + 1 < tokens.Count && tokens[i].Text == "?" && tokens[i + 1].Text == "?")
+        bool Assigns(int i) => i + 1 < tokens.Count && tokens[i] is (Token.Punctuation, "=") && tokens[i + 1].Text is not ("=" or ">");
+        var next = at + 1;
+        if (next + 1 < tokens.Count && tokens[next].Text == "?" && tokens[next + 1].Text == "?")
         {
-            i += 2;
+            next += 2;
         }
-        return i + 1 < tokens.Count && tokens[i] is (Token.Punctuation, "=") && tokens[i + 1].Text is not ("=" or ">");
+        if (Assigns(next))
+        {
+            return true;
+        }
+        // (Leads, mode) = ...
+        var open = Enclosing(pairs, at);
+        return next < tokens.Count && tokens[next].Text is "," or ")" && open >= 0 && tokens[open].Text == "(" && Assigns(pairs[open] + 1);
     }
 
     private enum Block
@@ -358,7 +409,6 @@ internal static class ComposedLeads
         return false;
     }
 
-    /// <summary>Each bracket's partner, by index, or -1 where it has none.</summary>
     private static int[] Pairs(List<(Token Kind, string Text)> tokens)
     {
         var pairs = Enumerable.Repeat(-1, tokens.Count).ToArray();
@@ -377,7 +427,6 @@ internal static class ComposedLeads
         return pairs;
     }
 
-    /// <summary>The bracket still open at <paramref name="at"/>, or -1.</summary>
     private static int Enclosing(int[] pairs, int at)
     {
         for (var i = at - 1; i >= 0; i--)

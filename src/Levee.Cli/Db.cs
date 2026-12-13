@@ -18,9 +18,9 @@ internal static partial class Db
                 if (app.LeadsConditional)
                 {
                     throw new CliException("The app's composition declares its credential leads on a condition (#if, a branch, a loop, ?, &&, a catch, an earlier "
-                        + "return), so which the Host runs with depends on how it runs, and dev prints none rather than one way's: the database holds one set, "
-                        + "and a Host with others doesn't start. Fix: declare them once, the same however it runs, in AddLeveeOperations where it composes: "
-                        + "o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }).");
+                        + "return), so they depend on how the Host runs, while the database holds one set and a Host with others doesn't start; db leads prints "
+                        + "none rather than one environment's. Fix: declare them unconditionally, the same in every environment, in the lambda AddLeveeOperations "
+                        + "is passed: o.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"<your-lead>_\"), ... }).");
                 }
                 var leads = app.Leads
                     ?? throw new CliException("The app's composition declares no credential leads dev can read, so it prints none rather than a guess: one "

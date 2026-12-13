@@ -127,6 +127,7 @@ public sealed partial class CliTests
         {
             ("if-braced", $"if (builder.Environment.IsDevelopment())\n{{\n    services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));\n}}"),
             ("if-braceless", $"if (builder.Environment.IsDevelopment()) services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
+            ("if-generic-chain", $"if (dev) services.AddSingleton<IClock, SystemClock>().AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
             ("if-inside", $"services.AddLeveeOperations(configuration, o => {{ if (builder.Environment.IsDevelopment()) o.CredentialLeads({Leads}); }});"),
             ("else", $"if (production) {{ }} else services.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
             ("ternary", $"services.AddLeveeOperations(configuration, dev ? o => o.CredentialLeads({Leads}) : null);"),
@@ -151,9 +152,12 @@ public sealed partial class CliTests
             ("callback", $"Action<LeveeOptions> configure = o => o.CredentialLeads({Leads});\nservices.AddLeveeOperations(configuration, dev ? configure : null);", ""),
             ("nested-lambda", $"services.AddLeveeOperations(configuration, o => {{ Action apply = () => o.CredentialLeads({Leads}); if (dev) apply(); }});", ""),
             ("local-function", $"services.AddLeveeOperations(configuration, o => {{ void Apply() {{ o.CredentialLeads({Leads}); }} if (dev) Apply(); }});", ""),
+            ("wrapped", $"services.AddLeveeOperations(configuration, OnlyInDevelopment(o => o.CredentialLeads({Leads})));", ""),
             ("helper", "services.AddLeveeOperations(configuration, Configure);", $"static void Configure(LeveeOptions o) => o.CredentialLeads({Leads});"),
             ("reassigned", $"if (dev) Leads = new CredentialLeads {{ RegisteredClients = new(\"dev_\") }};\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", ""),
             ("out", "if (dev) Load(out Leads);\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", ""),
+            ("deconstructed", "if (dev) (Leads, mode) = ReadSettings();\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", ""),
+            ("out-qualified", "if (dev) Load(out Acme.Composition.Leads);\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", ""),
             ("instance", "services.AddLeveeOperations(configuration, o => o.CredentialLeads(Leads));", "static void Main() { if (dev) composition.Leads = DevLeads; }"),
         })
         {
@@ -167,6 +171,7 @@ public sealed partial class CliTests
         // same name given a value elsewhere is no part of it.
         foreach (var (name, body) in new (string, string)[]
         {
+            ("generic-chain", $"services.AddSingleton<IClock, SystemClock>().AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
             ("after-if", $"if (dev) {{ services.AddSingleton<Dev>(); }}\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
             ("after-switch", $"switch (mode) {{ case 1: services.AddSingleton<Dev>(); break; }}\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
             ("after-lambda-return", $"services.AddSingleton<Clock>(_ => {{ if (dev) return new Clock(); return Clock.System; }});\nservices.AddLeveeOperations(configuration, o => o.CredentialLeads({Leads}));"),
