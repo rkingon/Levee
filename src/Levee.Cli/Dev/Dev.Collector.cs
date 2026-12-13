@@ -61,12 +61,12 @@ internal static partial class Dev
     private static partial Regex DnsLabel();
 
     /// <summary>What this run runs, as the collector lists it.</summary>
-    internal static DevLaunch Launch(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports, Func<string, string?> inherited) =>
+    internal static DevLaunch Launch(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports, Func<string, string?> inherited, string? jobsRole = null) =>
         new(DevShapes.NewId(), DevProcess.Current,
         [
             .. chosen.Select(r => new DevRunnable(r.Name, r.Project, r.Web, r.Listens, r.SignsIn, EnvironmentOf(r, inherited).Development,
                 ports.FirstOrDefault(p => p.Runnable == r)?.Url)),
-        ]);
+        ], jobsRole);
 
     /// <summary>The checkout's collector for this run: its own, or the one a dev already running in the checkout started.</summary>
     internal sealed class Collecting : IAsyncDisposable

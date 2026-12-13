@@ -104,7 +104,9 @@ internal static class Cli
             "Opens the checkout's collector in a browser, at its own origin (<checkout>.collector.localhost), through a URL good once for a minute that sets its session.",
             (a, call) => DevVerbs.UiAsync(a, call.Directory, call.Output, call.Cancelled)),
         new(["dotnet levee dev signin"], "Signs in to a web as anyone, under dotnet levee dev: not built in this version.", DevVerbs.NotYet("signin")),
-        new(["dotnet levee dev jobs"], "The queue under dotnet levee dev, and a retry: not built in this version.", DevVerbs.NotYet("jobs")),
+        new(["dotnet levee dev jobs [--failed] [--stuck] [--last N] [--json]", "dotnet levee dev jobs <ID> [--json]", "dotnet levee dev jobs retry <ID> [--json]"],
+            "The checkout's job queue, as the collector of the dotnet levee dev running in it reads it from the database dev made, as the jobs role (Oxbow's own reads, its container's labels and the role's grants checked first): newest first, the jobs pending, running, failed (another attempt coming) or dead (out of attempts, or ended for good), and cancelled; with --failed, the failed and dead; with --stuck, the running ones with no sign of their run (an attempt starting, a heartbeat) for two minutes, which Oxbow can't tell from one still held. Each line: its id, its state, its operation (or process, or kind; a sealed job's is encrypted), its attempts and when. With an id, that job: its attempts that failed (how each ended, what it threw by type, and Levee's own code; never a message, which stays in the Worker's log) and the call that enqueued it (dotnet levee dev trace <id>). retry runs a job that isn't running again now, through Oxbow's own retry (one out of attempts gets one more; a completed one runs again, its operation answering as it recorded); a running one is refused, since Oxbow's rescuer is what takes back a stuck one. --json prints the collector's JSON.",
+            (a, call) => DevJobsCommand.RunAsync(a, call.Directory, call.Output, call.Cancelled)),
         new(["dotnet levee dev down"],
             "Stops the Postgres dev made for the checkout it's run in, its data kept: dotnet levee dev starts it again. Nothing else's: a container of its name dev didn't make for this checkout on this machine is refused.",
             (a, call) => DevCheckout.DownAsync(a, call.Directory, call.Output, call.Cancelled)),
@@ -244,7 +246,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "read-only", "parent", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins", "failed", "stuck"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

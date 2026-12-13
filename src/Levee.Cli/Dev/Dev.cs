@@ -106,6 +106,7 @@ internal static partial class Dev
             }
         }
         var connections = new Dictionary<string, IReadOnlyDictionary<string, string>>(StringComparer.Ordinal);
+        string? jobsRole = null;
         if (database is not null && roles is not null)
         {
             var owner = DevDatabase.Connection(names, database.Port);
@@ -113,6 +114,7 @@ internal static partial class Dev
                 async (start, said, token) => await Child.RunAsync(start, Child.Build, token, said, said) is var ran ? (ran.Code, ran.Said) : default, stop.Token,
                 app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null, reached);
             output.WriteLine(DevDatabase.Said(names, database, provisioned, [.. unset.Keys], roles, app.Tool));
+            jobsRole = roles.Jobs;
             if (legacy is not null)
             {
                 output.WriteLine($"  {legacy}");
@@ -136,7 +138,7 @@ internal static partial class Dev
                 output.WriteLine($"  {legacy}");
             }
         }
-        await using var collecting = await Collecting.StartAsync(root, Launch(chosen, ports, Environment.GetEnvironmentVariable), stop.Token);
+        await using var collecting = await Collecting.StartAsync(root, Launch(chosen, ports, Environment.GetEnvironmentVariable, jobsRole), stop.Token);
         output.WriteLine(collecting.Said);
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
         return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached, collecting.Handoff)

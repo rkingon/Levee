@@ -551,6 +551,10 @@ internal static partial class DevDatabase
             : throw new CliException(NotOurs($"A container named {names.Container}", names));
     }
 
+    /// <summary>The port this checkout's container is published on now, where it's running; refused where it isn't dev's for the checkout.</summary>
+    internal static async Task<int?> RunningPortAsync(IDocker docker, Names names, CancellationToken ct) =>
+        await OursAsync(docker, names, ct) is { Running: true, Port: { } port } ? port : null;
+
     private static async Task<Volume?> OursAsync(IDocker docker, Names names, string volume, CancellationToken ct)
     {
         var found = await VolumeAsync(docker, volume, ct);

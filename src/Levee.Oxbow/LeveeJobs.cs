@@ -1065,7 +1065,7 @@ internal static partial class Run
     /// </summary>
     internal static Exception Ending(Error error)
     {
-        var refusal = error.Trace is { } trace ? $"{error.Code} (trace {trace})" : error.Code;
+        var refusal = JobFailures.Told(error.Code, error.Trace);
         return error switch
         {
             { Transient: false } => new JobCancelException(refusal),
