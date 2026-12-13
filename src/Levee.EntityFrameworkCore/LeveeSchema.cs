@@ -360,15 +360,21 @@ public static partial class LeveeSchema
             do $levee$
             declare v_table regclass := '{literal}'::regclass;
             declare v_type regtype;
+            declare v_number boolean;
             begin
-              select a.atttypid into v_type from pg_catalog.pg_attribute a
+              select a.atttypid, t.typcategory = 'N' into v_type, v_number from pg_catalog.pg_attribute a join pg_catalog.pg_type t on t.oid = a.atttypid
                 where a.attrelid = v_table and a.attname = '{column}' and a.attnum > 0 and not a.attisdropped;
               if v_type is null then
                 raise exception '% has no column {column}', v_table;
               end if;
               if v_type not in ({KeyTypeList}) then
                 raise exception '%.{column} is %, which holds no key in one spelling', v_table, pg_catalog.format_type(v_type, null)
-                  using hint = 'Fix: a key column of text, varchar, uuid, smallint, integer or bigint: its own text is what the scope is compared with.';
+                  using hint = pg_catalog.format('Fix: a key column of text, varchar, uuid, smallint, integer or bigint, its own text compared with the scope. '
+                    || 'Before this, in the migration: drop Levee''s policy on it where an earlier release installed one (Postgres alters no column a policy '
+                    || 'reads), then alter table %1$s alter column %2$I type %3$s using %2$I::%3$s%4$s (a parent''s column: the parent mapping column''s type), '
+                    || 'the entity''s property with it.', v_table, '{column}',
+                    case when v_number then 'bigint' else 'text' end,
+                    case when v_number then ' where every value is a whole number in its range (text, one spelling per owner, otherwise)' else ' in one spelling per owner' end);
               end if;
             {DropLevees("v_table")}
             end $levee$;

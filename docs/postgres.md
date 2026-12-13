@@ -193,10 +193,16 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
 - **Upgrading to keys compared exactly (0.15.0).** The upgrade moves each isolation policy an earlier installer of
   Levee's wrote on the app's tables to the key compared exactly, maps each partition's parent again where the mapping
   kept another spelling than the table naming it, and moves every kept read on where anything changed. It moves a policy
-  only where everything about it is what the installer wrote; a policy under Levee's name written by hand, or changed
-  since, is left as it is, and the Host's start names it: the installer again in a migration takes its place (each one
-  drops Levee's own policies on the table first). Until the owner upgrades, a Host doesn't start, and one reaching a policy
-  that compares its key through a cast or its column's collation doesn't either.
+  only where everything about it is what the installer wrote, an integer's key cast to any of the integers included; a
+  policy under Levee's name written by hand, or changed since, is left as it is, and the Host's start names it: the
+  installer again in a migration takes its place (each one drops Levee's own policies on the table first). One keyed by a
+  column of no key's type is left too, and named with the migration that moves the column: its policy dropped (Postgres
+  alters no column a policy reads), the column altered to a key's type that keeps each owner one value in one spelling
+  (`bigint` where every value is a whole number in its range, `text` in one spelling per owner otherwise, a parent's the
+  mapping column's type), then the installer. Until the owner upgrades, a Host doesn't start, and one reaching a policy
+  that compares its key through a cast or its column's collation, or a partition's or parent's write policy without its
+  read, doesn't either. The old release's processes are stopped before the upgrade runs
+  ([From 0.14 to 0.15](deploying.md#from-014-to-015)).
 - **Generated code.** A scaffolded app's `.editorconfig` marks `Migrations/` generated, so a migration builds as
   `dotnet ef migrations add` writes it; Levee's rules still hold it.
 
