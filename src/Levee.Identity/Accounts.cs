@@ -343,21 +343,26 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// </summary>
     public async Task<(Finished Outcome, GuestRow? Decided)> MergeAsync(IdentityUser guest, string member, string proof, CancellationToken ct)
     {
-        await using var turn = await guests.TurnAsync(guest.Id, ct);
-        if (turn is null)
+        GuestRow? decided;
+        Finished? settled;
+        await using (var turn = await guests.TurnAsync(guest.Id, ct))
         {
-            return (Finished.Unfinished, null);
+            if (turn is null)
+            {
+                return (Finished.Unfinished, null);
+            }
+            (decided, var here) = await guests.DecideAsync(guest.Id, member, proof, ct);
+            if (decided is null)
+            {
+                return (Finished.Unfinished, null);
+            }
+            if (!decided.Live)
+            {
+                return (decided.Member == member && decided.Proof == proof ? Finished.Done : Finished.Gone, decided);
+            }
+            settled = await SendInTurnAsync(turn, decided, guest, here, ct);
         }
-        var (decided, here) = await guests.DecideAsync(guest.Id, member, proof, ct);
-        if (decided is null)
-        {
-            return (Finished.Unfinished, null);
-        }
-        if (!decided.Live)
-        {
-            return (decided.Member == member && decided.Proof == proof ? Finished.Done : Finished.Gone, decided);
-        }
-        return (await FinishTurnAsync(turn, decided, guest, here, ct), decided);
+        return (settled ?? await CompleteAsync(decided, guest, ct), decided);
     }
 
     /// <summary>A promotion decided and not finished (a stop between its steps), finished: the sweep's, and a web's merge's.</summary>
@@ -365,18 +370,26 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     private async Task<Finished> FinishAsync(GuestRow decided, IdentityUser guest, CancellationToken ct)
     {
-        await using var turn = await guests.TurnAsync(guest.Id, ct);
-        return turn is null ? Finished.Unfinished : await FinishTurnAsync(turn, decided, guest, first: false, ct);
+        Finished? settled;
+        await using (var turn = await guests.TurnAsync(guest.Id, ct))
+        {
+            if (turn is null)
+            {
+                return Finished.Unfinished;
+            }
+            settled = await SendInTurnAsync(turn, decided, guest, first: false, ct);
+        }
+        return settled ?? await CompleteAsync(decided, guest, ct);
     }
 
     /// <summary>
-    /// In the guest's <paramref name="turn"/>, sends the decided promotion, and once it's committed finishes it here: the guest merged and gone, or,
-    /// decided by an earlier release (a Host of it still running, or stopped before it finished), promoted in place. Only its
+    /// In the guest's <paramref name="turn"/>, sends the decided promotion: null once it's committed, to complete after the turn,
+    /// since nothing undoes a promotion that committed and completing it takes connections of its own. Only its
     /// <paramref name="first"/> send undoes it, refused.
     /// </summary>
-    private async Task<Finished> FinishTurnAsync(GuestTurn turn, GuestRow decided, IdentityUser guest, bool first, CancellationToken ct)
+    private async Task<Finished?> SendInTurnAsync(GuestTurn turn, GuestRow decided, IdentityUser guest, bool first, CancellationToken ct)
     {
-        // As the finishers before this turn left it.
+        // Read again in the turn: a finisher before it may have finished, undone or replaced the decision.
         var now = await guests.FindAsync(guest.Id, ct);
         if (now is not { Live: true } || now.Member != decided.Member || now.Proof != decided.Proof || now.DecidedAt != decided.DecidedAt)
         {
@@ -388,15 +401,20 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                 _ => Finished.Unfinished,
             };
         }
-        switch (await promotions.SendAsync(decided, ct))
+        return await promotions.SendAsync(decided, ct) switch
         {
-            case PromotionSent.Moved:
-                break;
-            case PromotionSent.Refused when first:
-                return await turn.UndecideAsync(decided, ct) ? Finished.Refused : Finished.Unfinished;
-            default:
-                return Finished.Unfinished;
-        }
+            PromotionSent.Moved => null,
+            PromotionSent.Refused when first => await turn.UndecideAsync(decided, ct) ? Finished.Refused : Finished.Unfinished,
+            _ => Finished.Unfinished,
+        };
+    }
+
+    /// <summary>
+    /// A committed promotion finished here: the guest merged and gone, or, decided by an earlier release (a Host of it still
+    /// running, or stopped before it finished), promoted in place.
+    /// </summary>
+    private async Task<Finished> CompleteAsync(GuestRow decided, IdentityUser guest, CancellationToken ct)
+    {
         if (decided.Member == guest.Id)
         {
             return await InPlaceAsync(decided, guest, ct) ? Finished.Done : Finished.Unfinished;

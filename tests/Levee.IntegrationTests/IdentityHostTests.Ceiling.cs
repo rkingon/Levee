@@ -29,6 +29,25 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task An_identity_login_at_four_connections_with_guests_sweeps_an_earlier_releases_promotion_in_place_to_its_end()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, Guests, settings: IdentityCeiling(4));
+        using var http = Client(app);
+        var subject = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+        var address = Address();
+        await OwnerAsync(db, $"""
+            update identity.levee_guests set member = subject, proof = '{Accounts.Proof(CodeChannel.Email, address)}', decided_at = now() - interval '10 minutes'
+            where subject = '{subject}'
+            """);
+
+        await SweepAsync(app);
+
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
+        Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
+    }
+
+    [Fact]
     public async Task An_identity_login_held_under_four_connections_with_guests_is_refused_at_start_and_without_them_starts()
     {
         var db = await DatabaseAsync();
