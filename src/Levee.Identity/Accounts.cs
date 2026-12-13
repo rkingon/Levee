@@ -754,7 +754,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>A guest's cookie (<see cref="GuestCookieAsync"/>), made ready to write as <see cref="ReadyHandoffCookieAsync"/> is.</summary>
     public Task<ReadyCookie> ReadyGuestCookieAsync(IdentityUser guest, TimeSpan lifetime) => ReadyAsync(guest, () => Properties(GuestMethod, lifetime));
 
-    // As SignInManager signs in with a method: its principal, the method as a claim beside it.
+    // The principal SignInManager would write, so a cookie made ready reads as one it signed in.
     private async Task<ReadyCookie> ReadyAsync(IdentityUser user, Func<AuthenticationProperties> properties)
     {
         var principal = await signIn.CreateUserPrincipalAsync(user);

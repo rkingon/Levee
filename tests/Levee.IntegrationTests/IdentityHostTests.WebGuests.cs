@@ -277,7 +277,7 @@ public sealed partial class IdentityHostTests
 
         using var failed = await WebCodeSignInAsync(browser, address, start: fromTheApp ? "/join" : null);
         var page = await failed.Content.ReadAsStringAsync(Ct);
-        // Its own refresh refused once the merge was decided, a session due one ends as it's asked; one that isn't is still the guest.
+        // Not yet expired, the session is still the guest's while its merge is undecided.
         var meanwhile = refreshDue || expired ? null : await browser.GetStringAsync("https://web.test/caller", Ct);
         // Its token expired meanwhile, the provider still asking to be asked again: the session is kept, and the try starts from
         // the web's sign-in all the same.

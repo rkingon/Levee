@@ -360,6 +360,9 @@ public sealed partial class SignInTests : IAsyncDisposable
         using var fragment = await SendAsync("/anyone", cookie, htmx: true);
         using var page = await SendAsync("/anyone?tab=2", cookie);
         using var recheck = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", cookie);
+        using var client = _web!.GetTestClient();
+        using var opening = new HttpRequestMessage(HttpMethod.Get, "https://web.test/anyone") { Headers = { { "Cookie", cookie }, { "Accept", "text/event-stream" } } };
+        using var stream = await client.SendAsync(opening, Ct);
         // The web's sign-in goes on as no one, the cookie kept, so a sign-in carrying a guest's merge can start from it.
         using var signIn = await SendAsync(LeveeSignIn.SignInPath, cookie);
         using var postedThere = await SendAsync(LeveeSignIn.SignInPath, cookie, method: HttpMethod.Post);
@@ -374,12 +377,13 @@ public sealed partial class SignInTests : IAsyncDisposable
         Assert.Contains("href=\"/anyone?tab=2\">Try again</a>", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, recheck.StatusCode);
         Assert.Equal(0, recheck.Content.Headers.ContentLength);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ""), (stream.StatusCode, await stream.Content.ReadAsStringAsync(Ct)));
         Assert.False(recheck.Headers.Contains(LeveeSignIn.SignInHeader));
         // The cookie is the session's still: nothing cleared it, and the same cookie refreshes once the provider answers.
         Assert.Equal(HttpStatusCode.ServiceUnavailable, postedThere.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
-        Assert.All(new[] { fragment, page, recheck, postedThere }, r => Assert.False(r.Headers.Contains("Set-Cookie")));
+        Assert.All(new[] { fragment, page, recheck, stream, postedThere }, r => Assert.False(r.Headers.Contains("Set-Cookie")));
         Assert.DoesNotContain(signIn.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], c => c.StartsWith(cookie.Split('=')[0] + "=;", StringComparison.Ordinal));
         Assert.Equal("next-access", await back.Content.ReadAsStringAsync(Ct));
         Assert.Equal(2, _ran);
