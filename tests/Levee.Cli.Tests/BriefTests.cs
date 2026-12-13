@@ -291,6 +291,17 @@ public sealed class BriefTests
     }
 
     [Fact]
+    public void Needs_asked_together_print_in_the_order_asked_each_once()
+    {
+        var shapes = Brief.Shapes(Types);
+
+        var entries = Brief.Entries(shapes, ["work-after-a-commit-an-email-a-vendor-call-an-integration-event", "a-live-screen", "Work after a commit (an email, a vendor call, an integration event)"]);
+
+        Assert.Equal(["## Work after a commit (an email, a vendor call, an integration event)", "## A live screen"], entries.Split('\n').Where(l => l.StartsWith("## ", StringComparison.Ordinal)));
+        Assert.StartsWith($"# Levee {Levee.Cli.Cli.Version}: the needs' entries\n", entries, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_need_not_found_names_those_its_name_is_in_the_command_listing_every_need_and_what_wasnt_read()
     {
         var shapes = Brief.Shapes(Types);

@@ -21,7 +21,7 @@ namespace Levee.Identity;
 /// </param>
 /// <param name="ClientId">The app's client id at the provider.</param>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "A [Credential] record (string Issuer, [property: Secret] string Secret) as Sealed<T>? on the provider's root, its key the scheme's name; services.AddLeveeSchemeSecrets<YourRoot, YourCredential>(r => r.Client, c => c.Issuer, c => c.Secret) in Composition; the Host's answer new ExternalScheme(...) { Confidential = true }. Never the secret in a read's answer.",
+    Shape = "A [Credential] record (string Issuer, [property: Secret] string Secret) as Sealed<T>? on the provider's row, keyed by its Guid: a tenant's own row in a table isolated by the tenant, its scheme named SchemeName.Of(tenant, providerId) so the secret is read in the tenant's scope (a row every scope shares, the Guid alone); services.AddLeveeSchemeSecrets<YourRoot, YourCredential>(r => r.Client, c => c.Issuer, c => c.Secret) in Composition; the Host's answer new ExternalScheme(...) { Confidential = true }. Never the secret in a read's answer.",
     Index = "a tenant's provider's secret: `AddLeveeSchemeSecrets<TRoot, TCredential>`",
     Doc = "docs/sign-in.md#Its client secret")]
 public sealed record ExternalScheme(string Name, string DisplayName, Uri Authority, string ClientId)

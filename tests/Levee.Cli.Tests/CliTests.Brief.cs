@@ -49,7 +49,7 @@ public sealed partial class CliTests
         Assert.Contains("`CountNotes` sent as the member; `[Cached(Seconds = n)]` on the read's operation", row, StringComparison.Ordinal);
         var (_, shared, _) = await Run(_dir, "brief", "--no-build", "--need", Name);
         Assert.Contains("\n- `[Cached]`: ", shared, StringComparison.Ordinal);
-        Assert.Contains("\n- `CountNotes` (Sample.Contracts): Send CountNotes(tenant) as the member", shared, StringComparison.Ordinal);
+        Assert.Contains("\n- `CountNotes` (Sample.Contracts): Send CountNotes(tenant) as the member: kept five minutes at most, until a write in the tenant commits; never counted again by a handler of your own. (`Sample.Contracts/Notes.cs`)\n", shared, StringComparison.Ordinal);
     }
 
     [Fact]

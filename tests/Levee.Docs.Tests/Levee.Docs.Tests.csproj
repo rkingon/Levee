@@ -2,6 +2,8 @@
   <!-- The reference pages are read from the code they describe: each test renders one and holds the committed page to it. -->
   <ItemGroup>
     <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" />
+    <!-- The rules' pages are the analyzers' own descriptors. -->
+    <ProjectReference Include="../../src/Levee.Analyzers/Levee.Analyzers.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Levee.Client/Levee.Client.csproj" />
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />

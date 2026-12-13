@@ -123,9 +123,9 @@ writes against. So the pinned tool prints the brief of the version the app is on
 it rather than copying it. A need it doesn't list has no shape in Levee yet.
 
 It prints an index: every need on a line, its name and what to write for it, under the command printing a need's entry,
-`dotnet levee brief --need <name>`, the name being the need's anchor on [the needs page](reference/needs.md). An entry is
-every shape for the need, each with the section to read before writing it, so a need added costs the index one line and
-the brief has no ceiling.
+`dotnet levee brief --need <name>`, the name of a need Levee ships being its anchor on [the needs
+page](reference/needs.md). An entry is every shape for the need, each with the section to read before writing it, so a
+need added costs the index one line and the brief has no ceiling.
 
 Inside an app it lists the app's own shapes beside Levee's, under the same needs: each `[Brief]` in the projects and
 packages its Hosts build with (a module's operations, its Host part), marked with the project it's in, its `Doc` a file
