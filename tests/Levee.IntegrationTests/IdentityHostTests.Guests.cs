@@ -55,12 +55,11 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_guest_verifying_a_new_address_becomes_that_member_and_keeps_its_work()
+    public async Task A_guest_verifying_a_new_address_is_merged_into_the_account_it_makes_and_keeps_its_work()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Guests);
         using var http = Client(app);
-        using var otherBrowser = Client(app);
         var guest = await GuestAsync(http);
         var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
         var address = Address();
@@ -68,9 +67,14 @@ public sealed partial class IdentityHostTests
         var member = await CodeSignInAsync(http, address);
 
         var who = await SendAsync(http, "identity.whoami", new { }, Access(member));
-        Assert.Equal(("Person", subject), (who.Body.GetProperty("kind").GetString(), who.Body.GetProperty("subject").GetString()));
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
-        Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
+        var person = who.Body.GetProperty("subject").GetString()!;
+        Assert.Equal("Person", who.Body.GetProperty("kind").GetString());
+        Assert.NotEqual(subject, person);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{person}"]);
+        Assert.Equal((address, true), ((await FindAsync(app, person))!.Email, (await FindAsync(app, person))!.EmailConfirmed));
+        Assert.Null(await FindAsync(app, subject));
+        // What it made is the person's: its partition, now theirs to work in.
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.keys_list", new { scope = subject }, Access(member))).Status);
         // Whatever the guest held before it proved who it is ends: its refresh, its access token, its cookie elsewhere.
         Assert.Equal("invalid_grant", (await RefreshAsync(http, guest)).GetProperty("error").GetString());
         Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Status);
@@ -101,7 +105,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task A_promotion_left_half_done_is_finished_by_the_sweep_and_sent_once()
+    public async Task An_earlier_releases_promotion_in_place_left_half_done_is_finished_by_the_sweep_and_sent_once()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, Guests);
@@ -109,14 +113,16 @@ public sealed partial class IdentityHostTests
         var guest = await GuestAsync(http);
         var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
         var address = Address();
+        // Decided by an earlier release's Host, which promoted a guest in place, the app's operation committed, and then it stopped.
+        await OwnerAsync(db, $"""
+            update identity.levee_guests set member = subject, proof = '{Accounts.Proof(CodeChannel.Email, address)}', decided_at = now() - interval '10 minutes'
+            where subject = '{subject}'
+            """);
         using (var scope = app.Services.CreateScope())
         {
-            // Decided, and the app's operation committed, and then the Host stopped.
-            var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
-            var decided = await guests.DecideAsync(subject, subject, Accounts.Proof(CodeChannel.Email, address), Ct);
+            var decided = await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(subject, Ct);
             Assert.True(await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
         }
-        await OwnerAsync(db, $"update identity.levee_guests set decided_at = now() - interval '10 minutes' where subject = '{subject}'");
         // Decided and not finished: the browser's guest cookie makes no token, a guest's or a member's.
         var authorization = Authorization.New();
         using var meanwhile = await http.GetAsync(authorization.Url, Ct);
@@ -163,9 +169,11 @@ public sealed partial class IdentityHostTests
         var guest = await GuestAsync(http);
         var subject = (await SendAsync(http, "identity.whoami", new { }, Access(guest))).Body.GetProperty("subject").GetString()!;
         var address = Address();
+        string member;
         using (var scope = app.Services.CreateScope())
         {
-            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<GuestStore>().DecideAsync(subject, subject, Accounts.Proof(CodeChannel.Email, address), Ct));
+            member = (await scope.ServiceProvider.GetRequiredService<Accounts>().CreateAsync())!.Id;
+            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<GuestStore>().DecideAsync(subject, member, Accounts.Proof(CodeChannel.Email, address), Ct));
         }
         clock.Advance(SignInCaller.Settle + TimeSpan.FromMinutes(1));
 
@@ -174,13 +182,13 @@ public sealed partial class IdentityHostTests
             await IdentitySweep.ResumeAsync(scope.ServiceProvider, clock.GetUtcNow(), Ct, page: 2);
         }
 
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
-        Assert.Equal((address, true), ((await FindAsync(app, subject))!.Email, (await FindAsync(app, subject))!.EmailConfirmed));
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{member}"]);
+        Assert.Null(await FindAsync(app, subject));
         Assert.All(stranded, s => Assert.False(Outbox.Promotions.ContainsKey($"{s}->{s}")));
     }
 
     [Fact]
-    public async Task A_guest_registering_with_a_password_becomes_that_member()
+    public async Task A_guest_registering_with_a_password_is_merged_into_the_account_it_registers()
     {
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Guests(m.Passwords()));
@@ -193,9 +201,11 @@ public sealed partial class IdentityHostTests
         using var verified = await VerifyAsync(http, address);
 
         Assert.Equal("/", verified.Headers.Location?.ToString());
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
-        var member = await FindAsync(app, subject);
-        Assert.Equal((address, true, true), (member!.Email, member.EmailConfirmed, member.PasswordHash is not null));
+        var member = (await FindAsync(app, await AccountOfAsync(app, address)))!;
+        Assert.NotEqual(subject, member.Id);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{member.Id}"]);
+        Assert.Equal((true, true), (member.EmailConfirmed, member.PasswordHash is not null));
+        Assert.Null(await FindAsync(app, subject));
     }
 
     [Fact]

@@ -376,7 +376,7 @@ public sealed partial class IdentityHostTests
             var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
             var decided = await guests.DecideAsync(guest, member, "web:funnel:stopped-before-removal", Ct);
             Assert.True(await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
-            await guests.FinishAsync(guest, removed: true, Ct);
+            await guests.MergedAsync(guest, Ct);
         }
         await OwnerScalarAsync(db, $"update identity.levee_guests set deleted_at = now() - interval '2 hours', promoted_at = now() - interval '2 hours' where subject = '{guest}'");
 

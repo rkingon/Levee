@@ -10,20 +10,25 @@ Built: a guest's work moves last, once nothing else can refuse the sign-in that 
 commits first, Identity's checks pass, and the app's decision (`Decides`) is asked for the client the sign-in goes back
 to, as that authorization request asks it, before the guest is merged. A sign-in any of them refuses, or that fails,
 signs no one in and leaves the guest's cookie, tokens and work as they were, with nothing decided for the sweep to
-finish; signed in again once admitted, the guest moves then. An external login is never attached to a guest: its first
-sign-in makes the login's own account and merges the guest into it, as a web's guest already was, so nothing is taken
-off a guest when a sign-in is refused. A login an earlier release attached to a guest moves to an account of its own at
-its next sign-in, its provisioning with it as it was recorded.
+finish; signed in again once admitted, the guest moves then. Nothing is attached to a guest, and no guest is promoted in
+place: a guest signing up, by a password, a passkey, a code or an external login, gets the account that sign-up makes
+with no guest on the browser, and is merged into it, as a web's guest already was. A login an earlier release attached
+to a guest moves to an account of its own at its next sign-in, its provisioning with it as it was recorded; a password
+registration an earlier release began on a guest merges it into the account its code confirms, and a promotion it
+decided in place is still finished, once.
 
 **Why:** a guest's work is what the person came to keep; a refusal should cost them the sign-in, not the work. A guest
 promoted in place couldn't be provisioned first: its subject is provisioned only once no other attempt can take its
-credential, and its promotion, the app's write, can't be rolled back by Identity's transaction. An account of the
-login's own has neither problem.
+credential, and its promotion, the app's write, can't be rolled back by Identity's transaction. Nor could its credential
+be attached and taken off again without moving its stamp, which ends its cookie and its tokens. An account of its own
+has neither problem.
 
 Not taken:
 - **Moving the guest at the authorization request instead:** the browser's cookie would be the person's while the guest
   waited, and an in-place promotion or a third-party consent would each need a pending transfer of its own. The decision
   is asked once, just before the move; one that answers otherwise a moment later, at the authorization (unanswered just
   then, or reading the membership the move granted), is past it.
-- **A password, passkey or code promotion in place:** its credential is the guest's own, made on it before the promotion,
-  so it's still decided before the client's decision is asked. Open.
+- **A password, passkey or code attached to the guest once admitted:** a password chosen before its code would wait
+  somewhere outside Identity until the code came, and an attach that the app's write then failed, or another browser's
+  attempt beat, would still be taken off the guest again. The guest's subject becoming the person's is all it kept, and
+  the app's `Guests(...)` operation already moves a guest's work to an account that isn't it.

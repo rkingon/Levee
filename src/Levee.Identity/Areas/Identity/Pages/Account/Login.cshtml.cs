@@ -59,7 +59,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 ?? (methods.Sms is not null && Addresses.Normalize(CodeChannel.Sms, name) is { } number ? await accounts.HolderAsync(CodeChannel.Sms, number, ct) : null)
                 ?? await users.FindByNameAsync(name.Trim())
             : null;
-        if (user is null || Password is not { Length: > 0 } password)
+        // A guest is no one's account to sign into: a password an earlier release set on one is checked against nothing, so no
+        // failure is counted on the guest.
+        if (user is null || Password is not { Length: > 0 } password || await accounts.GuestAccountAsync(user.Id, ct))
         {
             await ShowAsync("That username or password isn't right.");
             return Page();
@@ -130,7 +132,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
         var asserted = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAssertionAsync(credential) : null;
-        if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey })
+        if (asserted is not { Succeeded: true, User: { } user, Passkey: { } passkey } || await accounts.GuestAccountAsync(user.Id, ct))
         {
             await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
             return Page();
@@ -152,7 +154,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(ReturnUrl)));
             case SignedIn.LockedOut:
                 return RedirectToPage("Lockout");
-            case SignedIn.Unpromoted or SignedIn.Lost or SignedIn.Undecided:
+            case SignedIn.Unpromoted or SignedIn.Undecided:
                 await ShowAsync("What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.");
                 return Page();
             case SignedIn.Unadmitted:

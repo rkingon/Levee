@@ -52,7 +52,7 @@ public sealed partial class IdentityHostTests
 
     /// <summary>A passkey's ceremony as the page's script runs it: the options, the authenticator, the credential posted back.</summary>
     private static async Task<HttpResponseMessage> PasskeyAsync(HttpClient http, string page, string optionsHandler, string handler, (string, string)? field,
-        Func<JsonElement, string> authenticate)
+        Func<JsonElement, string> authenticate, string returnUrl = "/")
     {
         var token = await FormTokenAsync(http, "Identity/Account/Login");
         using var request = new HttpRequestMessage(HttpMethod.Post, $"{page}?handler={optionsHandler}")
@@ -63,7 +63,7 @@ public sealed partial class IdentityHostTests
         using var options = await http.SendAsync(request, Ct);
         Assert.True(options.IsSuccessStatusCode, await options.Content.ReadAsStringAsync(Ct));
         var credential = authenticate(JsonDocument.Parse(await options.Content.ReadAsStringAsync(Ct)).RootElement);
-        return await PostAsync(http, page, handler, [.. field is { } named ? [named] : Array.Empty<(string, string)>(), ("Credential", credential), ("ReturnUrl", "/")]);
+        return await PostAsync(http, page, handler, [.. field is { } named ? [named] : Array.Empty<(string, string)>(), ("Credential", credential), ("ReturnUrl", returnUrl)]);
     }
 
     private static async Task<JsonElement> AuthorizedAsync(HttpClient http)

@@ -124,8 +124,10 @@ public sealed partial class IdentityHostTests
         var member = await NativeSignInAsync(browser, authorization, handedOff, address);
 
         var who = await SendAsync(native, "identity.whoami", new { }, Access(member));
-        Assert.Equal(("Person", subject), (who.Body.GetProperty("kind").GetString(), who.Body.GetProperty("subject").GetString()));
-        Assert.Equal(1, Outbox.Promotions[$"{subject}->{subject}"]);
+        var person = who.Body.GetProperty("subject").GetString()!;
+        Assert.Equal("Person", who.Body.GetProperty("kind").GetString());
+        Assert.NotEqual(subject, person);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{person}"]);
         // What it made is the member's: its partition, now theirs to work in.
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(native, "identity.keys_list", new { scope = subject }, Access(member))).Status);
         Assert.Equal("invalid_grant", (await TokenAsync(native, ("grant_type", "refresh_token"),
@@ -309,7 +311,8 @@ public sealed partial class IdentityHostTests
         var member = await NativeSignInAsync(browser, authorization, handedOff, Address());
 
         Assert.Contains("To keep what you made in The app, sign in again here.", page, StringComparison.Ordinal);
-        Assert.Equal(subject, (await SendAsync(native, "identity.whoami", new { }, Access(member))).Body.GetProperty("subject").GetString());
+        var person = (await SendAsync(native, "identity.whoami", new { }, Access(member))).Body.GetProperty("subject").GetString()!;
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{person}"]);
     }
 
     [Fact]

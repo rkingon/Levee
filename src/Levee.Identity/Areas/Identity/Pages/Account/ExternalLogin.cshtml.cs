@@ -293,7 +293,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             default:
                 Error = outcome switch
                 {
-                    SignedIn.Unpromoted or SignedIn.Lost => "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.",
+                    SignedIn.Unpromoted => "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.",
                     SignedIn.Unprovisioned or SignedIn.Undecided => "Your sign-in couldn't be finished just now, so you weren't signed in. Try again in a moment.",
                     SignedIn.Unadmitted => LoginModel.Unadmitted,
                     _ => "That account can't sign in yet.",

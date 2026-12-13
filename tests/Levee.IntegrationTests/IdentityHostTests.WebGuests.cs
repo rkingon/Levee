@@ -384,12 +384,14 @@ public sealed partial class IdentityHostTests
 
         var person = await SubjectAsync(host, await AccessAsync(browser));
         Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(1, Outbox.Promotions[$"{person}->{person}"]);
+        // Both merged into the person: the web's guest, and the provider's, by its own subject.
         Assert.Equal(1, Outbox.Promotions[$"{guest}->{person}"]);
+        Assert.Single(Outbox.Promotions.Keys, k => k.EndsWith("->" + person, StringComparison.Ordinal) && k != $"{guest}->{person}");
+        Assert.DoesNotContain($"{person}->{person}", Outbox.Promotions.Keys);
     }
 
     [Fact]
-    public async Task A_browser_started_guest_signs_in_from_the_webs_own_sign_in_path_as_it_did_and_keeps_its_subject()
+    public async Task A_browser_started_guest_signs_in_from_the_webs_own_sign_in_path_as_it_did_and_is_merged_into_the_person()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -402,8 +404,9 @@ public sealed partial class IdentityHostTests
         using var signedIn = await WebCodeSignInAsync(browser, Address());
 
         Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(guest, await SubjectAsync(host, await AccessAsync(browser)));
-        Assert.Equal(1, Outbox.Promotions[$"{guest}->{guest}"]);
+        var person = await SubjectAsync(host, await AccessAsync(browser));
+        Assert.NotEqual(guest, person);
+        Assert.Equal(1, Outbox.Promotions[$"{guest}->{person}"]);
     }
 
     [Fact]

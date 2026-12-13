@@ -369,8 +369,8 @@ public sealed record SignInCode(string Address, string Code, DateTimeOffset Expi
 
 /// <summary>
 /// A guest becoming a member: <see cref="Partition"/> is the guest's own (its subject), where the operation runs;
-/// <see cref="Member"/> the subject who now keeps what it made (the guest itself, promoted in place, or the account the
-/// verified address or credential already belonged to).
+/// <see cref="Member"/> the subject who now keeps what it made: the account the sign-in proved, made by it or there before;
+/// the guest itself only for a promotion an earlier release decided in place, finished by this one.
 /// </summary>
 public sealed record GuestPromotion(string Partition, string Member);
 
