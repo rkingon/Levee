@@ -64,8 +64,74 @@ internal sealed class AcmeShippingRates(AcmeApi acme) : IShippingRates
 ```
 <!-- end-snippet -->
 
+`dotnet levee generate adapter` scaffolds every piece of one from its port, with a test over the vendor's faked wire, each
+left for the vendor's answer to be mapped ([Scaffolding an adapter](#scaffolding-an-adapter)).
+
+### A port and its adapters
+
+What Application needs from outside it (data, a vendor, a store) is a port: an interface in Application marked `[Port]`,
+named for the need, implemented in an Adapter project, so nothing in Contracts, Domain or Application does I/O. Where
+several adapters can serve it, each is named, `[Adapter("name")]`, and the port's `SelectedBy` setting names the one a
+deployment uses, never inferred; an optional port falls back to its null object
+(`[Port(SelectedBy = "App:Mail", Default = "none")]`). A port without `SelectedBy` has one adapter, unnamed:
+
+<!-- snippet: port-adapters -->
+```csharp
+// Where it comes from: each adapter named, the setting choosing one.
+[Adapter("embedded")]
+internal sealed class EmbeddedShippingRates : IShippingRates
+{
+    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        Task.FromResult<Result<ShippingRate>>(new ShippingRate(area, 12.50m));
+}
+
+[Adapter("fixed")]
+internal sealed class FixedShippingRates : IShippingRates
+{
+    public Task<Result<ShippingRate>> FindAsync(Zip3 area, CancellationToken ct) =>
+        Task.FromResult<Result<ShippingRate>>(Error.NotFound("rates.unknown", $"No rates for {area.Value}."));
+}
+```
+<!-- end-snippet -->
+
+A set every adapter serves at once (channels, integrations) is `[Port(Many = true)]`, taken as `IEnumerable<TPort>`, or,
+its adapters named, as `IAdapters<TPort>`, which gives one by name, made only when it's asked for: a router of the app's
+chooses per call ([its decision](decisions/adapter-chosen-per-call.md)). A set a deployment partly goes without names the
+setting listing what it offers (`OfferedBy`): an adapter it doesn't list isn't registered, named or asked for its
+settings, so no vendor it has no account with needs a dummy key.
+
+<!-- snippet: port-many -->
+```csharp
+// Every channel a deployment offers serves at once, each by its name: which one a reminder goes by is the member's own
+// choice, read per call, so the set is asked for one by name, never located.
+[Port(Many = true, OfferedBy = "Reminders:Channels")]
+public interface IReminderChannels
+{
+    Task<Result<Unit>> RemindAsync(string address, string text, CancellationToken ct);
+}
+
+internal sealed class ReminderRouter(IAdapters<IReminderChannels> channels)
+{
+    public Task<Result<Unit>> RemindAsync(string channel, string address, string text, CancellationToken ct) =>
+        channels.Names.Contains(channel)
+            ? channels.Get(channel).RemindAsync(address, text, ct)
+            : Task.FromResult<Result<Unit>>(Error.Validation("reminders.channel", $"Reminders aren't sent by {channel} here."));
+}
+```
+<!-- end-snippet -->
+
+**Held:** no I/O in Contracts, Domain or Application ([LEVEE012](rules.md#levee012-the-core-and-a-web-do-no-io-of-their-own));
+every port bound, and one way: one adapter, one a setting names, or a set with no setting
+([LEVEE107](rules.md#levee107-every-port-is-bound), [LEVEE108](rules.md#levee108-every-port-is-bound-one-way)); a port's
+setting unset or naming no adapter, and an `OfferedBy` naming one the set lacks, refuse the Host's start; an adapter
+reached through its port or `IAdapters<TPort>`, never located ([LEVEE005](rules.md#levee005-no-service-location-outside-hosts)).
+**You decide:** each port's name and methods, its adapters and their names, the setting that chooses one and each
+deployment's value, and the router that picks from a set per call.
+
+### Its settings
+
 Its address and key are a settings record of the Adapter project, checked with every other setting as the Host starts,
-and asked for only where the port's setting chose the adapter ([Settings](shape.md#settings)):
+and asked for only where the port's setting chose the adapter (`Adapter = typeof(...)`):
 
 <!-- snippet: provider-settings -->
 ```csharp
@@ -75,6 +141,27 @@ and asked for only where the port's setting chose the adapter ([Settings](shape.
 internal sealed partial record AcmeSettings(Uri Url, [property: Secret] string Key);
 ```
 <!-- end-snippet -->
+
+Any setting is the same shape (a limit, a feature's switch): a sealed record marked `[Settings("Section")]` where it's
+taken, each parameter read from `Section:Parameter` (`Section__Parameter` in the environment), required unless nullable
+or defaulted, and taken by constructor, never `IConfiguration` or `IOptions` ([Settings](shape.md#settings)):
+
+<!-- snippet: settings-record -->
+```csharp
+// The settings a handler needs, checked as the Host starts.
+[Settings("Trials")]
+internal sealed record TrialSettings(int Days, string? Banner = null);
+```
+<!-- end-snippet -->
+
+**Held:** a sealed record, one value per parameter, bound by its project's generated registration
+([LEVEE120](rules.md#levee120-settings-are-a-record-the-apps-composition-binds)); no setting read by name outside an
+`[AdapterSetup]` or what composes ([LEVEE039](rules.md#levee039-a-setting-is-read-from-its-record-never-by-name)); no
+`[Secret]` set in a committed `appsettings*.json` ([LEVEE037](rules.md#levee037-a-secret-setting-is-never-committed));
+every key unset or unconverted named at once as the Host starts ([startup checks](reference/startup-checks.md#settings)).
+**You decide:** the section and its parameters, which are secrets, their defaults, and each deployment's values.
+
+### Its setup
 
 Its setup registers the client, its address, its options and its authentication; the project's generated registration
 calls it wherever the app composes, so no Host or Composition is edited:
@@ -108,13 +195,31 @@ internal sealed class AcmeKey(AcmeSettings settings) : DelegatingHandler
 ```
 <!-- end-snippet -->
 
-`dotnet levee generate adapter` scaffolds every piece of one from its port, with a test over the vendor's faked wire, each
-left for the vendor's answer to be mapped ([Scaffolding an adapter](#scaffolding-an-adapter)).
+**Held:** a setup is an internal static method of an Adapter project taking `(IServiceCollection, IConfiguration)`,
+called by its project's generated registration alone, never by hand
+([LEVEE118](rules.md#levee118-an-adapters-setup-is-its-registrations-to-call)); a client registered twice stops the app
+as it composes. **You decide:** what the adapter registers (its typed client, its options, its authentication, a vendor's
+SDK), and for a client several adapters share, an Infrastructure project's registration that Composition calls.
 
 ## The typed client
 
 The provider's name is what its calls are logged and traced under. `Naming` is how the vendor names members on the wire
 where a record's `[JsonPropertyName]` doesn't say; camelCase when unset.
+
+<!-- snippet: provider-client -->
+```csharp
+// The vendor's API as the vendor writes it: each action declared once, by what it does there.
+[Provider("acme", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeApi(ProviderClient<AcmeApi> acme)
+{
+    [ProviderAction("rates.find", Acts.Reads)]
+    public Task<Result<AcmeRate>> RateAsync(string zip3, CancellationToken ct) =>
+        acme.SendAsync<AcmeRate>(ProviderRequest.Get($"rates/{Uri.EscapeDataString(zip3)}"), ct);
+}
+
+internal sealed record AcmeRate(string Zip3, decimal Cost);
+```
+<!-- end-snippet -->
 
 The method is the action: `SendAsync` takes the action's name from its caller (`[CallerMemberName]`), so the declaration
 reaches the send without the call restating it. A send from anywhere but an action, or one naming its action by hand,
@@ -136,6 +241,13 @@ A typed client several adapters share (one vendor's transport behind two ports) 
 `[AdapterSetup]` is an Adapter project's alone, so the shared client's registration is a public `IServiceCollection`
 extension of the Infrastructure project's, called by the Composition project (or a Host that composes itself), and the
 adapters over it take the client in their constructors.
+
+**Held:** in an Adapter or Infrastructure project nothing but a typed client sends HTTP, a send is made only from an
+action and names none by hand, and its body is a vendor's record
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); only the Adapter,
+Infrastructure and composing roles reference `Levee.Http` ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may));
+a request that leads off its provider's origin is thrown before anything is sent. **You decide:** the provider's name and
+`Naming`, its actions and records as the vendor documents them, and how its answers map into the app's types.
 
 ## Every action is sent again
 
@@ -221,6 +333,12 @@ carries the key leaves as it was written, its bytes and media type, so a handler
 the last handler takes off every request (`traceparent`, `tracestate`, `baggage`) is no place for a key, refused as the
 app composes; a per-call credential in the key's header or parameter is refused before anything is sent.
 
+**Held:** a key in more than one place fails the build
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)) and stops the app as it
+composes; the key's parameter set by `.WithQuery` or in the path's own query, and a body that doesn't carry the key,
+carries another or carries it twice, are thrown before anything is sent; a handler that rewrites either is thrown at the
+wire. **You decide:** the place the vendor's reference documents for that endpoint, and its name there.
+
 ### What a key names
 
 A key is one act at the vendor, so it names each distinct send the app means: every send of one act carries the same
@@ -285,6 +403,14 @@ retry under a live key gets the committed answer back, and a run rolled back too
 again, it makes another. The entity's id alone is the key only for an action meant once per entity, ever. A version the
 caller read (an `IVersionedOperation`'s `ExpectedVersion`) is one only if no edit decides two sends: two sends one edit
 decides share it, and Postgres's `xmin` wraps.
+
+**Held:** a keyed send's key is LEVEE023's language over its own parameters, one of them marked `[SendId]`
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); the send id is passed on as
+handed, from the operation's input to the key ([LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided));
+an External operation declares `Idempotency.Idempotent` ([LEVEE105](rules.md#levee105-operations-with-effects-declare-their-idempotency));
+an action that acts, sent from anything but an External operation's handler, is thrown before anything is sent.
+**You decide:** what durably names each send (the subscription and its period, the event's id), and where it's kept (the
+job's input, the aggregate).
 
 ### A vendor account tenants share
 
@@ -443,6 +569,13 @@ what it recorded ([below](#testing-an-adapter)); a pipeline test reads its tenan
 installation from before 0.10.0, or a runtime role not granted the record's writers, until its owner upgrades
 it ([startup checks](reference/startup-checks.md#vendor-calls), [Postgres](postgres.md#setup-as-the-owner)).
 
+**Held:** each send recorded before it leaves, its outcome set once after, only through Levee's writers, read by the
+runtime role held to its scope ([Postgres](postgres.md#the-runtime-role)); a send whose record can't commit isn't sent,
+and one outside an operation's handler or long step is refused before anything is sent
+([run-time checks](reference/run-time-checks.md#vendor-calls)); a Host against an installation from before 0.10.0
+doesn't start ([startup checks](reference/startup-checks.md#vendor-calls)). **You decide:** which actions are `Billed`,
+the `SendIdHeader` the vendor names on its invoice, and how the app reconciles `IBilledSends` against it.
+
 #### Which connection it was made with
 
 An app whose tenants bring their own vendor credential (billed to the tenant) beside the platform's own sends each call
@@ -532,6 +665,13 @@ under it, so its failure is answered transient, and its caller decides: a client
 runs the handler again, which sends, and records, again. `Retries` isn't how a billed read is held: it holds every action
 of the provider, and an operator who raises it bills twice again.
 
+**Held:** the credential goes to the wire alone, on every attempt, and a handler of the provider's that rewrites it is
+refused there; one whose connection is named by itself is refused where it's made, and a path credential with no
+segment named for it, or a segment with none, before anything is sent
+([run-time checks](reference/run-time-checks.md#vendor-calls)); a sealed one opens only as it's sent.
+**You decide:** which connection a call uses, the credential made from it, and what `provider.credential_refused` tells
+the tenant.
+
 #### A credential in several headers
 
 A vendor that reads a connection's credential from several headers together (an account's id and its key) takes it as
@@ -557,6 +697,11 @@ headers, one named twice in any case, or one the last handler takes off every re
 `baggage`); and before anything is sent or recorded, with a part set by `.WithHeader` beside it, or in the header the
 action sends its key or send id in. A secret sent by `.WithHeader` under a name of its own is the action's text, which
 Levee can't tell from any other header: send every part in the credential.
+
+**Held:** one connection on the record, held part by part: a handler that rewrites any header is refused at the wire;
+no headers, one named twice or a trace header is refused where it's made, and a part beside `.WithHeader` or in the
+action's key or send id header before anything is sent ([run-time checks](reference/run-time-checks.md#vendor-calls)).
+**You decide:** the headers' names as the vendor documents them, and the connection whose values fill them.
 
 ## Reading the answer
 
@@ -654,6 +799,12 @@ vendor did can't be undone. A failure past the first event is thrown from the en
 returned it. The stream's call ends once: at its last event, on a failure, or as it's let go of (an enumeration stopped
 early, the stream disposed, or nothing read for its idle timeout). An action done once (`Acts.Once`) isn't streamed: no
 read of whether it landed can answer a stream.
+
+**Held:** each event's data is read as the vendor's record, strictly, as a body is; the request is sent again only
+before its first byte, after which it's held to `StreamIdleTimeout` and `MaxStreamBytes` rather than the total timeout;
+a failure past the first event is thrown from the enumeration with Levee's code, answered and rolled back if the handler
+lets it go. **You decide:** how events read by name (`reply.Events`), whether a last word ends it (`endsWithEvent`), and
+the deployment's `StreamIdleTimeout` and `MaxStreamBytes`.
 
 ## Failures
 
@@ -842,6 +993,13 @@ and one whose action has ended by then isn't sent. The SDK's request is sent und
 with its action, whatever token the SDK passes, and the answer it's handed back is to the request it made
 (`RequestMessage`).
 
+**Held:** the transport handed straight to the SDK, never kept
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client)); an SDK's request outside its
+client's actions, a second in one call, a keyed one without the action's key, or one done once is refused before it
+leaves ([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** the SDK's configuration (its
+credentials; the provider's origin and its own retries off, or its requests are refused) and how each action maps the
+SDK's answer and its exceptions.
+
 ## Authentication
 
 Configured once, where the client is registered: the base address in `AddLeveeProvider`'s `configure` (ending in `/`, so
@@ -930,6 +1088,13 @@ afresh is the client refused: `provider.credential_refused`, answered without th
 Where each tenant brings its own client, the provider is registered with `AddLeveeConnectionClientCredentials` and an
 action sends `ProviderCredential.ClientCredentials(sealed)`: the same exchange, its token kept per connection
 ([A tenant's own OAuth client](connections.md#a-tenants-own-oauth-client)).
+
+**Held:** settings that don't make a client, a token endpoint that isn't https, or a provider's registration with no
+https base address stop the Host's start ([startup checks](reference/startup-checks.md#vendor-calls)), and client
+credentials registered twice stop the app as it composes; a credential of the action's own, the client or its token
+endpoint moved off its registered origin, or a handler that changes the token is thrown before anything leaves
+([run-time checks](reference/run-time-checks.md#vendor-calls)). **You decide:** the settings record (its secret
+`[property: Secret]`), the scope, how the client authenticates at the token endpoint, and the expiry skew.
 
 ### A grant Levee doesn't make
 
@@ -1045,6 +1210,11 @@ more than Levee's own client credentials spend, since it lets a refused token go
 credential refused is sent nothing more, since the vendor would refuse it again, a charge for nothing; one that fails (its
 token endpoint down, its client refused) is the call's answer, nothing sent. No loop of the
 adapter's own around the action, and no second call to it.
+
+**Held:** Levee has the credential before anything is recorded or sent and, refused, has it again and sends once more,
+recorded as a retry of the first; an exchange that answers no credential is refused before anything is sent
+([run-time checks](reference/run-time-checks.md#vendor-calls)), and one that hands back the refused one is sent nothing
+more. **You decide:** the exchange and its cache per connection, letting go of the refused credential it's handed.
 
 ## Logs and events
 
@@ -1239,6 +1409,13 @@ bearer key, whether it bills each call (`--billed`), and what each test holds.
 It writes nothing until `--write` and never overwrites: a rerun writes only what's missing, and a file that changed after
 it was read is left alone. A destination it can't choose (two Adapter projects, two PipelineTest projects, a port two namespaces
 name) is named before anything is written, with what chooses it (`--project`, `--tests`, the port's full name).
+
+**Held:** what it writes is held as the hand-written shape is
+([LEVEE023](rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client),
+[LEVEE130](rules.md#levee130-a-send-id-is-made-where-the-send-is-decided)), and builds, each test red until the answer is
+mapped; nothing is written until `--write` or overwritten; a `bykey` or `once` port method that marks no `[SendId]` is
+refused. **You decide:** each action's request and answer, the mapping, where a key goes, the authentication if not a
+bearer key, whether it's `--billed`, and what each test holds.
 
 ## What holds it
 

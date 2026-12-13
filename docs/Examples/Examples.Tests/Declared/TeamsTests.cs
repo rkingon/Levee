@@ -38,6 +38,22 @@ public sealed class TeamsTests(PipelineFixture pipeline)
     }
 
     [Fact]
+    public async Task A_teams_history_is_who_renamed_it_and_another_tenant_reads_none()
+    {
+        var ada = NewMember();
+        var team = Guid.CreateVersion7();
+        var version = await FormAsync(team, ada.Tenant);
+        Assert.True((await Dispatcher.SendAsync(new RenameTeam(team, ada.Tenant, "squad", version), ada, Ct)).IsSuccess);
+        var grace = new Member("grace", $"acme-{Guid.NewGuid():N}");
+
+        var history = await Dispatcher.SendAsync(new TeamHistory(team, ada.Tenant), ada, Ct);
+        var elsewhere = await Dispatcher.SendAsync(new TeamHistory(team, grace.Tenant), grace, Ct);
+
+        Assert.Equal([("ada", "teams.rename")], history.Value.Select(c => (c.Subject, c.Operation)));
+        Assert.Empty(elsewhere.Value);
+    }
+
+    [Fact]
     public async Task A_roster_is_written_as_a_note_and_a_team_that_isnt_there_is_missing()
     {
         var ada = NewMember();

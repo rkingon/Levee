@@ -81,7 +81,7 @@ public sealed record LeveePostgresOptions
 [Brief("A test of the pipeline as production runs it, or of a vendor's webhook",
     Shape = "The scaffold's PipelineFixture, in <App>.PipelineTests (<LeveeRole>PipelineTest</LeveeRole>): WebApplicationFactory<Entry> on LeveePostgres.StartAsync, connected as the app's role under row-level security, one for the run (an assembly fixture); test classes take it by constructor and run in parallel, each sending through the Dispatcher as a principal in a tenant of its own. An adapter's test fakes the vendor's wire.",
     Index = "`LeveePostgres.StartAsync` (Levee.Testing)",
-    Doc = "docs/testing.md")]
+    Doc = "docs/testing.md#You write")]
 public sealed class LeveePostgres : IAsyncDisposable
 {
     private readonly PostgresServer _server;

@@ -52,7 +52,7 @@ public sealed class LeveeSignInOptions
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct); an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn`, `MapLeveeSignIn` in a web",
-    Doc = "docs/web.md#Signing in")]
+    Doc = "docs/web.md#In production")]
 public static partial class LeveeSignIn
 {
     /// <summary>Where a web's sign-out posts: the session's tokens revoked, its cookie cleared, the provider's session ended.</summary>
@@ -203,7 +203,7 @@ public static partial class LeveeSignIn
             };
             o.Events.OnRemoteFailure = SignInFailedAsync;
         });
-        // dev serves the Host over http; anywhere else the provider's metadata is https or the web doesn't start.
+        // dev serves the Host over http; anywhere else an http provider's metadata refuses the first sign-in.
         authentication.Services.AddOptions<OpenIdConnectOptions>(OpenIdConnectDefaults.AuthenticationScheme)
             .Configure<IHostEnvironment>((o, environment) =>
             {

@@ -288,6 +288,15 @@ typed id over one: the audit names the aggregate by that key. A child is keyed b
 This page's code is built with Levee's analyzers, and line for line what Levee's integration tests run as an app's
 least-privilege role against Postgres 16 and 17: the concurrency table's answers are what those tests assert.
 
+**Held:** nothing outside the root assigns its state
+([LEVEE007](rules.md#levee007-aggregates-change-only-through-their-own-methods)), its repository is a port of
+Application's ([LEVEE010](rules.md#levee010-ports-are-declared-in-application)), and every save is the unit of work's
+([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); a mapping one root's version can't cover, or a
+child table not held to its root's scope or missing its triggers, stops the Host
+([startup checks](reference/startup-checks.md#aggregates)); every change to a child writes the root's row, so two
+concurrent changes of one aggregate can't both commit. **You decide:** where the aggregate's boundary is, which parts are
+child rows and which values, and the root's methods and the rules they keep.
+
 ## What a save does
 
 A save is a flush (`IFlush.FlushAsync`) or the unit of work's last save before the commit; each is held on its own. What
@@ -339,12 +348,49 @@ flush is held to it. An `xmin` is opaque, compared for equality and never ordere
 leave the same one. A root whose type holds no child collection runs none of this (an empty team still does): EF's own
 concurrency check on its row is all it needs.
 
+### A flush
+
+Only the dispatcher commits, but a handler or an adapter may send its pending writes before then: `IFlush` sends them
+inside the open transaction, so a later query or set-based statement of the operation sees them. An adapter whose next
+query reads what it added flushes:
+
+<!-- snippet: levee004-right -->
+```csharp
+internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
+{
+    public async Task AddAsync(Note note, CancellationToken ct)
+    {
+        db.Notes.Add(note);
+        await flush.FlushAsync(ct);
+    }
+}
+```
+<!-- end-snippet -->
+
 A handler flushes when what it answers is what the save writes: a versioned edit answers the root's new `Version` (the
 `xmin` the save returns), which its caller's next edit is held to. Until a save, the root still carries the version the
 edit started from, so a handler that answers it unflushed hands its caller a version that's already stale, and that
 caller's next edit is refused 409 `store.stale`. So the handler takes `IFlush` and flushes before it reads the version;
 the dispatcher still commits once. A handler whose answer holds nothing the database writes (an id it made, the text it
-was given) needn't flush.
+was given) needn't flush. The edit, held to the version its caller saw:
+
+<!-- snippet: versioned-edit -->
+```csharp
+// Held to the version its caller saw (a view's Version): a repeat is stale, so it changes nothing.
+[Operation("teams.rename", "member", Summary = "Renames a team, held to the version its caller saw.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["team.missing"])]
+public sealed record RenameTeam(Guid Id, string Tenant, string Name, uint Version) : IOperation<TeamView>, IScopedOperation, IVersionedOperation<TeamId>
+{
+    string IScopedOperation.ScopeKey => Tenant;
+
+    uint IVersionedOperation.ExpectedVersion => Version;
+
+    TeamId IVersionedOperation<TeamId>.RootId => new(Id);
+}
+```
+<!-- end-snippet -->
+
+and its handler:
 
 <!-- snippet: versioned-edit-flush -->
 ```csharp
@@ -365,6 +411,12 @@ internal sealed class RenameTeamHandler(ITeams teams, IFlush flush) : IOperation
 }
 ```
 <!-- end-snippet -->
+
+**Held:** no `SaveChanges` or transaction of the app's own
+([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)), so each flush is a save held as above; a flush
+outside an operation is refused, and one that fails fails the operation, every later flush and the commit throwing the
+same failure ([Postgres & RLS](postgres.md#outside-an-operation)). **You decide:** where a flush is needed: before a query that
+reads what the operation wrote, or an answer that carries what the save writes.
 
 ## Concurrency, case by case
 
@@ -462,9 +514,18 @@ by the commit alone.
   stale read isn't transient: the job is cancelled, or ends with its discard, and the newer job lands
   ([Jobs](jobs.md#an-operation-as-a-job)).
 
-Why it's the root's version and not one the app declares is [its decision](decisions/a-write-held-to-a-root-it-only-reads.md).
-[A value derived from an aggregate](derived.md) has the whole pattern: the fingerprint, what a stale refusal means there,
-and the backfill.
+A write derived from some of the root's members is held to those alone, so a write of another (a rename) doesn't make it
+stale: the model names them (`HasInputs`, a campaign's rate and allowance), and the operation carries, as `ReadInputs`,
+the fingerprint its adapter answered (`db.InputsOfAsync(root, name, ct)`) ([its inputs](derived.md#its-inputs)). Why
+it's the root's version and not one the app declares is [its
+decision](decisions/a-write-held-to-a-root-it-only-reads.md). [A value derived from an aggregate](derived.md) has the
+whole pattern: the fingerprint, what a stale refusal means there, and the backfill.
+
+**Held:** it declares a write ([LEVEE114](rules.md#levee114-a-versioned-operation-writes)); its id keys one root, and a
+scope's operation isn't held to a root on a table Levee's own policies share, or the Host doesn't start; its commit
+takes the root `for share` and compares its version (then, where it names them, its inputs), so nothing it wrote commits
+over a newer root. **You decide:** which root a write is derived from, the version its caller hands it (the view's
+`Version`), and whether it's held to the whole root or to inputs the model names.
 
 ## A rule across rows, without a row lock
 
@@ -492,12 +553,13 @@ public async Task<Result<Unit>> StepDownAsync(Guid team, Seat seat, Cancellation
 That's raw SQL a renamed column breaks only at run time, and every write of a seat has to remember it. Without it, both
 step-downs commit (`Members_each_an_aggregate_of_their_own_both_commit_and_break_the_rule_between_them`).
 
-The rule is about the team's members, so it belongs to the aggregate that holds them: `Team.Remove` and `Team.StepDown`
-above both ask `LastLead`, so every way a lead can leave is held. A team starts with no members, so no lead; once it has
-one, it keeps one (`A_teams_last_lead_neither_steps_down_nor_is_removed`). Every change to a member is a write of the
-team's row, so of two concurrent step-downs the second is `store.stale`, and tried again it reads the first one's result
-and the rule refuses it (`A_rule_across_a_teams_members_holds_when_two_change_different_members_at_once`). Levee's own
-lock on the team, as it saves, is what makes the second wait; the app takes none.
+The rule is about the team's members, so it belongs to the aggregate that holds them, a method of its root (`Team`, the
+`IAggregateRoot` above): `Team.Remove` and `Team.StepDown` both ask `LastLead`, so every way a lead can leave is held. A
+team starts with no members, so no lead; once it has one, it keeps one
+(`A_teams_last_lead_neither_steps_down_nor_is_removed`). Every change to a member is a write of the team's row, so of
+two concurrent step-downs the second is `store.stale`, and tried again it reads the first one's result and the rule
+refuses it (`A_rule_across_a_teams_members_holds_when_two_change_different_members_at_once`). Levee's own lock on the
+team, as it saves, is what makes the second wait; the app takes none.
 
 **Work split across workers** is the other place a lock looks like the answer: a worker claiming a batch
 (`select ... limit 100 for update skip locked`) is a queue of the app's own. Oxbow is the queue. A run enqueues one job
@@ -549,6 +611,11 @@ internal sealed class IssueBillHandler(IBills bills) : IOperationHandler<IssueBi
 }
 ```
 <!-- end-snippet -->
+
+**Held:** no rule refuses a row lock of the app's: it compiles. What holds the rule is the root's version, which every
+change to a child moves, so of two concurrent changes the second is `store.stale`; and Oxbow, which skips a `Unique` job
+equal to one still to run. **You decide:** which rows are one aggregate's, the rule its root keeps, and the persisted
+state a job checks before it acts.
 
 ## History
 

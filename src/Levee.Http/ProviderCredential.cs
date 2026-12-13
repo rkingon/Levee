@@ -20,7 +20,7 @@ namespace Levee.Http;
     Index = "`.Headers(connection, (name, value), ...)`",
     Doc = "docs/providers.md#A credential in several headers")]
 [Brief("A vendor token the app exchanges itself per connection (not one registration's client credentials), had again when refused",
-    Shape = "The action takes a ProviderCredentialExchange, sent WithCredential(exchange), its read answering reply.CredentialRefused() on a 401; the adapter passes (refused, ct) => <yourTokens>.TokenAsync(<yourConnectionId>, refused, ct), a ProviderCredential.Bearer. No 401 loop or resend of the app's.",
+    Shape = "The action takes a ProviderCredentialExchange, sent WithCredential(exchange), its read answering reply.CredentialRefused() on a 401; the adapter passes the app's own exchange, (refused, ct) => a ProviderCredential.Bearer(<yourConnectionId>, <yourToken>) from its cache per connection, letting the refused one go. No 401 loop or resend of the app's.",
     Index = "`WithCredential(exchange)`, `reply.CredentialRefused()`: Levee refetches and resends once",
     Doc = "docs/providers.md#A token the app exchanges itself")]
 public sealed class ProviderCredential

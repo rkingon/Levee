@@ -235,6 +235,13 @@ public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 ```
 <!-- end-snippet -->
 
+**Held:** the app's role owns nothing and doesn't bypass row-level security, and a Host given the owner's connection
+doesn't start ([the runtime role](postgres.md#the-runtime-role)); `LeveePostgres.StartAsync` refuses options that can't
+make the database production has ([run-time checks](reference/run-time-checks.md#testing)); each declared outcome no
+test asserts fails the build ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). **You decide:**
+the vendors' wires the fixture fakes, the tenants and principals each test sends as, and what it asserts beyond the
+codes.
+
 ## Three test projects
 
 A test goes in the project for what it needs, and each project's role holds it there in the build:
@@ -246,7 +253,12 @@ A test goes in the project for what it needs, and each project's role holds it t
 | `tests/<Name>.BrowserTests` | `BrowserTest` | A web's pages: through `WebApplicationFactory` against the platform stubbed on the wire, and in Chromium with Playwright. | In CI, a job of its own. |
 
 `dotnet levee new` scaffolds the unit and pipeline projects, and the browser project with the app's first web
-(`--web`, or `dotnet levee generate web` later, which writes each web's tests there). A fake several unit tests share
+(`--web`, or `dotnet levee generate web` later, which writes each web's tests there):
+
+```sh
+dotnet levee new Acme.Billing --web Portal   # tests/Acme.Billing.UnitTests, .PipelineTests and .BrowserTests
+```
+ A fake several unit tests share
 (a clock, a port's in-memory stand-in) goes in a TestSupport project, which a unit test may reference while it carries
 none of what LEVEE193 refuses. Faking the database (EF Core's in-memory provider, SQLite) is refused on purpose: neither
 runs row-level security, so a test that passes on one proves nothing about isolation; anything touching persistence is
@@ -289,6 +301,13 @@ jobs:
 
 A browser test skips where Chromium isn't installed, saying how to install it, and fails instead under
 `LEVEE_BROWSERS=required`, so CI never passes one it didn't run.
+
+**Held:** a unit test reaching a database, a container, a Host or a browser fails the build
+([LEVEE193](rules.md#levee193-a-unit-test-reaches-no-database-container-host-or-browser)), and so does a pipeline test
+driving a browser ([LEVEE194](rules.md#levee194-a-pipeline-test-drives-no-browser)) or a declared code no pipeline test
+asserts ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)); a browser test under
+`LEVEE_BROWSERS=required` fails where it would skip. **You decide:** which project a test is in, by what it needs, and
+when each runs: the hook and CI's jobs are the scaffold's, and the app's to change.
 
 ## One Host, a tenant per test
 
