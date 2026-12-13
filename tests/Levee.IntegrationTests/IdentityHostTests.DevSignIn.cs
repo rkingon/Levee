@@ -1,0 +1,391 @@
+using System.Net;
+using System.Security.Claims;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using System.Web;
+using Levee.Identity;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Google;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// Under <c>dotnet levee dev</c>, Levee's dev provider stands in for every external scheme: a challenge lands on its page,
+/// whoever it names comes back through the scheme's own handler and callback, and everything after runs as it would.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    private const string Collector = "http://127.0.0.1:9/";
+
+    /// <summary>The process's environment as dotnet levee dev hands a Host its collector.</summary>
+    private static string? Handed(string name) => name switch
+    {
+        "LEVEE_DEV_COLLECTOR" => Collector,
+        "LEVEE_DEV_TOKEN" => "run-token",
+        _ => null,
+    };
+
+    /// <summary>The collector, as a Host's dev provider asks it: what it's armed with, taken once; and each ask it was sent.</summary>
+    private sealed class ArmedCollector() : DevSignInCollector(new Uri(Collector), "run-token")
+    {
+        public DevSignInArm? Armed { get; set; }
+
+        public List<DevSignInTake> Asked { get; } = [];
+
+        public override Task<DevSignInArm?> TakeAsync(DevSignInTake take, CancellationToken ct)
+        {
+            Asked.Add(take);
+            var armed = Armed is { } arm && arm.Fits(take) ? arm : null;
+            Armed = armed is null ? Armed : null;
+            return Task.FromResult(armed);
+        }
+    }
+
+    /// <summary>Google as the Examples add it (its word on email_verified, its hosted domain), with no client id or secret set.</summary>
+    private static Action<IServiceCollection> Google(ArmedCollector collector, Action<ClaimsPrincipal>? received = null, Action<IServiceCollection>? also = null) => services =>
+    {
+        services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(collector));
+        services.AddAuthentication().AddGoogle(google =>
+        {
+            google.ClaimActions.MapCustomJson("email_verified",
+                user => user.TryGetProperty("email_verified", out var verified) && verified.ValueKind == JsonValueKind.True ? "true" : null);
+            google.ClaimActions.MapJsonKey("hd", "hd");
+            google.Events.OnTicketReceived = context =>
+            {
+                received?.Invoke(context.Principal!);
+                return Task.CompletedTask;
+            };
+        });
+        // Registered after the scheme, as an app's own post-configuration would be: the stand-in is still the last word.
+        services.PostConfigure<GoogleOptions>(GoogleDefaults.AuthenticationScheme, o => o.AuthorizationEndpoint = "https://accounts.google.com/o/oauth2/v2/auth");
+        also?.Invoke(services);
+    };
+
+    private Task<Microsoft.AspNetCore.Builder.WebApplication> DevHostAsync(Database db, Action<IServiceCollection> services, Action<SignInMethods>? methods = null,
+        IReadOnlyDictionary<string, string?>? settings = null, Action<Microsoft.AspNetCore.Builder.WebApplication>? map = null, string? pathBase = null) =>
+        HostAsync(db, methods ?? (m => m.Passwords().ExternalLogins()), identity: o => o.Variables = Handed, services: services, environment: "Development",
+            settings: settings, map: map, pathBase: pathBase);
+
+    /// <summary>The picker's handle a challenge's redirect names, or fails.</summary>
+    private static string Picker(HttpResponseMessage challenged, string root = "")
+    {
+        Assert.Equal(HttpStatusCode.Redirect, challenged.StatusCode);
+        var location = challenged.Headers.Location!.OriginalString;
+        Assert.StartsWith(root + DevSignIn.Path + "/", location, StringComparison.Ordinal);
+        Assert.DoesNotContain("refused", location, StringComparison.Ordinal);
+        return location;
+    }
+
+    private static async Task<HttpResponseMessage> PickAsync(HttpClient http, string picker, string origin = "https://localhost", params (string Key, string Value)[] fields)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, picker.TrimStart('/')) { Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value))) };
+        request.Headers.Add("Origin", origin);
+        return await http.SendAsync(request, Ct);
+    }
+
+    /// <summary>Through the callback the picker sent the browser to, then the page the external sign-in lands on.</summary>
+    private static async Task<HttpResponseMessage> CalledBackFromPickerAsync(HttpClient http, HttpResponseMessage picked, string callback)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, picked.StatusCode);
+        var back = picked.Headers.Location!;
+        Assert.Equal(callback, back.GetLeftPart(UriPartial.Path));
+        using var called = await http.GetAsync(back.PathAndQuery.TrimStart('/'), Ct);
+        Assert.Equal(HttpStatusCode.Redirect, called.StatusCode);
+        return await http.GetAsync(called.Headers.Location!.ToString().TrimStart('/'), Ct);
+    }
+
+    private static async Task<string?> LoginHolderAsync(Microsoft.AspNetCore.Builder.WebApplication app, string scheme, string key)
+    {
+        using var scope = app.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByLoginAsync(scheme, key))?.Id;
+    }
+
+    [Fact]
+    public async Task Google_with_no_client_id_or_secret_signs_in_through_its_own_callback_as_whoever_the_dev_page_names()
+    {
+        var db = await DatabaseAsync();
+        var collector = new ArmedCollector();
+        ClaimsPrincipal? said = null;
+        await using var app = await DevHostAsync(db, Google(collector, p => said = p));
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var picker = Picker(challenged);
+        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
+        var shown = await TextAsync(page);
+        using var picked = await PickAsync(http, picker, fields: [("email", "Ada@Example.com"), ("name", "Ada Lovelace"), ("claims", "hd=example.com")]);
+        using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-google");
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        Assert.Contains("Sign in with Google", shown, StringComparison.Ordinal);
+        Assert.Contains("default-src 'none'", page.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Contains(challenged.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".AspNetCore.Correlation.", StringComparison.Ordinal)
+            && c.Contains("samesite=lax", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(said);
+        Assert.Equal("ada@example.com", said!.FindFirstValue(ClaimTypes.NameIdentifier));
+        Assert.Equal("Ada@Example.com", said.FindFirstValue(ClaimTypes.Email));
+        Assert.Equal("Ada Lovelace", said.FindFirstValue(ClaimTypes.Name));
+        Assert.Equal("true", said.FindFirstValue("email_verified"));
+        Assert.Equal("example.com", said.FindFirstValue("hd"));
+        Assert.Equal("/", made.Headers.Location?.ToString());
+        Assert.NotNull(await LoginHolderAsync(app, "Google", "ada@example.com"));
+        Assert.Equal([new DevSignInTake("Google", null, null)], collector.Asked);
+    }
+
+    [Fact]
+    public async Task An_identity_dev_signin_armed_signs_in_without_the_page_and_a_typed_one_is_offered_next_time()
+    {
+        var db = await DatabaseAsync();
+        var collector = new ArmedCollector { Armed = new DevSignInArm("grace@example.com", "Google", null, null) };
+        await using var app = await DevHostAsync(db, Google(collector));
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        using var answered = await http.GetAsync(Picker(challenged).TrimStart('/'), Ct);
+        using var asked = await CalledBackFromPickerAsync(http, answered, "https://localhost/signin-google");
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+        using var again = Client(app);
+        using var challengedAgain = await PostAsync(again, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var pickerAgain = Picker(challengedAgain);
+        using var offered = await again.GetAsync(pickerAgain.TrimStart('/'), Ct);
+        using var picked = await PickAsync(again, pickerAgain, fields: [("pick", "0")]);
+        using var signedIn = await CalledBackFromPickerAsync(again, picked, "https://localhost/signin-google");
+
+        Assert.Null(collector.Armed);
+        Assert.NotNull(await LoginHolderAsync(app, "Google", "grace@example.com"));
+        Assert.Contains("grace@example.com", await TextAsync(offered), StringComparison.Ordinal);
+        Assert.Equal("/", signedIn.Headers.Location?.ToString());
+    }
+
+    [Fact]
+    public async Task The_picker_answers_only_its_own_browser_from_its_own_page_once()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()));
+        using var http = Client(app);
+        using var stranger = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        var picker = Picker(challenged);
+        using var elsewhere = await stranger.GetAsync(picker.TrimStart('/'), Ct);
+        using var crossOrigin = await PickAsync(http, picker, "https://evil.example", ("email", "ada@example.com"));
+        using var nobody = await PickAsync(http, picker, fields: [("email", "")]);
+        using var reserved = await PickAsync(http, picker, fields: [("email", "ada@example.com"), ("claims", "sub=someone-else")]);
+        using var picked = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+        using var again = await PickAsync(http, picker, fields: [("email", "ada@example.com")]);
+
+        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, crossOrigin.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, nobody.StatusCode);
+        Assert.Contains("Name who signs in", await TextAsync(nobody), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, reserved.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, picked.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, again.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_redirect_to_the_dev_provider_that_isnt_a_challenge_levee_made_on_this_machines_name_is_refused()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()),
+            map: a => a.MapGet("/to-provider", () => Results.Redirect(DevSignIn.Marker("Google", "authorize") + "?client_id=levee-dev&response_type=code")));
+        using var http = Client(app);
+
+        using var unmarked = await http.GetAsync("to-provider", Ct);
+        var token = await FormTokenAsync(http, "Identity/Account/Login");
+        using var rebound = new HttpRequestMessage(HttpMethod.Post, "Identity/Account/ExternalLogin")
+        {
+            Content = new FormUrlEncodedContent([KeyValuePair.Create("Provider", "Google"), KeyValuePair.Create("ReturnUrl", "/"), KeyValuePair.Create("__RequestVerificationToken", token)]),
+        };
+        // A name an attacker rebound to this machine's address, reaching the Host on its loopback listener.
+        rebound.Headers.Host = "rebound.example";
+        rebound.Headers.Add("Origin", "https://rebound.example");
+        using var challenged = await http.SendAsync(rebound, Ct);
+
+        Assert.Equal($"{DevSignIn.Path}/refused?why=Unmarked", unmarked.Headers.Location?.OriginalString);
+        Assert.Equal($"{DevSignIn.Path}/refused?why=Host", challenged.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task An_openid_connect_scheme_added_at_start_is_called_back_with_its_issuer_as_the_app_wrote_it()
+    {
+        var db = await DatabaseAsync();
+        const string issuer = "https://sso.acme.test/";
+        ClaimsPrincipal? said = null;
+        await using var app = await DevHostAsync(db, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
+            services.AddAuthentication().AddOpenIdConnect("acme-sso", "Acme's sign-on", oidc =>
+            {
+                oidc.Authority = issuer;
+                oidc.MapInboundClaims = false;
+                oidc.TokenValidationParameters.IssuerValidator = (named, _, _) => named == issuer ? named
+                    : throw new SecurityTokenInvalidIssuerException($"The token's issuer {named} isn't {issuer}.") { InvalidIssuer = named };
+                oidc.CallbackPath = "/signin-acme-sso";
+                oidc.Events.OnTicketReceived = context =>
+                {
+                    said = context.Principal;
+                    return Task.CompletedTask;
+                };
+            });
+        });
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "acme-sso"), ("ReturnUrl", "/"));
+        using var picked = await PickAsync(http, Picker(challenged), fields: [("subject", "00u-kim"), ("email", "kim@acme.test"), ("claims", "groups=admins\ngroups=staff")]);
+        using var asked = await CalledBackFromPickerAsync(http, picked, "https://localhost/signin-acme-sso");
+
+        Assert.NotNull(said);
+        Assert.Equal("00u-kim", said!.FindFirstValue("sub"));
+        Assert.Equal("kim@acme.test", said.FindFirstValue("email"));
+        Assert.Equal(["admins", "staff"], said.FindAll("groups").Select(c => c.Value));
+        Assert.Contains("No account here uses this Acme's sign-on login yet.", await TextAsync(asked), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_supplied_scheme_stood_in_binds_its_real_issuer_under_its_flow_and_reaches_no_network()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, keys) = (Provider(), SchemeName(), Keys());
+        Supply(name, provider);
+        var collector = new ArmedCollector();
+        await using var app = await DevHostAsync(db, services =>
+        {
+            Reaching(keys, provider)(services);
+            services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(collector));
+            // What an app's own configuration of every OpenID Connect handler could set: the stand-in's flow holds over it.
+            services.PostConfigureAll<OpenIdConnectOptions>(o =>
+            {
+                o.AuthenticationMethod = OpenIdConnectRedirectBehavior.FormPost;
+                o.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Require;
+            });
+        }, methods: Supplied);
+        using var http = Client(app);
+
+        using var challenged = await ChallengeAsync(http, name);
+        var picker = Picker(challenged);
+        using var page = await http.GetAsync(picker.TrimStart('/'), Ct);
+        using var picked = await PickAsync(http, picker, fields: [("email", "kim@tenant.test")]);
+        using var asked = await CalledBackFromPickerAsync(http, picked, $"https://localhost/signin-external/{name}");
+        using var made = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+
+        Assert.Contains(provider.Authority, await TextAsync(page), StringComparison.Ordinal);
+        Assert.Equal("/", made.Headers.Location?.ToString());
+        Assert.Equal(provider.Authority, await BoundAsync(db, name));
+        Assert.NotNull(await LoginHolderAsync(app, name, "kim@tenant.test"));
+        Assert.DoesNotContain(ProviderNet.Reached, r => r.StartsWith(provider.Authority, StringComparison.Ordinal));
+        Assert.Empty(provider.Secrets);
+    }
+
+    [Fact]
+    public async Task A_scheme_the_setting_names_real_goes_to_its_provider_under_dev()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<DevSignInCollector>(new ArmedCollector()));
+            services.AddAuthentication().AddGoogle(google => (google.ClientId, google.ClientSecret) = ("real-client", "real-secret"));
+        }, settings: new Dictionary<string, string?> { [DevSignInComposition.RealSetting + ":0"] = "Google" });
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+
+        Assert.StartsWith("https://accounts.google.com/", challenged.Headers.Location!.AbsoluteUri, StringComparison.Ordinal);
+        Assert.Equal("real-client", HttpUtility.ParseQueryString(challenged.Headers.Location.Query)["client_id"]);
+    }
+
+    [Fact]
+    public async Task A_scheme_mounted_under_a_base_is_picked_under_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await DevHostAsync(db, Google(new ArmedCollector()), pathBase: "/auth");
+        using var http = Client(app);
+
+        using var challenged = await PostAsync(http, "auth/Identity/Account/ExternalLogin", null, ("Provider", "Google"), ("ReturnUrl", "/"));
+        using var picked = await PickAsync(http, Picker(challenged, "/auth"), fields: [("email", "ada@example.com")]);
+
+        Assert.Equal("https://localhost/auth/signin-google", picked.Headers.Location!.GetLeftPart(UriPartial.Path));
+    }
+
+    [Fact]
+    public async Task A_start_scheme_it_cant_stand_in_for_refuses_the_start_unless_the_setting_names_it_real()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => DevHostAsync(db, TestProviderAdded));
+        await using var started = await DevHostAsync(db, TestProviderAdded, settings: new Dictionary<string, string?> { [DevSignInComposition.RealSetting + ":0"] = "Test" });
+
+        Assert.Contains("Test's handler (TestProvider) is neither OAuth 2.0 nor OpenID Connect", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("\"Real\": [ \"Test\" ]", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Handed_the_collector_outside_development_the_host_refuses_to_start_and_unhanded_it_has_no_dev_page()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => HostAsync(db, m => m.Passwords().ExternalLogins(), identity: o => o.Variables = Handed));
+        await using var plain = await HostAsync(db, m => m.Passwords().ExternalLogins(), environment: "Development");
+        using var http = Client(plain);
+        using var page = await http.GetAsync(DevSignIn.Path.TrimStart('/') + "/anything", Ct);
+
+        Assert.Contains("outside Development", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, page.StatusCode);
+        Assert.Null(plain.Services.GetService<DevSignIn>());
+    }
+}
+
+/// <summary>The dev provider's own judgments, with no Host: who a form names, which web a challenge is for, and which names are this machine's.</summary>
+public sealed class DevSignInJudgments
+{
+    [Theory]
+    [InlineData("/Identity/Account/ExternalLogin?handler=Callback&returnUrl=%2Fconnect%2Fauthorize%3Fclient_id%3Dconsole%26scope%3Dopenid", "console")]
+    [InlineData("/auth/Identity/Account/ExternalLogin?handler=Callback&returnUrl=%2Fauth%2Fconnect%2Fauthorize%3Fclient_id%3Dadmin", "admin")]
+    [InlineData("/Identity/Account/ExternalLogin?handler=Callback&returnUrl=%2F", null)]
+    [InlineData("/Identity/Account/Logins?handler=Callback", null)]
+    [InlineData(null, null)]
+    public void A_challenges_web_is_the_client_of_the_authorize_request_it_returns_to(string? redirect, string? client) =>
+        Assert.Equal(client, DevChallenges.WebClient(redirect));
+
+    [Fact]
+    public void A_form_names_an_email_or_a_subject_its_own_claims_never_the_providers()
+    {
+        var (ada, _) = DevSignInPages.Typed(" Ada@Example.com ", "", "", "hd=example.com\n\nemail_verified=false");
+        var (subject, _) = DevSignInPages.Typed(null, "00u-kim", null, null);
+
+        Assert.Equal(("ada@example.com", "Ada@Example.com", "Ada"), (ada!.Subject, ada.Email, ada.Name));
+        Assert.Equal([new("hd", "example.com"), new("email_verified", "false")], ada.Claims);
+        Assert.Equal(("00u-kim", null, "00u-kim"), (subject!.Subject, subject.Email, subject.Name));
+        Assert.Null(DevSignInPages.Typed(null, null, "Ada", null).Who);
+        Assert.Null(DevSignInPages.Typed("ada", null, null, null).Who);
+        Assert.Null(DevSignInPages.Typed("ada@example.com", null, null, "iss=https://elsewhere.example").Who);
+        Assert.Null(DevSignInPages.Typed("ada@example.com", null, null, "no equals").Who);
+        Assert.Null(DevSignInPages.Typed("ada@example.com", null, null, string.Join('\n', Enumerable.Range(0, DevSignIn.MostClaims + 1).Select(i => $"c{i}=v"))).Who);
+    }
+
+    [Theory]
+    [InlineData("localhost", true)]
+    [InlineData("site.localhost:5101", true)]
+    [InlineData("127.0.0.1:5100", true)]
+    [InlineData("[::1]:5100", true)]
+    [InlineData("rebound.example", false)]
+    [InlineData("localhost.example", false)]
+    [InlineData("10.0.0.5", false)]
+    public void Only_a_name_this_machine_answers_is_one_the_provider_answers(string host, bool local) =>
+        Assert.Equal(local, DevSignIn.LocalHost(new HostString(host)));
+
+    [Fact]
+    public void An_arms_as_is_an_email_whose_subject_is_it_lower_cased_or_a_subject_alone()
+    {
+        Assert.Equal(("ada@example.com", "Ada@Example.com"), (DevIdentity.Of("Ada@Example.com").Subject, DevIdentity.Of("Ada@Example.com").Email));
+        Assert.Equal(("00u-kim", null), (DevIdentity.Of("00u-kim").Subject, DevIdentity.Of("00u-kim").Email));
+    }
+}

@@ -90,6 +90,7 @@ public sealed class DevCollectorTests : IAsyncLifetime
         { "GET", "/health" }, { "GET", "/run" }, { "GET", "/traces" }, { "GET", "/traces/x" }, { "GET", "/sends" }, { "GET", "/sends/x" },
         { "GET", "/codes?to=ada@example.com" }, { "GET", "/model" }, { "GET", "/session" }, { "GET", "/" },
         { "POST", "/ingest/traces" }, { "POST", "/ingest/sends" }, { "POST", "/launch" }, { "POST", "/run/launches" }, { "DELETE", "/run/launches/x" },
+        { "GET", "/signin/arm" }, { "POST", "/signin/arm" }, { "DELETE", "/signin/arm" }, { "POST", "/signin/take" },
     };
 
     [Theory]
