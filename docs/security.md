@@ -272,11 +272,9 @@ internal static class ShareLinks
 ```
 <!-- end-snippet -->
 
-<!-- snippet: share-link-map -->
-```csharp
-app.MapSharedNote(ShareLinks.CallerAsync); // a share link's caller, the link its token verifies
-```
-<!-- end-snippet -->
+The Host maps the route with its delegate, `app.MapSharedNote(ShareLinks.CallerAsync)`, once `IShareLinks` has the
+app's adapter over the links it issued. The docs' Examples issue no links, so their Host maps no share route; the code
+above is compiled, not served.
 
 The policy's arm grants the link its own note, in its own tenant ([You write](#you-write)):
 
@@ -501,9 +499,11 @@ internal sealed class OperatorAdmission(IOperatorAccounts operators) : IAdmissio
 - **It only hides.** What it answers beyond what it was handed is ignored, and an operation it hides but would admit
   still runs when called.
 
-**Held:** it decides and doesn't act: nothing it holds sends, enqueues, calls a vendor or resolves services
-([LEVEE117](rules.md#levee117-a-check-decides-it-doesnt-act)), and what it sends as it runs is held to a read's; it refuses
-only with the codes it declares ([LEVEE111](rules.md#levee111-access-policies-and-admissions-refuse-only-with-the-codes-they-declare));
+**Held:** it decides and doesn't act: nothing it holds sends, enqueues or resolves services, and a vendor it reaches
+through a port's adapter answers it a read alone (`Acts.Reads`)
+([LEVEE117](rules.md#levee117-a-check-decides-it-doesnt-act)), and what it sends as it runs is held to a read's; it
+refuses with no literal or constant code it doesn't declare
+([LEVEE111](rules.md#levee111-access-policies-and-admissions-refuse-only-with-the-codes-they-declare));
 a call it refuses never reaches its handler. **You decide:** what it checks, the order the
 composition root registers the app's admissions in, and whether it answers `ListsAsync`.
 

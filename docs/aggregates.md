@@ -523,8 +523,8 @@ whole pattern: the fingerprint, what a stale refusal means there, and the backfi
 
 **Held:** it declares a write ([LEVEE114](rules.md#levee114-a-versioned-operation-writes)); its id keys one root, and a
 scope's operation isn't held to a root on a table Levee's own policies share, or the Host doesn't start; its commit
-takes the root `for share` and compares its version (then, where it names them, its inputs), so nothing it wrote commits
-over a newer root. **You decide:** which root a write is derived from, the version its caller hands it (the view's
+takes the root `for share` and compares its version, so nothing it wrote commits over a newer root; where it names its
+inputs, a newer root whose inputs are still equal lets it commit, and only a change to them refuses it. **You decide:** which root a write is derived from, the version its caller hands it (the view's
 `Version`), and whether it's held to the whole root or to inputs the model names.
 
 ## A rule across rows, without a row lock

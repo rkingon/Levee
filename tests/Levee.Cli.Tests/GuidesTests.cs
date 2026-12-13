@@ -98,6 +98,20 @@ public sealed partial class GuidesTests
                 <!-- snippet: right -->
 
                 {Note}
+                ## Trailed
+
+                <!-- snippet: right -->
+
+                {Note}
+                More prose, which a reviewer would read as the note's.
+
+                ## Parted
+
+                <!-- snippet: right -->
+
+                **Held:** what refuses it.
+
+                **You decide:** what's the app's.
                 """,
         };
         Brief.Shape Shape(string need, string doc, string type = "IShape") => new(need, type, "A shape.", doc, $"`{type}`");
@@ -117,12 +131,14 @@ public sealed partial class GuidesTests
                 Shape("Run", "docs/g.md#Command", "dotnet levee catalog"),
                 Shape("Unrun", "docs/g.md#Command unshown", "dotnet levee diff"),
                 Shape("Missing", "docs/g.md#Nowhere"),
+                Shape("Trailed", "docs/g.md#Trailed"),
+                Shape("Parted", "docs/g.md#Parted"),
             ],
             slug => pages.GetValueOrDefault(slug),
             new HashSet<string>(StringComparer.Ordinal) { "g" },
             new HashSet<string>(StringComparer.Ordinal) { "right" });
 
-        Assert.Equal(11, problems.Count);
+        Assert.Equal(13, problems.Count);
         Assert.Contains(problems, p => p.StartsWith("Ruled: no shape of it names a guide's heading (LEVEE001)", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Started: no shape of it names a guide's heading (docs/s.md#Whole)", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Paged: IShape names the whole of docs/g.md", StringComparison.Ordinal));
@@ -134,6 +150,8 @@ public sealed partial class GuidesTests
         Assert.Contains(problems, p => p.StartsWith("Halved: docs/g.md#Half doesn't end with what's held", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Unrun: docs/g.md#Command unshown shows no compiled shape", StringComparison.Ordinal));
         Assert.Contains(problems, p => p.StartsWith("Missing: docs/g.md#Nowhere is no heading", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Trailed: docs/g.md#Trailed doesn't end with what's held", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Parted: docs/g.md#Parted doesn't end with what's held", StringComparison.Ordinal));
     }
 
     private static List<string> Problems(IEnumerable<Brief.Shape> shapes, Func<string, string?> page, HashSet<string> guides,
@@ -178,7 +196,7 @@ public sealed partial class GuidesTests
                     problems.Add($"{need.Key}: {at} shows no compiled shape in its own text, above any heading under it. "
                         + $"Fix: a <!-- snippet: name --> of docs/Examples outside Wrong/, or for a command, a sh block running it {Fix}.");
                 }
-                if (!Note().IsMatch(body))
+                if (!Noted(body))
                 {
                     problems.Add($"{need.Key}: {at} doesn't end with what's held and what the app decides. "
                         + $"Fix: a paragraph \"**Held:** <what refuses the wrong shape>. **You decide:** <what's the app's>.\" {Fix}.");
@@ -208,6 +226,18 @@ public sealed partial class GuidesTests
         return guides.Contains(slug) ? (slug, hash < 0 ? null : doc[(hash + 1)..]) : null;
     }
 
+    /// <summary>
+    /// The note is the section's last paragraph, both halves said: anything after it would be read as the reviewer's, and a
+    /// half left empty says nothing.
+    /// </summary>
+    private static bool Noted(string body)
+    {
+        var last = body.TrimEnd().Split("\n\n").Last().Trim();
+        return Note().Match(last) is { Success: true } note
+            && new[] { note.Groups["held"].Value, note.Groups["decide"].Value }.All(half => half.Any(char.IsLetter)
+                && !half.Contains("<!--", StringComparison.Ordinal) && !half.Contains("```", StringComparison.Ordinal));
+    }
+
     /// <summary>A section's own text: under its heading, up to the next heading of any level.</summary>
     private static string? Own(string markdown, string anchor)
     {
@@ -231,6 +261,6 @@ public sealed partial class GuidesTests
     [GeneratedRegex(@"^```(?:sh|shell|bash)\n([\s\S]*?)^```", RegexOptions.Multiline)]
     private static partial Regex Shell();
 
-    [GeneratedRegex(@"\*\*Held:\*\*\s+\S[\s\S]*?\*\*You decide:\*\*\s+\S")]
+    [GeneratedRegex(@"^\*\*Held:\*\*\s+(?<held>[\s\S]+?)\s+\*\*You decide:\*\*\s+(?<decide>[\s\S]+)$")]
     private static partial Regex Note();
 }

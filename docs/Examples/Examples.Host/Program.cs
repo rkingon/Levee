@@ -94,9 +94,6 @@ app.MapOnboarding(http => LeveeSignIn.Principal(http.User)); // a module's Host 
 app.MapNotesWebhook(WebhookCallers.CallerAsync);     // the caller, the connection whose signature verified
 app.MapNotesFormWebhook(WebhookCallers.CallerAsync);
 // end-snippet
-// begin-snippet: share-link-map
-app.MapSharedNote(ShareLinks.CallerAsync); // a share link's caller, the link its token verifies
-// end-snippet
 // begin-snippet: inbound-map
 app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answered, then processed as the connection
 // end-snippet

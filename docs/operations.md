@@ -104,7 +104,8 @@ until `--write` ([docs/providers.md](providers.md#scaffolding-an-adapter)). `db`
 
 **Held:** an operation is a public record with `[Operation]`
 ([LEVEE104](rules.md#levee104-operations-are-declared-whole)) with one handler and a name of its own
-([LEVEE101](rules.md#levee101-every-operation-has-a-handler)–103), fails with no literal or constant code it doesn't
+([LEVEE101](rules.md#levee101-every-operation-has-a-handler),
+[LEVEE102](rules.md#levee102-every-operation-has-one-handler), [LEVEE103](rules.md#levee103-operation-names-are-unique)), fails with no literal or constant code it doesn't
 declare ([LEVEE110](rules.md#levee110-handlers-fail-only-with-the-errors-their-operation-declares); one from elsewhere
 is logged as it's returned) and never saves or commits
 ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); only generated code builds the catalog
@@ -430,6 +431,9 @@ public static class OutcomeComposition
 }
 ```
 <!-- end-snippet -->
+
+The docs' Examples show it unregistered, so their tests run as an app with no recorder: with one, every call's result is
+also written as its contract and read back, redacted, for the recorder to be handed.
 
 **Held:** it's told after the unit of work commits or rolls back, so nothing it does is rolled back with the operation;
 the input and `Result` it's handed are redacted as the audit's ([Security](security.md#redaction)); one that throws is
