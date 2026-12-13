@@ -27,7 +27,7 @@ namespace Levee.Cli;
 internal sealed class DevCollector : IAsyncDisposable
 {
     /// <summary>The collector's own routes, then each feature's: a feature adds its <c>Map</c> here.</summary>
-    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map];
+    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map];
 
     internal const string Cookie = "levee";
 
@@ -271,7 +271,9 @@ internal static class DevCollectorRoutes
     {
         routes.MapPost(DevShapes.TracesIngest, (Delegate)((HttpContext http) => IngestAsync(http, DevShapes.TraceBytes, (DevTrace t) => Valid(t), collector.Traces.Add)))
             .WithMetadata(DevCollector.BearerOnly.Instance);
-        routes.MapPost(DevShapes.SendsIngest, (Delegate)((HttpContext http) => IngestAsync(http, DevShapes.SendBytes, (DevSend s) => Valid(s), collector.Sends.Add)))
+        // A keyed delivery's id is its key's own, so a repeat from another Host, or one its Host forgot, is kept once.
+        routes.MapPost(DevShapes.SendsIngest, (Delegate)((HttpContext http) => IngestAsync(http, DevShapes.SendBytes, (DevSend s) => Valid(s),
+                (DevSend s) => collector.Sends.AddNew(s, kept => kept.Id == s.Id))))
             .WithMetadata(DevCollector.BearerOnly.Instance);
 
         routes.MapGet("/health", () => Results.Json(new { ok = true }, DevJson.Served));
@@ -292,7 +294,12 @@ internal static class DevCollectorRoutes
         routes.MapGet("/traces", (int? last) => Results.Json(collector.Traces.Newest(Last(last, collector.Traces.Capacity)), DevJson.Served));
         routes.MapGet("/traces/{callId}", (string callId) =>
             collector.Traces.Find(t => t.CallId == callId) is { } trace ? Results.Json(trace, DevJson.Served) : NotFound($"No call {callId} is in the collector's last {collector.Traces.Capacity}."));
-        routes.MapGet("/sends", (int? last) => Results.Json(collector.Sends.Newest(Last(last, collector.Sends.Capacity)).Select(s => s.Listed()), DevJson.Served));
+        routes.MapGet("/sends", (int? last, string? to, string? channel) => !ChannelOf(channel, out var chosen)
+            ? Results.Json(new { message = $"/sends?channel= is one of {string.Join(", ", Enum.GetNames<DevChannel>().Select(n => n.ToLowerInvariant()))}." }, DevJson.Served,
+                statusCode: StatusCodes.Status400BadRequest)
+            : Results.Json(collector.Sends.Newest(Last(last, collector.Sends.Capacity), s =>
+                    (string.IsNullOrWhiteSpace(to) || s.To.Contains(to.Trim(), StringComparer.OrdinalIgnoreCase)) && (chosen is null || s.Channel == chosen))
+                .Select(s => s.Listed()), DevJson.Served));
         routes.MapGet("/sends/{id}", (string id) =>
             collector.Sends.Find(s => s.Id == id) is { } send ? Results.Json(send.Listed(), DevJson.Served) : NotFound($"No send {id} is in the collector's last {collector.Sends.Capacity}."));
         // The one way to a code: asked for, by its recipient.
@@ -326,6 +333,21 @@ internal static class DevCollectorRoutes
 
         routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces, /sends, /codes?to=, /model, /run.",
             "text/html; charset=utf-8"));
+    }
+
+    private static bool ChannelOf(string? channel, out DevChannel? chosen)
+    {
+        chosen = null;
+        if (string.IsNullOrWhiteSpace(channel))
+        {
+            return true;
+        }
+        if (Enum.GetNames<DevChannel>().FirstOrDefault(n => string.Equals(n, channel.Trim(), StringComparison.OrdinalIgnoreCase)) is not { } name)
+        {
+            return false;
+        }
+        chosen = Enum.Parse<DevChannel>(name);
+        return true;
     }
 
     private static int Last(int? last, int capacity) => Math.Clamp(last ?? 50, 1, capacity);

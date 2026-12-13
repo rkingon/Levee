@@ -50,6 +50,17 @@ public sealed class DevSinkTests
         Assert.Empty(services.GetServices<ILeveeStartCheck>());
     }
 
+    [Theory]
+    [InlineData("Development", true)]
+    [InlineData("Production", false)]
+    public async Task The_runs_token_is_the_Hosts_to_check_a_replay_with_only_in_development(string environment, bool handed)
+    {
+        await using var services = Services(Variables(Collector, "t0ken"), environment);
+
+        Assert.Equal(handed ? "t0ken" : null, services.GetService<DevHandoff>()?.Token);
+        Assert.DoesNotContain("t0ken", services.GetService<DevHandoff>()?.ToString() ?? "", StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Handed_it_in_development_the_host_has_a_sink_and_starts()
     {

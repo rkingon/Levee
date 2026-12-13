@@ -20,6 +20,23 @@ internal sealed class DevRing<T>(int capacity)
         }
     }
 
+    /// <summary>Kept unless one <paramref name="kept"/> matches is already: one record, however often it's sent.</summary>
+    public void AddNew(T record, Func<T, bool> kept)
+    {
+        lock (_records)
+        {
+            if (_records.Any(kept))
+            {
+                return;
+            }
+            _records.AddFirst(record);
+            if (_records.Count > Capacity)
+            {
+                _records.RemoveLast();
+            }
+        }
+    }
+
     /// <summary>Newest first, those <paramref name="where"/> keeps, at most <paramref name="last"/>.</summary>
     public IReadOnlyList<T> Newest(int last, Func<T, bool>? where = null)
     {

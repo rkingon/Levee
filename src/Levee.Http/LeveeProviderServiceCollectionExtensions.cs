@@ -79,6 +79,12 @@ public static class LeveeProviderServiceCollectionExtensions
         {
             services.AddSingleton(new KeyedActions(provider.Name, keyed));
         }
+        // Here, not only with a capture, so a delivery declared and never mapped is refused under dev rather than sent.
+        if (DeliveredActions.Of<TClient>() is { ByAction.Count: > 0 } delivered)
+        {
+            services.AddSingleton(delivered);
+            services.TryAddEnumerable(ServiceDescriptor.Singleton<IProviderDevWire, DevDeliveries>());
+        }
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ProviderDev>();
         StartChecks.Add(services, ProviderDevAtStart.Instance);

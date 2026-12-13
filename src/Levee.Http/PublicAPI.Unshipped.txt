@@ -44,3 +44,26 @@ static Levee.Http.Vendor.Recorded() -> Levee.Http.VendorFailure!
 static Levee.Http.Vendor.Refuses(System.Net.HttpStatusCode status) -> Levee.Http.VendorFailure!
 static Levee.Http.Vendor.Refuses<TRecord>(System.Net.HttpStatusCode status, TRecord record) -> Levee.Http.VendorFailure!
 static Levee.Http.Vendor.Timeout() -> Levee.Http.VendorFailure!
+Levee.Http.DeliversAttribute
+Levee.Http.DeliversAttribute.Channel.get -> Levee.Http.DeliveryChannel
+Levee.Http.DeliversAttribute.DeliversAttribute(Levee.Http.DeliveryChannel channel) -> void
+Levee.Http.DeliveryChannel
+Levee.Http.DeliveryChannel.Email = 0 -> Levee.Http.DeliveryChannel
+Levee.Http.DeliveryChannel.Other = 4 -> Levee.Http.DeliveryChannel
+Levee.Http.DeliveryChannel.Push = 2 -> Levee.Http.DeliveryChannel
+Levee.Http.DeliveryChannel.Sms = 1 -> Levee.Http.DeliveryChannel
+Levee.Http.DeliveryChannel.Webhook = 3 -> Levee.Http.DeliveryChannel
+Levee.Http.DevDelivery
+Levee.Http.DevDelivery.CodeBearing.get -> bool
+Levee.Http.DevDelivery.CodeBearing.init -> void
+Levee.Http.DevDelivery.DevDelivery(System.Collections.Generic.IReadOnlyList<string!>! to) -> void
+Levee.Http.DevDelivery.Html.get -> string?
+Levee.Http.DevDelivery.Html.init -> void
+Levee.Http.DevDelivery.Subject.get -> string?
+Levee.Http.DevDelivery.Subject.init -> void
+Levee.Http.DevDelivery.Text.get -> string?
+Levee.Http.DevDelivery.Text.init -> void
+Levee.Http.DevDelivery.To.get -> System.Collections.Generic.IReadOnlyList<string!>!
+Levee.Http.LeveeDeliveryServiceCollectionExtensions
+static Levee.Http.LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery<TClient, TBody, TAnswer>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery, System.Func<TBody!, TAnswer>! answer) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
+static Levee.Http.LeveeDeliveryServiceCollectionExtensions.AddLeveeDelivery<TClient, TBody>(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! action, System.Func<TBody!, Levee.Http.DevDelivery!>! delivery) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
