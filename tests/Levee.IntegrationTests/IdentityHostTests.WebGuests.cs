@@ -5,6 +5,7 @@ using Levee.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Levee.IntegrationTests;
 
@@ -29,10 +30,13 @@ public sealed partial class IdentityHostTests
         return (body[..at], body[(at + 1)..]);
     }
 
-    /// <summary>A sign-in by an emailed code from the web's own sign-in path, followed back to <paramref name="returnUrl"/>.</summary>
-    private static async Task<HttpResponseMessage> WebCodeSignInAsync(HttpClient browser, string address, string returnUrl = "/caller")
+    /// <summary>
+    /// A sign-in by an emailed code from the web's own sign-in path, followed back to <paramref name="returnUrl"/>, or from the
+    /// app's own page <paramref name="start"/> that challenges.
+    /// </summary>
+    private static async Task<HttpResponseMessage> WebCodeSignInAsync(HttpClient browser, string address, string returnUrl = "/caller", string? start = null)
     {
-        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=" + Uri.EscapeDataString(returnUrl), Ct);
+        using var login = await browser.GetAsync("https://web.test" + (start ?? LeveeSignIn.SignInPath + "?returnUrl=" + Uri.EscapeDataString(returnUrl)), Ct);
         var at = login.RequestMessage!.RequestUri!;
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
         var back = System.Web.HttpUtility.ParseQueryString(at.Query)["ReturnUrl"]!;
@@ -249,13 +253,20 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.BadRequest, await PostAsync(before));
     }
 
+    [GeneratedRegex("<a href=\"([^\"]+)\">Finish signing in</a>")]
+    private static partial Regex FinishSigningIn();
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_merge_that_didnt_finish_is_finished_by_the_failure_pages_try_whether_or_not_the_guests_session_outlived_it(bool refreshDue)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, true, true)]
+    public async Task A_merge_that_didnt_finish_is_finished_by_the_failure_pages_try_whether_or_not_the_guests_session_outlived_it(bool refreshDue, bool expired,
+        bool fromTheApp)
     {
         var db = await DatabaseAsync();
-        await using var host = await HostAsync(db, Guests);
+        // Expiring, its tokens live seconds, on the clock both sites share: the web's challenge says when it began, which the provider checks.
+        await using var host = await HostAsync(db, Guests, identity: expired ? o => o.AccessTokenLifetime = TimeSpan.FromSeconds(4) : null);
         var (web, _) = await WebAsync(host, recheck: refreshDue ? TimeSpan.Zero : TimeSpan.FromMinutes(5), client: "funnel");
         await using var _web = web;
         using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
@@ -264,20 +275,38 @@ public sealed partial class IdentityHostTests
         var address = Address();
         Outbox.FailingOnce[guest] = true;
 
-        using var failed = await WebCodeSignInAsync(browser, address);
+        using var failed = await WebCodeSignInAsync(browser, address, start: fromTheApp ? "/join" : null);
         var page = await failed.Content.ReadAsStringAsync(Ct);
-        // Its own refresh refused once the merge was decided, a session due one ends as it's asked; one that isn't is still the guest.
-        var meanwhile = refreshDue ? null : await browser.GetStringAsync("https://web.test/caller", Ct);
-        using var retried = await browser.GetAsync("https://web.test" + System.Net.WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
+        // Not yet expired, the session is still the guest's while its merge is undecided.
+        var meanwhile = refreshDue || expired ? null : await browser.GetStringAsync("https://web.test/caller", Ct);
+        // Its token expired meanwhile, the provider still asking to be asked again: the session is kept, and the try starts from
+        // the web's sign-in all the same.
+        if (expired)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), Ct);
+            using var refused = await browser.GetAsync("https://web.test/caller", Ct);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+            // A form's post goes back to its page once the sign-in is finished, never to where it posted.
+            using var form = new HttpRequestMessage(HttpMethod.Post, "https://web.test/checked") { Headers = { Referrer = new Uri("https://web.test/caller?tab=2") } };
+            using var posted = await browser.SendAsync(form, Ct);
+            Assert.Equal("/_levee/sign-in?returnUrl=%2Fcaller%3Ftab%3D2",
+                System.Net.WebUtility.HtmlDecode(FinishSigningIn().Match(await posted.Content.ReadAsStringAsync(Ct)).Groups[1].Value));
+        }
+        using var tried = await browser.GetAsync("https://web.test" + System.Net.WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
+        // Tried again at the app's own page, which the session can't reach just now: the page offers to finish the sign-in.
+        using var retried = fromTheApp
+            ? await browser.GetAsync("https://web.test" + System.Net.WebUtility.HtmlDecode(FinishSigningIn().Match(await tried.Content.ReadAsStringAsync(Ct)).Groups[1].Value), Ct)
+            : null;
         // Asked to sign in afresh, the guest still bound to it.
-        var at = retried.RequestMessage!.RequestUri!;
+        var at = (retried ?? tried).RequestMessage!.RequestUri!;
         Assert.Equal("/Identity/Account/Login", at.AbsolutePath);
         using var sent = await SendCodeAsync(browser, address, System.Web.HttpUtility.ParseQueryString(at.Query)["ReturnUrl"]!);
         using var signedIn = await VerifyAsync(browser, address);
 
         Assert.Equal(HttpStatusCode.BadGateway, failed.StatusCode);
+        Assert.Equal(fromTheApp ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK, tried.StatusCode);
         // Nothing of the person's was written: the browser is still the guest until the merge is done.
-        Assert.Equal(refreshDue ? null : "Guest", meanwhile);
+        Assert.Equal(refreshDue || expired ? null : "Guest", meanwhile);
         Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
         var person = await SubjectAsync(host, await AccessAsync(browser));
         Assert.Equal(1, Outbox.Promotions[$"{guest}->{person}"]);
@@ -386,6 +415,108 @@ public sealed partial class IdentityHostTests
         using var scope = host.Services.CreateScope();
         var row = await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(guest, Ct);
         Assert.Equal((true, null), (row!.Live, row.Member));
+    }
+
+    /// <summary>The provider's token endpoint failing a web's refresh, while <see cref="Down"/>, and nothing else.</summary>
+    private sealed class RefreshesDown(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        public bool Down { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Down && request.RequestUri!.AbsolutePath.EndsWith("/connect/token", StringComparison.Ordinal)
+                && (await request.Content!.ReadAsStringAsync(cancellationToken)).Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// A sign-in carrying one guest that comes back to a browser now holding another's session, kept though its refresh
+    /// couldn't be made: that session is read as the browser sent it, offered no sign-in of the other's, and never written over.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_carrying_one_guest_comes_back_to_anothers_session_kept_unrefreshed_and_writes_nothing_over_it()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests, identity: o => o.AccessTokenLifetime = TimeSpan.FromSeconds(4));
+        RefreshesDown? provider = null;
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel", backchannel: h => provider = new RefreshesDown(h));
+        await using var _web = web;
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
+        var first = await SubjectAsync(host, (await StartAsync(browser)).Token);
+        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        var back = System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!;
+        // Another tab's guest, its session's cookies over the first's; the first gone meanwhile.
+        using var tab = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        var second = await SubjectAsync(host, (await StartAsync(tab)).Token);
+        foreach (var cookie in (await tab.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal)))
+        {
+            sites.Put(new Uri("https://web.test/"), cookie + "; path=/");
+        }
+        await OwnerAsync(db, $"delete from identity.levee_guests where subject = '{first}'");
+        await Task.Delay(TimeSpan.FromSeconds(5), Ct);
+        provider!.Down = true;
+
+        using var refused = await browser.GetAsync("https://web.test/anyone", Ct);
+        var address = Address();
+        using var sent = await SendCodeAsync(browser, address, back);
+        using var signedIn = await VerifyAsync(browser, address);
+        provider.Down = false;
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+        Assert.DoesNotMatch(FinishSigningIn(), await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.BadRequest, signedIn.StatusCode);
+        Assert.Equal(second, await SubjectAsync(host, await browser.GetStringAsync("https://web.test/anyone", Ct)));
+    }
+
+    /// <summary>
+    /// A web's guest whose token expires while its merge is decided and in flight: another tab's request is refused, the
+    /// provider asking to be asked again, and the session kept, so once the app refuses the merge the same guest goes on.
+    /// </summary>
+    [Fact]
+    public async Task A_webs_guest_whose_token_expires_while_its_merge_is_undecided_keeps_its_session_and_goes_on_once_the_merge_is_refused()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel", services: s => s.AddSingleton<TimeProvider>(clock));
+        await using var _web = web;
+        using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        var (_, guestToken) = await StartAsync(browser);
+        var guest = await SubjectAsync(host, guestToken);
+        var gate = Outbox.Gated[guest] = new();
+        HttpResponseMessage meanwhile;
+        HttpResponseMessage refused;
+
+        try
+        {
+            var signingIn = WebCodeSignInAsync(browser, Address());
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            clock.Advance(TimeSpan.FromMinutes(16));
+            meanwhile = await browser.GetAsync("https://web.test/caller", Ct);
+            Outbox.RefusingWork[guest] = true;
+            gate.Released.SetResult();
+            refused = await signingIn;
+        }
+        finally
+        {
+            gate.Released.TrySetResult();
+            Outbox.Gated.TryRemove(guest, out _);
+            Outbox.RefusingWork.TryRemove(guest, out _);
+        }
+        using var _meanwhile = meanwhile;
+        using var _refused = refused;
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, meanwhile.StatusCode);
+        Assert.False(meanwhile.Headers.Contains("Set-Cookie"));
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("Guest", await browser.GetStringAsync("https://web.test/caller", Ct));
+        Assert.Equal(guest, await SubjectAsync(host, await AccessAsync(browser)));
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(guest, StringComparison.Ordinal));
     }
 
     [Fact]

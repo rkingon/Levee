@@ -342,11 +342,59 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_provider_that_cant_be_asked_holds_the_session_only_while_its_token_does()
+    public async Task A_provider_that_cant_be_asked_holds_the_session_while_its_token_does_and_past_it_refuses_the_request_and_keeps_the_session()
+    {
+        var down = true;
+        _provider = _ => Task.FromResult(down
+            ? new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent("""{"error":"temporarily_unavailable"}""", Encoding.UTF8, "application/json"),
+            }
+            : Tokens("next-access", "next-refresh", 900));
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(1));
+        _time.Advance(TimeSpan.FromSeconds(50));
+
+        using var held = await SendAsync("/anyone", cookie, htmx: true);
+        _time.Advance(TimeSpan.FromSeconds(15));
+        using var fragment = await SendAsync("/anyone", cookie, htmx: true);
+        using var page = await SendAsync("/anyone?tab=2", cookie);
+        using var recheck = await SendAsync(LiveCaller.RecheckPath + "?token=elsewhere", cookie);
+        using var client = _web!.GetTestClient();
+        using var opening = new HttpRequestMessage(HttpMethod.Get, "https://web.test/anyone") { Headers = { { "Cookie", cookie }, { "Accept", "text/event-stream" } } };
+        using var stream = await client.SendAsync(opening, Ct);
+        // The web's sign-in goes on as no one, the cookie kept, so a sign-in carrying a guest's merge can start from it.
+        using var signIn = await SendAsync(LeveeSignIn.SignInPath, cookie);
+        using var postedThere = await SendAsync(LeveeSignIn.SignInPath, cookie, method: HttpMethod.Post);
+        down = false;
+        using var back = await SendAsync("/anyone", cookie, htmx: true);
+
+        Assert.Equal("first-access", await held.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, fragment.StatusCode);
+        Assert.False(fragment.Headers.Contains("HX-Redirect"));
+        Assert.Equal(LeveeErrors.SessionUnavailable, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, page.StatusCode);
+        Assert.Contains("href=\"/anyone?tab=2\">Try again</a>", await page.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, recheck.StatusCode);
+        Assert.Equal(0, recheck.Content.Headers.ContentLength);
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, ""), (stream.StatusCode, await stream.Content.ReadAsStringAsync(Ct)));
+        Assert.False(recheck.Headers.Contains(LeveeSignIn.SignInHeader));
+        // The cookie is the session's still: nothing cleared it, and the same cookie refreshes once the provider answers.
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, postedThere.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, signIn.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.All(new[] { fragment, page, recheck, stream, postedThere }, r => Assert.False(r.Headers.Contains("Set-Cookie")));
+        Assert.DoesNotContain(signIn.Headers.TryGetValues("Set-Cookie", out var set) ? set : [], c => c.StartsWith(cookie.Split('=')[0] + "=;", StringComparison.Ordinal));
+        Assert.Equal("next-access", await back.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(2, _ran);
+    }
+
+    [Fact]
+    public async Task A_provider_that_cant_be_asked_past_the_sessions_own_end_ends_it()
     {
         _provider = _ =>
         {
-            _time.Advance(TimeSpan.FromMinutes(2));
+            _time.Advance(TimeSpan.FromDays(15));
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
         };
         await WebAsync();

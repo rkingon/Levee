@@ -1118,8 +1118,11 @@ effect it ran), undoes the decision before anyone else can finish it: no one is 
 be moved, and the guest is as it was, never sent again by the sweep. A refusal answered any later finisher, or one after a
 failure that may pass, leaves it decided: that send can't tell its refusal from one after an earlier send that committed.
 Until a decided merge is finished or undone, a sign-in on the guest's browser (a retry, another tab) signs no one in, the
-page asking to try again, nor does a native app's guest take that browser: the cookie stays the guest's, so a refusal gives
-the guest back to it. One decided longer ago than the dispatcher keeps its answer, an operator's now, no longer holds it.
+page asking to try again, no code is sent there (the one already sent still signs in), nor does a native app's guest or
+another guest's link take that browser: the cookie stays the guest's, so a refusal gives the guest back to it. A handoff,
+a link or a code's send holds the browser's guest's turn from its last check until it's done, so a merge decided after
+the page first looked waits for it. A web's session whose token expires meanwhile is kept, its requests refused
+(`session.unavailable`) until its refresh is answered. One decided longer ago than the dispatcher keeps its answer, an operator's now, no longer holds it.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again, each finisher (the sign-in, the browser's next page, a
@@ -1203,7 +1206,8 @@ decision needs into its operation, `Belongs: attempt.Memberships.Count > 0 || at
   (a web's within `Recheck`); what the access token they hold names lives out its lifetime, as any revocation's does.
   What can be taken away is read from the app's own data each time, as the handler above reads its operators table: the
   provider's claims are as of the sign-in. A decision that can't answer (it failed, or threw) is
-  `temporarily_unavailable` and refuses nothing for good: a web keeps its session on the token it has and asks again.
+  `temporarily_unavailable` and refuses nothing for good: a web keeps its session on the token it has and asks again,
+  and past that token's expiry keeps the session still, refusing the request (`session.unavailable`) until it's answered.
 
 A person is admitted as `SignInAs.Person` or `SignInAs.Staff`, a guest only as `SignInAs.Guest`, and anything else is a
 refusal, the default (`Refused`) included. A member consenting to a third-party client (`attempt.ThirdParty`, its client

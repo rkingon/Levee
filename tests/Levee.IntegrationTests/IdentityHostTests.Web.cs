@@ -66,6 +66,10 @@ public sealed partial class IdentityHostTests
         });
         web.MapGet("/caller", (HttpContext http) => Results.Text(http.User.LeveeCaller()?.ToString() ?? "no one")).RequireAuthorization();
         web.MapGet("/cookie", (HttpContext http) => Results.Text(http.Request.Headers.Cookie.ToString()));
+        // An app's own sign-in, its page challenging whoever isn't a person yet.
+        web.MapGet("/join", (HttpContext http) => http.User.LeveeCaller() == Caller.Person
+            ? Results.LocalRedirect("/caller")
+            : Results.Challenge(new AuthenticationProperties { RedirectUri = "/join" }, [OpenIdConnectDefaults.AuthenticationScheme]));
         web.MapGet("/form", (HttpContext http, IAntiforgery antiforgery) => Results.Text(antiforgery.GetAndStoreTokens(http).RequestToken!));
         // A funnel's first write: the visitor made a guest, and the token this same request forwards, as the scaffold's
         // ForwardCredentials reads it.
@@ -112,6 +116,9 @@ public sealed partial class IdentityHostTests
 
         /// <summary>A redirect the browser answers with rather than follows: another client's code, its own to redeem.</summary>
         public Func<Uri, bool>? Stop { get; set; }
+
+        /// <summary>A cookie the browser holds for <paramref name="site"/>, as another tab's response would have set it.</summary>
+        public void Put(Uri site, string cookie) => ((Cookies)InnerHandler!).Put(site, cookie);
 
         /// <summary>The web's replica the browser's next requests land on, its cookies the same.</summary>
         public WebApplication Web

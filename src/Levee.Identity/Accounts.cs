@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -112,6 +113,19 @@ internal abstract record BrowserGuest
 
     /// <summary>The live guest, if it's one.</summary>
     public IdentityUser? LiveUser => (this as Live)?.User;
+}
+
+/// <summary>
+/// A cookie made ready before it's written (<see cref="Accounts.ReadyHandoffCookieAsync"/>): writing it reads nothing, and its
+/// lifetime counts from the write.
+/// </summary>
+internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, Func<AuthenticationProperties> Properties)
+{
+    public async Task WriteAsync(HttpContext http)
+    {
+        await http.SignInAsync(Scheme, Principal, Properties());
+        http.User = Principal;
+    }
 }
 
 /// <summary>
@@ -406,6 +420,35 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         return (settled ?? await CompleteAsync(decided, guest, ct), decided);
     }
 
+    /// <summary>
+    /// The browser's guest <paramref name="subject"/> held in its turn while what's done for the browser could take it from the
+    /// guest (another guest's cookie written over it, a code that supersedes the one it signs in by), so no merge of it is
+    /// decided until that's done: one decided before, or a turn that didn't come, is <c>Pending</c>, the turn let go, and the
+    /// browser stays the guest's.
+    /// </summary>
+    public async Task<(GuestTurn? Turn, bool Pending)> HoldAsync(string subject, CancellationToken ct)
+    {
+        var turn = await guests.TurnAsync(subject, ct);
+        if (turn is null)
+        {
+            return (null, true);
+        }
+        try
+        {
+            if (await turn.FindAsync(ct) is { Live: true, Member: not null })
+            {
+                await turn.DisposeAsync();
+                return (null, true);
+            }
+            return (turn, false);
+        }
+        catch
+        {
+            await turn.DisposeAsync();
+            throw;
+        }
+    }
+
     /// <summary>A promotion decided and not finished (a stop between its steps), finished: the sweep's, and a web's merge's.</summary>
     public Task<Finished> ResumeAsync(GuestRow decided, IdentityUser guest, CancellationToken ct) => FinishAsync(decided, guest, ct);
 
@@ -697,6 +740,30 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     private async Task<string> CookieAsync(HttpContext http, IdentityUser user, string method, TimeSpan? lifetime = null, string? login = null,
         bool until = false, string? session = null)
     {
+        var properties = Properties(method, lifetime, login, until, session);
+        await signIn.SignInAsync(user, properties, method);
+        return properties.Items[SignInId]!;
+    }
+
+    /// <summary>
+    /// A native app's guest's cookie (<see cref="HandoffCookieAsync"/>), made ready to write: its principal read from the store
+    /// now, so writing it in a guest's turn takes no connection.
+    /// </summary>
+    public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) => ReadyAsync(guest, () => Properties(GuestMethod, HandoffWindow, until: true));
+
+    /// <summary>A guest's cookie (<see cref="GuestCookieAsync"/>), made ready to write as <see cref="ReadyHandoffCookieAsync"/> is.</summary>
+    public Task<ReadyCookie> ReadyGuestCookieAsync(IdentityUser guest, TimeSpan lifetime) => ReadyAsync(guest, () => Properties(GuestMethod, lifetime));
+
+    // The principal SignInManager would write, so a cookie made ready reads as one it signed in.
+    private async Task<ReadyCookie> ReadyAsync(IdentityUser user, Func<AuthenticationProperties> properties)
+    {
+        var principal = await signIn.CreateUserPrincipalAsync(user);
+        principal.Identities.First().AddClaim(new Claim(ClaimTypes.AuthenticationMethod, GuestMethod));
+        return new(signIn.AuthenticationScheme, principal, properties);
+    }
+
+    private AuthenticationProperties Properties(string method, TimeSpan? lifetime = null, string? login = null, bool until = false, string? session = null)
+    {
         var properties = new AuthenticationProperties { IsPersistent = true, ExpiresUtc = time.GetUtcNow() + lifetime };
         if (until && properties.ExpiresUtc is { } deadline)
         {
@@ -710,8 +777,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             properties.Items[SignInEvidence.Login] = login;
         }
-        await signIn.SignInAsync(user, properties, method);
-        return id;
+        return properties;
     }
 
     /// <summary>The address a proof names (<c>email:ada@example.com</c>, <c>sms:+15550100</c>), or null for a credential's.</summary>

@@ -18,6 +18,11 @@ bump: patch
   the app refusing it, can still be finished by an earlier replica's retry the app no longer refuses.
 - **A guest's refresh while its merge is decided and not finished answers `temporarily_unavailable`,** where it answered
   `invalid_grant` and ended the guest's grant: a merge the app refuses leaves the guest's tokens as they were.
+- **A web's session whose access token expired while the provider couldn't refresh it is kept,** where it was ended and its
+  cookie cleared: the provider out of reach, failing, or asking to be asked again (a guest's merge undecided), the request
+  is refused 503 `session.unavailable` (a page of the web's own, htmx the problem, a live page's recheck an empty 503) and
+  the next request asks again, until the session's own end; the web's sign-in path still starts a sign-in. An app that
+  read a 401 there as "sign in again" reads 503 as "try again".
 - **An identity login held under 4 connections is refused at start with guests declared,** as it was with third-party
   clients: sign-in's sweep holds a connection for its run while it takes a guest's turn, as a consent holds one for its
   turn while it takes another. Raise `Postgres:Logins:<identity>:MaxConnections` to 4 or more where a ceiling is set.
@@ -40,8 +45,12 @@ bump: patch
   refusal after a send that failed as one that may have committed leaves the merge decided for the sweep, as before
   ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)). Until it's finished or undone, the guest's
   browser stays the guest's: a sign-in there (a retry, another tab) asks to try again, writing no cookie and making or
-  spending nothing (no account, no code, no provider's answer, no passkey), a native app's handoff waits, and a web's merge for another transfer is
-  unfinished, not gone; so a refusal gives the guest back to whoever held it.
+  spending nothing (no account, no code, no provider's answer, no passkey), a code asked for there is sent none and the
+  one already sent still signs in, a native app's handoff or another guest's link waits, and a web's merge for another
+  transfer is unfinished, not gone; so a refusal gives the guest back to whoever held it. A handoff or a link taken onto a
+  browser holding a guest holds that guest's turn from its last check through the proof spent and the cookie written, as
+  a code asked for does through the code made and its flow, so a merge decided after the page's first check is waited
+  out, never raced: each does what it does in the turn on the turn's own connection.
 - **A guest's promotion runs in the guest's partition as its operation is read back from its wire,** refused before its
   handler where that names another.
 - **Guests merging at once, and the sweep, no longer exhaust the identity login's pool:** a finisher decides and reads the
@@ -51,7 +60,16 @@ bump: patch
   `~/` goes home, `/`, where the external login's confirmation answered 500
   ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
 
+## Levee
+- **`LeveeErrors.SessionUnavailable` (`session.unavailable`, 503):** a web's request refused while its session's expired
+  token couldn't be refreshed, the session kept.
+
 ## Levee.Web
+- **A web's session outlives a refresh the provider can't answer:** past its access token's expiry the request is refused
+  (`session.unavailable`) and the cookie kept, never cleared, so a guest, whose cookie is its only credential, goes on
+  once its merge is refused, and a person once the provider is back; the web's sign-in path (its GET) goes on as no
+  one, so a sign-in carrying a guest's merge still to be answered starts from it, and the refusing page offers it; one
+  that comes back to another guest's session kept so writes nothing over it.
 - **A web's guest whose merge the app refuses is kept:** the provider answers `guest_refused`, and the web writes no
   cookie and answers its refused sign-in's page (400), the guest's session as it was.
 - **Development's sign-in (`MapLeveeDevelopmentSignIn`) holds its return address as every sign-in does:** one with a control

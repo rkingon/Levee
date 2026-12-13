@@ -12,3 +12,4 @@ Levee.CredentialLeads.RegisteredClients.init -> void
 Levee.CredentialLeads.ThirdPartyClients.get -> Levee.CredentialLead?
 Levee.CredentialLeads.ThirdPartyClients.init -> void
 Levee.LeveeOptions.CredentialLeads(Levee.CredentialLeads! leads) -> Levee.LeveeOptions!
+const Levee.LeveeErrors.SessionUnavailable = "session.unavailable" -> string!

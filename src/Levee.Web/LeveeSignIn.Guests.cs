@@ -253,6 +253,14 @@ internal static partial class GuestMerge
     /// <summary>A sign-in carrying a guest, answered by <see cref="Until"/> at the latest, however often it's tried again.</summary>
     private sealed record Reference(string Guest, string Session, string Transfer, DateTimeOffset Until);
 
+    /// <summary>
+    /// Whether a sign-in carrying the browser's guest is still to be answered: its reference kept, which its next try carries,
+    /// and the cookie as the browser sent it still that guest's session.
+    /// </summary>
+    public static bool Outstanding(HttpContext http) =>
+        Read(http) is { } kept && Held(http) is { } held && MadeByTheWeb(held.Properties)
+        && held.Principal.FindFirst(LeveeClaims.Subject)?.Value == kept.Guest && held.Principal.FindFirst(LeveeClaims.SessionId)?.Value == kept.Session;
+
     public static bool MadeByTheWeb(AuthenticationProperties? session) => session?.Items.ContainsKey(MadeHere) == true;
 
     public static async Task<bool> MadeByTheWebAsync(HttpContext http) =>
@@ -331,8 +339,11 @@ internal static partial class GuestMerge
         var session = await http.AuthenticateAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         var same = session is { Succeeded: true, Principal: { } principal }
             && principal.FindFirst(LeveeClaims.Subject)?.Value == guest && principal.FindFirst(LeveeClaims.SessionId)?.Value == sid;
+        // A session kept though it couldn't be refreshed just now is read as the browser sent it: another guest's is kept too.
+        var other = !session.Succeeded && Held(http) is { } held && MadeByTheWeb(held.Properties)
+            && (held.Principal.FindFirst(LeveeClaims.Subject)?.Value != guest || held.Principal.FindFirst(LeveeClaims.SessionId)?.Value != sid);
         // The browser's session changed under the sign-in (another tab's guest, a sign-out): it stays, and this sign-in writes nothing.
-        if (kept?.Transfer != transfer || session.Succeeded && !same)
+        if (kept?.Transfer != transfer || session.Succeeded && !same || other)
         {
             LogChanged(log, guest);
             return await RefuseAsync(context, refused: true, revoke: true);
