@@ -41,6 +41,7 @@ public sealed class DevTraceTests
         Assert.Equal(("probe.remember", DevCallKind.Operation, "app"), (trace.Operation, trace.Kind, trace.Entry));
         Assert.Equal(new DevPrincipal("ada", DevPrincipalKind.Member, "acme"), trace.Principal);
         Assert.Null(trace.LinkedCallId);
+        Assert.Null(trace.ParentCallId);
         var steps = trace.Steps.Select(s => s.Name).ToList();
         Assert.Equal([DevStepName.Scope, DevStepName.Authorize, DevStepName.Handler], steps.Take(3));
         Assert.Equal(DevStepName.Commit, steps[^1]);
@@ -115,6 +116,9 @@ public sealed class DevTraceTests
         var outer = Assert.Single(traces, t => t.Operation == "probe.dev_outer");
         var inner = Assert.Single(traces, t => t.Operation == "probe.echo");
         Assert.NotEqual(outer.CallId, inner.CallId);
+        Assert.Equal(outer.CallId, inner.ParentCallId);
+        Assert.Null(outer.ParentCallId);
+        Assert.Null(inner.LinkedCallId);
         Assert.Equal(("operation", DevCallKind.Query), (inner.Entry, inner.Kind));
         var statement = Assert.Single(outer.Sql);
         Assert.Equal(("select ?, ?", 3), (statement.Text, statement.Rows));

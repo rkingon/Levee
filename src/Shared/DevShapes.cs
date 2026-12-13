@@ -156,6 +156,9 @@ internal sealed record DevTrace(
     [JsonRequired]
     [JsonPropertyOrder(-1)]
     public int V { get; init; } = DevShapes.Version;
+
+    /// <summary>The call this one was dispatched from (a handler's or a process step's send): its caller, unlike <c>LinkedCallId</c>'s enqueuer.</summary>
+    public string? ParentCallId { get; init; }
 }
 
 internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope);

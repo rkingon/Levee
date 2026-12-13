@@ -45,6 +45,8 @@ internal sealed class DevCapture
         StartedAt = at;
         TraceId = traceId;
         SpanId = spanId;
+        // A job's attempt and the call it dispatches share an id: that's one call, not a caller and its child.
+        ParentCallId = Ambient.Value is { _ended: false } outer && outer.CallId != CallId ? outer.CallId : null;
     }
 
     /// <summary>Whether any dev sink lives in this process: the cheap gate before anything is read or timed for a capture.</summary>
@@ -118,6 +120,9 @@ internal sealed class DevCapture
 
     /// <summary>The call that enqueued this one, for a job's attempt (or a process's): linked to, never a child of.</summary>
     public string? LinkedCallId { get; set; }
+
+    /// <summary>The call running where this one was dispatched from, if any.</summary>
+    public string? ParentCallId { get; }
 
     public string Operation { get; }
 
@@ -277,7 +282,7 @@ internal sealed class DevCapture
                 enqueued = [.. _enqueued];
             }
             _sink.Offer(new DevTrace(CallId, TraceId, SpanId, LinkedCallId, Operation, Kind, Entry, _principal, StartedAt, elapsed.TotalMilliseconds,
-                steps, sql, enqueued, outcome()));
+                steps, sql, enqueued, outcome()) { ParentCallId = ParentCallId });
         }
         catch (Exception)
         {
