@@ -2581,7 +2581,9 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 `levee new` writes both from the app's name (`acme_`, `acmec_`, `acmek_`), and `dotnet levee dev` writes the leads an app
 declares where neither its migrations nor its Tool do; `dotnet levee db leads` prints the owner's SQL that writes them.
 Both read the composition's declaration alone (written in the call or in the property it names, each lead a plain
-literal), never a migration's, and write nothing where they can't read it whole.
+literal, in the lambda `AddLeveeOperations` is passed), never a migration's, and write nothing where they can't read it
+whole, nor where it's declared on a condition (`if (builder.Environment.IsDevelopment())`, `#if`, an earlier `return`): the
+database holds one set of leads, the same however the Host runs.
 
 - **What carries it:** an API key is `<keys' lead><public id>_<secret>`; a registered client's id is `<clients' lead><public id>`
   and its secret `<clients' lead><secret>`; a client a third party registers at `connect/register` is `<third parties' lead><id>`.

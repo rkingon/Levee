@@ -8,14 +8,17 @@ namespace Levee.Cli;
 /// property or field initialized so, each lead a plain literal. Only a call on the options is the composition's:
 /// <c>LeveeSchema.CredentialLeads(...)</c> is a migration's or a Tool's, which may be one the app has since moved off. Null where
 /// the composition declares none, two that differ, or one dev can't read whole (a lead that isn't a plain literal, a name no one
-/// initializer declares, anything besides the kinds, a declaration under <c>#if</c>), whose leads it would write wrong.
+/// initializer declares, anything besides the kinds), whose leads it would write wrong; and conditional where one is declared
+/// under a condition (<c>#if</c>, a branch, a loop, <c>?</c>, <c>&amp;&amp;</c>, a <c>try</c> with a <c>catch</c>, an earlier
+/// <c>return</c>), whose leads depend on how the Host runs. A method registering them that's called under one is past what it
+/// reads.
 /// </summary>
 internal static class ComposedLeads
 {
     private static readonly string[] Kinds =
         [nameof(CredentialLeads.RegisteredClients), nameof(CredentialLeads.ThirdPartyClients), nameof(CredentialLeads.ApiKeys)];
 
-    public static CredentialLeads? Read(IEnumerable<string> sources)
+    public static (CredentialLeads? Leads, bool Conditional) Read(IEnumerable<string> sources)
     {
         var declared = new List<Dictionary<string, List<string>>>();
         var named = new List<(string? Type, string Name, bool Qualified)>();
@@ -24,10 +27,14 @@ internal static class ComposedLeads
         var members = new List<(string? Type, string Name, Dictionary<string, List<string>>? Kinds)>();
         // Names a local or a lambda's parameter takes somewhere, which may be what a call passes rather than a member.
         var shadowed = new HashSet<string>(StringComparer.Ordinal);
+        // Names given a value besides their declaration's, by the type or instance they're written on (the enclosing type's where
+        // none is named), which may be what a call passes by then.
+        var assigned = new HashSet<(string? Type, string Name)>();
         foreach (var source in sources)
         {
             var tokens = Tokens(source).ToList();
             var conditional = Conditional(tokens);
+            var pairs = Pairs(tokens);
             // The types the token is inside, innermost last, each with the brace depth its body opened at.
             var types = new Stack<(string Name, int Depth)>();
             string? declaring = null;
@@ -66,6 +73,10 @@ internal static class ComposedLeads
                 {
                     shadowed.Add(tokens[i].Text);
                 }
+                if (Assigned(tokens, pairs, i))
+                {
+                    assigned.Add((i >= 2 && tokens[i - 1].Text == "." && tokens[i - 2] is (Token.Name, var on and not "this") ? on : type, tokens[i].Text));
+                }
                 if (Member(tokens, i) is { } member)
                 {
                     members.Add((type, member.Name, conditional[i] ? null : member.Kinds));
@@ -75,9 +86,12 @@ internal static class ComposedLeads
                 {
                     continue;
                 }
-                if (conditional[i])
+                switch (conditional[i] ? Reached.Conditional : Reach(tokens, pairs, i))
                 {
-                    return null;
+                    case Reached.Conditional:
+                        return (null, true);
+                    case Reached.Elsewhere:
+                        return (null, false);
                 }
                 if (Initializer(tokens, i + 2) is ({ } inline, var end) && end < tokens.Count && tokens[end].Text == ")")
                 {
@@ -89,29 +103,34 @@ internal static class ComposedLeads
                 }
                 else
                 {
-                    return null;
+                    return (null, false);
                 }
             }
         }
+        // A write on another type declaring a member of the name is that member's; one on an instance, or a type dev doesn't see
+        // declare it, may be this one's.
+        bool Reassigned(string? type, string name) =>
+            assigned.Any(a => a.Name == name && (a.Type == type || !members.Any(m => m.Type == a.Type && m.Name == name)));
         foreach (var (type, name, qualified) in named)
         {
-            if ((!qualified && shadowed.Contains(name)) || members.Where(m => m.Name == name && m.Type == type).ToList() is not [{ Kinds: { } kinds }])
+            if ((!qualified && shadowed.Contains(name)) || Reassigned(type, name)
+                || members.Where(m => m.Name == name && m.Type == type).ToList() is not [{ Kinds: { } kinds }])
             {
-                return null;
+                return (null, false);
             }
             declared.Add(kinds);
         }
         if (declared.DistinctBy(Canonical, StringComparer.Ordinal).ToList() is not [var only])
         {
-            return null;
+            return (null, false);
         }
         CredentialLead? Of(string kind) => only.GetValueOrDefault(kind) is [var current, .. var retired] ? new CredentialLead(current, retired) : null;
-        return new CredentialLeads
+        return (new CredentialLeads
         {
             RegisteredClients = Of(nameof(CredentialLeads.RegisteredClients)),
             ThirdPartyClients = Of(nameof(CredentialLeads.ThirdPartyClients)),
             ApiKeys = Of(nameof(CredentialLeads.ApiKeys)),
-        };
+        }, false);
     }
 
     private static string Canonical(Dictionary<string, List<string>> kinds) =>
@@ -128,6 +147,300 @@ internal static class ComposedLeads
             inside[i] = depth > 0;
         }
         return inside;
+    }
+
+    private static readonly HashSet<string> Branches = new(StringComparer.Ordinal) { "if", "else", "while", "for", "foreach", "do", "switch", "case", "catch", "when" };
+
+    private enum Reached
+    {
+        /// <summary>Run whenever the app composes: an argument of its <c>AddLeveeOperations</c>, reached on no condition.</summary>
+        Composed,
+        /// <summary>Run on a condition at runtime, so the leads depend on how the Host runs.</summary>
+        Conditional,
+        /// <summary>Not in the registration's own arguments (a callback kept apart, a helper), whose use dev can't follow.</summary>
+        Elsewhere,
+    }
+
+    /// <summary>
+    /// How the call at <paramref name="at"/> is reached, read back from it to the body it's in through what carries it (the call
+    /// it's an argument of, the lambda it's in, the statement those are in, the block that's in): conditional on a branch on the
+    /// way, <c>?</c>, <c>&amp;&amp;</c> or <c>||</c>, or an earlier statement's <c>return</c> in that body; elsewhere unless it's in
+    /// the lambda <c>AddLeveeOperations</c> is passed itself, not one of its own, which runs when something else calls it. A
+    /// sibling argument, an earlier statement and a finished group aren't on the way.
+    /// </summary>
+    private static Reached Reach(List<(Token Kind, string Text)> tokens, int[] pairs, int at)
+    {
+        var body = -1;
+        var registered = false;
+        var lambdas = 0;
+        bool Registers(int open) => tokens[open].Text == "(" && open > 0 && tokens[open - 1] is (Token.Name, "AddLeveeOperations");
+        for (var i = at - 1; i >= 0; i--)
+        {
+            var (kind, text) = tokens[i];
+            if (kind == Token.Name && (Branches.Contains(text) || (text == "default" && i + 1 < tokens.Count && tokens[i + 1].Text == ":")))
+            {
+                return Reached.Conditional;
+            }
+            if (kind != Token.Punctuation)
+            {
+                continue;
+            }
+            if (text == "?" || (text is "&" or "|" && i > 0 && tokens[i - 1].Text == text))
+            {
+                return Reached.Conditional;
+            }
+            if (text == ">" && i > 0 && tokens[i - 1].Text == "=" && !registered && ++lambdas > 1)
+            {
+                return Reached.Elsewhere;
+            }
+            // A generic method's type arguments, whose commas separate no arguments of a call around it.
+            if (text == ">" && i + 1 < tokens.Count && tokens[i + 1].Text == "(" && TypeArguments(tokens, i) is var opened and >= 0)
+            {
+                i = opened;
+                continue;
+            }
+            if (text is ")" or "]" || (text == "}" && pairs[i] >= 0 && Opens(tokens, pairs, pairs[i]) == Block.Expression))
+            {
+                if (pairs[i] < 0)
+                {
+                    return Reached.Elsewhere;
+                }
+                i = pairs[i];
+                continue;
+            }
+            if (text is not ("{" or "(" or ";" or "," or "}"))
+            {
+                continue;
+            }
+            var open = text switch
+            {
+                ";" or "," => Enclosing(pairs, i),
+                "}" => Enclosing(pairs, pairs[i]),
+                _ => i,
+            };
+            if (open < 0)
+            {
+                break;
+            }
+            if (tokens[open].Text == "(" && !registered)
+            {
+                // The lambda is the registration's own argument, not one a call of the app's hands on (or doesn't).
+                if (!Registers(open))
+                {
+                    return Reached.Elsewhere;
+                }
+                registered = true;
+            }
+            if (tokens[open].Text == "{")
+            {
+                var block = Opens(tokens, pairs, open);
+                if (block == Block.Branch)
+                {
+                    return Reached.Conditional;
+                }
+                if (block == Block.Body)
+                {
+                    body = open;
+                    break;
+                }
+            }
+            i = open;
+        }
+        // An exit from a statement before the call's, in the same body, a lambda's or a local function's own skipped.
+        for (var i = body + 1; i < at; i++)
+        {
+            if (tokens[i] is (Token.Punctuation, "{") && pairs[i] > i && pairs[i] < at && Opens(tokens, pairs, i) is Block.Expression or Block.Body)
+            {
+                i = pairs[i];
+            }
+            else if (tokens[i] is (Token.Name, "return" or "goto") && StatementEnd(tokens, pairs, i) < at)
+            {
+                return Reached.Conditional;
+            }
+        }
+        return registered ? Reached.Composed : Reached.Elsewhere;
+    }
+
+    /// <summary>The <c>&lt;</c> opening the type arguments whose <c>&gt;</c> is at <paramref name="at"/>, or -1 where it isn't one.</summary>
+    private static int TypeArguments(List<(Token Kind, string Text)> tokens, int at)
+    {
+        var depth = 0;
+        for (var i = at; i >= 0; i--)
+        {
+            switch (tokens[i])
+            {
+                case (Token.Punctuation, ">"):
+                    depth++;
+                    break;
+                case (Token.Punctuation, "<"):
+                    if (--depth == 0)
+                    {
+                        return i > 0 && tokens[i - 1].Kind == Token.Name ? i : -1;
+                    }
+                    break;
+                case (Token.Name, _):
+                case (Token.Punctuation, "," or "." or "::" or "?" or "[" or "]"):
+                    break;
+                default:
+                    return -1;
+            }
+        }
+        return -1;
+    }
+
+    private static int StatementEnd(List<(Token Kind, string Text)> tokens, int[] pairs, int at)
+    {
+        for (var i = at + 1; i < tokens.Count; i++)
+        {
+            if (pairs[i] > i)
+            {
+                i = pairs[i];
+            }
+            else if (tokens[i] is (Token.Punctuation, ";"))
+            {
+                return i;
+            }
+        }
+        return tokens.Count;
+    }
+
+    /// <summary>
+    /// Whether the name at <paramref name="at"/> is given a value (<c>=</c>, <c>??=</c>, a deconstruction, <c>ref</c> or <c>out</c>)
+    /// other than in its own declaration, whose type is written before it.
+    /// </summary>
+    private static bool Assigned(List<(Token Kind, string Text)> tokens, int[] pairs, int at)
+    {
+        if (tokens[at].Kind != Token.Name || (at > 0 && tokens[at - 1].Text is nameof(CredentialLeads) or "?"))
+        {
+            return false;
+        }
+        var start = at;
+        while (start >= 2 && tokens[start - 1].Text == "." && tokens[start - 2].Kind == Token.Name)
+        {
+            start -= 2;
+        }
+        if (start > 0 && tokens[start - 1] is (Token.Name, "ref" or "out"))
+        {
+            return true;
+        }
+        bool Assigns(int i) => i + 1 < tokens.Count && tokens[i] is (Token.Punctuation, "=") && tokens[i + 1].Text is not ("=" or ">");
+        var next = at + 1;
+        if (next + 1 < tokens.Count && tokens[next].Text == "?" && tokens[next + 1].Text == "?")
+        {
+            next += 2;
+        }
+        if (Assigns(next))
+        {
+            return true;
+        }
+        // (Leads, mode) = ...
+        var open = Enclosing(pairs, at);
+        return next < tokens.Count && tokens[next].Text is "," or ")" && open >= 0 && tokens[open].Text == "(" && Assigns(pairs[open] + 1);
+    }
+
+    private enum Block
+    {
+        /// <summary>A type's, a namespace's, a method's, a local function's or an accessor's: where the reading back stops.</summary>
+        Body,
+        /// <summary>A branch's, a loop's, a case's, a catch's, a switch expression's.</summary>
+        Branch,
+        /// <summary>A block run whenever its statement is: a try's, a finally's, a using's, a bare one.</summary>
+        Statement,
+        /// <summary>Part of an expression: a lambda's body, an initializer.</summary>
+        Expression,
+    }
+
+    /// <summary>What the <c>{</c> at <paramref name="at"/> opens, read from what's before it.</summary>
+    private static Block Opens(List<(Token Kind, string Text)> tokens, int[] pairs, int at)
+    {
+        // A type or a namespace is named between the statement before it and its brace.
+        for (var i = at - 1; i >= 0 && tokens[i].Text is not (";" or "{" or "}"); i--)
+        {
+            if (tokens[i] is (Token.Name, "class" or "record" or "struct" or "interface" or "enum" or "namespace"))
+            {
+                return Block.Body;
+            }
+            if (tokens[i].Text is ")" or "]" && pairs[i] >= 0)
+            {
+                i = pairs[i];
+            }
+        }
+        if (at == 0)
+        {
+            return Block.Statement;
+        }
+        if (tokens[at - 1] is (Token.Punctuation, ")") && pairs[at - 1] > 0)
+        {
+            var head = pairs[at - 1] - 1;
+            return tokens[head] switch
+            {
+                (Token.Name, var name) when Branches.Contains(name) => Block.Branch,
+                (Token.Name, "using" or "lock" or "fixed") => Block.Statement,
+                (Token.Name, "delegate") => Block.Expression,
+                _ when Constructed(tokens, head) => Block.Expression,
+                _ => Block.Body,
+            };
+        }
+        return tokens[at - 1] switch
+        {
+            (Token.Punctuation, ">") when at >= 2 && tokens[at - 2].Text == "=" => Block.Expression,
+            (Token.Name, var name) when Branches.Contains(name) => Block.Branch,
+            // An exception skips the rest of a try with a catch, and composing goes on.
+            (Token.Name, "try") => pairs[at] > 0 && pairs[at] + 1 < tokens.Count && tokens[pairs[at] + 1] is (Token.Name, "catch") ? Block.Branch : Block.Statement,
+            (Token.Name, "finally" or "unsafe" or "checked" or "unchecked") => Block.Statement,
+            (Token.Name, "get" or "set" or "init" or "add" or "remove") => Block.Body,
+            (Token.Name, _) => Constructed(tokens, at - 1) ? Block.Expression : Block.Body,
+            (Token.Punctuation, ";" or "{" or "}") => Block.Statement,
+            (Token.Punctuation, ":") => Block.Branch,
+            _ => Block.Expression,
+        };
+    }
+
+    /// <summary>Whether the type named up to <paramref name="at"/> follows <c>new</c>, so a brace after it is an initializer.</summary>
+    private static bool Constructed(List<(Token Kind, string Text)> tokens, int at)
+    {
+        for (var i = at; i >= 0 && (tokens[i].Kind == Token.Name || tokens[i].Text is "." or "::" or "<" or ">" or ","); i--)
+        {
+            if (tokens[i] is (Token.Name, "new"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static int[] Pairs(List<(Token Kind, string Text)> tokens)
+    {
+        var pairs = Enumerable.Repeat(-1, tokens.Count).ToArray();
+        var open = new Stack<int>();
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (tokens[i] is (Token.Punctuation, "(" or "[" or "{"))
+            {
+                open.Push(i);
+            }
+            else if (tokens[i] is (Token.Punctuation, ")" or "]" or "}") && open.TryPop(out var opened))
+            {
+                (pairs[opened], pairs[i]) = (i, opened);
+            }
+        }
+        return pairs;
+    }
+
+    private static int Enclosing(int[] pairs, int at)
+    {
+        for (var i = at - 1; i >= 0; i--)
+        {
+            if (pairs[i] > at)
+            {
+                return i;
+            }
+            if (pairs[i] >= 0 && pairs[i] < i)
+            {
+                i = pairs[i];
+            }
+        }
+        return -1;
     }
 
     /// <summary>
