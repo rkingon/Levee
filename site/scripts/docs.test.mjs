@@ -99,6 +99,9 @@ test('every guarantee the front page shows links what holds it and a test that p
 		const title = /^\*\*(.+?)\*\*/.exec(g)?.[1] ?? g.slice(0, 40);
 		assert.match(g, /\]\(docs\/[a-z/-]+\.md#/, `${title} links no rule, check or guide section.`);
 		assert.match(g, /\]\(https:\/\/github\.com\/rkingon\/Levee\/blob\/main\/tests\/[^)]+\.cs\)/, `${title} links no test that proves it.`);
+		for (const [, file] of g.matchAll(/\]\(https:\/\/github\.com\/rkingon\/Levee\/blob\/main\/([^)#]+)/g)) {
+			assert.ok(fs.existsSync(path.join(root, file)), `${title} links ${file}, which doesn't exist.`);
+		}
 	}
 });
 

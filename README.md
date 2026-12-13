@@ -42,7 +42,8 @@ refusing the wrong write), and the tests that prove it:
   Levee's writer alone, stamped by the database, append-only even to its owner, `[Secret]` and `[Personal]` values
   redacted; a read is observed, never audited.
   Held by Postgres's grants and [the unit of work](docs/postgres.md#per-operation);
-  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs).
+  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs), [DispatcherTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/DispatcherTests.cs),
+  [RedactionTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/RedactionTests.cs).
 - **A job enqueued in its caller's transaction and run through the pipeline.** A handler enqueues an operation with
   `IJobs`: its row is inserted in the operation's transaction, so it commits or rolls back with the data, and it runs
   later through the same dispatcher, authorized as whoever enqueued it, in the scope they carried.
@@ -51,9 +52,10 @@ refusing the wrong write), and the tests that prove it:
   [LEVEE123](docs/rules.md#levee123-a-jobs-discard-is-an-internal-write-of-its-jobs-scope), [the start's jobs checks](docs/reference/startup-checks.md#jobs);
   [PipelineTests.Jobs](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.Jobs.cs).
   ([What holds it](docs/jobs.md#what-holds-it))
-- **A vendor send safe to repeat.** An adapter reaches a vendor only through a typed client whose every action is safe
-  to send again: idempotent by nature, keyed by the vendor's idempotency key from a send id made where the send is
-  decided, or done once under a marker its rerun reads.
+- **A vendor send safe to repeat.** An adapter reaches a vendor over HTTP only through a typed client whose every action
+  is safe to send again: idempotent by nature, or keyed by the vendor's idempotency key from a send id made where the
+  send is decided. An action the vendor holds to no key, or an effect off HTTP (an email, a printer), is done once,
+  under a marker its rerun reads.
   Held by [LEVEE023](docs/rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client),
   [LEVEE130](docs/rules.md#levee130-a-send-id-is-made-where-the-send-is-decided),
   [LEVEE105](docs/rules.md#levee105-operations-with-effects-declare-their-idempotency), [the send's run-time checks](docs/reference/run-time-checks.md#vendor-calls);
@@ -80,9 +82,11 @@ refusing the wrong write), and the tests that prove it:
   [ModuleModelTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Analyzers.Tests/ModuleModelTests.cs),
   [HostPartTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Analyzers.Tests/HostPartTests.cs).
   ([What holds it](docs/modules.md#what-holds-it))
-- **A Host's health and its measures.** Readiness asks at every probe whether the app's role reaches the database, this
-  replica's queues are being worked, and sign-in's store is in reach, answering 503 so a rollout waits; every
-  operation is a span and a metric tagged only with what the dispatcher decided, never a value the request carried.
+- **A Host's health and its measures.** Readiness asks again at every probe and answers 503, so a rollout waits, while
+  what this replica serves isn't working: a role it connects as that doesn't reach the database, a queue it works that
+  its producers can't, sign-in's store out of reach. Upkeep every replica shares stalling (the queue's leader,
+  sign-in's sweep) is Degraded, for an operator to alert on. Every operation is a span and a metric tagged only with
+  what the dispatcher decided, never a value the request carried.
   Held by [HostHealthTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/HostHealthTests.cs),
   [TelemetryTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/TelemetryTests.cs), [MeasureTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/MeasureTests.cs).
   ([A Host's health](docs/deploying.md#a-hosts-health), [what holds telemetry](docs/telemetry.md#what-holds-it))
