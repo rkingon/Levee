@@ -85,8 +85,8 @@ public interface ISignOnDomains : IRepository<SignOnDomain>
     /// <summary>The tenant's own claim on <paramref name="name"/>, or null.</summary>
     Task<SignOnDomain?> FindAsync(string name, CancellationToken ct);
 
-    /// <summary>Writes <paramref name="domain"/>'s verification now: false where another tenant's claim on it is verified.</summary>
-    Task<bool> KeepVerifiedAsync(SignOnDomain domain, CancellationToken ct);
+    /// <summary>Writes a claim's verification now: false where another tenant's claim on that domain is verified.</summary>
+    Task<bool> KeepVerifiedAsync(CancellationToken ct);
 }
 
 /// <summary>Whether a domain's DNS publishes a claim's proof: a TXT record at the domain.</summary>
@@ -241,7 +241,7 @@ internal sealed class VerifySignOnDomainHandler(ISignOnDomains domains, IDomainP
             }
             claim.Verify();
             // Another tenant's verified claim is a row this tenant can't read, so the index answers, as the claim is written.
-            if (!await domains.KeepVerifiedAsync(claim, ct))
+            if (!await domains.KeepVerifiedAsync(ct))
             {
                 return Error.Conflict("sign_on.domain_taken", "That domain is already verified.");
             }

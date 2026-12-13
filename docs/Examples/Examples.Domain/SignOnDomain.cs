@@ -3,7 +3,6 @@ using Levee;
 
 namespace Examples.Domain;
 
-// begin-snippet: sign-on-domain-root
 // A domain a tenant claims for its provider, and verifies by publishing the claim's proof in the domain's DNS. Many tenants
 // may claim one domain; one verifies it, which routes its addresses to that tenant's provider and has it vouch for them.
 public sealed class SignOnDomain : IAggregateRoot
@@ -53,4 +52,3 @@ public sealed class SignOnDomain : IAggregateRoot
 
     public void Verify() => Verified = true;
 }
-// end-snippet

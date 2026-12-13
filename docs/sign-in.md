@@ -750,7 +750,7 @@ internal sealed class VerifySignOnDomainHandler(ISignOnDomains domains, IDomainP
             }
             claim.Verify();
             // Another tenant's verified claim is a row this tenant can't read, so the index answers, as the claim is written.
-            if (!await domains.KeepVerifiedAsync(claim, ct))
+            if (!await domains.KeepVerifiedAsync(ct))
             {
                 return Error.Conflict("sign_on.domain_taken", "That domain is already verified.");
             }
@@ -776,7 +776,7 @@ internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDo
     public Task<SignOnDomain?> FindAsync(string name, CancellationToken ct) => db.Set<SignOnDomain>().SingleOrDefaultAsync(d => d.Name == name, ct);
 
     // Written now, so the index judges it here: refused, the operation fails, and nothing it wrote commits.
-    public async Task<bool> KeepVerifiedAsync(SignOnDomain domain, CancellationToken ct)
+    public async Task<bool> KeepVerifiedAsync(CancellationToken ct)
     {
         try
         {

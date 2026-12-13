@@ -55,7 +55,7 @@ internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDo
     public Task<SignOnDomain?> FindAsync(string name, CancellationToken ct) => db.Set<SignOnDomain>().SingleOrDefaultAsync(d => d.Name == name, ct);
 
     // Written now, so the index judges it here: refused, the operation fails, and nothing it wrote commits.
-    public async Task<bool> KeepVerifiedAsync(SignOnDomain domain, CancellationToken ct)
+    public async Task<bool> KeepVerifiedAsync(CancellationToken ct)
     {
         try
         {
