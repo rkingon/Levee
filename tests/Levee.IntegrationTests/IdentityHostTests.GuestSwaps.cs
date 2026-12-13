@@ -181,7 +181,7 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// What a guest's turn does for a swap or a code's send (a link used, a proof spent, a code made) is done on the turn's
+    /// What a guest's turn does for a swap or a code (a link used, a proof spent, a code made or spent, a session ended) is done on the turn's
     /// own connection: with turns holding the identity login's whole pool, each still finishes.
     /// </summary>
     [Fact]
@@ -212,11 +212,17 @@ public sealed partial class IdentityHostTests
 
             var used = await returns.UseAsync(link, turns[0], Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
             var spent = await guests.SpendAsync(proof, "app", Ct, turns[1]).WaitAsync(TimeSpan.FromSeconds(10), Ct);
-            var issued = await codes.IssueAsync(CodeChannel.Email, Address(), CodePurpose.SignIn, null, 10, 10, Ct, turns[2]).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            var address = Address();
+            var issued = await codes.IssueAsync(CodeChannel.Email, address, CodePurpose.SignIn, null, 10, 10, Ct, turns[2]).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            var redeemed = await codes.RedeemAsync(issued!.Challenge, CodeChannel.Email, address, CodePurpose.SignIn, issued.Code.Code, Ct, turns[0])
+                .WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            var ended = await turns[1].EndSessionAsync(Guid.NewGuid().ToString("N"), null, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
             Assert.True(used);
             Assert.True(spent);
             Assert.NotNull(issued);
+            Assert.Equal(Redeemed.Yes, redeemed);
+            Assert.True(ended);
         }
         finally
         {
@@ -331,7 +337,7 @@ public sealed partial class IdentityHostTests
 
         await using (var turn = await guests.TurnAsync(subject, Ct))
         {
-            var decided = (await turn!.DecideAsync(account, "password:" + account, Ct)).Decided!;
+            var decided = (await turn!.DecideAsync(account, "password:" + account, null, Ct)).Decided!;
             using var unsent = await RunOutAsync(clock, SendCodeAsync(http, address, For("web")));
             Assert.Contains("so no code was sent", await TextAsync(unsent), StringComparison.Ordinal);
             Assert.False(WritesFlow(unsent));

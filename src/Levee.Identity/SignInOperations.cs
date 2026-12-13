@@ -68,6 +68,9 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 {
     public static string Key(string guest) => "levee.guest:" + guest;
 
+    /// <summary>Decided longer ago than the dispatcher answers a send again from its first: never sent again, an operator's.</summary>
+    public bool Stranded(GuestRow decided) => decided.DecidedAt is { } at && time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee);
+
     /// <summary>
     /// Whether the guest's work now belongs to its member: sent and committed, or answered so by the replay; refused with nothing
     /// committed for it, known; or neither, so the decision stands.
@@ -79,7 +82,7 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
             return PromotionSent.Unknown;
         }
         // Judged before the promoter is: one withdrawn since leaves nothing to send it with either way.
-        if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
+        if (Stranded(decided))
         {
             LogStranded(log, decided.Subject, member);
             return PromotionSent.Stranded;

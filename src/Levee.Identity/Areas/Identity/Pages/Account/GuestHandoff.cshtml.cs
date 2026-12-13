@@ -68,16 +68,27 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
         var ready = await accounts.ReadyHandoffCookieAsync(guest);
         // The guest this browser holds stays undecided until its cookie is replaced: a merge decided since the check above would
         // otherwise give it back, refused, to a browser holding another. Nothing in the turn takes a connection but the turn's.
-        var (turn, pending) = outgoing is BrowserGuest.Live(var held) ? await accounts.HoldAsync(held.Id, ct) : (null, false);
+        var (turn, pending) = outgoing is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
         await using (turn)
         {
             if (pending)
             {
                 return Unkept();
             }
+            // The proof spent and the outgoing guest's session ended together: one failing leaves the proof for another try.
+            await using var both = turn is null ? null : await turn.Connection.BeginTransactionAsync(ct);
             if (!await guests.SpendAsync(Key!, client!, ct, turn))
             {
                 return Expired();
+            }
+            // Ended before it's replaced: a sign-in still carrying it decides nothing once the browser holds another.
+            if (outgoing is BrowserGuest.Live(_, { } replaced))
+            {
+                await turn!.EndSessionAsync(replaced, ready.Session, ct);
+            }
+            if (both is not null)
+            {
+                await both.CommitAsync(ct);
             }
             await ready.WriteAsync(HttpContext);
         }

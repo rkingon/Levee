@@ -395,7 +395,7 @@ public sealed partial class IdentityHostTests
     private static async Task<GuestRow?> DecidedAsync(GuestStore guests, string subject, string member, string proof)
     {
         await using var turn = await guests.TurnAsync(subject, Ct);
-        return (await turn!.DecideAsync(member, proof, Ct)).Decided;
+        return (await turn!.DecideAsync(member, proof, null, Ct)).Decided;
     }
 
     private static async Task<GuestRow> RowAsync(WebApplication app, string subject)

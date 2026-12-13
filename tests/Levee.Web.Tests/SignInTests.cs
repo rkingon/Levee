@@ -325,21 +325,38 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_token_answered_later_than_its_life_is_never_forwarded()
+    public async Task A_token_answered_later_than_its_life_is_never_forwarded_and_its_refresh_token_is_kept_for_the_next_request()
     {
-        // Issued for a minute, delivered sixty-five seconds after it was asked for.
-        _provider = _ =>
+        // Issued for a minute, delivered sixty-five seconds after it was asked for; the next refresh answered in time.
+        _provider = form =>
         {
-            _time.Advance(TimeSpan.FromSeconds(65));
-            return Task.FromResult(Tokens("late-access", "next-refresh", 60));
+            if (form.Contains("refresh_token=first-refresh", StringComparison.Ordinal))
+            {
+                _time.Advance(TimeSpan.FromSeconds(65));
+                return Task.FromResult(Tokens("late-access", "next-refresh", 60));
+            }
+            return Task.FromResult(form.Contains("refresh_token=next-refresh", StringComparison.Ordinal) ? Tokens("next-access", "last-refresh", 900) : Refused());
         };
         await WebAsync(recheck: TimeSpan.Zero);
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
 
         using var answer = await SendAsync("/anyone", cookie, htmx: true);
+        // The web's sign-in starts nothing on it either: the next request binds its guest as ever.
+        using var signIn = await SendAsync(LeveeSignIn.SignInPath, cookie);
+        var ran = _ran;
+        using var next = await SendAsync("/anyone", Kept(answer));
 
-        Assert.Equal((HttpStatusCode.Unauthorized, 0), (answer.StatusCode, _ran));
+        Assert.Equal((HttpStatusCode.ServiceUnavailable, 0), (answer.StatusCode, ran));
+        Assert.Equal(LeveeErrors.SessionUnavailable, JsonDocument.Parse(await answer.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, signIn.StatusCode);
+        Assert.Equal("next-access", await next.Content.ReadAsStringAsync(Ct));
+        Assert.Contains("refresh_token=next-refresh", _asked[^1], StringComparison.Ordinal);
     }
+
+    /// <summary>The session's cookie as a response wrote it, as the browser would send it next.</summary>
+    private static string Kept(HttpResponseMessage response) =>
+        string.Join("; ", SetCookieHeaderValue.ParseList([.. response.Headers.GetValues("Set-Cookie")])
+            .Where(c => c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Value.Length > 0).Select(c => $"{c.Name}={c.Value}"));
 
     [Fact]
     public async Task A_provider_that_cant_be_asked_holds_the_session_while_its_token_does_and_past_it_refuses_the_request_and_keeps_the_session()

@@ -77,6 +77,7 @@ public static class IdentityEndpoints
         endpoints.MapPost("/" + Token, (Delegate)TokenAsync);
         endpoints.MapPost("/" + GuestProof, (Delegate)GuestProofAsync);
         endpoints.MapPost("/" + GuestMerges.Path, (Delegate)GuestMerges.MergeAsync);
+        endpoints.MapPost("/" + GuestMerges.EndPath, (Delegate)GuestMerges.EndAsync);
         endpoints.MapMethods("/" + EndSession, ["GET", "POST"], (Delegate)EndSessionAsync);
         if (endpoints.ServiceProvider.GetRequiredService<LeveeIdentityOptions>().ThirdParty is { } thirdParty)
         {
@@ -237,7 +238,7 @@ public static class IdentityEndpoints
     private static async Task<IResult> TokenAsync(HttpContext http, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn,
         IOpenIddictApplicationManager applications, IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions,
         IOpenIddictAuthorizationManager authorizations, IOpenIddictTokenManager tokens, LeveeIdentityOptions options, RegisteredClientUnit registered,
-        ClientAdmissions admissions, TokenHolds holds)
+        ClientAdmissions admissions, TokenHolds holds, Accounts accounts)
     {
         var request = http.GetOpenIddictServerRequest() ?? throw new InvalidOperationException("Not an OpenID Connect request.");
         if (request.IsClientCredentialsGrantType())
@@ -267,8 +268,7 @@ public static class IdentityEndpoints
             // merge is decided and not finished may yet be refused it and stay the guest: answered below, never ended.
             if (await holds.RefusedAsync(issued, http.RequestAborted, pendingGuestHolds: true) is not null)
             {
-                await EndAsync(authorizations, tokens, issued, http.RequestAborted);
-                return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }
             // A delegate's token and a third-party client go together, or neither is honored.
             var application = request.ClientId is { } clientId ? await applications.FindByClientIdAsync(clientId, http.RequestAborted) : null;
@@ -321,13 +321,31 @@ public static class IdentityEndpoints
             if (decided.Kind != kind)
             {
                 // Ended for good: a refresh token kept and presented once the app answers otherwise again is no one's.
-                await EndAsync(authorizations, tokens, issued, http.RequestAborted);
-                return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
+                return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);
             }
             // The grant it was admitted by, held above: one a fresh match would pick now isn't the one a revocation of its own ends.
             return await CallerAsync(users, identity.Value, options, user, kind.Value, proof, issued.GetScopes(), StaffUnit.HeldBy(issued));
         }
         return Refused(Errors.UnsupportedGrantType, "The grant type isn't one this server issues tokens for.");
+    }
+
+    /// <summary>
+    /// The grant refused for good, its session revoked; a guest's kept, asked to be asked again, while its merge is decided and
+    /// unresolved, since the app refusing the merge gives the guest back to this grant. A web's guest's session is the web's
+    /// alone, so it's ended in the guest's turn, as a web ending it does; any other guest's is its browser's too, so only waited on.
+    /// </summary>
+    private static async Task<IResult> EndedAsync(Accounts accounts, GuestStore guests, IOpenIddictAuthorizationManager authorizations,
+        IOpenIddictTokenManager tokens, ClaimsPrincipal issued, CancellationToken ct)
+    {
+        if (issued.GetClaim(Claims.Subject) is { } subject && issued.GetClaim(LeveeClaims.Caller) == LeveeClaims.Of(Caller.Guest)
+            && !(await guests.FindAsync(subject, ct) is { Web: not null }
+                ? await accounts.EndSessionAsync(subject, Proof.Of(issued, guest: true).Session, ct) != SessionEnd.Pending
+                : await accounts.UndecidedAsync(subject, ct)))
+        {
+            return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+        }
+        await EndAsync(authorizations, tokens, issued, ct);
+        return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
     }
 
     /// <summary>The session <paramref name="issued"/> keeps going revoked, and every token under it.</summary>
@@ -636,6 +654,11 @@ public static class IdentityEndpoints
             }
             if (matched && session is { Length: > 0 })
             {
+                // A guest whose merge is unresolved stays this browser's: refused, it's the guest's again.
+                if (await http.RequestServices.GetRequiredService<Accounts>().EndSessionAsync(who, session, http.RequestAborted) == SessionEnd.Pending)
+                {
+                    return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+                }
                 await sessions.SignedOutAsync(who, session, http.RequestAborted);
             }
             if (matched && cookie.Principal is not null)

@@ -33,6 +33,25 @@ bump: patch
 - **A guest's password registration an earlier release began, finished by this one:** its code makes the person of the
   proved address alone, the password chosen on the earlier replica not carried over, and signs them in by that code;
   they set a password on `Identity/Account/Password` within ten minutes of it, or after signing in by a code again.
+- **Schema: `identity.levee_ended_sessions` gains `replaced_by`** (the Identity store's migration `SessionReplacements`,
+  applied as its other migrations are): the session that replaced a guest's on its browser.
+- **A guest replaced on a browser ends that browser session of it for every client it reached:** another guest's link or
+  native handoff at the provider, or a web's guest link over the web's own guest. A web that took a provider's guest through
+  that browser session finds it ended at its next refresh, as the browser no longer holds that guest. An ended session's
+  provider cookie is now rejected without being deleted.
+- **A guest's sign-out, or its refresh token's revocation, while its merge is decided and unresolved is refused,** where it
+  ended the session: the provider's sign-out page asks to try again, its end-session endpoint and revocation answer
+  `temporarily_unavailable`, a web's `SignOut` of a guest answers 503 `session.unavailable` with the cookie kept, and so
+  does one whose guest's session the provider can't be asked to end. A refused refresh or a grant the app no longer
+  admits for a guest waits the same way.
+- **A web's refresh answered only after the token it brings has expired keeps the session** (503 `session.unavailable`,
+  the answer's refresh token kept for the next request), where it ended it. The web's sign-in path answers the same there.
+- **A web's merge whose guest's session ended first answers `guest_ended`** (the web's refused page), and a web's sign-in
+  callback asks the provider to end a guest's session (`connect/guest/end`, any confidential web) before writing another's
+  cookie over it: a pending merge, an unreachable provider, or a session another tab signed out first leaves the browser as
+  it is, the failure page offering to try again.
+- **An earlier release's guest registration flow** (0.14's, its guest carried by the flow alone) is held by the guest's turn
+  as a cookie's guest is, but not tied to a session: a resend to its address carries it on.
 
 ## Levee.Identity
 - **A guest kept when its sign-in is refused:** its work moves last, once the account's provisioning has committed,
@@ -59,12 +78,23 @@ bump: patch
 - **A return address held to what the browser reads as this site's:** a control character (a tab, a newline), `/\` or
   `~/` goes home, `/`, where the external login's confirmation answered 500
   ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
+- **A guest's session and its merge are one transition, in the guest's turn:** whatever replaces or discards the browser's
+  guest (a handoff, a link, a sign-out, a revocation, a web's link or sign-out through `connect/guest/end`) ends its session
+  there first, refused while a merge of it is decided and unresolved, and a merge is decided only while the session that
+  carried it holds. A password's second factor, a sign-up by a code and a code's verification hold the guest's turn through
+  the code they issue or spend, as a code's send does, so a merge decided after the page first looked leaves the code sent
+  before to sign the guest in once it's refused. The password page refuses a guest.
 
 ## Levee
 - **`LeveeErrors.SessionUnavailable` (`session.unavailable`, 503):** a web's request refused while its session's expired
   token couldn't be refreshed, the session kept.
 
 ## Levee.Web
+- **A web never writes over, or signs out, a guest the provider hasn't ended:** its guest link's callback, an unbound
+  sign-in over a guest, and `SignOut` ask the provider to end the guest's session first, in its turn, and write nothing
+  where it's refused (a merge pending, the session signed out in another tab first) or can't be asked; a front-channel
+  sign-out leaves a guest's cookie as it is. A refresh answered late keeps its new refresh token, written as the cookie's
+  handler writes a sign-in (its ticket store too), and refuses that request (`session.unavailable`).
 - **A web's session outlives a refresh the provider can't answer:** past its access token's expiry the request is refused
   (`session.unavailable`) and the cookie kept, never cleared, so a guest, whose cookie is its only credential, goes on
   once its merge is refused, and a person once the provider is back; the web's sign-in path (its GET) goes on as no

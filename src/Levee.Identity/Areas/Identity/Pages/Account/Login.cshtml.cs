@@ -114,14 +114,32 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                     : "This account has no confirmed address to send its second code to. Sign in with a code instead.", guest);
                 return Page();
             }
-            var issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            var stamp = await users.GetSecurityStampAsync(user);
+            // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
+            // check above would otherwise find the code it may yet be given back to superseded.
+            // An earlier release's registration flow this one replaces carries its guest as a cookie would.
+            var (carried, _) = await accounts.CarriedAsync(guest, CodeFlow.Read(HttpContext), ct);
+            var (turn, pending) = carried switch
+            {
+                BrowserGuest.Live live => await accounts.HoldAsync(live, ct),
+                BrowserGuest.Pending => (null, true),
+                _ => (null, false),
+            };
+            IssuedCode? issued;
+            await using (turn)
+            {
+                if (pending)
+                {
+                    return await DoneAsync(SignedIn.Unpromoted, guest);
+                }
+                issued = await codes.IssueAsync(channel, address, CodePurpose.SecondFactor, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                    methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
+                new CodeFlow(channel, address, CodePurpose.SecondFactor, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), user.Id, stamp).Keep(HttpContext);
+            }
             if (issued is not null)
             {
                 await deliveries.SendAsync(channel, issued.Code, ct);
             }
-            new CodeFlow(channel, address, CodePurpose.SecondFactor, issued?.Challenge ?? Guid.NewGuid(), Addresses.Local(ReturnUrl), user.Id,
-                await users.GetSecurityStampAsync(user)).Keep(HttpContext);
             return RedirectToPage("Code");
         }
         return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, Addresses.Local(ReturnUrl), ct, existing: true), guest);

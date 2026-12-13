@@ -21,6 +21,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
 
     private const string NotSent = "What you made couldn't be kept just now, so no code was sent. Try again in a moment.";
 
+    private const string Unspent = "What you made couldn't be kept just now, so you weren't signed in. Enter the code again in a moment.";
+
     private const string Unrouted = "Signing in with this address isn't possible just now. Try again in a few minutes, or sign in another way.";
 
     public CodeFlow? Flow { get; private set; }
@@ -68,7 +70,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         var ct = HttpContext.RequestAborted;
         var kept = CodeFlow.Read(HttpContext);
         // A guest whose promotion is unresolved keeps this browser's flow, and its code, as they are: no code sent, none superseded.
-        var (carried, _) = await GuestAsync(kept, ct);
+        var (carried, _) = await accounts.CarriedAsync(await accounts.GuestAsync(HttpContext, ct), kept, ct);
         if (carried is BrowserGuest.Pending)
         {
             return Unkept(kept);
@@ -83,7 +85,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         // Its guest held undecided until the code and its flow are made: a merge decided since the check above would otherwise find
         // the code it may yet be given back to superseded. Nothing in the turn takes a connection but the turn's.
-        var (turn, pending) = carried is BrowserGuest.Live(var guest) ? await accounts.HoldAsync(guest.Id, ct) : (null, false);
+        var (turn, pending) = carried is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
         IssuedCode? issued;
         await using (turn)
         {
@@ -112,24 +114,6 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         return Page();
     }
 
-    /// <summary>
-    /// The guest a sign-in by this browser's code carries: the browser's own, or, where it has none, the one an earlier release's
-    /// password registration left <paramref name="flow"/> naming (<c>Earlier</c>). That registration set the password on the
-    /// guest itself, which ended its cookie: the flow, which only this browser holds, still names the guest, and isn't a
-    /// registration of its own.
-    /// </summary>
-    private async Task<(BrowserGuest Guest, IdentityUser? Earlier)> GuestAsync(CodeFlow? flow, CancellationToken ct)
-    {
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        // Read before its row, so a promotion that lands in between leaves a cookie made from it with a stamp that's no longer the account's.
-        if (guest is BrowserGuest.None && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
-            && await guests.FindAsync(registrant, ct) is { Live: true } row && await accounts.GuestAsync(earlier, row, ct) is var carried and not BrowserGuest.None)
-        {
-            return (carried, earlier);
-        }
-        return (guest, null);
-    }
-
     public async Task<IActionResult> OnPostVerifyAsync()
     {
         if (!methods.Codes)
@@ -142,7 +126,13 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         var ct = HttpContext.RequestAborted;
-        var (guest, earlier) = await GuestAsync(flow, ct);
+        var (guest, earlier) = await accounts.CarriedAsync(await accounts.GuestAsync(HttpContext, ct), flow, ct);
+        // Before the code is redeemed, so it still signs in once the guest's promotion is resolved.
+        if (guest is BrowserGuest.Pending)
+        {
+            Error = Unspent;
+            return Page();
+        }
         if (earlier is not null)
         {
             // Where no one's signed in, the browser is the guest's again for this sign-in, as a native app's handoff is, so one
@@ -152,12 +142,6 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             {
                 await accounts.HandoffCookieAsync(HttpContext, earlier);
             }
-        }
-        // Before the code is redeemed, so it still signs in once the guest's promotion is resolved.
-        if (guest is BrowserGuest.Pending)
-        {
-            Error = "What you made couldn't be kept just now, so you weren't signed in. Enter the code again in a moment.";
-            return Page();
         }
         var registering = flow.Purpose == CodePurpose.SignIn && flow.Pending != guest.LiveUser?.Id ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
@@ -203,7 +187,20 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             Error = NoCode;
             return Page();
         }
-        switch (await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct))
+        // Its guest held undecided while the code is spent: a merge decided since the check above would otherwise leave the browser
+        // with neither the code nor, once the app refused that merge, a way to sign the guest in by it.
+        var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
+        Redeemed redeemed;
+        await using (turn)
+        {
+            if (pending)
+            {
+                Error = Unspent;
+                return Page();
+            }
+            redeemed = await codes.RedeemAsync(flow.Challenge, flow.Channel, flow.Address, flow.Purpose, code, ct, turn);
+        }
+        switch (redeemed)
         {
             case Redeemed.Wrong:
                 // A wrong code for an account counts towards its lockout, as a wrong password does.

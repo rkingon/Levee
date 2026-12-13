@@ -83,13 +83,32 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         if (channel is { } send)
         {
-            var issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
-                methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct);
+            // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
+            // check above would otherwise find the code it may yet be given back to superseded.
+            // An earlier release's registration flow this one replaces carries its guest as a cookie would.
+            var (carried, _) = await accounts.CarriedAsync(guest, CodeFlow.Read(HttpContext), ct);
+            var (turn, pending) = carried switch
+            {
+                BrowserGuest.Live live => await accounts.HoldAsync(live, ct),
+                BrowserGuest.Pending => (null, true),
+                _ => (null, false),
+            };
+            IssuedCode? issued;
+            await using (turn)
+            {
+                if (pending)
+                {
+                    await registrations.DiscardAsync(user.Id, ct);
+                    return Done(SignedIn.Unpromoted);
+                }
+                issued = await codes.IssueAsync(send, address!, CodePurpose.SignIn, HttpContext.Connection.RemoteIpAddress?.ToString(),
+                    methods.CodesPerAddressPerHour, methods.CodesPerClientPerHour, ct, turn);
+                new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
+            }
             if (issued is not null)
             {
                 await deliveries.SendAsync(send, issued.Code, ct);
             }
-            new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
             return RedirectToPage("Code");
         }
         return Done(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ReturnUrl, ct));

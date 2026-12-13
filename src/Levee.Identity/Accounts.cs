@@ -94,6 +94,28 @@ internal enum Finished
     /// no send that could still undo it is in flight: an operator's to finish.
     /// </summary>
     Stranded,
+
+    /// <summary>
+    /// The guest's session the attempt carried it by ended first (another guest replaced it there, or it signed out): nothing
+    /// decided, the guest as it was.
+    /// </summary>
+    Ended,
+}
+
+/// <summary>What ending a session came to (<see cref="Accounts.EndSessionAsync"/>).</summary>
+internal enum SessionEnd
+{
+    /// <summary>Ended now, or by this same replacement before.</summary>
+    Ended,
+
+    /// <summary>Nothing ended: the guest's merge is decided and unresolved, and a refusal gives the guest back to this session.</summary>
+    Pending,
+
+    /// <summary>
+    /// Ended outright before (a sign-out) where a replacement asks: nothing is written, since the browser may hold another's
+    /// session since.
+    /// </summary>
+    Over,
 }
 
 /// <summary>The guest a browser's cookie names, as a sign-in reads it before signing anyone in (<see cref="Accounts.GuestAsync(HttpContext, CancellationToken)"/>).</summary>
@@ -102,8 +124,11 @@ internal abstract record BrowserGuest
     /// <summary>No guest the sign-in carries: none, a web's, or one whose promotion has ended without it.</summary>
     public sealed record None : BrowserGuest;
 
-    /// <summary>A live guest, undecided: merged into whoever signs in.</summary>
-    public sealed record Live(IdentityUser User) : BrowserGuest;
+    /// <summary>
+    /// A live guest, undecided: merged into whoever signs in, while <paramref name="Session"/>, the cookie's sign-in that carries
+    /// it, holds. Null for one no cookie carries (an earlier release's registration flow names it).
+    /// </summary>
+    public sealed record Live(IdentityUser User, string? Session) : BrowserGuest;
 
     /// <summary>
     /// A guest whose promotion is decided and unresolved (another finisher's send in flight, or one that may have committed):
@@ -119,7 +144,7 @@ internal abstract record BrowserGuest
 /// A cookie made ready before it's written (<see cref="Accounts.ReadyHandoffCookieAsync"/>): writing it reads nothing, and its
 /// lifetime counts from the write.
 /// </summary>
-internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, Func<AuthenticationProperties> Properties)
+internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, string Session, Func<AuthenticationProperties> Properties)
 {
     public async Task WriteAsync(HttpContext http)
     {
@@ -135,7 +160,8 @@ internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, Fun
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions,
+    SessionEnds sessions)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -163,11 +189,14 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return new BrowserGuest.None();
         }
-        return await GuestAsync(user, row, ct);
+        return await GuestAsync(user, row, ct, cookie.Properties?.Items.TryGetValue(SignInId, out var session) == true && session is { Length: > 0 } ? session : null);
     }
 
-    /// <summary>The guest <paramref name="row"/> keeps, as a browser holding <paramref name="user"/> carries it into a sign-in.</summary>
-    public async Task<BrowserGuest> GuestAsync(IdentityUser user, GuestRow row, CancellationToken ct)
+    /// <summary>
+    /// The guest <paramref name="row"/> keeps, as a browser holding <paramref name="user"/> carries it into a sign-in by
+    /// <paramref name="session"/>.
+    /// </summary>
+    public async Task<BrowserGuest> GuestAsync(IdentityUser user, GuestRow row, CancellationToken ct, string? session = null)
     {
         if (row is { Live: true, Member: not null })
         {
@@ -175,12 +204,29 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             // still this browser's; one still unresolved keeps the browser the guest's until it is.
             return await FinishAsync(row, user, ct) switch
             {
-                Finished.Refused => new BrowserGuest.Live(user),
+                Finished.Refused => new BrowserGuest.Live(user, session),
                 Finished.Unfinished => new BrowserGuest.Pending(),
                 _ => new BrowserGuest.None(),
             };
         }
-        return row.Live ? new BrowserGuest.Live(user) : new BrowserGuest.None();
+        return row.Live ? new BrowserGuest.Live(user, session) : new BrowserGuest.None();
+    }
+
+    /// <summary>
+    /// The guest a sign-in by this browser carries: its cookie's (<paramref name="guest"/>), or, where it has none, the one an
+    /// earlier release's password registration left <paramref name="flow"/> naming (<c>Earlier</c>). That registration set the
+    /// password on the guest itself, which ended its cookie: the flow, which only this browser holds, still names the guest,
+    /// and isn't a registration of its own. No session carries it.
+    /// </summary>
+    public async Task<(BrowserGuest Guest, IdentityUser? Earlier)> CarriedAsync(BrowserGuest guest, CodeFlow? flow, CancellationToken ct)
+    {
+        // Read before its row, so a promotion that lands in between leaves a cookie made from it with a stamp that's no longer the account's.
+        if (guest is BrowserGuest.None && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
+            && await guests.FindAsync(registrant, ct) is { Live: true } row && await GuestAsync(earlier, row, ct) is var carried and not BrowserGuest.None)
+        {
+            return (carried, earlier);
+        }
+        return (guest, null);
     }
 
     /// <summary>
@@ -246,7 +292,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var session = Guid.NewGuid().ToString("N");
-        if (guest is BrowserGuest.Live(var live) && live.Id != user.Id)
+        if (guest is BrowserGuest.Live(var live, var carried) && live.Id != user.Id)
         {
             // Asked as the client will ask, before the work moves: once it's the person's, a client refusing them would leave
             // it where this browser can't reach it.
@@ -258,9 +304,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                     return SignedIn.Undecided;
             }
             // One finished already is another attempt's, its work kept: nothing to finish again, and this sign-in goes on without it.
-            switch (await MergeAsync(live, user.Id, proof, ct))
+            switch (await MergeAsync(live, user.Id, proof, carried, ct))
             {
-                case (_, null) or (Finished.Unfinished or Finished.Stranded, _):
+                case (_, null) or (Finished.Unfinished or Finished.Stranded or Finished.Ended, _):
                     return SignedIn.Unpromoted;
                 case (Finished.Refused, _):
                     return SignedIn.Unmerged;
@@ -392,11 +438,12 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Decides <paramref name="guest"/>'s merge into <paramref name="member"/> on <paramref name="proof"/> and finishes it, in the
-    /// guest's turn. The attempt that makes the decision sends it first, so it alone can undo it once the app refused it with
+    /// guest's turn, while <paramref name="session"/>, the guest's session the attempt carried it by, holds (<see cref="Finished.Ended"/>
+    /// otherwise). The attempt that makes the decision sends it first, so it alone can undo it once the app refused it with
     /// nothing committed; a finisher after can't tell its send's refusal from one after an earlier send that committed. Answers
     /// the decision as it now is (another attempt's, perhaps), null where none could be made, or its turn didn't come.
     /// </summary>
-    public async Task<(Finished Outcome, GuestRow? Decided)> MergeAsync(IdentityUser guest, string member, string proof, CancellationToken ct)
+    public async Task<(Finished Outcome, GuestRow? Decided)> MergeAsync(IdentityUser guest, string member, string proof, string? session, CancellationToken ct)
     {
         GuestRow? decided;
         Finished? settled;
@@ -406,10 +453,10 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             {
                 return (Finished.Unfinished, null);
             }
-            (decided, var here) = await turn.DecideAsync(member, proof, ct);
+            (decided, var here, var ended) = await turn.DecideAsync(member, proof, session, ct);
             if (decided is null)
             {
-                return (Finished.Unfinished, null);
+                return (ended ? Finished.Ended : Finished.Unfinished, null);
             }
             if (!decided.Live)
             {
@@ -421,21 +468,26 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     }
 
     /// <summary>
-    /// The browser's guest <paramref name="subject"/> held in its turn while what's done for the browser could take it from the
-    /// guest (another guest's cookie written over it, a code that supersedes the one it signs in by), so no merge of it is
-    /// decided until that's done: one decided before, or a turn that didn't come, is <c>Pending</c>, the turn let go, and the
-    /// browser stays the guest's.
+    /// The browser's <paramref name="guest"/> held in its turn while what's done for the browser could take it from the guest
+    /// (another guest's cookie written over it, a code that supersedes the one it signs in by), so no merge of it is decided
+    /// until that's done: one decided before, the session it's carried by ended since, or a turn that didn't come, is
+    /// <c>Pending</c>, the turn let go, and nothing is done.
     /// </summary>
-    public async Task<(GuestTurn? Turn, bool Pending)> HoldAsync(string subject, CancellationToken ct)
+    public async Task<(GuestTurn? Turn, bool Pending)> HoldAsync(BrowserGuest.Live guest, CancellationToken ct)
     {
-        var turn = await guests.TurnAsync(subject, ct);
+        // Read first, so a decision whose send holds the turn is refused at once rather than waited on.
+        if (await guests.FindAsync(guest.User.Id, ct) is { Live: true, Member: not null })
+        {
+            return (null, true);
+        }
+        var turn = await guests.TurnAsync(guest.User.Id, ct);
         if (turn is null)
         {
             return (null, true);
         }
         try
         {
-            if (await turn.FindAsync(ct) is { Live: true, Member: not null })
+            if (await turn.FindAsync(ct) is { Live: true, Member: not null } || guest.Session is { } session && await turn.EndedAsync(session, ct))
             {
                 await turn.DisposeAsync();
                 return (null, true);
@@ -447,6 +499,57 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             await turn.DisposeAsync();
             throw;
         }
+    }
+
+    /// <summary>
+    /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached, <paramref name="replacement"/>
+    /// the session replacing it on its browser, if one is: a guest's in its turn, as a page replacing it ends it
+    /// (<see cref="GuestTurn.EndSessionAsync"/>), so a merge it carries is decided before the end or never.
+    /// </summary>
+    public async Task<SessionEnd> EndSessionAsync(string subject, string session, CancellationToken ct, string? replacement = null)
+    {
+        if (await guests.FindAsync(subject, ct) is not { Live: true } row || await users.FindByIdAsync(subject) is not { } guest)
+        {
+            await sessions.EndAsync(subject, session, ct);
+            return SessionEnd.Ended;
+        }
+        await using var turn = await UndecidedAsync(guest, row, ct);
+        if (turn is null)
+        {
+            return SessionEnd.Pending;
+        }
+        return await turn.EndSessionAsync(session, replacement, ct) ? SessionEnd.Ended : SessionEnd.Over;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="subject"/>, a guest, has no merge decided and unresolved just now, read in its turn: what's ended
+    /// of a guest outside a session of its own (a grant the app no longer admits) waits on a merge that could still give it back.
+    /// </summary>
+    public async Task<bool> UndecidedAsync(string subject, CancellationToken ct)
+    {
+        if (await guests.FindAsync(subject, ct) is not { Live: true } row || await users.FindByIdAsync(subject) is not { } guest)
+        {
+            return true;
+        }
+        await using var turn = await UndecidedAsync(guest, row, ct);
+        return turn is not null;
+    }
+
+    // The guest's turn, with no merge of it decided and unresolved (one stranded past every send is an operator's); null otherwise.
+    // A decision found is refused at once, never waited out: one the app then refuses gives the guest back to what asked.
+    private async Task<GuestTurn?> UndecidedAsync(IdentityUser guest, GuestRow row, CancellationToken ct)
+    {
+        if (row is { Member: not null } && !promotions.Stranded(row))
+        {
+            return null;
+        }
+        var turn = await guests.TurnAsync(guest.Id, ct);
+        if (turn is not null && await turn.FindAsync(ct) is { Live: true, Member: not null } decided && !promotions.Stranded(decided))
+        {
+            await turn.DisposeAsync();
+            return null;
+        }
+        return turn;
     }
 
     /// <summary>A promotion decided and not finished (a stop between its steps), finished: the sweep's, and a web's merge's.</summary>
@@ -749,17 +852,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// A native app's guest's cookie (<see cref="HandoffCookieAsync"/>), made ready to write: its principal read from the store
     /// now, so writing it in a guest's turn takes no connection.
     /// </summary>
-    public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) => ReadyAsync(guest, () => Properties(GuestMethod, HandoffWindow, until: true));
+    public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) =>
+        ReadyAsync(guest, session => Properties(GuestMethod, HandoffWindow, until: true, session: session));
 
     /// <summary>A guest's cookie (<see cref="GuestCookieAsync"/>), made ready to write as <see cref="ReadyHandoffCookieAsync"/> is.</summary>
-    public Task<ReadyCookie> ReadyGuestCookieAsync(IdentityUser guest, TimeSpan lifetime) => ReadyAsync(guest, () => Properties(GuestMethod, lifetime));
+    public Task<ReadyCookie> ReadyGuestCookieAsync(IdentityUser guest, TimeSpan lifetime) => ReadyAsync(guest, session => Properties(GuestMethod, lifetime, session: session));
 
     // The principal SignInManager would write, so a cookie made ready reads as one it signed in.
-    private async Task<ReadyCookie> ReadyAsync(IdentityUser user, Func<AuthenticationProperties> properties)
+    private async Task<ReadyCookie> ReadyAsync(IdentityUser user, Func<string, AuthenticationProperties> properties)
     {
         var principal = await signIn.CreateUserPrincipalAsync(user);
         principal.Identities.First().AddClaim(new Claim(ClaimTypes.AuthenticationMethod, GuestMethod));
-        return new(signIn.AuthenticationScheme, principal, properties);
+        var session = Guid.NewGuid().ToString("N");
+        return new(signIn.AuthenticationScheme, principal, session, () => properties(session));
     }
 
     private AuthenticationProperties Properties(string method, TimeSpan? lifetime = null, string? login = null, bool until = false, string? session = null)

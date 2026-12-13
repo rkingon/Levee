@@ -249,14 +249,15 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                         await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
-                    // A sign-in ended for every client (its web revoked it, or it signed out elsewhere) signs no one in here
-                    // either; who it was is kept for this request alone, so the sign-out it's ending in still names it.
+                    // A sign-in ended for every client (its web revoked it, it signed out elsewhere, another guest replaced it
+                    // here) signs no one in here either; who it was is kept for this request alone, so the sign-out it's ending
+                    // in still names it. Its cookie is left, not deleted: this request may have been sent before the cookie that
+                    // replaced it was written, and answered after.
                     if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
                     {
                         EndedCookie.Keep(context.HttpContext, context.Principal, session);
                         context.RejectPrincipal();
-                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
                     await stamp(context);

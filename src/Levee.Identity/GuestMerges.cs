@@ -4,7 +4,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
+using OpenIddict.Server;
 using OpenIddict.Validation;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
@@ -20,6 +24,9 @@ internal static class GuestMerges
 {
     public const string Path = "connect/guest/merge";
 
+    /// <summary>Where a web ends its guest's session before it writes another's over it (<see cref="EndAsync"/>).</summary>
+    public const string EndPath = "connect/guest/end";
+
     /// <summary>How long before the merge the web's challenge may have begun: a sign-in left longer is started again.</summary>
     public static readonly TimeSpan ChallengeLifetime = TimeSpan.FromMinutes(30);
 
@@ -31,35 +38,17 @@ internal static class GuestMerges
         IHostEnvironment environment, TimeProvider time)
     {
         var ct = http.RequestAborted;
-        if (methods.Guest is null)
+        var web = await WebAsync(http, methods, applications, environment, guestGrant: true);
+        if (web.Refused is { } refused)
         {
-            return Results.NotFound();
+            return refused;
         }
-        http.Response.Headers.CacheControl = "no-store";
-        // Credentials in the body: refused unread over a connection anyone between could read, as OpenIddict's own endpoints are.
-        if (!http.Request.IsHttps && !environment.IsDevelopment())
-        {
-            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "This endpoint is reached over https.");
-        }
-        if (!http.Request.HasFormContentType)
-        {
-            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The merge is a form post.");
-        }
-        var form = await http.Request.ReadFormAsync(ct);
-        var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
-        if (client.Length == 0 || secret.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application
-            || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, ct)
-            || !await applications.ValidateClientSecretAsync(application, secret, ct)
-            || !await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant, ct))
-        {
-            return Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests, or its secret is wrong.");
-        }
+        var (form, client) = (web.Form!, web.Client!);
         if (form["transfer"].ToString() is not { Length: >= 16 and <= 64 } transfer || !transfer.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_'))
         {
             return Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The merge names its transfer: 16 to 64 characters of base64url, the challenge's own.");
         }
-        // As OpenIddict makes it from the request: its host's case and default port normalized.
-        var issuer = (options.Issuer ?? new Uri($"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/", UriKind.Absolute)).AbsoluteUri;
+        var issuer = Issuer(http, options);
         var validation = http.RequestServices.GetRequiredService<OpenIddictValidationService>();
         var authorizations = http.RequestServices.GetRequiredService<IOpenIddictAuthorizationManager>();
         var now = time.GetUtcNow();
@@ -103,7 +92,12 @@ internal static class GuestMerges
         if (row.Member is null && guestSubject is not null && row.Live && await users.FindByIdAsync(subject) is { } account)
         {
             // A decision is only ever made with the guest's own credential: a reference retries one, never makes one.
-            var (merged, decided) = await accounts.MergeAsync(account, member, proof, ct);
+            var (merged, decided) = await accounts.MergeAsync(account, member, proof, guestToken!.GetClaim(LeveeClaims.SessionId), ct);
+            if (merged == Finished.Ended)
+            {
+                return Answer(StatusCodes.Status409Conflict, "guest_ended",
+                    "The guest's session ended before its merge was decided (another guest replaced it, or it signed out): nothing was.");
+            }
             if (decided is not null && decided.Member == member && decided.Proof == proof)
             {
                 return merged switch
@@ -161,6 +155,95 @@ internal static class GuestMerges
             _ => Unfinished(),
         };
     }
+
+    /// <summary>
+    /// A web's guest session ended, asked by the web before it writes another guest's over it, or signs it out: in the guest's
+    /// turn, so a merge the session carries is decided before it or never, and refused (<c>guest_pending</c>) while one is
+    /// decided and unresolved, since the app refusing it gives the guest back to this session. The web proves the session by
+    /// the identity token it was issued for it, whose lifetime isn't asked: the session, not the token, is what ends.
+    /// </summary>
+    public static async Task<IResult> EndAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, Accounts accounts,
+        LeveeIdentityOptions options, IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)
+    {
+        var ct = http.RequestAborted;
+        // Any web's: one that took a provider's guest through its browser holds no grant of guests of its own.
+        var web = await WebAsync(http, methods, applications, environment, guestGrant: false);
+        if (web.Refused is { } refused)
+        {
+            return refused;
+        }
+        var (form, client) = (web.Form!, web.Client!);
+        if (await SessionAsync(server.CurrentValue, form[Parameters.IdToken].ToString(), Issuer(http, options), client) is not var (subject, session))
+        {
+            return Answer(StatusCodes.Status400BadRequest, Errors.InvalidGrant, "The identity token doesn't name a guest's session of this web's.");
+        }
+        var replacement = form["replacement"].ToString();
+        return await accounts.EndSessionAsync(subject, session, ct, replacement.Length > 0 ? replacement : null) switch
+        {
+            SessionEnd.Ended => Results.Json(new Dictionary<string, object> { ["ended"] = true }),
+            SessionEnd.Pending => Answer(StatusCodes.Status409Conflict, "guest_pending", "The guest's merge is decided and not finished; try again."),
+            _ => Answer(StatusCodes.Status409Conflict, "guest_ended", "The guest's session ended outright before this replacement: the browser may hold another's since."),
+        };
+    }
+
+    // Signed by this provider for the client, a guest's, naming its session: its lifetime unread.
+    private static async Task<(string Subject, string Session)?> SessionAsync(OpenIddictServerOptions server, string token, string issuer, string client)
+    {
+        if (token.Length == 0)
+        {
+            return null;
+        }
+        var validated = await new JsonWebTokenHandler().ValidateTokenAsync(token, new TokenValidationParameters
+        {
+            ValidIssuers = [issuer, issuer.TrimEnd('/')],
+            ValidAudience = client,
+            IssuerSigningKeys = server.SigningCredentials.Select(c => c.Key),
+            ValidateLifetime = false,
+            ValidateIssuerSigningKey = true,
+        });
+        return validated.IsValid && validated.ClaimsIdentity is { } identity
+            && identity.FindFirst(LeveeClaims.Caller)?.Value == LeveeClaims.Of(Caller.Guest)
+            && identity.FindFirst(Claims.Subject)?.Value is { Length: > 0 } subject && identity.FindFirst(LeveeClaims.SessionId)?.Value is { Length: > 0 } session
+                ? (subject, session)
+                : null;
+    }
+
+    /// <summary>A web's form, its secret holding (and its client registered for the guest grant, where asked), or what refuses it.</summary>
+    private sealed record Web(IFormCollection? Form, string? Client, IResult? Refused);
+
+    private static async Task<Web> WebAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, IHostEnvironment environment,
+        bool guestGrant)
+    {
+        var ct = http.RequestAborted;
+        if (methods.Guest is null)
+        {
+            return new(null, null, Results.NotFound());
+        }
+        http.Response.Headers.CacheControl = "no-store";
+        // Credentials in the body: refused unread over a connection anyone between could read, as OpenIddict's own endpoints are.
+        if (!http.Request.IsHttps && !environment.IsDevelopment())
+        {
+            return new(null, null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "This endpoint is reached over https."));
+        }
+        if (!http.Request.HasFormContentType)
+        {
+            return new(null, null, Answer(StatusCodes.Status400BadRequest, Errors.InvalidRequest, "The request is a form post."));
+        }
+        var form = await http.Request.ReadFormAsync(ct);
+        var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
+        if (client.Length == 0 || secret.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application
+            || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, ct)
+            || !await applications.ValidateClientSecretAsync(application, secret, ct)
+            || guestGrant && !await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant, ct))
+        {
+            return new(null, null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests, or its secret is wrong."));
+        }
+        return new(form, client, null);
+    }
+
+    // As OpenIddict makes it from the request: its host's case and default port normalized.
+    private static string Issuer(HttpContext http, LeveeIdentityOptions options) =>
+        (options.Issuer ?? new Uri($"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}/", UriKind.Absolute)).AbsoluteUri;
 
     /// <summary>
     /// An access token this provider issued to <paramref name="client"/>, as every use holds one (its signature, lifetime and
