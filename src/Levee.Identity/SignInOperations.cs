@@ -74,14 +74,19 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
     /// </summary>
     public async Task<PromotionSent> SendAsync(GuestRow decided, CancellationToken ct)
     {
-        if (methods.Guest is not { } promoter || decided.Member is not { } member || decided.DecidedAt is not { } at)
+        if (decided.Member is not { } member || decided.DecidedAt is not { } at)
         {
             return PromotionSent.Unknown;
         }
+        // Judged before the promoter is: one withdrawn since leaves nothing to send it with either way.
         if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
         {
             LogStranded(log, decided.Subject, member);
             return PromotionSent.Stranded;
+        }
+        if (methods.Guest is not { } promoter)
+        {
+            return PromotionSent.Unknown;
         }
         var operation = promoter.Make(new GuestPromotion(decided.Subject, member));
         if (operation.GetType() != promoter.Operation || ((IScopedOperation)operation).ScopeKey != decided.Subject)

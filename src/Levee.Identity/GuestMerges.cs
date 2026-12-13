@@ -143,11 +143,15 @@ internal static class GuestMerges
         // Another transfer's decision, still live, is answered by how it ends, as the guest's turn finds it: its first send
         // refused gives the guest back, which a web told it was gone would have dropped.
         var resumed = await users.FindByIdAsync(subject) is { } guest ? await accounts.ResumeAsync(row, guest, ct) : Finished.Unfinished;
-        if (ours && resumed == Finished.Done
-            // Another request for this transfer may have finished it meanwhile, its account gone with it.
-            || await guests.FindAsync(subject, ct) is { PromotedAt: not null } finished && finished.Member == member && finished.Proof == proof)
+        // Read again, whatever the turn found: another request may have finished it meanwhile, its account gone with it.
+        var latest = await guests.FindAsync(subject, ct);
+        if (ours && resumed == Finished.Done || latest is { PromotedAt: not null } && latest.Member == member && latest.Proof == proof)
         {
             return Merged();
+        }
+        if (latest is not { Live: true })
+        {
+            return Gone("The guest is gone, or its work went to another sign-in.");
         }
         return resumed switch
         {

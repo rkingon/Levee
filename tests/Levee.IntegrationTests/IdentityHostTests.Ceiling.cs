@@ -228,8 +228,24 @@ public sealed partial class IdentityHostTests
         bool finished;
         try
         {
+            await using (var watcher = new NpgsqlConnection(identity))
+            {
+                await watcher.OpenAsync(Ct);
+                using var waiting = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+                waiting.CancelAfter(TimeSpan.FromSeconds(10));
+                await using var blocked = new NpgsqlCommand(
+                    "select count(*) from pg_stat_activity where $1 = any(pg_blocking_pids(pid)) and query like 'delete from identity.levee_sign_in_codes%'", watcher)
+                {
+                    Parameters = { new() { Value = locker.ProcessID } },
+                };
+                while ((long)(await blocked.ExecuteScalarAsync(waiting.Token))! == 0)
+                {
+                    Assert.False(swept.IsCompleted, "The sweep finished without waiting on the lock.");
+                    await Task.Delay(50, waiting.Token);
+                }
+            }
+            // Time for each sign-in to reach its guest's turn, which it waits for holding no connection to be seen by.
             await Task.Delay(TimeSpan.FromSeconds(2), Ct);
-            Assert.False(swept.IsCompleted, "The sweep finished without waiting on the lock.");
         }
         finally
         {

@@ -95,7 +95,7 @@ internal enum Finished
     Stranded,
 }
 
-/// <summary>The guest a browser's cookie names, as a sign-in reads it before signing anyone in (<see cref="Accounts.GuestAsync"/>).</summary>
+/// <summary>The guest a browser's cookie names, as a sign-in reads it before signing anyone in (<see cref="Accounts.GuestAsync(HttpContext, CancellationToken)"/>).</summary>
 internal abstract record BrowserGuest
 {
     /// <summary>No guest the sign-in carries: none, a web's, or one whose promotion has ended without it.</summary>
@@ -149,6 +149,12 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return new BrowserGuest.None();
         }
+        return await GuestAsync(user, row, ct);
+    }
+
+    /// <summary>The guest <paramref name="row"/> keeps, as a browser holding <paramref name="user"/> carries it into a sign-in.</summary>
+    public async Task<BrowserGuest> GuestAsync(IdentityUser user, GuestRow row, CancellationToken ct)
+    {
         if (row is { Live: true, Member: not null })
         {
             // A promotion decided and not finished: finish it, so nothing is lost. One the app refused leaves the guest undecided,

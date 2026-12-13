@@ -57,6 +57,11 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         ReturnUrl = Addresses.Local(ReturnUrl);
         var ct = HttpContext.RequestAborted;
         var guest = await accounts.GuestAsync(HttpContext, ct);
+        // Before the provider's answer is taken: it's still here for the retry.
+        if (guest is BrowserGuest.Pending)
+        {
+            return Done(SignedIn.Unpromoted);
+        }
         if (await signIn.GetExternalLoginInfoAsync() is not { } info)
         {
             Error = "The sign-in with that provider didn't finish. Try again.";

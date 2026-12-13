@@ -40,7 +40,7 @@ bump: patch
   refusal after a send that failed as one that may have committed leaves the merge decided for the sweep, as before
   ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)). Until it's finished or undone, the guest's
   browser stays the guest's: a sign-in there (a retry, another tab) asks to try again, writing no cookie and making or
-  spending nothing (no account, no code), a native app's handoff waits, and a web's merge for another transfer is
+  spending nothing (no account, no code, no provider's answer, no passkey), a native app's handoff waits, and a web's merge for another transfer is
   unfinished, not gone; so a refusal gives the guest back to whoever held it.
 - **A guest's promotion runs in the guest's partition as its operation is read back from its wire,** refused before its
   handler where that names another.

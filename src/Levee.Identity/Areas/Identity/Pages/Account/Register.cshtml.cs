@@ -64,8 +64,8 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
                 Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
                 return Page();
         }
-        // Read before the account is made: one made for a sign-in that can't go on yet would hold its name against the retry.
-        var guest = channel is null ? await accounts.GuestAsync(HttpContext, ct) : new BrowserGuest.None();
+        // Read before anything is made or sent: an account made for a sign-in that can't go on yet would hold its name against the retry.
+        var guest = await accounts.GuestAsync(HttpContext, ct);
         if (guest is BrowserGuest.Pending)
         {
             return Done(SignedIn.Unpromoted);
@@ -104,6 +104,11 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         if (Name?.Trim() is not { Length: > 0 } name || await users.FindByNameAsync(name) is not null)
         {
             return BadRequest("That username is taken, or empty.");
+        }
+        // Before the authenticator makes a credential the sign-up would then refuse to keep.
+        if (await accounts.GuestAsync(HttpContext, HttpContext.RequestAborted) is BrowserGuest.Pending)
+        {
+            return BadRequest("What you made couldn't be kept just now. Try again in a moment.");
         }
         return Content(await signIn.MakePasskeyCreationOptionsAsync(new PasskeyUserEntity { Id = Guid.NewGuid().ToString(), Name = name, DisplayName = name }),
             "application/json", Encoding.UTF8);

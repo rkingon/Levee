@@ -299,26 +299,31 @@ public sealed partial class IdentityHostTests
         var subject = await SubjectOfAsync(http, guest);
         var stamp = await StampAsync(app, subject);
         using var native = Client(app);
-        var (_, proof) = await ProofAsync(native, Access((await GuestGrantAsync(native)).Body));
+        var nativeGuest = Access((await GuestGrantAsync(native)).Body);
         var handoff = NativeAuthorization();
         var token = await FormTokenAsync(http, "Identity/Account/Login");
         var gate = Outbox.Gated[subject] = new();
         (string, string)[] signIn = [("Name", email), ("Password", password), ("ReturnUrl", For("web"))];
+        string? proof = null;
+
+        // Each waits for the guest's turn the first send holds, until its patience runs out on the clock, moved only while it waits.
+        async Task<HttpResponseMessage> RunOutAsync(Task<HttpResponseMessage> waiting)
+        {
+            while (await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(1), Ct)) != waiting)
+            {
+                clock.Advance(TimeSpan.FromSeconds(31));
+            }
+            return await waiting;
+        }
 
         try
         {
             var first = PostTokenAsync(http, token, "Identity/Account/Login", "Password", signIn);
             await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            var again = PostTokenAsync(http, token, "Identity/Account/Login", "Password", signIn);
-            var handedOff = HandoffAsync(http, handoff, proof!, go: true);
-            // Each waits for the guest's turn the first send holds, until its patience runs out.
-            while (!again.IsCompleted || !handedOff.IsCompleted)
-            {
-                await Task.WhenAny(Task.WhenAll(again, handedOff), Task.Delay(200, Ct));
-                clock.Advance(TimeSpan.FromSeconds(31));
-            }
-            using var retried = await again;
-            using var unhanded = await handedOff;
+            using var retried = await RunOutAsync(PostTokenAsync(http, token, "Identity/Account/Login", "Password", signIn));
+            // Made just before it's handed off, so the clock moved for the retry doesn't age it.
+            (_, proof) = await ProofAsync(native, nativeGuest);
+            using var unhanded = await RunOutAsync(HandoffAsync(http, handoff, proof!, go: true));
             Assert.Contains("couldn't be kept just now", await TextAsync(retried), StringComparison.Ordinal);
             Assert.All(AppCookies(app, retried), s => Assert.Equal(subject, s));
             Assert.Contains("couldn't be kept just now", await TextAsync(unhanded), StringComparison.Ordinal);

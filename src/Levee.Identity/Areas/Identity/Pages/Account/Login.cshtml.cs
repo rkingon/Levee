@@ -165,7 +165,6 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     /// <summary>A sign-in whose guest's work the app refused to move, the guest on the browser kept as it was.</summary>
     public const string Unmerged = "What you made here couldn't be moved to that account, so you weren't signed in.";
 
-    /// <summary>The page for <paramref name="outcome"/>, shown with the <paramref name="guest"/> the sign-in read, never read again.</summary>
     private async Task<IActionResult> DoneAsync(SignedIn outcome, BrowserGuest guest)
     {
         switch (outcome)
