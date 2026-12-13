@@ -722,6 +722,8 @@ public sealed partial class RuleTests
     [InlineData("Application", "public delegate T[] Batch<T>(); public delegate Batch<SystemPrincipal[]> Factory(); internal sealed class Holder(Batch<Factory> batch) { public object As => batch; }", true)]
     [InlineData("Application", "public delegate void Hand<T>(out T held); public delegate Hand<SystemPrincipal[]> Factory(); internal sealed class Holder(Hand<Factory> hand) { public object As => hand; }", true)]
     [InlineData("Adapter", "public delegate System.Collections.Generic.List<T> Rows<T>(); public delegate Rows<SystemPrincipal[]> Factory(); internal sealed class Holder(Rows<Factory> rows) { public object As => rows; }", true)]
+    // One that hands back another instance of itself, which hands back a principal: read again until nothing more is reached.
+    [InlineData("Application", "public delegate Again<SystemPrincipal> Again<T>(out T held); public delegate Again<int> Factory(); internal sealed class Holder(Factory factory) { public object As => factory; }", true)]
     [InlineData("Contracts", "public sealed record Envelope(string Text, Principal From);", true)]
     [InlineData("Application", """
         internal sealed class Escalator(Dispatcher dispatcher)

@@ -362,7 +362,8 @@ public sealed partial class CodeRules
                     return Reach(array.ElementType);
                 case INamedTypeSymbol named:
                     var reached = new List<ISymbol>();
-                    if (named.TypeKind != TypeKind.Delegate)
+                    var direct = named.TypeKind != TypeKind.Delegate;
+                    if (direct)
                     {
                         foreach (var argument in named.TypeArguments)
                         {
@@ -371,7 +372,16 @@ public sealed partial class CodeRules
                     }
                     foreach (var symbol in Definition(named.OriginalDefinition).ToList())
                     {
-                        Add(reached, symbol is ITypeParameterSymbol parameter ? Argument(named, parameter) is { } argument ? Reach(argument) : [] : [symbol]);
+                        // Its own type arguments, reached above already: read again, a nest of lists doubles at each level.
+                        if (symbol is not ITypeParameterSymbol parameter)
+                        {
+                            Add(reached, [symbol]);
+                        }
+                        else if (!(direct && SymbolEqualityComparer.Default.Equals(parameter.ContainingSymbol, named.OriginalDefinition))
+                            && Argument(named, parameter) is { } argument)
+                        {
+                            Add(reached, Reach(argument));
+                        }
                     }
                     return reached;
                 default:
@@ -394,7 +404,11 @@ public sealed partial class CodeRules
                 : definition.AllInterfaces.Where(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T).Select(i => i.TypeArguments[0]);
             foreach (var output in outputs.ToList())
             {
-                Grew |= Add(held, Reach(output));
+                // Set apart from the read, which may set it for a definition it reaches.
+                if (Add(held, Reach(output)))
+                {
+                    Grew = true;
+                }
             }
             return held;
         }

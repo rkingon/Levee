@@ -279,7 +279,7 @@ public sealed class SignInTests(PipelineFixture pipeline)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        await using var waiting = new NpgsqlCommand("select count(*) from pg_locks where not granted and database = (select oid from pg_database where datname = current_database())", owner);
+        await using var waiting = new NpgsqlCommand("select count(*) from pg_locks where not granted and (locktype = 'advisory' or relation = 'sign_on_domains'::regclass)", owner);
         while ((long)(await waiting.ExecuteScalarAsync(timeout.Token))! < count)
         {
             await Task.Delay(10, timeout.Token);
