@@ -22,6 +22,26 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
         return created.Value;
     }
 
+    /// <summary>
+    /// The page past <paramref name="after"/> once nothing is held back: the horizon is the database's, so another test's
+    /// transaction still running holds this tenant's notes back too, for as long as it runs.
+    /// </summary>
+    private async Task<NotesPage> SettledAsync(Member member, FeedCursor after)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (true)
+        {
+            var page = await Dispatcher.SendAsync(new NotesSince(member.Tenant, after), member, Ct);
+            Assert.True(page.IsSuccess, page.Error?.Message);
+            if (!page.Value.Pending)
+            {
+                return page.Value;
+            }
+            Assert.True(DateTime.UtcNow < deadline, "The feed still holds notes back after 30 seconds.");
+            await Task.Delay(100, Ct);
+        }
+    }
+
     [Fact]
     public async Task A_note_is_read_back_by_its_id_and_one_that_isnt_there_is_not_found()
     {
@@ -57,9 +77,9 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
         var ada = NewMember();
         var note = await WriteAsync(ada, "Hello");
 
-        var page = await Dispatcher.SendAsync(new NotesSince(ada.Tenant, FeedCursor.Start), ada, Ct);
+        var page = await SettledAsync(ada, FeedCursor.Start);
 
-        Assert.Equal([note.Id], page.Value.Notes.Select(n => n.Id));
+        Assert.Equal([note.Id], page.Notes.Select(n => n.Id));
     }
 
     /// <summary>A note committed behind a write still running is held back, and the page says so; once it ends, it's read.</summary>
@@ -67,7 +87,7 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
     public async Task The_feed_says_a_note_is_held_back_and_a_reader_from_now_gets_only_what_comes_after()
     {
         var ada = NewMember();
-        var before = await WriteAsync(ada, "Before");
+        await WriteAsync(ada, "Before");
         var now = await Dispatcher.SendAsync(new NotesNow(ada.Tenant), ada, Ct);
         await using var running = new Npgsql.NpgsqlConnection(pipeline.App);
         await running.OpenAsync(Ct);
@@ -83,13 +103,12 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
 
         var page = await Dispatcher.SendAsync(new NotesSince(ada.Tenant, FeedCursor.Start), ada, Ct);
         await held.RollbackAsync(Ct);
-        var since = await Dispatcher.SendAsync(new NotesSince(ada.Tenant, now.Value), ada, Ct);
+        var since = await SettledAsync(ada, now.Value);
 
         // The horizon is the cluster's: another test's transaction may hold back more, never less.
         Assert.True(page.Value.Pending);
         Assert.DoesNotContain(after.Id, page.Value.Notes.Select(n => n.Id));
-        Assert.DoesNotContain(before.Id, since.Value.Notes.Select(n => n.Id));
-        Assert.True(since.Value.Notes.Count == 1 || since.Value.Pending);
+        Assert.Equal([after.Id], since.Notes.Select(n => n.Id));
     }
 
     [Fact]

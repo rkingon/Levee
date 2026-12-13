@@ -22,11 +22,14 @@ refusing the wrong write), and the tests that prove it:
 
 - **One pipeline that authorizes, scopes, audits and commits.** Every call, from HTTP, MCP, a typed client or a job, is a
   declared operation through one dispatcher. An operation declares its scope and, when it writes, what a repeat does;
-  a handler fails only with the codes its operation declares, and never saves or commits.
+  a handler never saves or commits. The build refuses a failure code a handler's class returns that none of the
+  operations it handles declares; the dispatcher holds each answer to its own operation's contract, logging a code it
+  doesn't declare and answering it as returned, or as `internal` where `RefuseUndeclaredErrors` is on, as tests set it.
   Held by [LEVEE004](docs/rules.md#levee004-only-the-dispatcher-saves-and-commits), [LEVEE104](docs/rules.md#levee104-operations-are-declared-whole),
   [LEVEE105](docs/rules.md#levee105-operations-with-effects-declare-their-idempotency), [LEVEE106](docs/rules.md#levee106-every-operation-declares-its-scope),
   [LEVEE110](docs/rules.md#levee110-handlers-fail-only-with-the-errors-their-operation-declares);
-  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs).
+  [PipelineTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.cs),
+  [FailureTests](https://github.com/rkingon/Levee/blob/main/tests/Levee.Tests/FailureTests.cs).
   ([What holds it](docs/operations.md#what-holds-it))
 - **A tenant's rows isolated by the database, tested as the app's own role.** The app connects as a role that owns
   nothing and doesn't bypass row-level security; a table its mapping declares isolated is held by Postgres to the
@@ -53,9 +56,11 @@ refusing the wrong write), and the tests that prove it:
   [PipelineTests.Jobs](https://github.com/rkingon/Levee/blob/main/tests/Levee.IntegrationTests/PipelineTests.Jobs.cs).
   ([What holds it](docs/jobs.md#what-holds-it))
 - **A vendor send safe to repeat.** An adapter reaches a vendor over HTTP only through a typed client whose every action
-  is safe to send again: idempotent by nature, or keyed by the vendor's idempotency key from a send id made where the
-  send is decided. An action the vendor holds to no key, or an effect off HTTP (an email, a printer), is done once,
-  under a marker its rerun reads.
+  says what a repeat does there: idempotent by nature, keyed by the vendor's idempotency key from a send id made where
+  the send is decided, or, where the vendor holds it to no key (and for an effect off HTTP: an email, a printer), held
+  by a marker of Levee's committed before it acts. A marker still pending is never sent again blind: the rerun acts
+  again only where the action's read, one the vendor documents as complete, says the earlier attempt never landed;
+  with no read, or one that can't tell, the effect stays unresolved until the job's discard or an operator reconciles it.
   Held by [LEVEE023](docs/rules.md#levee023-a-vendor-is-called-only-through-its-typed-provider-client),
   [LEVEE130](docs/rules.md#levee130-a-send-id-is-made-where-the-send-is-decided),
   [LEVEE105](docs/rules.md#levee105-operations-with-effects-declare-their-idempotency), [the send's run-time checks](docs/reference/run-time-checks.md#vendor-calls);
