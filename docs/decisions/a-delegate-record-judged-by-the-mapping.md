@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.14.0
 from: the maintainer
 supersedes: third-party-clients-need-a-delegate-record
 ---

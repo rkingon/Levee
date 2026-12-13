@@ -1,6 +1,6 @@
 ---
 status: built
-release: next
+release: 0.14.0
 from: a trial
 supersedes: guests-declared-with-no-record-to-sign-in-as
 ---
