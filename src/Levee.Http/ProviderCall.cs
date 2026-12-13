@@ -622,7 +622,7 @@ internal sealed partial class ProviderCall
         wait is { } after ? Error.Unavailable(code, message, after) : Error.Unavailable(code, message);
 
     /// <summary>When the vendor says to come back: after a delay, or at a time, which is a delay from now.</summary>
-    private TimeSpan? RetryAfter(RetryConditionHeaderValue? header) =>
+    internal TimeSpan? RetryAfter(RetryConditionHeaderValue? header) =>
         header?.Delta ?? (header?.Date is { } at ? (at - _time.GetUtcNow() is { Ticks: > 0 } wait ? wait : TimeSpan.Zero) : null);
 
     [LoggerMessage(Level = LogLevel.Information,

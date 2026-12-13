@@ -36,6 +36,13 @@ internal static partial class Dev
                 throw new CliException($"{runnable.Name}'s launchSettings.json sets {string.Join(" and ", set)}, which dotnet levee dev alone sets, for a Host it runs "
                     + "in Development, with this run's collector. Fix: remove them from its environmentVariables.");
             }
+            var chose = DevDatabase.LaunchVariables(runnable.Project).Keys.Where(k => k is DevProviders.Variable or DevProviders.RecordingsVariable).ToList();
+            if (chose.Count > 0)
+            {
+                throw new CliException($"{runnable.Name}'s launchSettings.json sets {string.Join(" and ", chose)}, which dotnet levee dev alone sets, for a Host it runs "
+                    + "in Development, from this run's --real, --off, --record and --scenario. Fix: remove them from its environmentVariables; choose per run with those flags, "
+                    + "or for good on the provider, [Provider(\"<name>\", Dev = DevUses.<Way>)].");
+            }
         }
     }
 

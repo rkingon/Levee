@@ -294,7 +294,8 @@ internal sealed partial class ProviderDev
             ProviderDevLog.Unrecorded(_log, call.Provider.Name, call.Action.Name, "its answer is streamed, which isn't recorded");
             return response;
         }
-        var retryAfter = response.Headers.RetryAfter?.Delta;
+        // A wait named as a date kept as the delay it is now, so a replay waits as the vendor asked.
+        var retryAfter = call.RetryAfter(response.Headers.RetryAfter);
         if (ProviderCall.AnswersItself(response.StatusCode))
         {
             await SavedAsync(call, file, new Recording((int)response.StatusCode, null, retryAfter?.TotalSeconds, ""), ct);
@@ -393,13 +394,24 @@ internal sealed partial class ProviderDev
         {
             return arguments.Select(a => Opaque(a, seen)).FirstOrDefault(o => o is not null);
         }
-        foreach (var property in type.GetProperties(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public))
+        // What the wire writes: public properties, and any member [JsonInclude] brings in, a field or a non-public property.
+        const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        foreach (var member in type.GetMembers(all).Where(m => m is System.Reflection.PropertyInfo or System.Reflection.FieldInfo))
         {
-            if (property.IsDefined(typeof(System.Text.Json.Serialization.JsonExtensionDataAttribute), inherit: true))
+            var included = member is System.Reflection.PropertyInfo { GetMethod.IsPublic: true } || member.IsDefined(typeof(System.Text.Json.Serialization.JsonIncludeAttribute), inherit: true);
+            // Ignored only when always ignored: a condition (WhenWritingNull) still writes it with a value.
+            var ignored = member.GetCustomAttributes(typeof(System.Text.Json.Serialization.JsonIgnoreAttribute), inherit: true)
+                .OfType<System.Text.Json.Serialization.JsonIgnoreAttribute>().Any(i => i.Condition == System.Text.Json.Serialization.JsonIgnoreCondition.Always);
+            if (!included || ignored)
             {
-                return $"extension data ({property.Name})";
+                continue;
             }
-            if (Opaque(property.PropertyType, seen) is { } found)
+            if (member.IsDefined(typeof(System.Text.Json.Serialization.JsonExtensionDataAttribute), inherit: true))
+            {
+                return $"extension data ({member.Name})";
+            }
+            var memberType = member is System.Reflection.PropertyInfo property ? property.PropertyType : ((System.Reflection.FieldInfo)member).FieldType;
+            if (Opaque(memberType, seen) is { } found)
             {
                 return found;
             }
@@ -507,7 +519,7 @@ internal sealed partial class ProviderDev
             + $"{call.Request.Key?.Value ?? call.Request.Handed}\n{scope}\n"));
         if (call.Request.Body is { } body)
         {
-            hash.AppendData(Redacted(body.Bytes) ?? body.Bytes);
+            hash.AppendData(Redacted(body.Bytes) ?? FormRedacted(body) ?? body.Bytes);
         }
         return Path.Combine(Recordings, Safe(call.Provider.Name), Safe(call.Action.Name), Convert.ToHexStringLower(hash.GetHashAndReset()) + ".json");
     }
@@ -545,6 +557,18 @@ internal sealed partial class ProviderDev
         }
         Scrub(node);
         return Encoding.UTF8.GetBytes(node?.ToJsonString() ?? "null");
+    }
+
+    /// <summary>A form's fields with every one whose name says it may hold a credential left out (an assertion that rotates); null for a body that isn't a form.</summary>
+    private static byte[]? FormRedacted(ProviderBody body)
+    {
+        if (!body.MediaType.Equals("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var kept = Encoding.UTF8.GetString(body.Bytes).Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Where(pair => !CredentialLike().IsMatch(Uri.UnescapeDataString(pair.Split('=', 2)[0].Replace('+', ' '))));
+        return Encoding.UTF8.GetBytes(string.Join('&', kept));
     }
 
     private static void Scrub(JsonNode? node)

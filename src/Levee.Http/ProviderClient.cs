@@ -1004,7 +1004,7 @@ public sealed class ProviderClient<TClient>
             }
             call.ReadStatus = (int)response.StatusCode;
             // Answered as sent by Development without sending (DevUses.Drop): a Unit action succeeds, whatever status its read takes.
-            if (typeof(TResponse) == typeof(Unit) && call.Dropped is { } dropped && ReferenceEquals(dropped, response))
+            if (typeof(TResponse) == typeof(Unit) && call.Dropped is { } dropped && ReferenceEquals(dropped, response) && response.StatusCode == System.Net.HttpStatusCode.OK)
             {
                 return ((Result<TResponse>)(object)Result<Unit>.Success(Unit.Value), false, null);
             }
