@@ -120,6 +120,9 @@ public sealed partial class IdentityHostTests
         /// <summary>A cookie the browser holds for <paramref name="site"/>, as another tab's response would have set it.</summary>
         public void Put(Uri site, string cookie) => ((Cookies)InnerHandler!).Put(site, cookie);
 
+        /// <summary>Every cookie the browser holds for <paramref name="site"/> lapsed (the provider's session cookie, say).</summary>
+        public void Drop(Uri site) => ((Cookies)InnerHandler!).Drop(site);
+
         /// <summary>The web's replica the browser's next requests land on, its cookies the same.</summary>
         public WebApplication Web
         {

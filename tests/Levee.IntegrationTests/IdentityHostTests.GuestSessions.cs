@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Levee.Identity;
 using Levee.Identity.Pages.Account;
+using Levee.Web;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,6 +160,8 @@ public sealed partial class IdentityHostTests
 
         var first = await EndAsync(api, replaced.GetProperty("id_token").GetString()!, replacement: "incoming");
         var again = await EndAsync(api, replaced.GetProperty("id_token").GetString()!, replacement: "incoming");
+        var competing = await EndAsync(api, replaced.GetProperty("id_token").GetString()!, replacement: "competing");
+        var revokedAfter = await EndAsync(api, replaced.GetProperty("id_token").GetString()!);
         var outright = await EndAsync(api, signedOut.GetProperty("id_token").GetString()!);
         var over = await EndAsync(api, signedOut.GetProperty("id_token").GetString()!, replacement: "incoming");
         GuestRow pending;
@@ -181,6 +184,9 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal((HttpStatusCode.OK, "True"), first);
         Assert.Equal((HttpStatusCode.OK, "True"), again);
+        // Only the successor recorded is let write over the browser's credential; an outright end is the session's end alone.
+        Assert.Equal((HttpStatusCode.Conflict, "guest_ended"), competing);
+        Assert.Equal((HttpStatusCode.OK, "True"), revokedAfter);
         Assert.Equal((HttpStatusCode.OK, "True"), outright);
         Assert.Equal((HttpStatusCode.Conflict, "guest_ended"), over);
         Assert.Equal((HttpStatusCode.Conflict, "guest_pending"), whilePending);
@@ -190,6 +196,158 @@ public sealed partial class IdentityHostTests
         Assert.Equal((true, null), ((await guests.FindAsync(subject, Ct))!.Live, (await guests.FindAsync(subject, Ct))!.Member));
         // Its tokens end with it: the web's refresh is refused, never a merge of it decided by them.
         Assert.Equal("invalid_grant", Error(await RefreshedAsync(api, replaced, "funnel")));
+    }
+
+    [Fact]
+    public async Task A_gone_guests_session_is_replaced_only_by_the_successor_recorded_however_many_ask_at_once()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        using var api = Client(host);
+        var (_, gone) = await WebGuestAsync(api);
+        var subject = await SubjectAsync(host, Access(gone));
+        await OwnerScalarAsync(db, $"update identity.levee_guests set promoted_at = now(), deleted_at = now() where subject = '{subject}'");
+        var id = gone.GetProperty("id_token").GetString()!;
+
+        var replays = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => EndAsync(Client(host), id, replacement: "incoming")));
+        var competing = await EndAsync(api, id, replacement: "competing");
+        var outright = await EndAsync(api, id);
+
+        Assert.All(replays, r => Assert.Equal((HttpStatusCode.OK, "True"), r));
+        Assert.Equal((HttpStatusCode.Conflict, "guest_ended"), competing);
+        Assert.Equal((HttpStatusCode.OK, "True"), outright);
+        Assert.Equal("incoming", await OwnerScalarAsync(db, $"select replaced_by from identity.levee_ended_sessions where subject = '{subject}'"));
+    }
+
+    /// <summary>The web's session cookie as the browser holds it, each of its chunks.</summary>
+    private static async Task<string[]> SessionCookieAsync(HttpClient browser) =>
+        [.. (await browser.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal)).Order()];
+
+    [Fact]
+    public async Task A_guests_link_whose_callback_names_another_successor_than_the_one_recorded_writes_nothing()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
+        await using var _web = web;
+        using var linker = Client(host);
+        await GuestAsync(linker);
+        var link = await GuestLinkAsync(linker, "/caller");
+        using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        var (_, token) = await StartAsync(browser);
+        // Another tab's link replaced the web's guest first, that successor recorded.
+        string guest, session;
+        using (var scope = host.Services.CreateScope())
+        {
+            var held = await scope.ServiceProvider.GetRequiredService<OpenIddict.Validation.OpenIddictValidationService>().ValidateAccessTokenAsync(token, Ct);
+            (guest, session) = (held.FindFirst("sub")!.Value, held.FindFirst(LeveeClaims.SessionId)!.Value);
+            await using var turn = await scope.ServiceProvider.GetRequiredService<GuestStore>().TurnAsync(guest, Ct);
+            Assert.True(await turn!.EndSessionAsync(session, "another-tabs", Ct));
+        }
+        var before = await SessionCookieAsync(browser);
+
+        using var resumed = await ReturnAsync(browser, link);
+
+        Assert.Equal(HttpStatusCode.BadGateway, resumed.StatusCode);
+        Assert.Equal(before, await SessionCookieAsync(browser));
+        Assert.Equal(token, await AccessAsync(browser));
+    }
+
+    [Fact]
+    public async Task The_providers_guest_reopening_its_own_link_past_the_webs_recheck_comes_back_as_itself_without_a_login()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        // Every request refreshes, so the link's way back meets the session it ended as a refused refresh.
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.Zero);
+        await using var _web = web;
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
+        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        var guest = await SubjectAsync(host, await started.Content.ReadAsStringAsync(Ct));
+        var link = await GuestLinkAsync(browser, "/caller");
+        sites.Visited.Clear();
+
+        using var returned = await ReturnAsync(browser, link);
+
+        Assert.Equal(("https://web.test/caller", "Guest"), (returned.RequestMessage!.RequestUri!.ToString(), await returned.Content.ReadAsStringAsync(Ct)));
+        Assert.Contains(sites.Visited, v => v.AbsolutePath == "/connect/authorize" && v.Query.Contains("levee_guest=resume", StringComparison.Ordinal));
+        Assert.DoesNotContain(sites.Visited, v => v.AbsolutePath == "/Identity/Account/Login");
+        Assert.Equal(guest, await SubjectAsync(host, await AccessAsync(browser)));
+    }
+
+    [Fact]
+    public async Task A_person_signing_in_over_the_providers_guest_whose_provider_cookie_lapsed_takes_its_work_and_a_refused_merge_keeps_it()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        await using var _web = web;
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
+        using var started = await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        var guest = await SubjectAsync(host, await started.Content.ReadAsStringAsync(Ct));
+        sites.Drop(new Uri("https://localhost/"));
+        var address = Address();
+
+        Outbox.RefusingWork[guest] = true;
+        try
+        {
+            using var refused = await WebCodeSignInAsync(browser, address);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        }
+        finally
+        {
+            Outbox.RefusingWork.TryRemove(guest, out _);
+        }
+        Assert.Equal("Guest", await browser.GetStringAsync("https://web.test/caller", Ct));
+        Assert.Equal(guest, await SubjectAsync(host, await AccessAsync(browser)));
+        using var signedIn = await WebCodeSignInAsync(browser, address);
+
+        Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
+        var person = await SubjectAsync(host, await AccessAsync(browser));
+        Assert.Equal(1, Outbox.Promotions[$"{guest}->{person}"]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sign_in_coming_back_to_the_providers_guest_held_since_writes_nothing_and_its_try_takes_the_guests_work(bool guestStart)
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5));
+        await using var _web = web;
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
+        using var other = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        using var started = await other.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
+        var guest = await SubjectAsync(host, await started.Content.ReadAsStringAsync(Ct));
+        var held = await SessionCookieAsync(other);
+        // The sign-in (a person's, or a guest's start) began with no one here; another tab's guest is the browser's by the time
+        // it comes back.
+        sites.Before = (at => at.AbsolutePath == "/signin-oidc", () =>
+        {
+            foreach (var chunk in held)
+            {
+                sites.Put(new Uri("https://web.test/"), chunk + "; path=/");
+            }
+            return Task.CompletedTask;
+        });
+        var address = Address();
+
+        using var refused = guestStart
+            ? await browser.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/caller", Ct)
+            : await WebCodeSignInAsync(browser, address);
+        var unchanged = await SessionCookieAsync(browser);
+        var again = TryAgain().Match(await refused.Content.ReadAsStringAsync(Ct)).Groups[1].Value;
+        using var signedIn = await WebCodeSignInAsync(browser, address, start: System.Net.WebUtility.HtmlDecode(again));
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(held, unchanged);
+        Assert.Equal("Person", await signedIn.Content.ReadAsStringAsync(Ct));
+        var person = await SubjectAsync(host, await AccessAsync(browser));
+        Assert.Equal(1, Outbox.Promotions[$"{guest}->{person}"]);
     }
 
     [Theory]

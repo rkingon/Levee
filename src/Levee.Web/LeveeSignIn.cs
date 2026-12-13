@@ -797,6 +797,14 @@ internal sealed class SessionGuard(IOptionsMonitor<CookieAuthenticationOptions> 
         {
             return false;
         }
+        // A guest's link come back here: the provider ended the session it replaces as it opened, so the refresh was refused.
+        // Its own challenge asks for the guest the link brought, and its callback writes it over this one only as that
+        // session's recorded successor; an ordinary sign-in here would ask the guest to log in.
+        if (LeveeSignIn.EndedThisRequest(_http) && HttpMethods.IsGet(request.Method) && request.Path.Equals(LeveeSignIn.GuestPath, StringComparison.OrdinalIgnoreCase)
+            && request.Query["resume"] == "1" && await GuestMerge.HeldAsync(_http) is { Principal: var held } && GuestMerge.IsGuest(held))
+        {
+            return false;
+        }
         await _http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         var signIn = $"{request.PathBase}{LeveeSignIn.SignInPathOf(_http.RequestServices)}";
         // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
@@ -997,11 +1005,20 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
                 return null;
             }
             var answer = JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync(ct));
+            var error = answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out var named) && named.ValueKind == JsonValueKind.String
+                ? named.GetString()
+                : null;
             // The provider asked to be asked again (the app's sign-in decision couldn't answer): no refusal of the session.
-            if (answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.String
-                && error.GetString() == "temporarily_unavailable")
+            if (error == "temporarily_unavailable")
             {
                 LogUnavailable(log, (int)response.StatusCode);
+                return null;
+            }
+            // The web's own credentials refused (a secret rolled on one replica first): the provider decided nothing of the
+            // session, whose refresh token may be a guest's only credential.
+            if (error == "invalid_client")
+            {
+                LogClientRefused(log);
                 return null;
             }
             return answer;
@@ -1040,6 +1057,9 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
 
     [LoggerMessage(LogLevel.Warning, "The identity provider answered {Status} to a session's refresh; the session holds while its access token does.")]
     private static partial void LogUnavailable(ILogger logger, int status);
+
+    [LoggerMessage(LogLevel.Error, "The identity provider refused the web's client credentials (invalid_client) to a session's refresh: check Identity:ClientId and Identity:ClientSecret; the session holds while its access token does.")]
+    private static partial void LogClientRefused(ILogger logger);
 
     [LoggerMessage(LogLevel.Warning, "The identity provider couldn't be reached for the session's tokens.")]
     private static partial void LogUnreachable(ILogger logger, Exception exception);

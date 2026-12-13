@@ -1047,7 +1047,10 @@ await LeveeIdentitySetup.WebClientAsync(owner, "notes-web", "<from the deploymen
 provider already had signed in on a shared computer never takes a visitor's work: the web's challenge carries
 `prompt=login`, and the provider's sign-in page, once answered, returns to the authorization without it. Before the web writes their
 cookie, it asks the provider, server-to-server (`connect/guest/merge`), to merge the guest into them, proving both: the
-guest's token it alone holds, and the person's, issued to it for a sign-in made after its challenge began. The app's
+guest's token it alone holds, and the person's, issued to it for a sign-in made after its challenge began. A guest the
+provider made, which the web took through the browser (a link to `/_levee/guest`), is merged the same way, proved by its
+token issued to the web, so its work moves even where the provider's own cookie for it has lapsed; any confidential web
+merges one it holds, where a guest the web started needs the web registered for guests. The app's
 operation `Guests(...)` names is sent once, in the guest's partition, as the system, with the member's subject, and the
 member's cookie is written only once it commits, so what the guest made never goes unkept. Its usual body is
 `IMemberships.GrantAsync(promotion.Member, "<YourTopRole>")`: the partition the guest built becomes the member's. A guest,
@@ -1063,8 +1066,8 @@ without it, logged; one another sign-in's merge holds, not finished, is the fail
 the guest is undecided again and the retry merges it); one whose merge was decided longer ago than the dispatcher keeps its
 answer lets the person sign in without it too, logged at Error and left for an operator to finish;
 a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
-So does a sign-in begun with no guest that comes back to one the web made meanwhile, or to a merge still to finish whose
-guest's session lapsed: its failure page's try is a sign-in that carries the guest (the app's own start where it began one,
+So does a sign-in begun with no guest (a person's, or a guest's start) that comes back to a guest held meanwhile, the web's
+or the provider's, or to a merge still to finish whose guest's session lapsed: its failure page's try is a sign-in that carries the guest (the app's own start where it began one,
 the sign-in path where a page's own request did), and the provider's session the person already had goes on for its other
 clients. A guest's link taken again over the guest it began on still replaces it, as asked.
 
@@ -1092,7 +1095,8 @@ the provider makes it on its own page, signs the provider's cookie in as it, and
 the provider's pages merges it there. Such a guest isn't held to one browser: a web links it to
 `/_levee/guest/link?returnUrl=/<your-path>`, and the provider's page makes a link back to it, on request. Opened on another
 device, or here after the cookie is cleared, the link signs that browser in as the same guest and returns it to the web,
-which takes that guest (`/_levee/guest?resume=1`) and never starts another. Its key rides after the `#`, which no server,
+which takes that guest (`/_levee/guest?resume=1`) and never starts another, the session the link replaced ended at the
+provider and answered as the link's to replace, however long since the web last refreshed it. Its key rides after the `#`, which no server,
 proxy, log or referrer sees: the page's script posts it and takes it out of the address and the history. A new link ends
 the last, and the link ends with the guest. Using it is using the guest, so it lasts another `GuestLifetime`. A browser a
 person is signed into is refused the link. Anyone holding it is that guest, just as anyone holding its cookie is, so the
@@ -1134,8 +1138,10 @@ endpoint, a web's `SignOut`) or a refresh token revoked. Each is refused while a
 the page or the web asks to try again (`session.unavailable` on a web), the guest's cookie and tokens kept. A merge is
 decided only while the session that carried it holds: one a replacement ended since decides nothing, the sign-in asking
 to try again with the browser's guest as it is now. So a refused merge always gives the guest back to a browser that still
-holds it, whichever response arrives first. A session ended outright (signed out) is never replaced by a link that began
-before it: what the browser holds since may be another guest's only credential.
+holds it, whichever response arrives first. A session's replacement is leave to write that successor alone: one ended
+outright (signed out), or replaced by another successor (another tab's link), is never replaced by a link that began
+before it, `connect/guest/end` answering `guest_ended`, since what the browser holds since may be another guest's only
+credential. An outright end is answered as done however the session ended: it asks only that the session be over.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again, each finisher (the sign-in, the browser's next page, a

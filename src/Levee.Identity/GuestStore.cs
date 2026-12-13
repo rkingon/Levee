@@ -251,6 +251,36 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         await command.ExecuteNonQueryAsync(ct);
     }
 
+    /// <summary>
+    /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached, <paramref name="replacement"/>
+    /// the session replacing it on its browser, if one is, recorded beside it. Answers whether the end asked for holds: an
+    /// outright end (a sign-out, a revocation) always does, the session's end being all it asks of the provider, however it
+    /// ended; a replacement only where it ended the session, or that same replacement did before. One ended outright, or by
+    /// another successor, answers false: what the browser holds since may be another guest's only credential.
+    /// </summary>
+    public async Task<bool> EndSessionAsync(string subject, string session, string? replacement, CancellationToken ct)
+    {
+        await using var connection = await identity.OpenConnectionAsync(ct);
+        return await EndSessionAsync(connection, subject, session, replacement, time, ct);
+    }
+
+    internal static async Task<bool> EndSessionAsync(NpgsqlConnection connection, string subject, string session, string? replacement, TimeProvider time,
+        CancellationToken ct)
+    {
+        // Compared in the conflict's own action, on the row as it's committed: a statement's snapshot wouldn't see one a
+        // concurrent replay of the same replacement inserted.
+        await using var command = new NpgsqlCommand("""
+            insert into identity.levee_ended_sessions as e (session, subject, ended_at, replaced_by) values ($1, $2, $3, $4)
+            on conflict (session) do update set ended_at = e.ended_at where $4::text is null or e.replaced_by = $4
+            returning true
+            """, connection);
+        command.Parameters.Add(new() { Value = session });
+        command.Parameters.Add(new() { Value = subject });
+        command.Parameters.Add(new() { Value = time.GetUtcNow() });
+        command.Parameters.Add(new() { Value = (object?)replacement ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+        return await command.ExecuteScalarAsync(ct) is true;
+    }
+
     /// <summary>Decisions made but not finished, decided before <paramref name="before"/>: the sweep's to resume, a page after <paramref name="after"/>.</summary>
     public async Task<IReadOnlyList<GuestRow>> PendingAsync(DateTimeOffset before, GuestRow? after, int page, CancellationToken ct)
     {
@@ -333,28 +363,12 @@ internal sealed class GuestTurn(NpgsqlConnection connection, string subject, Tim
     }
 
     /// <summary>
-    /// <paramref name="session"/>, the guest's, ended for every client it reached, as <see cref="SessionEnds.EndAsync"/> ends one,
-    /// in this turn: so no decision it would have carried is made after it. <paramref name="replacement"/> is the session that
-    /// replaces it on its browser, if one does. False where it had ended outright already (a sign-out) and a replacement asks:
-    /// what the browser holds since may be another guest's, whose only credential the replacement would be written over. One
-    /// ended by a replacement goes on: what replaced it has a credential of its own beside the browser's.
+    /// <paramref name="session"/>, the guest's, ended for every client it reached, in this turn: so no decision it would have
+    /// carried is made after it. <paramref name="replacement"/> is the session that replaces it on its browser, if one does
+    /// (<see cref="GuestStore.EndSessionAsync(string, string, string?, CancellationToken)"/>).
     /// </summary>
-    public async Task<bool> EndSessionAsync(string session, string? replacement, CancellationToken ct)
-    {
-        await using var command = new NpgsqlCommand("""
-            with ended as (
-              insert into identity.levee_ended_sessions (session, subject, ended_at, replaced_by) values ($1, $2, $3, $4)
-              on conflict (session) do nothing returning replaced_by)
-            select exists (select from ended)
-                or $4::text is null
-                or exists (select from identity.levee_ended_sessions where session = $1 and replaced_by is not null)
-            """, connection);
-        command.Parameters.Add(new() { Value = session });
-        command.Parameters.Add(new() { Value = subject });
-        command.Parameters.Add(new() { Value = time.GetUtcNow() });
-        command.Parameters.Add(new() { Value = (object?)replacement ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
-        return (bool)(await command.ExecuteScalarAsync(ct))!;
-    }
+    public Task<bool> EndSessionAsync(string session, string? replacement, CancellationToken ct) =>
+        GuestStore.EndSessionAsync(connection, subject, session, replacement, time, ct);
 
     /// <summary>Whether <paramref name="session"/> has ended.</summary>
     public async Task<bool> EndedAsync(string session, CancellationToken ct)

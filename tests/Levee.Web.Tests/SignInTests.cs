@@ -358,14 +358,19 @@ public sealed partial class SignInTests : IAsyncDisposable
         string.Join("; ", SetCookieHeaderValue.ParseList([.. response.Headers.GetValues("Set-Cookie")])
             .Where(c => c.Name.Value!.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Value.Length > 0).Select(c => $"{c.Name}={c.Value}"));
 
-    [Fact]
-    public async Task A_provider_that_cant_be_asked_holds_the_session_while_its_token_does_and_past_it_refuses_the_request_and_keeps_the_session()
+    // The web's own credentials refused (a secret rolled on one replica first) is a refresh the web couldn't make, as the
+    // provider asking to be asked again is: neither decided anything of the session.
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest, "temporarily_unavailable")]
+    [InlineData(HttpStatusCode.Unauthorized, "invalid_client")]
+    public async Task A_provider_that_cant_be_asked_holds_the_session_while_its_token_does_and_past_it_refuses_the_request_and_keeps_the_session(
+        HttpStatusCode status, string error)
     {
         var down = true;
         _provider = _ => Task.FromResult(down
-            ? new HttpResponseMessage(HttpStatusCode.BadRequest)
+            ? new HttpResponseMessage(status)
             {
-                Content = new StringContent("""{"error":"temporarily_unavailable"}""", Encoding.UTF8, "application/json"),
+                Content = new StringContent($$"""{"error":"{{error}}"}""", Encoding.UTF8, "application/json"),
             }
             : Tokens("next-access", "next-refresh", 900));
         await WebAsync();
