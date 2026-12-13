@@ -450,9 +450,12 @@ Its people keep their accounts in three steps:
 1. Add it at start, under the name its logins were made by, its tokens held to the issuer they were made at (checked to
    be the provider that issued them) and its claims mapped as they were then, since a login is found by the key they
    gave; called back where its provider has it registered, outside `/signin-external/`, which is Levee's once a source is
-   declared. The app's other sign-in methods stay as they were. Its issuer is held by an `IssuerValidator` comparing it
-   byte for byte: `ValidIssuer` alone also takes whatever issuer the provider's discovery document names, and these
-   logins bind none, so a provider that came to name another would sign into the accounts they hold.
+   declared. The app's other sign-in methods stay as they were. These logins bind no issuer, so a provider that came to
+   name another would sign into the accounts they hold, and the issuer is held byte for byte twice: its discovery
+   document is refused unless it names that issuer, before any endpoint or key it names is used (OpenID Connect Discovery
+   4.3; the token endpoint is where the code and the client secret go), and a token by an `IssuerValidator`, since
+   `ValidIssuer` alone takes whatever issuer the discovery names. A refresh it refuses leaves the last document that held
+   in service.
 2. Supply the tenant's provider under a new name, its row's own id, registering `/signin-external/<name>` at the provider
    and, for a confidential client, sealing its secret first ([Its client secret](#its-client-secret)). A person signed in
    by the old adds it on the Logins page, whose Add takes any name the source resolves posted as `Provider` (a form of the
@@ -463,10 +466,10 @@ Its people keep their accounts in three steps:
 
 <!-- snippet: supplied-scheme-retiring -->
 ```csharp
-// The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its tokens held to the
-// issuer they were made at and its claims mapped as they were then (a login is found by the key they gave), called
-// back outside /signin-external/ as its provider has it registered. Its people sign in as before while each links
-// the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
+// The scheme 0.13.1 added as it ran, added at start under the name its logins were made by, its discovery and tokens
+// held to the issuer they were made at and its claims mapped as they were then (a login is found by the key they
+// gave), called back outside /signin-external/ as its provider has it registered. Its people sign in as before while
+// each links the tenant's provider supplied under a new name, and it's kept until each has signed in by that.
 var issuer = builder.Configuration["RetiringSignOn:Acme:Issuer"];
 builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o => o.SignIn
         .ExternalLogins(name => new ReadSignOnProvider(name),
@@ -487,6 +490,41 @@ builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment, o 
         oidc.CallbackPath = "/signin-acme-sso";
         oidc.ResponseType = "code";
     });
+// Its discovery document held to that issuer too, before any endpoint or key it names is used: the token endpoint the
+// code and the client secret are sent to among them. After ASP.NET's own, which makes the backchannel it's read by.
+builder.Services.PostConfigure<OpenIdConnectOptions>("acme-sso", oidc => oidc.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+    oidc.MetadataAddress, new DiscoveryOf(issuer!), new HttpDocumentRetriever(oidc.Backchannel) { RequireHttps = oidc.RequireHttpsMetadata })
+{
+    RefreshInterval = oidc.RefreshInterval,
+    AutomaticRefreshInterval = oidc.AutomaticRefreshInterval,
+});
+```
+<!-- end-snippet -->
+
+<!-- snippet: supplied-scheme-retiring-discovery -->
+```csharp
+// A provider's discovery document taken only from the issuer it names (OpenID Connect Discovery 4.3): one naming another is
+// refused before its keys are fetched, and a refresh refused leaves the last that held in service.
+internal sealed class DiscoveryOf(string issuer) : IConfigurationRetriever<OpenIdConnectConfiguration>
+{
+    public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(string address, IDocumentRetriever retriever, CancellationToken cancel)
+    {
+        var document = await retriever.GetDocumentAsync(address, cancel);
+        var named = OpenIdConnectConfiguration.Create(document).Issuer;
+        if (!string.Equals(named, issuer, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"The discovery document at {address} names the issuer {named}, not {issuer}, the one its logins were made at.");
+        }
+        return await OpenIdConnectConfigurationRetriever.GetAsync(address, new Read(address, document, retriever), cancel);
+    }
+
+    // The document judged is the one used, never read again.
+    private sealed class Read(string address, string document, IDocumentRetriever retriever) : IDocumentRetriever
+    {
+        public Task<string> GetDocumentAsync(string at, CancellationToken cancel) =>
+            at == address ? Task.FromResult(document) : retriever.GetDocumentAsync(at, cancel);
+    }
+}
 ```
 <!-- end-snippet -->
 

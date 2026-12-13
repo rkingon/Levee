@@ -8,7 +8,8 @@ bump: minor
   the start would refuse is logged with its `Fix:` and maps nothing; the last mapping that held stays in service. See
   [the decision](docs/decisions/a-new-fragment-mapped-as-it-hot-reloads.md).
 - **A fragment route ASP.NET's routing refuses is refused as the web starts:** one it can't parse, or a constraint it
-  doesn't know or can't make (`{id:nosuch}`, `{id:min(1,2)}`), fails `MapLeveeWeb` naming the fragment, where it was
+  doesn't know or can't make (`{id:nosuch}`, `{id:min(1,2)}`), or a regex pattern that doesn't parse
+  (`{id:regex(^[a-z$)}`), fails `MapLeveeWeb` naming the fragment, where it was
   mapped and failed every request; on a hot reload it's logged and the last mapping serves on.
 
 ## Docs

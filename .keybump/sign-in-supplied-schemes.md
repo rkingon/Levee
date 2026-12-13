@@ -7,8 +7,9 @@ bump: minor
   ASP.NET's `IAuthenticationSchemeProvider` as the app runs is no longer offered or challenged by Login, Logins or
   ExternalLogin. Its people's logins are kept in three steps, never by supplying its old name, which the source is refused
   (its logins hold it with no issuer bound): add it at start under that name and the issuer its logins were made at,
-  called back outside `/signin-external/`, its tokens held to that issuer by an ordinal `IssuerValidator` (`ValidIssuer`
-  alone also takes whatever issuer the provider's discovery names); supply the tenant's provider under a new name, which each person adds on the
+  called back outside `/signin-external/`, its discovery document refused unless it names that issuer before any endpoint
+  or key of it is used (the token endpoint is where its client secret goes), and its tokens held to that issuer by an
+  ordinal `IssuerValidator` (`ValidIssuer` alone also takes whatever issuer the provider's discovery names); supply the tenant's provider under a new name, which each person adds on the
   Logins page while signed in by the old; take the old out once each has signed in by the new
   ([A scheme 0.13.1 added as the app ran](docs/sign-in.md#a-scheme-0131-added-as-the-app-ran)).
 - **A migration of the Users store, `identity.levee_external_schemes`:** `LeveeIdentitySetup.MigrateAsync` adds it, and

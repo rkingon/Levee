@@ -3,6 +3,7 @@ using Levee.Oxbow;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Npgsql;
@@ -60,14 +61,29 @@ public sealed partial class IdentityHostTests
                     ? named
                     : throw new SecurityTokenInvalidIssuerException($"{named} isn't {tenants.Authority}.") { InvalidIssuer = named };
                 o.ClientId = "levee-app";
+                o.ClientSecret = "legacy-secret";
                 o.ResponseType = OpenIdConnectResponseType.Code;
                 o.ResponseMode = OpenIdConnectResponseMode.Query;
                 o.CallbackPath = $"/signin-{legacy}";
                 o.BackchannelHttpHandler = new ProviderNet(new EndpointGuard(new PublicResolver()), localhost: false, tenants);
             });
+            s.PostConfigure<OpenIdConnectOptions>(legacy, o => o.ConfigurationManager = new ConfigurationManager<OpenIdConnectConfiguration>(
+                o.MetadataAddress, new DiscoveryOf(tenants.Authority), new HttpDocumentRetriever(o.Backchannel) { RequireHttps = o.RequireHttpsMetadata }));
         }
-        // Its provider's discovery and tokens naming another issuer, for the same key: never the old account's.
-        tenants.TokenIssuer = "https://elsewhere.test/";
+        // Its provider's discovery naming another issuer, and a token endpoint of its own: nothing it names is reached, the
+        // client secret sent nowhere.
+        (tenants.MetadataIssuer, tenants.TokenAt) = ("https://elsewhere.test/", tenants.Authority + "elsewhere/token");
+        var reachedBefore = ProviderNet.Reached.Count;
+        Exception? misdiscovered;
+        await using (var drifting = await HostAsync(db, Supplied, services: Legacy))
+        {
+            using var http = Client(drifting);
+            misdiscovered = await Record.ExceptionAsync(async () => { using var _ = await ChallengeAsync(http, legacy); });
+        }
+        var reachedMisdiscovered = ProviderNet.Reached.Skip(reachedBefore).ToList();
+        (tenants.MetadataIssuer, tenants.TokenAt) = (null, null);
+        // Its discovery as it was, its tokens naming another issuer, for the same key: never the old account's.
+        (tenants.MetadataIssuer, tenants.TokenIssuer) = (tenants.Authority, "https://elsewhere.test/");
         Exception? drifted;
         await using (var drifting = await HostAsync(db, Supplied, services: Legacy))
         {
@@ -75,7 +91,8 @@ public sealed partial class IdentityHostTests
             using var challenged = await ChallengeAsync(http, legacy);
             drifted = await Record.ExceptionAsync(async () => { using var _ = await http.GetAsync(tenants.Approve(challenged, key), Ct); });
         }
-        tenants.TokenIssuer = null;
+        var redeemed = tenants.Secrets.ToList();
+        (tenants.MetadataIssuer, tenants.TokenIssuer) = (null, null);
         string linked;
         await using (var upgraded = await HostAsync(db, Supplied, services: Legacy))
         {
@@ -106,6 +123,9 @@ public sealed partial class IdentityHostTests
         using var signedInAgain = await again.GetAsync(callbackAgain.Headers.Location!.ToString().TrimStart('/'), Ct);
         var signedInAs = (await SendAsync(again, "identity.whoami", new { }, Access(await AuthorizedAsync(again)))).Body.GetProperty("subject").GetString();
 
+        Assert.Contains("names the issuer https://elsewhere.test/", Assert.IsType<InvalidOperationException>(misdiscovered).ToString(), StringComparison.Ordinal);
+        Assert.Equal([tenants.Authority + ".well-known/openid-configuration"], reachedMisdiscovered.Distinct());
+        Assert.Equal(["legacy-secret"], redeemed);
         Assert.IsType<SecurityTokenInvalidIssuerException>(Assert.IsType<AuthenticationFailureException>(drifted).InnerException);
         Assert.All(["levee_external_schemes INSERT", "levee_external_schemes SELECT", "levee_provisionings INSERT", "levee_provisionings SELECT", "levee_provisionings UPDATE"],
             needed => Assert.Contains(needed, identity?.Split(", ") ?? []));
@@ -118,5 +138,26 @@ public sealed partial class IdentityHostTests
         Assert.Equal(account, signedInAs);
         Assert.Equal(account, await HolderOfAsync(retired, name, subject));
         Assert.Equal(account, await HolderOfAsync(retired, legacy, key));
+    }
+
+    /// <summary>The example's discovery held to the issuer its logins were made at (Examples.Host's DiscoveryOf).</summary>
+    private sealed class DiscoveryOf(string issuer) : IConfigurationRetriever<OpenIdConnectConfiguration>
+    {
+        public async Task<OpenIdConnectConfiguration> GetConfigurationAsync(string address, IDocumentRetriever retriever, CancellationToken cancel)
+        {
+            var document = await retriever.GetDocumentAsync(address, cancel);
+            var named = OpenIdConnectConfiguration.Create(document).Issuer;
+            if (!string.Equals(named, issuer, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"The discovery document at {address} names the issuer {named}, not {issuer}.");
+            }
+            return await OpenIdConnectConfigurationRetriever.GetAsync(address, new Read(address, document, retriever), cancel);
+        }
+
+        private sealed class Read(string address, string document, IDocumentRetriever retriever) : IDocumentRetriever
+        {
+            public Task<string> GetDocumentAsync(string at, CancellationToken cancel) =>
+                at == address ? Task.FromResult(document) : retriever.GetDocumentAsync(at, cancel);
+        }
     }
 }

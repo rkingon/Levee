@@ -1291,7 +1291,7 @@ The web's Vite manifest (…) has no …, an entry <ViteAssets> links on every p
 ### Fragment route refused
 
 ```text wrap
-… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64)) given the arguments it takes, or your own registered before builder.Build(): builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
+… is a fragment ([Fragment("…")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: … Fix: write it as routing reads it, literal segments and {name} or {name:constraint} ones, each constraint one routing knows (int, guid, alpha, min(1), length(1,64), regex(^[a-z]+$)) given the arguments it takes (a pattern .NET's Regex parses), or your own registered before builder.Build(): builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>("<your-name>")).
 ```
 
 ### Fragment unbound

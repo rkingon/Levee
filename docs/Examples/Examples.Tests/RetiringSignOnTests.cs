@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Json;
 using Examples.Host;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
@@ -10,24 +13,89 @@ namespace Examples.Tests;
 
 public sealed class RetiringSignOnTests
 {
-    [Fact]
-    public void The_scheme_0_13_1_added_as_it_ran_takes_a_token_of_the_issuer_its_logins_were_made_at_alone()
+    private const string Issuer = "https://login.acme.example/";
+
+    private static OpenIdConnectOptions Options(Provider? provider = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["RetiringSignOn:Acme:Issuer"] = "https://login.acme.example/",
+            ["RetiringSignOn:Acme:Issuer"] = Issuer,
             ["RetiringSignOn:Acme:ClientId"] = "levee-app",
         });
         builder.AddTenantsSignOnRetiringItsRuntimeScheme();
+        if (provider is not null)
+        {
+            builder.Services.Configure<OpenIdConnectOptions>("acme-sso", o => o.BackchannelHttpHandler = provider);
+        }
         using var services = builder.Services.BuildServiceProvider();
-        var parameters = services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get("acme-sso").TokenValidationParameters;
+        return services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get("acme-sso");
+    }
+
+    [Fact]
+    public void The_scheme_0_13_1_added_as_it_ran_takes_a_token_of_the_issuer_its_logins_were_made_at_alone()
+    {
+        var parameters = Options().TokenValidationParameters;
 
         string Validated(string issuer) => parameters.IssuerValidator!(issuer, null!, parameters);
 
-        Assert.Equal("https://login.acme.example/", Validated("https://login.acme.example/"));
+        Assert.Equal(Issuer, Validated(Issuer));
         Assert.Throws<SecurityTokenInvalidIssuerException>(() => Validated("https://login.acme.example"));
         Assert.Throws<SecurityTokenInvalidIssuerException>(() => Validated("https://LOGIN.acme.example/"));
         Assert.Throws<SecurityTokenInvalidIssuerException>(() => Validated("https://elsewhere.example/"));
+    }
+
+    [Theory]
+    [InlineData("https://elsewhere.example/")]
+    [InlineData("https://login.acme.example")]
+    public async Task Its_providers_discovery_naming_another_issuer_is_refused_before_any_endpoint_it_names_is_reached(string named)
+    {
+        var provider = new Provider(named);
+
+        var refused = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
+            Options(provider).ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken));
+
+        Assert.Contains($"names the issuer {named}, not {Issuer}", refused.ToString(), StringComparison.Ordinal);
+        Assert.Equal([Issuer + ".well-known/openid-configuration"], provider.Reached.Distinct());
+    }
+
+    [Fact]
+    public async Task Its_providers_discovery_naming_its_issuer_is_read_once_with_its_keys()
+    {
+        var provider = new Provider(Issuer);
+
+        var configuration = await Options(provider).ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal((Issuer, "https://tokens.acme.example/token"), (configuration.Issuer, configuration.TokenEndpoint));
+        Assert.Single(configuration.SigningKeys);
+        Assert.Equal([Issuer + ".well-known/openid-configuration", "https://keys.acme.example/jwks"], provider.Reached);
+    }
+
+    /// <summary>The provider's discovery naming <paramref name="issuer"/>, its keys and token endpoint on hosts of their own.</summary>
+    private sealed class Provider(string issuer) : HttpMessageHandler
+    {
+        public ConcurrentQueue<string> Reached { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            Reached.Enqueue(url);
+            object? body = url switch
+            {
+                Issuer + ".well-known/openid-configuration" => new Dictionary<string, object>
+                {
+                    ["issuer"] = issuer,
+                    ["authorization_endpoint"] = Issuer + "authorize",
+                    ["token_endpoint"] = "https://tokens.acme.example/token",
+                    ["jwks_uri"] = "https://keys.acme.example/jwks",
+                },
+                "https://keys.acme.example/jwks" => new
+                {
+                    keys = new[] { new { kty = "RSA", use = "sig", kid = "k1", alg = "RS256", n = Base64UrlEncoder.Encode(new byte[256]), e = "AQAB" } },
+                },
+                _ => null,
+            };
+            return Task.FromResult(body is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(body) });
+        }
     }
 }

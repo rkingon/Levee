@@ -714,6 +714,9 @@ public sealed partial class RuleTests
     [InlineData("Adapter", "internal sealed class Holder { public Principal[] As { get; init; } = []; }", true)]
     [InlineData("Domain", "public sealed class Holder(System.Func<Principal> who) { public string Name => who().Subject; }", true)]
     [InlineData("Application", "internal sealed class Callers : System.Collections.Generic.List<SystemPrincipal>; internal sealed class Holder(Callers callers) { public int Count => callers.Count; }", true)]
+    [InlineData("Application", "internal sealed class Holder { private System.Func<System.Func<SystemPrincipal>>? _factory; public object? As => _factory; }", true)]
+    [InlineData("Adapter", "public delegate System.Func<T> Make<T>(); internal sealed class Holder(Make<System.Func<Make<Principal>>> make) { public object As => make; }", true)]
+    [InlineData("Application", "public class Box<T> { public delegate T Next(); } internal sealed class Holder(Box<Box<SystemPrincipal>.Next>.Next next) { public object As => next; }", true)]
     [InlineData("Contracts", "public sealed record Envelope(string Text, Principal From);", true)]
     [InlineData("Application", """
         internal sealed class Escalator(Dispatcher dispatcher)
@@ -723,6 +726,8 @@ public sealed partial class RuleTests
         """, false)]
     // A collection of a delegate that hands back itself holds no principal however far it's read.
     [InlineData("Application", "public delegate Next Next(); internal sealed class Callbacks : System.Collections.Generic.List<Next>; internal sealed class Holder(Callbacks callbacks) { public int Count => callbacks.Count; }", false)]
+    // Nor one that hands back a larger one of itself.
+    [InlineData("Application", "public delegate Grows<T[]> Grows<T>(); internal sealed class Holder(Grows<int> grows) { public object Next => grows; }", false)]
     [InlineData("Kernel", "public sealed record Member(string Subject, string Tenant) : Principal(Subject);", false)]
     [InlineData("Composition", "internal sealed class Runtime(Dispatcher dispatcher, SystemPrincipal system) { public object Hold => (dispatcher, system); }", false)]
     public async Task Only_where_the_app_composes_is_a_principal_held(string role, string code, bool refused)

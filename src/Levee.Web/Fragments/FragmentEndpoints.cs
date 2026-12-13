@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Constraints;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
@@ -72,11 +73,15 @@ internal static class FragmentEndpoints
             {
                 foreach (var reference in references)
                 {
-                    policies.Create(pattern.GetParameter(name), reference);
+                    // A regex is parsed only once the matcher tries it on a sibling's literal segment.
+                    if (policies.Create(pattern.GetParameter(name), reference) is RegexRouteConstraint regex)
+                    {
+                        _ = regex.Constraint;
+                    }
                 }
             }
         }
-        catch (Exception refused) when (refused is RoutePatternException or RouteCreationException or InvalidOperationException)
+        catch (Exception refused) when (refused is RoutePatternException or RouteCreationException or InvalidOperationException or ArgumentException)
         {
             throw new InvalidOperationException(WebChecks.FragmentRouteRefused.Format(type.FullName, route, refused.Message), refused);
         }

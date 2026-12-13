@@ -316,11 +316,12 @@ public sealed partial class CodeRules
     /// from one, which MVC binds element by element). A delegate holds only what it hands back: one that takes a principal
     /// (Action&lt;Principal&gt;) is given the caller's, and gives none.
     /// </summary>
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new HashSet<ISymbol>(SymbolEqualityComparer.Default));
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new Dictionary<ISymbol, int>(SymbolEqualityComparer.Default));
 
-    // Type arguments only shrink; what a delegate returns or a collection holds can grow (Rows<T> : List<Rows<T[]>>) or be
-    // itself (delegate Next Next()), so each generic definition is expanded once on a path, its type arguments still read.
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, HashSet<ISymbol> expanding)
+    // Type arguments only shrink; what a delegate returns or a collection holds can be itself (delegate Next Next()) or grow
+    // (Rows<T> : List<Rows<T[]>>), so a generic definition on the path is expanded again only for a smaller instance of it
+    // (Func<Func<SystemPrincipal>>): each definition's instances shrink along a path, which ends.
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, Dictionary<ISymbol, int> expanding)
     {
         switch (type)
         {
@@ -339,19 +340,36 @@ public sealed partial class CodeRules
         }
     }
 
-    private static INamedTypeSymbol? Expanded(INamedTypeSymbol named, HashSet<ISymbol> expanding, IEnumerable<ITypeSymbol> held)
+    private static INamedTypeSymbol? Expanded(INamedTypeSymbol named, Dictionary<ISymbol, int> expanding, IEnumerable<ITypeSymbol> held)
     {
-        if (!expanding.Add(named.OriginalDefinition))
+        var (definition, size) = (named.OriginalDefinition, Size(named));
+        var outer = expanding.TryGetValue(definition, out var was);
+        if (outer && size >= was)
         {
             return null;
         }
+        expanding[definition] = size;
         try
         {
             return held.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null);
         }
         finally
         {
-            expanding.Remove(named.OriginalDefinition);
+            if (outer)
+            {
+                expanding[definition] = was;
+            }
+            else
+            {
+                expanding.Remove(definition);
+            }
         }
     }
+
+    private static int Size(ITypeSymbol type) => type switch
+    {
+        INamedTypeSymbol named => 1 + named.TypeArguments.Sum(Size) + (named.ContainingType is { } containing ? Size(containing) : 0),
+        IArrayTypeSymbol array => 1 + Size(array.ElementType),
+        _ => 1,
+    };
 }

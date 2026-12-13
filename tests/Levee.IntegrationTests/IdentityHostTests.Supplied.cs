@@ -28,7 +28,8 @@ public sealed partial class IdentityHostTests
 {
     /// <summary>
     /// An OpenID Connect provider on the network the Hosts' handlers reach (discovery, keys, tokens): it approves whoever the
-    /// test says signs in there. <see cref="TokenIssuer"/> is the issuer its discovery and tokens name, its authority unless changed.
+    /// test says signs in there. <see cref="TokenIssuer"/> is the issuer its discovery and tokens name, its authority unless changed;
+    /// <see cref="MetadataIssuer"/>, where set, the one its discovery names in its place.
     /// </summary>
     private sealed class FakeProvider(string authority)
     {
@@ -38,6 +39,8 @@ public sealed partial class IdentityHostTests
         public string Authority { get; } = authority;
 
         public string? TokenIssuer { get; set; }
+
+        public string? MetadataIssuer { get; set; }
 
         /// <summary>Every client secret a token request carried, in its body or its Basic credential.</summary>
         public ConcurrentQueue<string> Secrets { get; } = new();
@@ -72,7 +75,7 @@ public sealed partial class IdentityHostTests
             {
                 return Json(new Dictionary<string, object>
                 {
-                    ["issuer"] = issuer,
+                    ["issuer"] = MetadataIssuer ?? issuer,
                     ["authorization_endpoint"] = Authority + "authorize",
                     ["token_endpoint"] = TokenEndpoint,
                     ["jwks_uri"] = Authority + "jwks",

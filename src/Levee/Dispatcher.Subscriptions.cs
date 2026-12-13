@@ -345,7 +345,7 @@ public sealed partial class Dispatcher
         var pulled = false;
         // The hold every pull so far was read under, while they agree: what it read for a reader held to none, or to another
         // partition, a held reader isn't handed.
-        string? pulledHeldTo = null;
+        ReadHold? pulledHeldTo = null;
         try
         {
             while (true)
@@ -357,7 +357,7 @@ public sealed partial class Dispatcher
                 if (away is null && pulled && reader?.HeldTo is { } heldTo && pulledHeldTo != heldTo)
                 {
                     away = Error.Forbidden(LeveeErrors.ScopeViolation,
-                        $"{descriptor.Name}, read from a read held to {heldTo}, was read before for a reader held to {pulledHeldTo ?? "no partition"}.");
+                        $"{descriptor.Name}, read from a read held to {heldTo}, was read before for a reader held to {pulledHeldTo?.ToString() ?? "none"}.");
                 }
                 if (away is not null)
                 {
@@ -423,6 +423,16 @@ public sealed partial class Dispatcher
         }
         finally
         {
+            // Its cleanup is part of whatever ends it (a refused pull, a disposal), held as that is and as its last pull was: a
+            // held request never has it read another partition, nor an unheld one lift the hold it was read under. A fill kept
+            // across scopes is never held, and none of it is carried into a stream.
+            if (Running is { AcrossScopesFill: null } ending && !ReferenceEquals(ending, context.Reader))
+            {
+                var held = ReadHold.Both(context.Reader?.HeldTo, ending.HeldTo);
+                context.Reader = held == ending.HeldTo
+                    ? ending
+                    : new OperationContext(ending.Principal, ending.Descriptor, ending.Scope, ending.Now) { ReadFrom = ending, HeldTo = held };
+            }
             using (AmbientOperation.Enter(context, caller))
             {
                 try
