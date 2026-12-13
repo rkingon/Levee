@@ -247,24 +247,29 @@ cookie never makes Vite refuse a module.
 
 ## What holds it
 
-The dev provider is composed only where `dotnet levee dev` handed the Host its collector and the Host runs in
-Development: a Host deployed as it always is has no dev page, and nothing stands in for a scheme. Its page answers only a
-challenge Levee's own authentication service made for that scheme, asking for the scheme's own client and callback on
-this origin, reached at `localhost`, a name under it or a loopback address; a choice is taken once, from the page's own
-origin, in the browser the challenge began in. A scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect)
-refuses the start, rather than being guessed at.
-
 A Host handed the collector outside Development refuses to start, and so does one handed only half of it, or a
 collector that isn't http on a loopback address. Nothing for an app to register: the Host's unit of work
 (`AddLeveePostgres`) turns it on, only where `dotnet levee dev` hands it the collector, so a Host built and deployed as it
 always is has none. The collector is the tool's own process, never a Host's. A browser's change through it needs the
 collector's own origin and its session's antiforgery header.
 
+A provider declares what it uses in development ([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)),
+drops only where no action answers ([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)) and reaches
+the real vendor only saying why ([LEVEE207](rules.md#levee207-development-reaching-the-real-vendor-says-why)); a Host
+handed a run's provider choices outside Development refuses to start.
+
 A capture names a delivery ([LEVEE208](rules.md#levee208-a-deliverys-capture-names-a-delivery)), and a delivery is a provider
 action ([LEVEE209](rules.md#levee209-a-delivery-is-a-provider-action)); a delivery left without a capture, or one sent through
 the vendor's SDK, is refused as it's sent in Development, before anything leaves. A webhook's replay is taken only with
 the run's mark, made with its token for that Host, path and body, once, and only by a webhook's route: a Host outside
 `dotnet levee dev` has nothing that reads it.
+
+The dev provider is composed only where `dotnet levee dev` handed the Host its collector and the Host runs in
+Development: a Host deployed as it always is has no dev page, and nothing stands in for a scheme. Its page answers only a
+challenge Levee's own authentication service made for that scheme, asking for the scheme's own client and callback on
+this origin, reached at `localhost`, a name under it or a loopback address; a choice is taken once, from the page's own
+origin, in the browser the challenge began in. A scheme it can't stand in for (neither OAuth 2.0 nor OpenID Connect)
+refuses the start, rather than being guessed at.
 
 ## Your choice
 
