@@ -306,7 +306,7 @@ public sealed class HostHealthTests(PostgresFixture postgres) : IClassFixture<Po
         var faulted = (await host.Checks.CheckHealthAsync(Ct)).Entries[Queue];
 
         Assert.Equal(HealthStatus.Unhealthy, faulted.Status);
-        Assert.Equal("This process's producers for b, d have faulted, b's on InvalidOperationException: they fetch no more until the process restarts.", faulted.Description);
+        Assert.Equal("This process's producers for b, d have faulted (the first, b, on InvalidOperationException): they fetch no more until the process restarts.", faulted.Description);
         Assert.Same(fault, faulted.Exception);
     }
 
@@ -322,11 +322,58 @@ public sealed class HostHealthTests(PostgresFixture postgres) : IClassFixture<Po
         Assert.Equal(HealthStatus.Healthy, (await host.Checks.CheckHealthAsync(Ct)).Entries[Queue].Status);
     }
 
+    [Fact]
+    public async Task A_stopped_producer_is_judged_before_a_starting_one_naming_every_queue_stopped()
+    {
+        var (app, jobs, owner) = await DatabaseAsync();
+        await using var host = await StartAsync(app, owner, jobs, services: s => s.Replace(ServiceDescriptor.Singleton<IOxbowProcessor>(new Reported(new OxbowProcessorStatus(
+            [
+                new ProducerStatus("a", ProducerState.Starting),
+                new ProducerStatus("b", ProducerState.Stopped),
+                new ProducerStatus("c", ProducerState.Running),
+                new ProducerStatus("d", ProducerState.Stopped),
+            ], LeaderPresence.Present)))));
+
+        var stopped = (await host.Checks.CheckHealthAsync(Ct)).Entries[Queue];
+
+        Assert.Equal(HealthStatus.Unhealthy, stopped.Status);
+        Assert.StartsWith("Oxbow reports this process's producers for b, d stopped", stopped.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_revoked_grant_is_named_without_asking_oxbow_and_oxbows_status_unread_is_the_queue_not_reached()
+    {
+        var (app, jobs, owner) = await DatabaseAsync();
+        var failure = new NpgsqlException("the leader's table isn't read");
+        var reported = new Reported(new OxbowProcessorStatus([], LeaderPresence.Present)) { Failure = failure };
+        await using var host = await StartAsync(app, owner, jobs, services: s => s.Replace(ServiceDescriptor.Singleton<IOxbowProcessor>(reported)));
+
+        await OwnerAsync(host, "revoke select on oxbow_leader from jobs");
+        var refused = (await host.Checks.CheckHealthAsync(Ct)).Entries[Queue];
+        Assert.Equal(HealthStatus.Unhealthy, refused.Status);
+        Assert.Contains("SELECT on public.oxbow_leader", refused.Description, StringComparison.Ordinal);
+        Assert.Equal(0, reported.Asked);
+
+        await OwnerAsync(host, "grant select on oxbow_leader to jobs");
+        var unread = (await host.Checks.CheckHealthAsync(Ct)).Entries[Queue];
+        Assert.Equal(HealthStatus.Unhealthy, unread.Status);
+        Assert.Equal("Oxbow's queue isn't reached as the jobs role (NpgsqlException).", unread.Description);
+        Assert.Same(failure, unread.Exception);
+    }
+
     private sealed class Reported(OxbowProcessorStatus status) : IOxbowProcessor
     {
         public OxbowProcessorStatus Status { get; set; } = status;
 
-        public ValueTask<OxbowProcessorStatus> GetStatusAsync(CancellationToken cancellationToken = default) => ValueTask.FromResult(Status);
+        public Exception? Failure { get; init; }
+
+        public int Asked { get; private set; }
+
+        public ValueTask<OxbowProcessorStatus> GetStatusAsync(CancellationToken cancellationToken = default)
+        {
+            Asked++;
+            return Failure is null ? ValueTask.FromResult(Status) : ValueTask.FromException<OxbowProcessorStatus>(Failure);
+        }
     }
 
     [Fact]

@@ -50,7 +50,7 @@ internal sealed class QueueCheck([FromKeyedServices(LeveeOxbow.JobsDataSource)] 
         {
             var first = status.Producers.First(p => p.State == ProducerState.Faulted);
             return new HealthCheckResult(context.Registration.FailureStatus,
-                $"This process's producers for {faulted} have faulted, {first.Queue}'s on {first.Fault?.GetType().Name}: they fetch no more until the process restarts.", first.Fault);
+                $"This process's producers for {faulted} have faulted (the first, {first.Queue}, on {first.Fault?.GetType().Name}): they fetch no more until the process restarts.", first.Fault);
         }
         if (Named(status, ProducerState.Stopped) is { } stopped)
         {
