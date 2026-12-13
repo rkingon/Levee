@@ -23,8 +23,20 @@ public sealed partial class IdentityHostTests
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => ThirdPartyHostAsync(db, settings: IdentityCeiling(3)));
 
-        Assert.Contains("The identity login's data source pools 2 connections for sign-in, and with third-party clients it needs 3 at least", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("The identity login's data source pools 2 connections for sign-in, and with third-party clients or guests it needs 3 at least", refused.Message,
+            StringComparison.Ordinal);
         Assert.Contains("Fix: Postgres:Logins:identity:MaxConnections=4 or more", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_identity_login_held_under_four_connections_with_guests_is_refused_at_start_and_without_them_starts()
+    {
+        var db = await DatabaseAsync();
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => HostAsync(db, Guests, settings: IdentityCeiling(3)));
+        await using var app = await HostAsync(db, settings: IdentityCeiling(3));
+
+        Assert.Contains("with third-party clients or guests it needs 3 at least", refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

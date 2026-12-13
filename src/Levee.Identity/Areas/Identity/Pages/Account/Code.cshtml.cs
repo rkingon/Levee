@@ -252,6 +252,9 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             case SignedIn.Unadmitted:
                 Error = LoginModel.Unadmitted;
                 return Page();
+            case SignedIn.Unmerged:
+                Error = LoginModel.Unmerged;
+                return Page();
             default:
                 Error = "This account can't sign in yet.";
                 return Page();

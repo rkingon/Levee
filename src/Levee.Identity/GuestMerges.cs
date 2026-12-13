@@ -101,19 +101,33 @@ internal static partial class GuestMerges
         {
             return Gone("The guest isn't one this web started.");
         }
-        if (row.Member is null && guestSubject is not null && row.Live)
+        if (row.Member is null && guestSubject is not null && row.Live && await users.FindByIdAsync(subject) is { } account)
         {
             // A decision is only ever made with the guest's own credential: a reference retries one, never makes one.
-            row = await guests.DecideAsync(subject, member, proof, ct) ?? row;
+            var (merged, decided) = await accounts.MergeAsync(account, member, proof, ct);
+            if (decided is not null && decided.Member == member && decided.Proof == proof)
+            {
+                return merged switch
+                {
+                    Finished.Done => Merged(),
+                    Finished.Refused => Refused(),
+                    Finished.Gone => Gone("The guest is gone, or its work went to another sign-in."),
+                    _ => Unfinished(),
+                };
+            }
+            row = decided ?? row;
         }
         if (row.Member != member || row.Proof != proof)
         {
             // Read again before answering: another request for this same transfer may have decided, or finished, it meanwhile.
             row = await guests.FindAsync(subject, ct);
-            if (row is { Member: null, Live: true } && guestSubject is null)
+            if (row is { Member: null, Live: true })
             {
                 // Still a guest, its credential just not at hand (the provider couldn't refresh it): kept for the sign-in's next try.
-                return Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.");
+                // With it at hand, no decision for this transfer holds (the app refused it to another try, or the transfer is another's): kept too.
+                return guestSubject is null
+                    ? Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.")
+                    : Refused();
             }
             if (row is null || row.Member != member || row.Proof != proof)
             {
@@ -129,13 +143,22 @@ internal static partial class GuestMerges
             LogStranded(logs.CreateLogger(typeof(GuestMerges)), subject, member);
             return Answer(StatusCodes.Status409Conflict, "guest_stranded", "The guest's merge was decided too long ago to finish here; an operator finishes it.");
         }
-        if (await users.FindByIdAsync(subject) is { } guest && await accounts.ResumeAsync(row, guest, ct)
+        var resumed = await users.FindByIdAsync(subject) is { } guest ? await accounts.ResumeAsync(row, guest, ct) : Finished.Unfinished;
+        if (resumed == Finished.Done
             // Another request for this transfer may have finished it meanwhile, its account gone with it.
             || await guests.FindAsync(subject, ct) is { PromotedAt: not null } finished && finished.Member == member && finished.Proof == proof)
         {
             return Merged();
         }
-        return Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+        if (resumed == Finished.Refused)
+        {
+            return Refused();
+        }
+        if (resumed == Finished.Gone)
+        {
+            return Gone("The guest is gone, or its work went to another sign-in.");
+        }
+        return Unfinished();
     }
 
     /// <summary>
@@ -170,6 +193,12 @@ internal static partial class GuestMerges
     private static IResult Merged() => Results.Json(new Dictionary<string, object> { ["merged"] = true });
 
     private static IResult Gone(string description) => Answer(StatusCodes.Status409Conflict, "guest_gone", description);
+
+    private static IResult Unfinished() =>
+        Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+
+    private static IResult Refused() =>
+        Answer(StatusCodes.Status409Conflict, "guest_refused", "The app refused to move the guest's work to the person; the guest is kept as it was.");
 
     private static IResult Answer(int status, string error, string description) =>
         Results.Json(new Dictionary<string, string> { [Parameters.Error] = error, [Parameters.ErrorDescription] = description }, statusCode: status);

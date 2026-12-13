@@ -17,6 +17,14 @@ to a guest moves to an account of its own at its next sign-in, its provisioning 
 registration an earlier release began on a guest merges it into the account its code confirms, and a promotion it
 decided in place is still finished, once.
 
+The client is read from its registration as it is now, whether or not the app declares `Decides`: one removed while the
+sign-in was under way is refused, as is a return address carried through more of the provider's pages than are followed,
+or naming two, whose client can't be read. A merge `Guests(...)`'s operation refuses on the sign-in's own first send, with
+nothing committed for it (no write it sent, no external effect it ran), is undone in the guest's turn before any other
+finisher sees it: the sign-in says the work couldn't be moved, and the guest is as it was, its refresh having waited
+(`temporarily_unavailable`) rather than ended meanwhile. A refusal any later finisher is answered leaves it decided, for
+the sweep or an operator.
+
 **Why:** a guest's work is what the person came to keep; a refusal should cost them the sign-in, not the work. A guest
 promoted in place couldn't be provisioned first: its subject is provisioned only once no other attempt can take its
 credential, and its promotion, the app's write, can't be rolled back by Identity's transaction. Nor could its credential
@@ -24,6 +32,9 @@ be attached and taken off again without moving its stamp, which ends its cookie 
 has neither problem.
 
 Not taken:
+- **Undoing a merge any finisher is refused:** a send after one whose answer was lost, or that a Host stopped after, can't
+  tell its refusal (an admission reading what the first send made, a promoter renamed since) from nothing having
+  committed; only the send that made the decision, holding its turn, knows no send came before it.
 - **Moving the guest at the authorization request instead:** the browser's cookie would be the person's while the guest
   waited, and an in-place promotion or a third-party consent would each need a pending transfer of its own. The decision
   is asked once, just before the move; one that answers otherwise a moment later, at the authorization (unanswered just

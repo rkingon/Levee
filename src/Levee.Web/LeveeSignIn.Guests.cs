@@ -356,6 +356,9 @@ internal static partial class GuestMerge
             case { Status: StatusCodes.Status400BadRequest, Error: "invalid_grant" }:
                 LogPersonRefused(log, guest);
                 return await RefuseAsync(context, refused: true, revoke: true);
+            case { Status: StatusCodes.Status409Conflict, Error: "guest_refused" }:
+                LogMergeRefused(log, guest);
+                return await RefuseAsync(context, refused: true, revoke: true);
             default:
                 LogUnmerged(log, guest, answer.Status, answer.Error);
                 return await RefuseAsync(context, refused: false, revoke: true);
@@ -498,6 +501,9 @@ internal static partial class GuestMerge
 
     [LoggerMessage(LogLevel.Warning, "Guest {Guest}'s merge didn't finish (status {Status}, {Error}): the sign-in is tried again.")]
     private static partial void LogUnmerged(ILogger logger, string guest, int status, string? error);
+
+    [LoggerMessage(LogLevel.Warning, "Guest {Guest}'s merge was refused by the app's Guests(...) operation: no one was signed in, and the guest is kept.")]
+    private static partial void LogMergeRefused(ILogger logger, string guest);
 }
 
 /// <summary>

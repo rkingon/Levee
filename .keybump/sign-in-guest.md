@@ -13,13 +13,35 @@ bump: patch
   names the guest as both.
 - **Through a rolling deploy:** a code's flow this release began isn't read by an earlier replica, so a code sent again
   there starts over, and a password registration sent again there is made of its address alone; an earlier replica
-  finishing a promotion it decided in place can still end the sessions of the person it became, as it could before.
+  finishing a promotion it decided in place can still end the sessions of the person it became, as it could before. An
+  earlier replica finishing a guest's merge doesn't wait for this release's turn on it, so a merge this release undid,
+  the app refusing it, can still be finished by an earlier replica's retry the app no longer refuses.
+- **A guest's refresh while its merge is decided and not finished answers `temporarily_unavailable`,** where it answered
+  `invalid_grant` and ended the guest's grant: a merge the app refuses leaves the guest's tokens as they were.
+- **An identity login held under 4 connections is refused at start with guests declared,** as it was with third-party
+  clients: a guest's merge holds a connection for its turn while it takes another, as a consent does. Raise
+  `Postgres:Logins:<identity>:MaxConnections` to 4 or more where a ceiling is set.
+- **A guest's password registration an earlier release began, finished by this one:** its code makes the person of the
+  proved address alone, the password chosen on the earlier replica not carried over, and signs them in by that code;
+  they set a password on `Identity/Account/Password` within ten minutes of it, or after signing in by a code again.
 
 ## Levee.Identity
 - **A guest kept when its sign-in is refused:** its work moves last, once the account's provisioning has committed,
   Identity's checks pass and the app's decision admits the person to the client the sign-in goes back to; a refused or
-  failed sign-in leaves the guest's cookie, tokens and work as they were, nothing attached to it and nothing decided
+  failed sign-in leaves the guest's cookie, tokens and work as they were, nothing attached to it and nothing decided.
+  The client is read from its registration as it is now, `Decides` declared or not: one removed while the sign-in was
+  under way, or a return address carried through more of the provider's pages than are followed, or naming two, is
+  refused. A merge the app's `Guests(...)` operation refuses on its first send, with nothing committed, is undone in the
+  same turn: the sign-in says so (`Unmerged`) and the guest is as it was, its work never sent again by the sweep. A
+  refusal after a send that failed as one that may have committed leaves the merge decided for the sweep, as before
   ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
+- **A passkey's sign-in Identity didn't keep (its count and state) signs no one in,** the guest on the browser kept.
 - **A return address held to what the browser reads as this site's:** a control character (a tab, a newline), `/\` or
   `~/` goes home, `/`, where the external login's confirmation answered 500
   ([decision](docs/decisions/a-return-address-the-browser-reads-as-local.md)).
+
+## Levee.Web
+- **A web's guest whose merge the app refuses is kept:** the provider answers `guest_refused`, and the web writes no
+  cookie and answers its refused sign-in's page (400), the guest's session as it was.
+- **Development's sign-in (`MapLeveeDevelopmentSignIn`) holds its return address as every sign-in does:** one with a control
+  character goes home.

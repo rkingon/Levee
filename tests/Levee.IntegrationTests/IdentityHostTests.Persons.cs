@@ -179,7 +179,7 @@ public sealed partial class IdentityHostTests
         var reserved = await Assert.ThrowsAsync<InvalidOperationException>(() => PersonAsync(db, phone));
         using (var scope = app.Services.CreateScope())
         {
-            Assert.True(await scope.ServiceProvider.GetRequiredService<Accounts>().ResumeAsync(decided!, (await FindAsync(app, guest))!, Ct));
+            Assert.Equal(Finished.Done, await scope.ServiceProvider.GetRequiredService<Accounts>().ResumeAsync(decided!, (await FindAsync(app, guest))!, Ct));
         }
         var after = await PersonAsync(db, phone);
 

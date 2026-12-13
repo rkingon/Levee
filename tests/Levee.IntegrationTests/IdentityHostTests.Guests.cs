@@ -121,13 +121,13 @@ public sealed partial class IdentityHostTests
         using (var scope = app.Services.CreateScope())
         {
             var decided = await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(subject, Ct);
-            Assert.True(await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
+            Assert.Equal(PromotionSent.Moved, await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
         }
-        // Decided and not finished: the browser's guest cookie makes no token, a guest's or a member's.
+        // Decided and not finished: the browser's guest cookie makes no token, a guest's or a member's, and its refresh waits.
         var authorization = Authorization.New();
         using var meanwhile = await http.GetAsync(authorization.Url, Ct);
         Assert.Equal("/Identity/Account/Login", At(meanwhile).AbsolutePath);
-        Assert.Equal("invalid_grant", (await RefreshAsync(http, guest)).GetProperty("error").GetString());
+        Assert.Equal("temporarily_unavailable", (await RefreshAsync(http, guest)).GetProperty("error").GetString());
 
         await SweepAsync(app);
         await SweepAsync(app);
@@ -173,7 +173,7 @@ public sealed partial class IdentityHostTests
         using (var scope = app.Services.CreateScope())
         {
             member = (await scope.ServiceProvider.GetRequiredService<Accounts>().CreateAsync())!.Id;
-            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<GuestStore>().DecideAsync(subject, member, Accounts.Proof(CodeChannel.Email, address), Ct));
+            Assert.NotNull((await scope.ServiceProvider.GetRequiredService<GuestStore>().DecideAsync(subject, member, Accounts.Proof(CodeChannel.Email, address), Ct)).Decided);
         }
         clock.Advance(SignInCaller.Settle + TimeSpan.FromMinutes(1));
 
