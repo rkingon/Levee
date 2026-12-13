@@ -4023,3 +4023,94 @@ Right: the reason beside it.
 ```csharp
 [Provider("acme_values", Dev = DevUses.Real, Because = "Acme's sandbox values every address the same, and a valuation is what's being tried")]
 ```
+
+## LEVEE208: A delivery's capture names a delivery
+
+Under `dotnet levee dev` a provider action marked `[Delivers]` is captured into the inbox instead of sent, answered with
+what its capture (`AddLeveeDelivery`) declares. A capture is only ever for a declared delivery: nothing is taken for one
+by its name, its vendor or its body. A capture naming an action that isn't marked would capture nothing, and the Host
+refuses it as it registers; the rule says so where it's written, for a client named by its type and an action by
+`nameof` or a constant.
+
+Wrong: a capture for an action nothing declares a delivery.
+
+<!-- snippet: levee208-wrong -->
+```csharp
+// A capture for an action that isn't declared a delivery: nothing says SendAsync delivers, so nothing is captured.
+public static void AddAcmeTexts(IServiceCollection services) =>
+    services.AddLeveeDelivery<AcmeTextsApi, AcmeText>(nameof(AcmeTextsApi.SendAsync), text => new DevDelivery([text.To]) { Text = text.Body });
+```
+<!-- end-snippet -->
+
+Right: the action declares what it is, and its capture names it.
+
+<!-- snippet: mail-capture -->
+```csharp
+// What the inbox shows of each message, read from the body the action sends; it reads no answer, so none is declared.
+services.AddLeveeDelivery<AcmeMailApi, AcmeMessage>(nameof(AcmeMailApi.SendAsync),
+    message => new DevDelivery([message.To ?? message.Account]) { Subject = message.Subject, Text = message.Text });
+```
+<!-- end-snippet -->
+
+<!-- snippet: mail-provider -->
+```csharp
+// A message is one act at the vendor, held to the key it's sent with, and a delivery: under dotnet levee dev, captured.
+[Provider("acme_mail", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
+{
+    [ProviderAction("messages.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(AcmeMessage message, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(sendId), ct);
+}
+
+internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
+
+[Adapter("acme")]
+internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
+{
+    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>
+        acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body, mail.To), key, ct);
+}
+```
+<!-- end-snippet -->
+
+## LEVEE209: A delivery is a provider action
+
+`[Delivers]` says an action of the vendor's delivers to someone; what it does at the vendor, and so how a repeat is held
+to one send, is its `[ProviderAction]`. On a method that isn't an action, nothing sends it through the provider's
+pipeline, so there's nothing to capture. Which `Acts` is the vendor's to say: `ByKey` where it holds a send to the
+idempotency key it carries, `Once` (with its landed read) where it holds it to none.
+
+Wrong: a delivery that isn't an action.
+
+<!-- snippet: levee209-wrong -->
+```csharp
+// Marked a delivery, and not an action: nothing says what it does at the vendor, so nothing sends it.
+[Delivers(DeliveryChannel.Push)]
+public Task<Result<Unit>> NotifyAsync(AcmePush push, CancellationToken ct) => Task.FromResult(Result<Unit>.Success(Unit.Value));
+```
+<!-- end-snippet -->
+
+Right:
+
+<!-- snippet: mail-provider -->
+```csharp
+// A message is one act at the vendor, held to the key it's sent with, and a delivery: under dotnet levee dev, captured.
+[Provider("acme_mail", Naming = JsonKnownNamingPolicy.SnakeCaseLower)]
+internal sealed class AcmeMailApi(ProviderClient<AcmeMailApi> acme)
+{
+    [ProviderAction("messages.send", Acts.ByKey), Delivers(DeliveryChannel.Email)]
+    public Task<Result<Unit>> SendAsync(AcmeMessage message, [SendId] string sendId, CancellationToken ct) =>
+        acme.SendAsync<Unit>(ProviderRequest.Post("messages", message).WithIdempotencyKey(sendId), ct);
+}
+
+internal sealed record AcmeMessage(string Account, string Subject, string Text, string? To);
+
+[Adapter("acme")]
+internal sealed class AcmeMailer(AcmeMailApi acme) : IMailer
+{
+    public Task<Result<Unit>> SendAsync(Mail mail, string key, CancellationToken ct) =>
+        acme.SendAsync(new AcmeMessage(mail.Tenant, mail.Subject, mail.Body, mail.To), key, ct);
+}
+```
+<!-- end-snippet -->

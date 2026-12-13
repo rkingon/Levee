@@ -96,10 +96,12 @@ internal static class Cli
         new(["dotnet levee dev trace [--last N] [--operation NAME] [--refused] [--json] [CALL]"],
             "The calls each Host dotnet levee dev runs in Development made, newest first, as the checkout's collector keeps them (its last 1000), read from the dev running in the checkout: a line a call (when, its id, ok, refused or failed, how long, operation, query, job or inbound, its name, how it came and who called), a refusal's code and who refused it beneath, and a bug that was one of Levee's checks its rule and Fix. --last N the newest N (50 by default), --operation only that operation's, --refused only those that didn't end ok. CALL (an id from the list) is that call whole: each step against its start (scope, authorize, admission, handler, audit, enqueue, provider, commit, rollback), its SQL, every literal a ? (a command Levee can't strip safely, its text left out), what it enqueued, how it ended, and the attempts of the jobs it enqueued, each linked to it. A job's, a process's or an inbound delivery's attempt is a call of its own, a retry a new one. --json is the collector's records as served.",
             (a, call) => DevVerbs.TraceAsync(a, call.Directory, call.Output, call.Cancelled)),
-        new(["dotnet levee dev inbox [--last N] [--json]"],
-            "The deliveries the Hosts dotnet levee dev runs captured instead of sending, newest first; a sign-in code's body is left out.",
+        new(["dotnet levee dev inbox [--to ADDRESS] [--channel email|sms|push|webhook|other] [--last N] [--json]", "dotnet levee dev inbox --code --to ADDRESS [--json]"],
+            "The deliveries the Hosts dotnet levee dev runs captured instead of sending (each provider action marked [Delivers] whose provider isn't let through to its vendor), newest first, a line each: when, the channel, to whom, the subject, the provider and action, and the call that made it; --to and --channel keep those to a recipient or by a channel, --json the collector's records. A code-bearing one (a sign-in code, an invitation, one its capture marks so) is listed without its subject or bodies: --code --to shows the newest sent to that recipient whole, through the collector's /codes.",
             (a, call) => DevVerbs.InboxAsync(a, call.Directory, call.Output, call.Cancelled)),
-        new(["dotnet levee dev inbound"], "Replays a provider's webhook through the Host's route under dotnet levee dev: not built in this version.", DevVerbs.NotYet("inbound")),
+        new(["dotnet levee dev inbound ROUTE --file PAYLOAD [--header \"NAME: VALUE\"]... [--host NAME] [--json]"],
+            "Replays a vendor's webhook through a Host's own route under dotnet levee dev: ROUTE the path the vendor posts to, its connection in it (/webhooks/acme/3f2c...), PAYLOAD the body as the vendor sends it. Sent once, to the Host named by --host, else the one Host dev runs in Development that listens, after it proves it holds the run's token; the route's own routing, root and connection run as a vendor's POST would. Without --header the route signs it for its connection with each scheme Levee knows (Standard Webhooks, Stripe, GitHub, Slack, Shopify), keeping the first the source's own verifier accepts, its keys never leaving the Host; one it can't sign for (Ed25519, a scheme of the vendor's own) says so. With --header it's a fixture the vendor signed, sent with those headers as they are. Prints the status the route answered; exits 1 unless a webhook route took it with a 2xx.",
+            (a, call) => DevVerbs.InboundAsync(a, call.Directory, call.Output, call.Cancelled)),
         new(["dotnet levee dev ui"],
             "Opens the checkout's collector in a browser, at its own origin (<checkout>.collector.localhost), through a URL good once for a minute that sets its session.",
             (a, call) => DevVerbs.UiAsync(a, call.Directory, call.Output, call.Cancelled)),
@@ -244,7 +246,7 @@ internal sealed class CliException(string message) : Exception(message);
 internal sealed class Args
 {
     private static readonly HashSet<string> Flags = ["platform", "unscoped", "caller-scoped", "writes", "jobs", "partition", "read-only", "parent", "json", "no-build", "write", "billed",
-        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins", "refused"];
+        "no-jobs", "composition", "tool", "ask", "defaults", "public", "subscription", "no-database", "reset-database", "named-origins", "refused", "code"];
     private readonly List<string> _positionals = [];
     private readonly Dictionary<string, List<string>> _options = new(StringComparer.Ordinal);
     private readonly HashSet<string> _flags = new(StringComparer.Ordinal);

@@ -1030,6 +1030,17 @@ internal static class Descriptors
         "{0} reaches the real vendor in Development (Dev = DevUses.Real) without saying why: a stand-in, the vendor's sandbox or an emulator is what Development uses, and the exception is seen by a reader, the model and a PR's diff only where it's explained. "
         + "Fix: [Provider(\"{1}\", Dev = DevUses.Real, Because = \"<what no stand-in, sandbox or emulator gives>\")]");
 
+    public static readonly DiagnosticDescriptor DeliveryUndeclared = Rule(
+        "LEVEE208", "A delivery's capture names a delivery",
+        "AddLeveeDelivery<{0}, ...> names {1}, which isn't one of {0}'s actions marked [Delivers]: nothing is captured for it under dotnet levee dev, and the Host refuses it as it registers. "
+        + "Fix: mark the action [Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction], or name the action that delivers: nameof({0}.<YourAction>)");
+
+    public static readonly DiagnosticDescriptor DeliversWithoutAction = Rule(
+        "LEVEE209", "A delivery is a provider action",
+        "{0}.{1} is marked [Delivers] and isn't one of {0}'s actions: a delivery is something the vendor is sent, declared by what it does there. "
+        + "Fix: beside it, [ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries, "
+        + "or [ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none; or remove [Delivers] from a method that isn't an action");
+
     /// <summary>Every rule's id, for LEVEE006's check of what the build configuration weakens.</summary>
     public static readonly string[] Ids =
     [
@@ -1055,5 +1066,6 @@ internal static class Descriptors
         "LEVEE188",
         "LEVEE196", "LEVEE197", "LEVEE198",
         "LEVEE205", "LEVEE206", "LEVEE207",
+        "LEVEE208", "LEVEE209",
     ];
 }

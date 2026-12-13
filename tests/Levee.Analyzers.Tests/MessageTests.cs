@@ -1273,6 +1273,15 @@ public sealed class MessageTests
     }
 
     [Fact]
+    public void A_deliverys_fixes_name_their_conventional_shapes()
+    {
+        Assert.Contains("[Delivers(DeliveryChannel.<YourChannel>)] beside its [ProviderAction]", Fix("LEVEE208"), StringComparison.Ordinal);
+        Assert.Contains("nameof({0}.<YourAction>)", Fix("LEVEE208"), StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"<your-action>\", Acts.ByKey)] where the vendor holds a send to the idempotency key it carries", Fix("LEVEE209"), StringComparison.Ordinal);
+        Assert.Contains("[ProviderAction(\"<your-action>\", Acts.Once)] with its landed read where the vendor holds it to none", Fix("LEVEE209"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_Host_parts_unmapped_part_is_mapped_by_the_line_its_fix_shows()
     {
         var part = await HostPartTests.PartAsync();

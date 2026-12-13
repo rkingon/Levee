@@ -63,6 +63,14 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         var methods = options.SignIn;
         services.AddSingleton(options);
         services.AddSingleton(methods);
+        // A code's delivery captured under dotnet levee dev is shown only to the collector's /codes lookup.
+        foreach (var codes in new[] { methods.Email, methods.Sms })
+        {
+            if (codes is not null)
+            {
+                services.AddSingleton(new CodeBearingOperation(codes.Operation));
+            }
+        }
         services.TryAddSingleton(TimeProvider.System);
         var identity = services.AddIdentityCore<IdentityUser>(o =>
             {

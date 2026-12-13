@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace Levee.Cli;
 
 /// <summary>dev's verbs that read the checkout's collector: each a client of the dev running in the checkout, never of a Host.</summary>
-internal static class DevVerbs
+internal static partial class DevVerbs
 {
     /// <summary>
     /// The calls the Hosts made, newest first (<c>--last</c>, <c>--operation</c>, <c>--refused</c> for every call that didn't end
@@ -52,12 +52,105 @@ internal static class DevVerbs
     private static T Read<T>(string json) =>
         JsonSerializer.Deserialize<T>(json, DevJson.Served) ?? throw new CliException("The collector answered nothing to read.");
 
+    /// <summary>
+    /// The captured deliveries, newest first; a code-bearing one listed without its subject or bodies, which only
+    /// <c>--code --to</c> shows, through the collector's <c>/codes</c>.
+    /// </summary>
     public static async Task<int> InboxAsync(Args args, string directory, TextWriter output, CancellationToken ct)
     {
+        var to = args.Option("to");
+        var code = args.Flag("code");
+        if (code && string.IsNullOrWhiteSpace(to))
+        {
+            throw new CliException("--code shows the codes sent to one recipient, so it takes whose. Fix: dotnet levee dev inbox --code --to <your-address>.");
+        }
         using var client = DevClient.Open(directory);
-        await output.WriteLineAsync(Dev.Indented(await client.GetAsync($"/sends?last={Last(args)}", ct)));
+        var json = code
+            ? await client.GetAsync($"/codes?to={Uri.EscapeDataString(to!)}", ct)
+            : await client.GetAsync($"/sends?last={Last(args)}{Query("to", to)}{Query("channel", args.Option("channel"))}", ct);
+        if (args.Flag("json"))
+        {
+            await output.WriteLineAsync(Dev.Indented(json));
+            return 0;
+        }
+        var sends = JsonSerializer.Deserialize<List<DevSend>>(json, DevJson.Served) ?? [];
+        if (sends.Count == 0)
+        {
+            await output.WriteLineAsync(code ? $"No code has been sent to {to} in the collector's last deliveries." : "No delivery captured yet.");
+            return 0;
+        }
+        foreach (var send in code ? sends.Take(1) : sends)
+        {
+            await output.WriteLineAsync(code ? Code(send) : Line(send));
+        }
         return 0;
     }
+
+    /// <summary>One delivery a line: when, by what, to whom, and its subject, or where a code-bearing one's is read.</summary>
+    internal static string Line(DevSend send)
+    {
+        var to = string.Join(", ", send.To);
+        var what = send.CodeBearing ? $"(a code: dotnet levee dev inbox --code --to {(send.To.Count > 0 ? send.To[0] : "<your-address>")})"
+            : send.Subject ?? First(send.Text ?? Unmarked(send.Html)) ?? "";
+        return $"{send.At.ToLocalTime():HH:mm:ss}  {send.Channel.ToString().ToLowerInvariant(),-7}  {to}  {what}  [{send.Provider} {send.Action}, call {send.CallId}]";
+    }
+
+    /// <summary>The newest code-bearing delivery to the recipient, whole: its subject and its text (or its HTML's, unmarked).</summary>
+    internal static string Code(DevSend send) =>
+        string.Join(Environment.NewLine, new[]
+        {
+            $"{send.At.ToLocalTime():HH:mm:ss}  {send.Channel.ToString().ToLowerInvariant()}  {string.Join(", ", send.To)}  [{send.Provider} {send.Action}]",
+            send.Subject,
+            send.Text ?? Unmarked(send.Html),
+        }.Where(l => !string.IsNullOrWhiteSpace(l)));
+
+    /// <summary>Replays a vendor's webhook through a Host's route (<see cref="DevInbound"/>), the payload read from a file.</summary>
+    public static async Task<int> InboundAsync(Args args, string directory, TextWriter output, CancellationToken ct)
+    {
+        var route = args.Positional(1, "the route the vendor posts to, its connection in it: dotnet levee dev inbound /webhooks/<your-vendor>/<your-connection> --file <your-payload.json>");
+        var file = args.Required("file", "the payload to replay, as the vendor sends it");
+        var path = Path.GetFullPath(file, directory);
+        if (!File.Exists(path))
+        {
+            throw new CliException($"--file {file} isn't a file. Fix: --file <your-payload.json>, the body as the vendor sends it.");
+        }
+        var headers = args.Options("header").Select(Header).ToList();
+        using var client = DevClient.Open(directory);
+        var json = await client.PostAsync("/inbound/replay",
+            new DevInbound.Replay(args.Option("host"), route, Convert.ToBase64String(await File.ReadAllBytesAsync(path, ct)), headers.Count > 0 ? headers : null), ct);
+        if (args.Flag("json"))
+        {
+            await output.WriteLineAsync(Dev.Indented(json));
+        }
+        var replayed = JsonSerializer.Deserialize<DevInbound.Replayed>(json, DevJson.Served)!;
+        if (!args.Flag("json"))
+        {
+            await output.WriteLineAsync(replayed.Webhook is null
+                ? $"{replayed.Host} {replayed.Route} answered {replayed.Status}: {replayed.Message ?? "not a webhook route there"}."
+                : $"{replayed.Host} {replayed.Route} ({replayed.Webhook}, {(replayed.Signed == "fixture" ? "the fixture's headers" : $"signed as {replayed.Signed}")}) answered {replayed.Status}"
+                    + (replayed.Message is { } message ? $": {message}" : "."));
+        }
+        return replayed.Webhook is not null && replayed.Status is >= 200 and < 300 ? 0 : 1;
+    }
+
+    private static DevInbound.Header Header(string header) =>
+        header.IndexOf(':', StringComparison.Ordinal) is var colon and > 0
+            ? new DevInbound.Header(header[..colon].Trim(), header[(colon + 1)..].Trim())
+            : throw new CliException($"--header {header} isn't a header. Fix: --header \"<Name>: <value>\", as the vendor signed it.");
+
+    private static string Query(string name, string? value) => string.IsNullOrWhiteSpace(value) ? "" : $"&{name}={Uri.EscapeDataString(value.Trim())}";
+
+    private static string? First(string? text) => text?.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+
+    // A person reads the inbox in a terminal: an HTML body's text, its markup dropped, never rendered.
+    private static string? Unmarked(string? html) =>
+        html is null ? null : System.Net.WebUtility.HtmlDecode(Markup().Replace(html, " ")).Trim() is { Length: > 0 } text ? Spaces().Replace(text, " ") : null;
+
+    [System.Text.RegularExpressions.GeneratedRegex("<[^>]*>")]
+    private static partial System.Text.RegularExpressions.Regex Markup();
+
+    [System.Text.RegularExpressions.GeneratedRegex("\\s+")]
+    private static partial System.Text.RegularExpressions.Regex Spaces();
 
     /// <summary>A launch URL for a browser, opened where there's one to open it in, and said either way.</summary>
     public static async Task<int> UiAsync(Args args, string directory, TextWriter output, CancellationToken ct)

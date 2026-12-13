@@ -273,13 +273,14 @@ public sealed class ProviderClient<TClient>
         {
             ct = CancellationTokenSource.CreateLinkedTokenSource(ct, step.Live).Token;
         }
+        var since = DevProviderSteps.Begin();
         if (request.OnceRun is not { } once)
         {
-            return await RoutedAsync(request, action, read, ct);
+            return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
         }
         try
         {
-            return await RoutedAsync(request, action, read, ct);
+            return DevProviderSteps.Ended(_provider, action, since, await RoutedAsync(request, action, read, ct));
         }
         finally
         {
@@ -639,6 +640,7 @@ public sealed class ProviderClient<TClient>
         Func<ProviderReply, Result<TResponse>> read, BearerToken? token, CancellationToken ct, ProviderBody? written = null, bool rehad = false,
         Sent<TResponse>? retryOf = null, string? marker = null)
     {
+        var since = DevProviderSteps.Mark();
         var running = AmbientOperation.Current;
         var operation = running?.Descriptor;
         HoldToOperation(action, operation);
@@ -771,6 +773,7 @@ public sealed class ProviderClient<TClient>
                     once.Last = landing ?? Landing(call, credentialRefused: false);
                 }
                 request.Seen?.Saw(call);
+                DevProviderSteps.Sent(call, since);
                 if (recorded is { } sent)
                 {
                     await _ledger!.SentAsync(sent.Id, ended!, billedFor);

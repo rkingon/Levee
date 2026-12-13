@@ -11,8 +11,8 @@ namespace Levee;
 /// Where a Host under <c>dotnet levee dev</c> sends what it did (<see cref="DevTrace"/>, <see cref="DevSend"/>) to the
 /// launcher's collector. Resolved with <c>GetService</c>: null when it's off, which is every Host but one dev runs in
 /// Development, so a capture asks for it once and builds nothing when there's none. <c>Offer</c> never blocks or throws,
-/// and may drop: nothing a Host does may depend on a record arriving (a captured delivery is captured because the sink is
-/// on and the delivery is declared, never because its record was taken).
+/// and may drop: nothing a Host does may depend on a record arriving (a declared delivery is captured in Development whether
+/// or not there's a sink to record it, never because its record was taken).
 /// </summary>
 internal abstract class DevSink
 {
@@ -66,6 +66,11 @@ internal static class DevSinks
             handed.Problem(provider) is null && !LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly())
                 ? new HttpDevSink(new Uri(collector!), token!)
                 : null!);
+        // Behind the same gate: what a Host's dev-only route (a webhook's replay) checks a request from the collector with.
+        services.TryAddSingleton<DevHandoff>(provider =>
+            handed.Problem(provider) is null && !LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly())
+                ? new DevHandoff(new Uri(collector!), token!)
+                : null!);
         return services;
     }
 
@@ -90,6 +95,12 @@ internal static class DevSinks
         public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<string>>(Problem(services) is { } problem ? [problem] : []);
     }
+}
+
+/// <summary>The collector dev handed the Host, and the run's token: resolved with <c>GetService</c>, null wherever the sink is.</summary>
+internal sealed record DevHandoff(Uri Collector, string Token)
+{
+    public override string ToString() => $"DevHandoff {{ Collector = {Collector} }}";
 }
 
 /// <summary>
