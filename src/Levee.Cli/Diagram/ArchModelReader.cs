@@ -17,7 +17,7 @@ internal static class ArchModelReader
     private const string NoWrites = "the tables a handler writes aren't published: it writes through the unit of work";
     private const string NoCalls = "the operations a client sends aren't published";
     private const string NoPackages = "a Contracts package's references aren't read: project references are";
-    private const string NoDevChoice = "its build publishes no dev choice";
+    private const string NoDevChoice = "it declares no dev choice, and nothing in its project stands in for it";
 
     private static readonly string[] ActsNames = ["reads", "idempotently", "bykey", "once"];
     private static readonly string[] Lifetimes = ["scoped", "singleton"];
@@ -253,18 +253,54 @@ internal static class ArchModelReader
         return reached;
     }
 
-    private static List<VendorView> Vendors(List<Type> types) =>
-        [.. types
+    private static List<VendorView> Vendors(List<Type> types)
+    {
+        // A stand-in answers a provider of its own project (LEVEE205): its scenarios are a run's choice, not the declaration.
+        var stoodIn = types
+            .SelectMany(t => t.GetCustomAttributesData().Where(d => d.AttributeType.FullName == "Levee.Http.StandInAttribute"
+                && d.ConstructorArguments is [{ Value: Type }] && !d.NamedArguments.Any(n => n.MemberName == "Scenario" && n.TypedValue.Value is not null)))
+            .Select(d => ((Type)d.ConstructorArguments[0].Value!).FullName)
+            .ToHashSet(StringComparer.Ordinal);
+        return [.. types
             .Select(t => (Type: t, Provider: t.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.Http.ProviderAttribute")))
             .Where(x => x.Provider is { ConstructorArguments: [{ Value: string }] })
-            .Select(x => new VendorView((string)x.Provider!.ConstructorArguments[0].Value!,
-                [.. x.Type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                    .Select(m => m.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.Http.ProviderActionAttribute"))
-                    .Where(d => d is { ConstructorArguments: [{ Value: string }, _] })
-                    .Select(d => new ActionView((string)d!.ConstructorArguments[0].Value!, Named(ActsNames, d.ConstructorArguments[1].Value)))
-                    .OrderBy(a => a.Name, StringComparer.Ordinal)],
-                Evidence.Unknown<DevChoice>(NoDevChoice)))
+            .Select(x =>
+            {
+                var actions = x.Type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly)
+                    .Select(m => (Method: m, Action: m.GetCustomAttributesData().FirstOrDefault(d => d.AttributeType.FullName == "Levee.Http.ProviderActionAttribute")))
+                    .Where(a => a.Action is { ConstructorArguments: [{ Value: string }, _] })
+                    .ToList();
+                var delivered = actions.Count > 0
+                    && actions.All(a => a.Method.GetCustomAttributesData().Any(d => d.AttributeType.FullName == "Levee.Http.DeliversAttribute"));
+                return new VendorView((string)x.Provider!.ConstructorArguments[0].Value!,
+                    [.. actions.Select(a => new ActionView((string)a.Action!.ConstructorArguments[0].Value!, Named(ActsNames, a.Action.ConstructorArguments[1].Value)))
+                        .OrderBy(a => a.Name, StringComparer.Ordinal)],
+                    DevChoiceOf(x.Provider.NamedArguments.FirstOrDefault(n => n.MemberName == "Dev").TypedValue.Value is int dev ? dev : 0,
+                        x.Provider.NamedArguments.FirstOrDefault(n => n.MemberName == "Because").TypedValue.Value as string,
+                        stoodIn.Contains(x.Type.FullName!), delivered));
+            })
             .OrderBy(v => v.Provider, StringComparer.Ordinal)];
+    }
+
+    // Levee.Http.DevUses, by value: 0 is undeclared.
+    private static readonly string[] DevUsesNames = ["", "StandIn", "Sandbox", "Local", "Real", "Off", "Drop"];
+
+    /// <summary>What a provider uses in development, as its <c>[Provider]</c> declares it, else as its project answers it.</summary>
+    /// <param name="dev">Its <c>Dev</c>, as <c>Levee.Http.DevUses</c>' value.</param>
+    internal static Evidence<DevChoice> DevChoiceOf(int dev, string? because, bool stoodIn, bool delivered)
+    {
+        if (dev > 0 && dev < DevUsesNames.Length)
+        {
+            return Evidence.Of(new DevChoice(DevUsesNames[dev].ToLowerInvariant(), dev == 4 ? because : null), $"[Provider(Dev = DevUses.{DevUsesNames[dev]})]");
+        }
+        if (dev != 0)
+        {
+            return Evidence.Unknown<DevChoice>($"it declares a dev choice this tool doesn't know (DevUses {dev})");
+        }
+        return stoodIn ? Evidence.Of(new DevChoice("standin", null), "the [StandIn] its project declares for it")
+            : delivered ? Evidence.Of(new DevChoice("standin", null), "every action a delivery ([Delivers]), captured into the dev inbox")
+            : Evidence.Unknown<DevChoice>(NoDevChoice);
+    }
 
     private static List<PortNode> Ports(string assembly, List<Type> types, ILookup<string, AdapterNode> adapts) =>
         [.. types

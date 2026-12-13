@@ -132,7 +132,8 @@ A contract in Contracts, its handler in Application, and where the app composes,
 
 `dotnet levee diagram` draws the app from its Host's build, as `catalog` reads it, nothing of it run: its projects by role
 and what each references, its modules, the operations and subscriptions it serves, its ports and their adapters, the
-vendors its build declares, the tables its migrations make and the isolation each installs, and the clients and Tool its
+vendors its build declares with what each uses in development (its `[Provider]`'s `Dev`, else the stand-in its project
+declares), the tables its migrations make and the isolation each installs, and the clients and Tool its
 solution lists beside it. As Mermaid, a view (`--view modules`, `roles`, `operations` or `data`); `--c4`, its containers;
 `--json`, the model itself, in a fixed order, so the same build prints the same bytes and two of them diff.
 

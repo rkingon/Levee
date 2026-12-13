@@ -189,6 +189,39 @@ public sealed class DiagramTests
         Assert.Equal(json, ArchModelJson.Serialize(ArchModelJson.Parse(json, "the model")));
     }
 
+    [Theory]
+    [InlineData(2, null, false, false, "sandbox", null, "[Provider(Dev = DevUses.Sandbox)]")]
+    [InlineData(3, null, false, false, "local", null, "[Provider(Dev = DevUses.Local)]")]
+    [InlineData(4, "the sandbox values every address the same", false, false, "real", "the sandbox values every address the same", "[Provider(Dev = DevUses.Real)]")]
+    [InlineData(5, null, true, false, "off", null, "[Provider(Dev = DevUses.Off)]")]
+    [InlineData(6, null, false, false, "drop", null, "[Provider(Dev = DevUses.Drop)]")]
+    [InlineData(1, null, true, false, "standin", null, "[Provider(Dev = DevUses.StandIn)]")]
+    [InlineData(0, null, true, false, "standin", null, "the [StandIn] its project declares for it")]
+    [InlineData(0, null, false, true, "standin", null, "every action a delivery ([Delivers]), captured into the dev inbox")]
+    public void A_providers_dev_choice_is_what_its_declaration_says(int dev, string? because, bool stoodIn, bool delivered, string uses, string? why, string source)
+    {
+        var choice = ArchModelReader.DevChoiceOf(dev, because, stoodIn, delivered);
+
+        Assert.Equal(Evidence.Of(new DevChoice(uses, why), source), choice);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(42)]
+    public void A_providers_dev_choice_nothing_declares_is_unknown(int dev)
+    {
+        var choice = ArchModelReader.DevChoiceOf(dev, "ignored", stoodIn: false, delivered: false);
+
+        Assert.False(choice.Known);
+        Assert.Null(choice.Value);
+    }
+
+    [Fact]
+    public void Because_is_reals_alone()
+    {
+        Assert.Null(ArchModelReader.DevChoiceOf(2, "a reason for a sandbox", stoodIn: false, delivered: false).Value!.Because);
+    }
+
     [Fact]
     public void A_model_of_another_version_is_refused()
     {
