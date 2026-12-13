@@ -34,10 +34,13 @@ public sealed partial class IdentityHostTests
         Antiforgery().Match(await http.GetStringAsync(page, Ct)).Groups[1].Value;
 
     /// <summary>A form posted as a browser posts it: the page's own antiforgery token with it.</summary>
-    private static async Task<HttpResponseMessage> PostAsync(HttpClient http, string page, string? handler, params (string Key, string Value)[] fields)
-    {
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient http, string page, string? handler, params (string Key, string Value)[] fields) =>
         // Any of the browser's tokens is the form's: the sign-in page always has one.
-        var token = await FormTokenAsync(http, "Identity/Account/Login");
+        await PostTokenAsync(http, await FormTokenAsync(http, "Identity/Account/Login"), page, handler, fields);
+
+    /// <summary>As <see cref="PostAsync"/>, its form token read before: the sign-in page read now could wait on what the post is about.</summary>
+    private static async Task<HttpResponseMessage> PostTokenAsync(HttpClient http, string token, string page, string? handler, params (string Key, string Value)[] fields)
+    {
         using var request = new HttpRequestMessage(HttpMethod.Post, page.Split('?')[0] + (handler is null ? "" : "?handler=" + handler))
         {
             Content = new FormUrlEncodedContent(fields.Select(f => KeyValuePair.Create(f.Key, f.Value)).Append(KeyValuePair.Create("__RequestVerificationToken", token))),

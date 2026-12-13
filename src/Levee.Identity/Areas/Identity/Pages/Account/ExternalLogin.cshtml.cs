@@ -48,6 +48,8 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
     }
 
+    private const string Unpromoted = "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.";
+
     private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
 
     public async Task<IActionResult> OnGetCallbackAsync()
@@ -115,9 +117,14 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     /// a guest holds moves to an account of its own first (<see cref="Accounts.OwnAsync"/>). <paramref name="info"/> is the
     /// provider's answer, kept as the login's latest; none where the login was attached just now with it.
     /// </summary>
-    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, IdentityUser? guest,
+    private async Task<IActionResult> HeldAsync(IdentityUser holder, OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, BrowserGuest guest,
         CancellationToken ct, ExternalLoginInfo? info = null)
     {
+        // Before the login moves or is provisioned: a sign-in that can't go on yet changes nothing.
+        if (guest is BrowserGuest.Pending)
+        {
+            return Done(SignedIn.Unpromoted);
+        }
         if (await accounts.OwnAsync(holder, login, ct) is not { } own)
         {
             return Done(SignedIn.Unpromoted);
@@ -155,6 +162,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return RedirectToPage("Login", new { returnUrl = Addresses.Local(ReturnUrl) });
         }
         ReturnUrl = Addresses.Local(pending.ReturnUrl);
+        // The login still waits on this browser, to be asked again once the guest's promotion is resolved.
+        var guest = await accounts.GuestAsync(HttpContext, ct);
+        if (guest is BrowserGuest.Pending)
+        {
+            (Pending, Error) = (pending, Unpromoted);
+            return Page();
+        }
         PendingLogin.End(HttpContext);
         if (await schemes.ProvedAsync(pending.Provider, pending.Authority, ct) is not { } scheme)
         {
@@ -162,7 +176,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         return await NewAsync(scheme, new UserLoginInfo(pending.Provider, pending.Key, pending.Display), pending.Evidence, pending.Address, pending.Answer,
-            await accounts.GuestAsync(HttpContext, ct), direct: false, ct);
+            guest, direct: false, ct);
     }
 
     /// <summary>
@@ -172,9 +186,13 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
     /// account: nothing is attached to a guest, so a sign-in refused (its provisioning, the app's decision) leaves the guest,
     /// its sessions and its work as they were, and the account the login made waits for its next sign-in.
     /// </summary>
-    private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, LoginAnswer? answer, IdentityUser? guest,
+    private async Task<IActionResult> NewAsync(OfferedScheme scheme, UserLoginInfo login, string? evidence, string? address, LoginAnswer? answer, BrowserGuest guest,
         bool direct, CancellationToken ct)
     {
+        if (guest is BrowserGuest.Pending)
+        {
+            return Done(SignedIn.Unpromoted);
+        }
         var provisioned = provisionings.Provisioned(scheme);
         if (provisioned && evidence is null)
         {
@@ -293,7 +311,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             default:
                 Error = outcome switch
                 {
-                    SignedIn.Unpromoted => "What you made couldn't be kept just now, so you weren't signed in. Try again in a moment.",
+                    SignedIn.Unpromoted => Unpromoted,
                     SignedIn.Unprovisioned or SignedIn.Undecided => "Your sign-in couldn't be finished just now, so you weren't signed in. Try again in a moment.",
                     SignedIn.Unadmitted => LoginModel.Unadmitted,
                     SignedIn.Unmerged => LoginModel.Unmerged,

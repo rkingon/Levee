@@ -173,4 +173,76 @@ public sealed partial class IdentityHostTests
         }
         Assert.True(finished);
     }
+
+    /// <summary>
+    /// At its least, guests' merges taken at once while the sweep holds its connection and resumes merges of its own: each
+    /// finisher does what its turn does on the turn's connection, so the turns and the sweep never all wait on the pool.
+    /// </summary>
+    [Fact]
+    public async Task Guests_merges_at_once_finish_at_the_identity_logins_least_while_the_sweep_resumes_others()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()), settings: IdentityCeiling(4),
+            services: s => s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(IdentitySweep))));
+        const string password = "Correct-horse-41";
+        var browsers = new List<(HttpClient Http, string Guest, string Account, string Email, string Token)>();
+        for (var i = 0; i < 4; i++)
+        {
+            var http = Client(app);
+            var guest = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+            var email = $"ada.{Guid.NewGuid():N}@example.test";
+            var account = await UserAsync(app, email, password);
+            await ConfirmedAsync(app, account, email);
+            browsers.Add((http, guest, account, email, await FormTokenAsync(http, "Identity/Account/Login")));
+        }
+        var resumed = new List<(string Guest, string Account)>();
+        for (var i = 0; i < 2; i++)
+        {
+            using var http = Client(app);
+            var guest = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
+            var account = await UserAsync(app, $"bea.{Guid.NewGuid():N}@example.test", password);
+            await OwnerAsync(db, $"""
+                update identity.levee_guests set member = '{account}', proof = 'password:{account}', decided_at = now() - interval '10 minutes' where subject = '{guest}'
+                """);
+            resumed.Add((guest, account));
+        }
+        var identity = new NpgsqlConnectionStringBuilder(db.Owner) { Username = "identity", Password = "identity" }.ConnectionString;
+
+        // The sweep's first statement waits, holding its connection; each browser's turn waits, holding none, until both are let go at once.
+        await using var locker = new NpgsqlConnection(identity);
+        await locker.OpenAsync(Ct);
+        foreach (var browser in browsers)
+        {
+            await using var turn = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_guest_turn:' || $1, 0))", locker) { Parameters = { new() { Value = browser.Guest } } };
+            await turn.ExecuteNonQueryAsync(Ct);
+        }
+        var held = await locker.BeginTransactionAsync(Ct);
+        await using (var hold = new NpgsqlCommand("lock table identity.levee_sign_in_codes in access exclusive mode", locker, held))
+        {
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+        var swept = ActivatorUtilities.CreateInstance<IdentitySweep>(app.Services).SweepAsync(Ct);
+        var signIns = browsers.Select(b => PostTokenAsync(b.Http, b.Token, "Identity/Account/Login", "Password", ("Name", b.Email), ("Password", password),
+            ("ReturnUrl", For("web")))).ToArray();
+        HttpResponseMessage[] answered;
+        bool finished;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2), Ct);
+            Assert.False(swept.IsCompleted, "The sweep finished without waiting on the lock.");
+        }
+        finally
+        {
+            await held.RollbackAsync(CancellationToken.None);
+            await using var unlock = new NpgsqlCommand("select pg_advisory_unlock_all()", locker);
+            await unlock.ExecuteNonQueryAsync(CancellationToken.None);
+            answered = await Task.WhenAll(signIns).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+            finished = await swept.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+        }
+
+        Assert.All(answered, a => Assert.Equal(System.Net.HttpStatusCode.Redirect, a.StatusCode));
+        Assert.True(finished);
+        Assert.All(browsers, b => Assert.Equal(1, Outbox.Promotions[$"{b.Guest}->{b.Account}"]));
+        Assert.All(resumed, r => Assert.Equal(1, Outbox.Promotions[$"{r.Guest}->{r.Account}"]));
+    }
 }

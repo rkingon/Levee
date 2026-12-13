@@ -81,7 +81,7 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
         if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
         {
             LogStranded(log, decided.Subject, member);
-            return PromotionSent.Unknown;
+            return PromotionSent.Stranded;
         }
         var operation = promoter.Make(new GuestPromotion(decided.Subject, member));
         if (operation.GetType() != promoter.Operation || ((IScopedOperation)operation).ScopeKey != decided.Subject)
@@ -120,6 +120,9 @@ internal enum PromotionSent
 
     /// <summary>Neither is known: a failure that may pass, one that may have committed, or none sent. The decision stands.</summary>
     Unknown,
+
+    /// <summary>Not sent: decided longer ago than the dispatcher keeps its answer, so whether it committed is an operator's to see.</summary>
+    Stranded,
 }
 
 /// <summary>

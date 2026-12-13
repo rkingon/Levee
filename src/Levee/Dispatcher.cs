@@ -166,6 +166,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             throw new InvalidOperationException($"{descriptor.Name} is a read: only a write is sent keyed for what it committed.");
         }
         using var observed = Observe(Call.Send, descriptor, principal, entry: null);
+        // Held to the partition as the operation reads back from its wire, which is what runs: the caller judged the one it made.
+        observed.Within = partition;
         var result = await RunAsync(descriptor, operation, principal, wire: null, pinned: null, key, observed, ct);
         if (result.IsSuccess)
         {

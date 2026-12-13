@@ -173,7 +173,7 @@ public sealed partial class IdentityHostTests
         using (var scope = app.Services.CreateScope())
         {
             member = (await scope.ServiceProvider.GetRequiredService<Accounts>().CreateAsync())!.Id;
-            Assert.NotNull((await scope.ServiceProvider.GetRequiredService<GuestStore>().DecideAsync(subject, member, Accounts.Proof(CodeChannel.Email, address), Ct)).Decided);
+            Assert.NotNull(await DecidedAsync(scope.ServiceProvider.GetRequiredService<GuestStore>(), subject, member, Accounts.Proof(CodeChannel.Email, address)));
         }
         clock.Advance(SignInCaller.Settle + TimeSpan.FromMinutes(1));
 

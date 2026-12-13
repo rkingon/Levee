@@ -64,6 +64,12 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
                 Error = "Signing up with this address isn't possible just now. Try again in a few minutes.";
                 return Page();
         }
+        // Read before the account is made: one made for a sign-in that can't go on yet would hold its name against the retry.
+        var guest = channel is null ? await accounts.GuestAsync(HttpContext, ct) : new BrowserGuest.None();
+        if (guest is BrowserGuest.Pending)
+        {
+            return Done(SignedIn.Unpromoted);
+        }
         // Where a code is declared, the address is kept only once its code proves it: until then the account is the password alone.
         // Never made on the guest: a sign-up refused leaves the guest as it was, and one admitted merges it.
         var user = new IdentityUser();
@@ -86,7 +92,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             new CodeFlow(send, address!, CodePurpose.SignIn, issued?.Challenge ?? Guid.NewGuid(), ReturnUrl, user.Id).Keep(HttpContext);
             return RedirectToPage("Code");
         }
-        return Done(await accounts.SignInAsync(HttpContext, user, await accounts.GuestAsync(HttpContext, ct), "pwd", "password:" + user.Id, ReturnUrl, ct));
+        return Done(await accounts.SignInAsync(HttpContext, user, guest, "pwd", "password:" + user.Id, ReturnUrl, ct));
     }
 
     public async Task<IActionResult> OnPostPasskeyOptionsAsync()
@@ -111,6 +117,11 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         }
         ReturnUrl = Addresses.Local(ReturnUrl);
         var ct = HttpContext.RequestAborted;
+        var guest = await accounts.GuestAsync(HttpContext, ct);
+        if (guest is BrowserGuest.Pending)
+        {
+            return Done(SignedIn.Unpromoted);
+        }
         var attested = Credential is { Length: > 0 } credential ? await signIn.PerformPasskeyAttestationAsync(credential) : null;
         if (attested is not { Succeeded: true, Passkey: { } passkey, UserEntity: { } entity } || Name?.Trim() is not { Length: > 0 } name)
         {
@@ -138,7 +149,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             }
             await transaction.CommitAsync(ct);
         }
-        return Done(await accounts.SignInAsync(HttpContext, user, await accounts.GuestAsync(HttpContext, ct), "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId),
+        return Done(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId),
             ReturnUrl, ct));
     }
 

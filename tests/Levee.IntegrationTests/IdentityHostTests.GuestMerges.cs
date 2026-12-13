@@ -224,6 +224,52 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, null, guest, transfer, since));
     }
 
+    /// <summary>
+    /// A web guest's merge asked while another transfer's first send is still in flight waits on how that one ends, never told
+    /// the guest is gone: refused, the guest is undecided again, and the retry merges it.
+    /// </summary>
+    [Fact]
+    public async Task A_web_guests_merge_while_another_transfers_send_is_in_flight_is_unfinished_and_merges_once_that_one_is_refused()
+    {
+        var db = await DatabaseAsync();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var host = await HostAsync(db, Guests, services: s => s.AddSingleton<TimeProvider>(clock));
+        using var api = Client(host);
+        var (guest, guestToken) = await WebGuestTokenAsync(api, host);
+        var since = Now(clock);
+        var first = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
+        var second = Access(await CodeSignInAsync(Client(host), Address(), client: "funnel"));
+        var gate = Outbox.Gated[guest] = new();
+
+        try
+        {
+            var deciding = MergeAsync(Client(host), first, guestToken, guest, NewTransfer(), since);
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            var meanwhile = MergeAsync(Client(host), second, guestToken, guest, NewTransfer(), since);
+            // It waits for the guest's turn the first send holds, until its patience runs out.
+            while (!meanwhile.IsCompleted)
+            {
+                await Task.WhenAny(meanwhile, Task.Delay(200, Ct));
+                clock.Advance(TimeSpan.FromSeconds(31));
+            }
+            Assert.Equal((HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"), await meanwhile);
+            Outbox.RefusingWork[guest] = true;
+            gate.Released.SetResult();
+            Assert.Equal((HttpStatusCode.Conflict, "guest_refused"), await deciding);
+        }
+        finally
+        {
+            gate.Released.TrySetResult();
+            Outbox.Gated.TryRemove(guest, out _);
+            Outbox.RefusingWork.TryRemove(guest, out _);
+        }
+        var merged = await MergeAsync(api, second, guestToken, guest, NewTransfer(), since);
+
+        Assert.Equal((HttpStatusCode.OK, "True"), merged);
+        var member = (await SendAsync(api, "identity.whoami", new { }, second)).Body.GetProperty("subject").GetString()!;
+        Assert.Equal(1, Outbox.Promotions[$"{guest}->{member}"]);
+    }
+
     [Fact]
     public async Task Two_merges_of_one_guest_at_once_send_its_work_once_to_the_sign_in_that_decided_it()
     {
@@ -374,7 +420,7 @@ public sealed partial class IdentityHostTests
         {
             // Decided, sent and marked finished, and then the Host stopped before the account went.
             var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
-            var (decided, _) = await guests.DecideAsync(guest, member, "web:funnel:stopped-before-removal", Ct);
+            var decided = await DecidedAsync(guests, guest, member, "web:funnel:stopped-before-removal");
             Assert.Equal(PromotionSent.Moved, await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
             await guests.MergedAsync(guest, Ct);
         }

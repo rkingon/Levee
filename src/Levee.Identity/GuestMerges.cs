@@ -4,7 +4,6 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Logging;
 using OpenIddict.Abstractions;
 using OpenIddict.Validation;
 using static OpenIddict.Abstractions.OpenIddictConstants;
@@ -17,7 +16,7 @@ namespace Levee.Identity;
 /// access token (or, retrying a merge already decided, the transfer it named) and the person's, issued to it for a sign-in
 /// made after its challenge began; the provider decides and finishes it with the machinery every guest's sign-in uses.
 /// </summary>
-internal static partial class GuestMerges
+internal static class GuestMerges
 {
     public const string Path = "connect/guest/merge";
 
@@ -28,8 +27,8 @@ internal static partial class GuestMerges
     public static readonly TimeSpan ClockTolerance = TimeSpan.FromSeconds(5);
 
     public static async Task<IResult> MergeAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, GuestStore guests,
-        Accounts accounts, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, LeveeIdentityOptions options, LeveeOptions levee,
-        IHostEnvironment environment, TimeProvider time, ILoggerFactory logs)
+        Accounts accounts, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, LeveeIdentityOptions options,
+        IHostEnvironment environment, TimeProvider time)
     {
         var ct = http.RequestAborted;
         if (methods.Guest is null)
@@ -112,12 +111,14 @@ internal static partial class GuestMerges
                     Finished.Done => Merged(),
                     Finished.Refused => Refused(),
                     Finished.Gone => Gone("The guest is gone, or its work went to another sign-in."),
+                    Finished.Stranded => Stranded(),
                     _ => Unfinished(),
                 };
             }
             row = decided ?? row;
         }
-        if (row.Member != member || row.Proof != proof)
+        var ours = row.Member == member && row.Proof == proof;
+        if (!ours)
         {
             // Read again before answering: another request for this same transfer may have decided, or finished, it meanwhile.
             row = await guests.FindAsync(subject, ct);
@@ -129,7 +130,8 @@ internal static partial class GuestMerges
                     ? Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.")
                     : Refused();
             }
-            if (row is null || row.Member != member || row.Proof != proof)
+            ours = row is not null && row.Member == member && row.Proof == proof;
+            if (row is null || !row.Live && !ours)
             {
                 return Gone("The guest is gone, or its work went to another sign-in.");
             }
@@ -138,27 +140,22 @@ internal static partial class GuestMerges
         {
             return Merged();
         }
-        if (row.DecidedAt is { } at && now - at > SignInCaller.ReplayWindow(levee))
-        {
-            LogStranded(logs.CreateLogger(typeof(GuestMerges)), subject, member);
-            return Answer(StatusCodes.Status409Conflict, "guest_stranded", "The guest's merge was decided too long ago to finish here; an operator finishes it.");
-        }
+        // Another transfer's decision, still live, is answered by how it ends, as the guest's turn finds it: its first send
+        // refused gives the guest back, which a web told it was gone would have dropped.
         var resumed = await users.FindByIdAsync(subject) is { } guest ? await accounts.ResumeAsync(row, guest, ct) : Finished.Unfinished;
-        if (resumed == Finished.Done
+        if (ours && resumed == Finished.Done
             // Another request for this transfer may have finished it meanwhile, its account gone with it.
             || await guests.FindAsync(subject, ct) is { PromotedAt: not null } finished && finished.Member == member && finished.Proof == proof)
         {
             return Merged();
         }
-        if (resumed == Finished.Refused)
+        return resumed switch
         {
-            return Refused();
-        }
-        if (resumed == Finished.Gone)
-        {
-            return Gone("The guest is gone, or its work went to another sign-in.");
-        }
-        return Unfinished();
+            Finished.Refused when ours => Refused(),
+            Finished.Done or Finished.Gone => Gone("The guest is gone, or its work went to another sign-in."),
+            Finished.Stranded => Stranded(),
+            _ => Unfinished(),
+        };
     }
 
     /// <summary>
@@ -197,13 +194,12 @@ internal static partial class GuestMerges
     private static IResult Unfinished() =>
         Answer(StatusCodes.Status503ServiceUnavailable, Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
 
+    private static IResult Stranded() =>
+        Answer(StatusCodes.Status409Conflict, "guest_stranded", "The guest's merge was decided too long ago to finish here; an operator finishes it.");
+
     private static IResult Refused() =>
         Answer(StatusCodes.Status409Conflict, "guest_refused", "The app refused to move the guest's work to the person; the guest is kept as it was.");
 
     private static IResult Answer(int status, string error, string description) =>
         Results.Json(new Dictionary<string, string> { [Parameters.Error] = error, [Parameters.ErrorDescription] = description }, statusCode: status);
-
-    [LoggerMessage(LogLevel.Error, "Guest {Guest}'s merge into {Member} was decided longer ago than the dispatcher keeps its answer, so it isn't sent again: "
-        + "whether it committed is for an operator to see (the guest's partition's members).")]
-    private static partial void LogStranded(ILogger logger, string guest, string member);
 }
