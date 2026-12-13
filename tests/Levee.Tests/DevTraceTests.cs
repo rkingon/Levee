@@ -218,11 +218,11 @@ internal sealed class RecordingSink : DevSink, IDisposable
 {
     public ConcurrentQueue<DevTrace> Traces { get; } = new();
 
+    public ConcurrentQueue<DevSend> Sends { get; } = new();
+
     public override void Offer(DevTrace trace) => Traces.Enqueue(trace);
 
-    public override void Offer(DevSend send)
-    {
-    }
+    public override void Offer(DevSend send) => Sends.Enqueue(send);
 
     public void Dispose() => Release();
 }

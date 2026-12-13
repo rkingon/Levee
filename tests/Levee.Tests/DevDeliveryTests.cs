@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Net;
 using Levee.Generated;
 using Levee.Http;
@@ -61,17 +60,7 @@ internal sealed record TextSent(string Sid);
 
 internal sealed record OtherBody(string To);
 
-internal sealed class RecordingSink : DevSink
-{
-    public ConcurrentQueue<DevSend> Sends { get; } = new();
-
-    public override void Offer(DevTrace trace)
-    {
-    }
-
-    public override void Offer(DevSend send) => Sends.Enqueue(send);
-}
-
+[Collection(nameof(DevCaptureAlone))]
 public sealed class DevDeliveryTests : IDisposable
 {
     private readonly Transport _transport = new();
@@ -82,6 +71,7 @@ public sealed class DevDeliveryTests : IDisposable
     {
         _transport.Dispose();
         _logs.Dispose();
+        _sink.Dispose();
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
