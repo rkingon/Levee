@@ -57,6 +57,7 @@ public static partial class LeveeIdentityServiceCollectionExtensions
 
         services.AddKeyedSingleton(IdentitySchema.Login, (_, _) => LeveeDataSource.Create(configuration, environment, IdentitySchema.Login));
         StartChecks.Add(services, IdentityCeilingAtStart.Instance);
+        StartChecks.Add(services, IdentityPoolAtStart.Instance);
         services.AddLeveeSeparateContext<LeveeUsersDb>((provider, o) => Stores.Users(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
         services.AddLeveeSeparateContext<LeveeIdentityServerDb>((provider, o) => Stores.Server(o, provider.GetRequiredKeyedService<NpgsqlDataSource>(IdentitySchema.Login)));
 

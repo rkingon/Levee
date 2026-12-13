@@ -40,6 +40,7 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             () => sp.GetService<JobEndsUsed>()?.Discarding ?? []));
         // Before any hosted service starts, Oxbow's included, which would otherwise work the queue as whatever role it was handed.
         StartChecks.Add(services, new JobsRoleAtStart());
+        StartChecks.Add(services, new JobsListenAtStart());
         if (jobs is not null)
         {
             services.AddHealthChecks();

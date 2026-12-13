@@ -30,6 +30,10 @@ public static class LeveeDataSource
     /// Host's start, naming every data source at once, and by a Tool here. Every setting missing is named at once.
     /// <c>Postgres:Logins:&lt;login&gt;:MaxConnections</c>, where it's set, holds the login's pools to it together, one
     /// connection kept for Levee's writes beside an operation's; a Host refuses to hold two data sources of such a login.
+    /// <c>Postgres:Logins:&lt;login&gt;:Host</c> and <c>:Port</c>, where they're set, are where the login is reached instead (a
+    /// pooler in front of the database). <c>Postgres:Logins:&lt;login&gt;:PoolMode</c> <c>Transaction</c> says that pooler hands
+    /// a backend to another client between transactions: nothing a session holds is held there, so a Host refuses to listen
+    /// for signals, hold a lock across transactions or let Oxbow listen on it.
     /// </summary>
     /// <param name="environment">The host's: only Development connects unverified, and is Prefer unless <c>Postgres:SslMode</c> says.</param>
     /// <param name="login">The login's key under <c>Postgres:Logins</c>: <c>app</c>, <c>jobs</c>, <c>owner</c>.</param>
@@ -60,16 +64,32 @@ public static class LeveeDataSource
             }
             return value;
         }
-        var host = Read("Host", required: true)?.Trim();
+        // A login reached elsewhere (a pooler in front of the database) says where; the rest is the server's.
+        var host = (Read($"Logins:{login}:Host", required: false) ?? Read("Host", required: true))?.Trim();
         var database = Read("Database", required: true)?.Trim();
         var username = Read($"Logins:{login}:Username", required: true)?.Trim();
         // A password's own spaces are part of it; it's never written into a message.
         var password = configuration[$"{Section}:Logins:{login}:Password"];
         var root = Read("RootCertificate", required: false)?.Trim();
         var port = 5432;
-        if (Read("Port", required: false) is { } portText && !(int.TryParse(portText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and < 65536))
+        var portKey = configuration[$"{Section}:Logins:{login}:Port"] is { } own && !string.IsNullOrWhiteSpace(own) ? $"Logins:{login}:Port" : "Port";
+        if (Read(portKey, required: false) is { } portText && !(int.TryParse(portText.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out port) && port is > 0 and < 65536))
         {
-            problems.Add(($"{Section}:Port", $"{Section}:Port ({Variable($"{Section}:Port")}): '{portText}' isn't a port, a whole number from 1 to 65535"));
+            var key = $"{Section}:{portKey}";
+            problems.Add((key, $"{key} ({Variable(key)}): '{portText}' isn't a port, a whole number from 1 to 65535"));
+        }
+        var transactionPool = false;
+        if (Read($"Logins:{login}:PoolMode", required: false) is { } poolMode)
+        {
+            if (string.Equals(poolMode.Trim(), "Transaction", StringComparison.OrdinalIgnoreCase))
+            {
+                transactionPool = true;
+            }
+            else if (!string.Equals(poolMode.Trim(), "Session", StringComparison.OrdinalIgnoreCase))
+            {
+                var key = $"{Section}:Logins:{login}:PoolMode";
+                problems.Add((key, $"{key} ({Variable(key)}): '{poolMode}' isn't a pool mode: Transaction (a pooler hands the backend to another client between transactions) or Session"));
+            }
         }
         SslMode? mode = null;
         if (Read("SslMode", required: false) is { } modeText)
@@ -117,6 +137,12 @@ public static class LeveeDataSource
             settings.RootCertificate = root;
             settings.SslMode = mode ?? (development || DatabaseTls.Socket(host!) ? SslMode.Prefer : SslMode.VerifyFull);
             options.Builder?.Invoke(builder);
+            // Npgsql's reset as a connection goes back to its pool (DISCARD ALL) would run on whichever backend the pooler
+            // hands it then, outside any transaction: the pooler resets its own backends.
+            if (transactionPool)
+            {
+                settings.NoResetOnClose = true;
+            }
             if (beside)
             {
                 settings.Enlist = false;
@@ -144,6 +170,10 @@ public static class LeveeDataSource
             source.Dispose();
             throw new InvalidOperationException(DataSourceChecks.CeilingUnheld.Format(login, "", ceiling!.Value, unheld));
         }
+        if (transactionPool)
+        {
+            TransactionPools.Add(source, login);
+        }
         var weak = DatabaseTls.Weakness(source.ConnectionString);
         // A Host's start refuses every unverified data source at once; a Tool has no start, so it's refused as it's made.
         if (!development && options.VerifiedElsewhere is null && weak is not null && LeveeRoleAttribute.IsTool(System.Reflection.Assembly.GetEntryAssembly()))
@@ -166,6 +196,10 @@ public static class LeveeDataSource
             {
                 beside.Dispose();
                 throw new InvalidOperationException(DataSourceChecks.Unverified.Format($"\n  the {login} login's data source, as built again beside an operation: {weaker}"));
+            }
+            if (transactionPool)
+            {
+                TransactionPools.Add(beside, login);
             }
             return beside;
         })));
