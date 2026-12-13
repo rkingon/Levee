@@ -31,6 +31,7 @@ what's still missing as Levee's gap.
 - [A check that needs the database (a membership row, a lease)](#a-check-that-needs-the-database-a-membership-row-a-lease) → an `IAdmission`, declaring `[Refuses]`: in Application over a port, registered by Composition
 - [A client's token narrowed to some of its access words (a read-only token)](#a-clients-token-narrowed-to-some-of-its-access-words-a-read-only-token) → `scope=` at `connect/token`
 - [A costly read asked again (a dashboard, a price list, a report)](#a-costly-read-asked-again-a-dashboard-a-price-list-a-report) → `[Cached(Seconds = n)]` on the read's operation
+- [A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix](#a-credential-the-app-hands-out-an-api-key-a-clients-id-and-secret-written-with-the-apps-own-prefix) → `o.CredentialLeads(...)`, and `LeveeSchema.CredentialLeads(...)` in a migration
 - [A fact no operation says (a trial converted, a quota crossed)](#a-fact-no-operation-says-a-trial-converted-a-quota-crossed) → a `[ProductEvent]` record, `context.Track(...)`
 - [A form whose input may be refused](#a-form-whose-input-may-be-refused) → `<HxForm Post="@SaveNote.For(tenant)">` to a post fragment answering the form again, 422; `dotnet levee generate form`
 - [A job a later write makes pointless (a newer request, an undo, a stop)](#a-job-a-later-write-makes-pointless-a-newer-request-an-undo-a-stop) → `IJobs.CancelAsync(jobId, ct)` from the write
@@ -159,6 +160,10 @@ what's still missing as Levee's gap.
 ### A costly read asked again (a dashboard, a price list, a report)
 
 - `[Cached]`: [Cached(Seconds = 60)] on the read's [Operation] record; Shared = true where it doesn't depend on who asks, AcrossScopes = true too on an Unscoped read no tenant owns (a market rate). No cache, key or invalidation in the handler. ([Caching: You write](../caching.md#you-write))
+
+### A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix
+
+- `CredentialLeads`: o.CredentialLeads(new CredentialLeads { RegisteredClients = new("&lt;yourapp>_"), ThirdPartyClients = new("&lt;yourapp>c_"), ApiKeys = new("&lt;yourapp>k_") }) where the app composes, and the same leads in an owner's migration: migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)). A lead moved off stays in Retired. ([Sign-in: Your credentials' prefix](../sign-in.md#your-credentials-prefix))
 
 ### A fact no operation says (a trial converted, a quota crossed)
 

@@ -17,6 +17,17 @@ namespace Examples.Composition;
 /// <summary>The registration every process of the app shares; each Host maps its own surfaces and makes its own principals.</summary>
 public static class ExamplesComposition
 {
+    // begin-snippet: credential-leads
+    // Each kind's lead its credentials are issued under: an API key, a registered client's id and secret, a client a third
+    // party registers. One the app moves off stays retired, new("<new>_", "<old>_"), so what it issued keeps working.
+    private static CredentialLeads Leads { get; } = new CredentialLeads
+    {
+        RegisteredClients = new("examples_"),
+        ThirdPartyClients = new("examplesc_"),
+        ApiKeys = new("examplesk_"),
+    };
+    // end-snippet
+
     public static IServiceCollection AddExamples(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(services);
@@ -34,12 +45,7 @@ public static class ExamplesComposition
                 .Invitations(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
                     SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry
             .Staff() // the platform's staff, granted by address or domain (IStaff)
-            .CredentialLeads(new CredentialLeads // the prefixes of the credentials it hands out, the same its owner's migration writes
-            {
-                RegisteredClients = new("examples_"),
-                ThirdPartyClients = new("examplesc_"),
-                ApiKeys = new("examplesk_"),
-            }));
+            .CredentialLeads(Leads)); // the prefixes of the credentials it hands out, the same its owner's migration writes
         services.AddLeveePostgres<AppDbContext>();                  // the unit of work
         services.AddLeveeOxbow(                                    // Oxbow in the operation's transaction, enqueued as the runtime role;
                 _ => LeveeDataSource.Create(configuration, environment, "jobs"), // its queue worked as the jobs role, never the app's

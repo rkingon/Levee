@@ -1597,7 +1597,7 @@ internal sealed class ListKeysHandler(IApiKeys keys) : IOperationHandler<ListKey
 <!-- end-snippet -->
 
 The Host takes keys with `.AddLeveeApiKeys()` on the builder `AddLeveeIdentity` answers ([You write](#you-write)): a bearer
-token shaped as a key (`lvk_`, its public id, its secret) goes to the key scheme, any other to OpenIddict, and a key becomes
+token shaped as a key (the app's lead for keys, its public id, its secret: [its prefix](#your-credentials-prefix)) goes to the key scheme, any other to OpenIddict, and a key becomes
 the same `[SignedIn(Caller.Client)]` record a registered client's token does, its subject the key's public id. A Host that
 signs no one in with Levee.Identity takes keys alone: `builder.Services.AddAuthentication(LeveeApiKeys.Scheme).AddLeveeApiKeys()`,
 the same record marked `[SignedIn(Caller.Client)]`, and the same `LeveeSignIn.Principal(http.User)`.
@@ -2528,6 +2528,74 @@ Development's stand-in, on the Host or a web, doesn't start anywhere else
 ([startup checks](reference/startup-checks.md#security)). **You decide:** the provider, its claims' names, and the
 delegate turning them into the app's principals.
 
+## Your credentials' prefix
+
+Every credential the app hands out starts with a lead of the app's own, never Levee's, so one that leaks names the app
+that issued it and a secret scanner matches the app's and nobody else's. It's declared where the app composes, each
+kind's lead it issues under, and the leads it moved off, still read:
+
+<!-- snippet: credential-leads -->
+```csharp
+// Each kind's lead its credentials are issued under: an API key, a registered client's id and secret, a client a third
+// party registers. One the app moves off stays retired, new("<new>_", "<old>_"), so what it issued keeps working.
+private static CredentialLeads Leads { get; } = new CredentialLeads
+{
+    RegisteredClients = new("examples_"),
+    ThirdPartyClients = new("examplesc_"),
+    ApiKeys = new("examplesk_"),
+};
+```
+<!-- end-snippet -->
+
+`o.CredentialLeads(Leads)` beside `Membership`. The owner writes the same leads into the database, in a migration of their
+own, after Levee's schema and before its grants run again; the database registers a client under them, and the Host
+doesn't start where its leads differ from what's written there:
+
+<!-- snippet: credential-leads-migration -->
+```csharp
+// The leads written here as they are, never read from the composition: a migration is what the database was at its
+// time, and a later change of the leads is a migration of its own. The Host doesn't start where its leads differ.
+migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
+{
+    RegisteredClients = new("examples_"),
+    ThirdPartyClients = new("examplesc_"),
+    ApiKeys = new("examplesk_"),
+}));
+```
+<!-- end-snippet -->
+
+`levee new` writes both from the app's name (`acme_`, `acmec_`, `acmek_`), and `dotnet levee dev` writes the leads an app
+declares where neither its migrations nor its Tool do.
+
+- **What carries it:** an API key is `<keys' lead><public id>_<secret>`; a registered client's id is `<clients' lead><public id>`
+  and its secret `<clients' lead><secret>`; a client a third party registers at `connect/register` is `<third parties' lead><id>`.
+  A public id is 16 of `abcdefghijkmnpqrstuvwxyz23456789`; a secret 43 of base64url.
+- **A lead:** 3 to 16 of `a-z`, `0-9` and `_`, a letter first and `_` last; none another kind's, nor the start of
+  another's, retired ones included.
+- **Moving off one:** the new lead issued, the old one retired, `new("acmenext_", "acme_")`, in the composition and a
+  migration of its own: one deploy. A Host still on the leads before isn't restarted while the deploy rolls (it doesn't
+  start), and reads nothing under the new lead until it's replaced. A lead a client was made under stays retired for good:
+  the owner's write refuses to drop it, the client revoked or not, so its id is never read as another's. A key is its
+  row, found by its public id: its lead dropped, it's no longer read under that lead, and revoking it is what ends it.
+- **Subjects don't move:** a registered client's tokens name it by its id, or `lvs/<id>` where the owner adopted it, as
+  its row says, never as its id is spelled; the owner's write refuses a lead an adopted client's id starts with.
+
+A secret scanner is told each kind that's a secret, a pattern per lead, retired ones too (a public id alone is no secret).
+On GitHub, a custom pattern in the repository's or organization's secret scanning settings; in GitGuardian, a custom
+detector; each with the pattern as its secret format:
+
+```text
+acmek_[a-km-np-z2-9]{16}_[A-Za-z0-9_-]{43}     an API key
+acme_[A-Za-z0-9_-]{43}                          a registered client's secret
+```
+
+**Held:** a lead that isn't one, or one another's or starting another's, is refused as the Host composes; a Host whose
+leads aren't the database's doesn't start, nor one that reads keys (`AddLeveeApiKeys`) or registers clients at
+`connect/register` with no lead for them ([startup checks](reference/startup-checks.md#security)); a key or a client issued
+with none for its kind throws ([run-time checks](reference/run-time-checks.md#security)); the database registers a client
+under the issued lead alone, and the owner's write of the leads is refused where it would strand a client or misread an
+adopted one. **You decide:** each kind's lead, and when to move off one.
+
 ## Adopting an existing installation
 
 An app that wired Identity and OpenIddict itself keeps its users by moving their tables into the `identity` schema before
@@ -2559,10 +2627,10 @@ if (args is ["adopt-clients", var exported])
 <!-- end-snippet -->
 
 `LeveeOwner.AdoptClientAsync`, in a transaction at read committed, takes the id the app's own (RFC 3986's unreserved
-characters, never a lead of Levee's: `lvs_`, `lvk_`, `lvs/`), and the id is the row's for good: another client, the Tool's
+characters, never starting with a lead of the app's credentials, of any kind: [its prefix](#your-credentials-prefix)), and the id is the row's for good: another client, the Tool's
 included, is refused it where it's made, and a revoke frees nothing. A rerun with the same values keeps the row as it is. Its
-tokens name it `lvs/<client id>`, so the app's own id is never a person's or another caller's subject; it's pending until its
-first token, as any client is, and read only by this release's Hosts.
+tokens name it `lvs/<client id>`, so the app's own id is never a person's or another caller's subject, whatever the app's
+leads are later; it's pending until its first token, as any client is, and read only by this release's Hosts.
 
 ## What holds it
 
@@ -2592,7 +2660,8 @@ first token, as any client is, and read only by this release's Hosts.
 - **The database:** the identity role reaches the `identity` schema's tables alone, and the app's and the jobs role reach
   none of them; the grants refuse to give either the store. The app's role reaches the key table through Levee's functions
   alone: a scope's keys from that scope's operations, and a key's secret only as Levee's key unit; the registered clients'
-  table the same way, a client read and activated only as Levee's clients unit.
+  table the same way, a client read and activated only as Levee's clients unit, and registered under the lead the owner
+  wrote for clients alone.
 - **At run time:** a code issued or redeemed only for an address the app's route answers none for;
   a token whose claims make no record the app marks, or make one twice, or a guest's naming a scope other
   than its own, is no one's (401); a token is issued only as the kind the app's decision answers for its client, every
@@ -2632,6 +2701,7 @@ first token, as any client is, and read only by this release's Hosts.
 - **Identity's rules:** password strength, lockout's thresholds, what an account confirms before it signs in
   (`LeveeIdentityOptions.Identity`); how long a token lasts (`AccessTokenLifetime`, `RefreshTokenLifetime`); the issuer.
 - **What a credential may do:** the access words each key is issued and each client registered for, and a key's expiry.
+- **What a credential is written with:** each kind's lead, and the ones it moved off (`o.CredentialLeads(...)`).
 - **Which tenant's clients are issued a token:** `o.SignIn.AdmitsClients(...)`, the app's read in the client's scope (a
   tenant suspended, a mode not served).
 - **Third-party clients:** whether to take them, the resources marked and their words, dynamic registration, what a

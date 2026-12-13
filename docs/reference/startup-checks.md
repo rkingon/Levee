@@ -629,6 +629,18 @@ The quota … is declared differently by the operations that share it (…), so 
 … is registered …, so the operation's unit of work and what else takes it (a module's repository, as DbContext) would each hold an instance of their own, and a write tracked by one is never committed by the other. Fix: register it scoped, AddDbContext<…>(...) with no contextLifetime argument.
 ```
 
+### Credential leads differ
+
+```text wrap
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…)), each lead written there as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads(…).
+```
+
+### Credential leads not installed
+
+```text wrap
+…'s Levee schema lists no credential leads the runtime role reads (an installation from before 0.15.0, or the role's grants from before it), so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).
+```
+
 ### Declared isolation missing
 
 ```text wrap
@@ -1017,6 +1029,12 @@ The Host replaces Identity's ILookupNormalizer with …, and an address's accoun
 … is registered in …, outside Development: it signs in whoever a request says it is, with no password. Fix: register it only where builder.Environment.IsDevelopment(), as the scaffold does, and the app's own sign-in everywhere else: a web's cookie with OpenID Connect saving its tokens (SaveTokens, so ForwardCredentials forwards the access token either one holds), and a Host's JwtBearer validating them.
 ```
 
+### Overlapping
+
+```text wrap
+The credential leads '…' (…) and '…' (…) are one, or one starts the other, so a credential under one could be read as the other's. Fix: a lead of its own for each kind, current and retired alike, none the start of another: new("<your-lead>_").
+```
+
 ### Provisions unsupplied
 
 ```text wrap
@@ -1035,6 +1053,12 @@ AddLeveeIdentity's o.SignIn.RoutesAddresses(...) routes an address by …, and t
 AddLeveeIdentity declares a password's second factor and no code to send for it. Fix: declare the code it sends, o.SignIn.Passwords(secondFactor: true).EmailCodes(code => new <YourSendCode>(code.Address, code.Code)).
 ```
 
+### Undeclared at start
+
+```text wrap
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads where it composes, o.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") }), and the same in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).
+```
+
 ### Undescribed word
 
 ```text wrap
@@ -1051,6 +1075,12 @@ The resource … is marked for '…', which no operation declares, so a client c
 
 ```text wrap
 AddLeveeSchemeSecrets says the secrets are sealed in ….…, and … doesn't map … to one table of its own with … a sealed column of it, so none is ever read. Fix: map … in …, a table of its own keyed by one Guid (the id the scheme's name carries), … its Sealed<<YourClientCredential>>? column.
+```
+
+### Unshaped
+
+```text wrap
+The credential lead '…' (…) isn't one: a lead is 3 to 16 of a-z, 0-9 and '_', a letter first and '_' last, so it's written into a URL, a header and a secret scanner's pattern as it is. Fix: new("<your-lead>_"), as acme_ is.
 ```
 
 ### Untaken
