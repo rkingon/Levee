@@ -1,0 +1,201 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Levee;
+
+// The records a Host's dev sink sends and the launcher's collector keeps, compiled into both (Levee, Levee.Cli) from this
+// one file, so neither side can drift from the other. Allowlisted: a member that isn't here never crosses.
+
+/// <summary>The shapes' version, written as <c>v</c> on each record; the collector drops one it doesn't know.</summary>
+internal static class DevShapes
+{
+    public const int Version = 1;
+
+    /// <summary>
+    /// Environment variables <c>dotnet levee dev</c> hands each Host it runs in Development: where its collector listens
+    /// (loopback) and the run's token. Not an MSBuild or SDK property name, since every variable a watch runs with is one.
+    /// </summary>
+    public const string CollectorVariable = "LEVEE_DEV_COLLECTOR";
+
+    public const string TokenVariable = "LEVEE_DEV_TOKEN";
+
+    public const string TracesIngest = "/ingest/traces";
+
+    public const string SendsIngest = "/ingest/sends";
+
+    /// <summary>A record bigger than this, serialized, is dropped: one call's capture can't crowd the others out of the ring.</summary>
+    public const int TraceBytes = 64 * 1024;
+
+    public const int SendBytes = 256 * 1024;
+
+    // What a record holds at most; a capture keeps the first of each and the collector drops a record past any of them.
+    public const int Steps = 64;
+
+    public const int Statements = 100;
+
+    public const int Enqueues = 32;
+
+    public const int Recipients = 16;
+
+    /// <summary>
+    /// A collector URL as dev hands it, checked before anything carries the token to it: http, a loopback address's literal,
+    /// nothing past its origin.
+    /// </summary>
+    public static bool Loopback(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttp && uri.AbsolutePath == "/" && uri.Query.Length == 0
+        && uri.Fragment.Length == 0 && uri.UserInfo.Length == 0 && uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6
+        && System.Net.IPAddress.TryParse(uri.Host, out var address) && System.Net.IPAddress.IsLoopback(address);
+
+    /// <summary>A call's or a send's id, and so a job's link to the call that enqueued it: 32 lowercase hex digits, time-ordered.</summary>
+    public static string NewId() => Guid.CreateVersion7().ToString("N");
+}
+
+/// <summary>camelCase, enums as camelCase strings.</summary>
+internal static class DevJson
+{
+    /// <summary>
+    /// What a Host sends and the collector takes: every member written, a null one as null, and each the record's constructor
+    /// names required, non-null where it's declared so. A record missing one (a send's <c>codeBearing</c>, which decides
+    /// what the inbox shows) is refused, never filled in with a default.
+    /// </summary>
+    public static JsonSerializerOptions Wire { get; } = new(JsonSerializerDefaults.Web)
+    {
+        RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
+    };
+
+    /// <summary>What the collector serves (the CLI, the UI): a member that's null left out.</summary>
+    public static JsonSerializerOptions Served { get; } = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
+    };
+}
+
+internal enum DevCallKind
+{
+    Operation,
+    Query,
+    Job,
+    Event,
+    Inbound,
+}
+
+internal enum DevPrincipalKind
+{
+    Member,
+    Guest,
+    Staff,
+    Platform,
+    Anonymous,
+}
+
+internal enum DevStepName
+{
+    Authorize,
+    Scope,
+    Admission,
+    Handler,
+    Sql,
+    Audit,
+    Enqueue,
+    Commit,
+    Rollback,
+    Provider,
+}
+
+internal enum DevDisposition
+{
+    Captured,
+    PassedThrough,
+    Refused,
+}
+
+internal enum DevStatus
+{
+    Ok,
+    Refused,
+    Failed,
+}
+
+internal enum DevChannel
+{
+    Email,
+    Sms,
+    Push,
+    Webhook,
+    Other,
+}
+
+/// <summary>
+/// One dispatched call, by an id of its own (a job's retry is a new call). Its W3C trace and span are for correlation only:
+/// absent, or shared between calls. A job attempt's <c>LinkedCallId</c> is the call that enqueued it: linked to, never a
+/// child of. <c>Entry</c> is where it came in: <c>http</c>, <c>mcp</c>, <c>job</c>, <c>event</c>, <c>inbound</c>.
+/// </summary>
+internal sealed record DevTrace(
+    string CallId,
+    string? TraceId,
+    string? SpanId,
+    string? LinkedCallId,
+    string Operation,
+    DevCallKind Kind,
+    string Entry,
+    DevPrincipal Principal,
+    DateTimeOffset StartedAt,
+    double DurationMs,
+    IReadOnlyList<DevStep> Steps,
+    IReadOnlyList<DevSql> Sql,
+    IReadOnlyList<DevEnqueued> Enqueued,
+    DevOutcome Outcome)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+}
+
+internal sealed record DevPrincipal(string? Subject, DevPrincipalKind Kind, string? Scope);
+
+/// <summary>A step of a call; a <see cref="DevStepName.Provider"/> step carries the provider call it made, every other none.</summary>
+internal sealed record DevStep(DevStepName Name, DateTimeOffset At, double DurationMs, string? Detail, DevProviderCall? Call);
+
+/// <summary>
+/// A call to a vendor's API under dev: captured (a declared delivery, answered without the network, its
+/// <see cref="DevSend"/> beside it), passed through to the real vendor (its provider let through), or refused before the
+/// network. <c>Status</c> is the vendor's HTTP status, when it was reached.
+/// </summary>
+internal sealed record DevProviderCall(string Provider, string Action, DevDisposition Disposition, int? Status);
+
+/// <summary>A statement's text with every literal a placeholder, never a parameter's value; absent when it couldn't be stripped safely.</summary>
+internal sealed record DevSql(string? Text, double DurationMs, int? Rows);
+
+internal sealed record DevEnqueued(string Kind, string Name);
+
+/// <summary>How a call ended; its message Levee's own, never an exception's text.</summary>
+internal sealed record DevOutcome(DevStatus Status, string? ErrorCode, string? Rule, string? Fix, string? Message);
+
+/// <summary>
+/// A delivery the app declared, captured instead of sent; a call to a provider that isn't one is never a send. One
+/// <c>CodeBearing</c> (a sign-in code, magic link, invitation) has its subject and bodies served only through the
+/// collector's <c>/codes</c> lookup.
+/// </summary>
+internal sealed record DevSend(
+    string Id,
+    string CallId,
+    DevChannel Channel,
+    string Provider,
+    string Action,
+    IReadOnlyList<string> To,
+    string? Subject,
+    string? Text,
+    string? Html,
+    DateTimeOffset At,
+    bool CodeBearing)
+{
+    [JsonRequired]
+    [JsonPropertyOrder(-1)]
+    public int V { get; init; } = DevShapes.Version;
+
+    /// <summary>As every route but <c>/codes</c> serves it.</summary>
+    public DevSend Listed() => CodeBearing ? this with { Subject = null, Text = null, Html = null } : this;
+}

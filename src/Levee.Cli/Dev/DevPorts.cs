@@ -31,19 +31,37 @@ internal static class DevPorts
         /// <summary>What else its launch profile has it listen on (its https beside its http).</summary>
         public IReadOnlyList<Launched> Also { get; init; } = [];
 
+        /// <summary>The host it's reached at: localhost, or a web's own name under it (<c>dotnet levee dev --named-origins</c>).</summary>
+        public string Host { get; init; } = Launched.Localhost;
+
         /// <summary>Where it's reached: what a web is given as its Host's URL.</summary>
-        public string Url => new Launched(Scheme, Port).Url;
+        public string Url => new Launched(Scheme, Port, Host).Url;
 
         public IReadOnlyList<string> Urls => [Url, .. Also.Select(a => a.Url)];
+
+        /// <summary>What its watch listens on: localhost always, since Kestrel binds every interface for a host name it doesn't know.</summary>
+        public IReadOnlyList<string> Binds => [new Launched(Scheme, Port).Url, .. Also.Select(a => new Launched(a.Scheme, a.Port).Url)];
+
+        /// <summary>
+        /// Reached at <paramref name="host"/> over http alone: the development certificate an https URL is served with names
+        /// localhost, and no other host.
+        /// </summary>
+        public Assigned At(string host) => this with
+        {
+            Host = Scheme == Uri.UriSchemeHttp ? host : Launched.Localhost,
+            Also = [.. Also.Select(a => a with { Host = a.Scheme == Uri.UriSchemeHttp ? host : Launched.Localhost })],
+        };
 
         /// <summary>The URLs dev chose a port for where the launch profile pinned others (a port 0 beside them).</summary>
         public IReadOnlyList<Launched> Picked { get; init; } = [];
     }
 
-    /// <summary>A URL a launch profile names, on localhost, as dev listens.</summary>
-    internal sealed record Launched(string Scheme, int Port)
+    /// <summary>A URL a launch profile names, on localhost, as dev listens; or one dev gave, at the host it gave it.</summary>
+    internal sealed record Launched(string Scheme, int Port, string Host = Launched.Localhost)
     {
-        public string Url => $"{Scheme}://localhost:{Port.ToString(CultureInfo.InvariantCulture)}";
+        public const string Localhost = "localhost";
+
+        public string Url => $"{Scheme}://{Host}:{Port.ToString(CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>Where a port is looked for first: past what macOS holds (AirPlay's 5000 and 7000), beside the webs' Vite.</summary>
@@ -161,7 +179,7 @@ internal static class DevPorts
                 urls[key] = [.. given.Where(l => !held.Contains(l.Port))];
             }
             ports[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = each.Port;
-            urls[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = [new Launched(each.Scheme, each.Port), .. each.Also];
+            urls[Path.GetFileNameWithoutExtension(each.Runnable.Project)] = [new Launched(each.Scheme, each.Port, each.Host), .. each.Also];
         }
         Write(root, ports);
         System.IO.File.WriteAllText(UrlsFile(root), JsonSerializer.Serialize(
@@ -183,7 +201,7 @@ internal static class DevPorts
         {
             return System.IO.File.Exists(file) && JsonSerializer.Deserialize<Dictionary<string, string[]>>(System.IO.File.ReadAllText(file)) is { } read
                 ? new(read.ToDictionary(r => r.Key, r => (IReadOnlyList<Launched>)[.. r.Value
-                    .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var parsed) ? new Launched(parsed.Scheme, parsed.Port) : null).OfType<Launched>()]), StringComparer.Ordinal)
+                    .Select(u => Uri.TryCreate(u, UriKind.Absolute, out var parsed) ? new Launched(parsed.Scheme, parsed.Port, parsed.Host) : null).OfType<Launched>()]), StringComparer.Ordinal)
                 : new(StringComparer.Ordinal);
         }
         catch (JsonException)

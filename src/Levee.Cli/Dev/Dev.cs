@@ -33,7 +33,9 @@ internal static partial class Dev
         var all = await DevDatabase.SigningAsync(Find(root), ct);
         OneKeyPerName(all);
         var chosen = Choose(all, args.Positionals(0));
-        var ports = DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder);
+        NoProfileHandoff(chosen);
+        var ports = Origins(DevPorts.Assign(chosen, DevPorts.Flags(args.Options("port"), all), DevPorts.Settings, DevPorts.Remembered(root), DevPorts.Free, DevPorts.Holder),
+            args.Flag("named-origins"));
         DevPorts.Remember(root, ports, chosen);
         foreach (var chose in DevPorts.Chose(ports))
         {
@@ -134,8 +136,11 @@ internal static partial class Dev
                 output.WriteLine($"  {legacy}");
             }
         }
+        await using var collecting = await Collecting.StartAsync(root, Launch(chosen, ports, Environment.GetEnvironmentVariable), stop.Token);
+        output.WriteLine(collecting.Said);
         output.WriteLine($"Running {string.Join(", ", chosen.Select(r => r.Name))} under dotnet watch; Ctrl+C stops them all.");
-        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached).Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
+        return await RunAllAsync([.. Commands(chosen, ports, root, Environment.GetEnvironmentVariable, connections, reached, collecting.Handoff)
+                .Select(c => (c.Runnable.Name, c.Start, c.Runnable.Listens))],
             output, stop.Token, () => Say(output, Listening(chosen, ports)));
     }
 
@@ -210,9 +215,10 @@ internal static partial class Dev
     /// </summary>
     /// <param name="ports">Each listening process's port.</param>
     /// <param name="each">What a process is given beside its <see cref="Variables"/>, by its project: a Host's connection strings to the database dev provisioned.</param>
+    /// <param name="collector">The checkout's collector, handed to each Host run in Development (<see cref="Hand"/>).</param>
     internal static IReadOnlyList<(Runnable Runnable, ProcessStartInfo Start)> Commands(IReadOnlyList<Runnable> chosen, IReadOnlyList<DevPorts.Assigned> ports,
         string root, Func<string, string?> inherited, IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>>? each = null,
-        IReadOnlyDictionary<string, string>? urls = null)
+        IReadOnlyDictionary<string, string>? urls = null, Handoff? collector = null)
     {
         var hosts = ports.Where(p => !p.Runnable.Web).ToList();
         return
@@ -243,9 +249,11 @@ internal static partial class Dev
                 List<string> watch = ["watch", "--project", r.Project, "--non-interactive"];
                 if (ports.FirstOrDefault(p => p.Runnable == r) is { } port)
                 {
-                    watch.AddRange(["--", "--urls", string.Join(';', port.Urls)]);
+                    watch.AddRange(["--", "--urls", string.Join(';', port.Binds)]);
                 }
-                return (r, Child.Dotnet(watch, root, set));
+                var start = Child.Dotnet(watch, root, set);
+                Hand(start, r, inherited, collector);
+                return (r, start);
             }),
         ];
     }
