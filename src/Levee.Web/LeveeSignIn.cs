@@ -614,9 +614,9 @@ public static partial class LeveeSignIn
                 : Local(request.PathBase + "/");
         var (said, again) = GuestMerge.Outstanding(http)
             ? ("The sign-in you started hasn't finished, and nothing of what you made is lost.",
-                $"""<p><a href="{WebUtility.HtmlEncode($"{http.Request.PathBase}{SignInPathOf(http.RequestServices)}{QueryString.Create("returnUrl", back)}")}">Finish signing in</a></p>""")
+                $"""<p><a href="{WebUtility.HtmlEncode($"{request.PathBase}{SignInPathOf(http.RequestServices)}{QueryString.Create("returnUrl", back)}")}">Finish signing in</a></p>""")
             : ("Your session couldn't be checked just now, and nothing of it is lost. Try again in a moment.",
-                HttpMethods.IsGet(http.Request.Method) ? $"""<p><a href="{WebUtility.HtmlEncode(back)}">Try again</a></p>""" : "");
+                HttpMethods.IsGet(request.Method) ? $"""<p><a href="{WebUtility.HtmlEncode(back)}">Try again</a></p>""" : "");
         http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
         http.Response.ContentType = "text/html; charset=utf-8";
         http.Response.Headers.CacheControl = "no-store";

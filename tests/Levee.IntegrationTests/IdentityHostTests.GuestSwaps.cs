@@ -15,9 +15,10 @@ using Npgsql;
 namespace Levee.IntegrationTests;
 
 /// <summary>
-/// Another guest swapped onto a browser (a native app's handoff, a guest's link) while the browser's own guest is held
-/// undecided in its turn, through the proof spent and the cookie written: a merge of the browser's guest decided after the
-/// page's first check makes the page ask to try again, spending nothing, and a refusal gives the browser back its guest.
+/// Another guest swapped onto a browser (a native app's handoff, a guest's link), or a code asked for there, while the
+/// browser's own guest is held undecided in its turn, through the proof spent, the code made and the cookie written: a merge
+/// of the browser's guest decided after the page's first check makes the page ask to try again, spending nothing, and a
+/// refusal gives the browser back its guest.
 /// </summary>
 public sealed partial class IdentityHostTests
 {
