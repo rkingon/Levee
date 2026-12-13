@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { base, decisions, mapProse, origin, ownRef, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
+import { base, decisions, front, mapProse, origin, ownRef, ownTree, pages as published, read, repo, root, rules, statuses } from './source.mjs';
 import { expand, snippets } from './snippets.mjs';
 import { ref, versioned } from './llms.mjs';
 
 const out = path.join(root, 'site/src/content/docs');
+const frontPage = path.join(root, 'site/src/content/front.md');
 
 /** As github-slugger makes a heading's id, which is the site's (and Brief.Anchor's, in the tool). */
 export const anchor = (heading) =>
@@ -174,6 +175,7 @@ function sync() {
 	});
 
 	decisionPages(list, relink);
+	fs.writeFileSync(frontPage, relink(front(), 'README.md') + '\n');
 }
 
 export const sources = ['docs', 'README.md', 'src/Levee.Analyzers/Descriptors.cs'];
