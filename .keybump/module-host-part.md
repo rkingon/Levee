@@ -7,9 +7,9 @@ bump: minor
   Core, seeing Kernel and Contracts alone. A Host alone references it: a Composition, a Tool, a Projection or a web
   referencing it fails the build (LEVEE002), as does one referencing anything but Kernel and Contracts, or Levee.Http.
   It makes no principal, holds none, and binds none from a request as an endpoint's, a controller action's or a Razor
-  Page handler's parameter (its own or one it inherits): its mapping takes the caller as a delegate the Host supplies, as
-  `MapLeveeOperations` does (LEVEE021), and that delegate, and a sign-in its setup declares, are judged at the Host by
-  what they can return (LEVEE178, LEVEE180).
+  Page handler's parameter (its own or one it inherits), alone or in a collection (a class deriving from `List<T>` too):
+  its mapping takes the caller as a delegate the Host supplies, as `MapLeveeOperations` does (LEVEE021), and that
+  delegate, and a sign-in its setup declares, are judged at the Host by what they can return (LEVEE178, LEVEE180).
 - **LEVEE196:** a Host that references a Host part calls one of its mappings, a public `Map…` extension on
   `IEndpointRouteBuilder` (or `IApplicationBuilder`); registering its services or calling another of its helpers isn't
   mapping it.

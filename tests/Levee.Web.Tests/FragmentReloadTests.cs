@@ -4,6 +4,8 @@ using System.Reflection.Metadata;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -41,6 +43,11 @@ public sealed class FragmentReloadTests : IAsyncDisposable
         builder.WebHost.UseTestServer();
         builder.Services.AddRazorComponents();
         builder.Logging.AddProvider(_logged);
+        builder.Services.Configure<RouteOptions>(o =>
+        {
+            o.SetParameterPolicy<Even>("even");
+            o.SetParameterPolicy<Unmade>("unmade");
+        });
         _web = builder.Build();
         var source = FragmentEndpoints.Map(_web, () => _listing?.Invoke() ?? [.. _fragments]);
         await _web.StartAsync(Ct);
@@ -103,6 +110,55 @@ public sealed class FragmentReloadTests : IAsyncDisposable
         Assert.Contains("whose route names {team}, but the component has no [Parameter] of that name", refusal, StringComparison.Ordinal);
         Assert.Contains("Fix: ", refusal, StringComparison.Ordinal);
         Assert.Equal((200, "added acme: hi"), await PostAsync(web, "/acme/added"));
+    }
+
+    /// <summary>
+    /// Routing makes a route's constraints only as it builds its matcher, once the endpoints are published: refused there,
+    /// the endpoints would be the change's and the matcher the last one's.
+    /// </summary>
+    [Theory]
+    [InlineData(typeof(Unmapped<int>.Unknown), "The constraint reference 'nosuch' could not be resolved")]
+    [InlineData(typeof(Unmapped<int>.Misargued), "MinRouteConstraint")]
+    [InlineData(typeof(Unmapped<int>.Malformed), "There is an incomplete parameter in the route template")]
+    [InlineData(typeof(Unmapped<int>.Unmakeable), "Unmade")]
+    public async Task A_route_routing_refuses_is_logged_and_the_last_mapping_serves_until_a_save_fixes_it(Type refused, string reason)
+    {
+        var (web, source) = await WebAsync();
+        var before = await web.GetStringAsync("/acme/listed", Ct);
+        var token = source.GetChangeToken();
+
+        _fragments.Add(refused);
+        source.Remap();
+        var kept = await web.GetStringAsync("/acme/listed", Ct);
+        var published = token.HasChanged;
+        _fragments.Remove(refused);
+        _fragments.Add(typeof(Unmapped<int>.Checked));
+        source.Remap();
+
+        Assert.Equal("listed acme", before);
+        Assert.False(published);
+        Assert.Equal("listed acme", kept);
+        var refusal = Assert.Single(_logged.Errors);
+        Assert.Contains($"{refused.FullName} is a fragment", refusal, StringComparison.Ordinal);
+        Assert.Contains(reason, refusal, StringComparison.Ordinal);
+        Assert.Contains("Fix: ", refusal, StringComparison.Ordinal);
+        Assert.Equal("checked acme 8", await web.GetStringAsync("/acme/8/checked", Ct));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, (await web.GetAsync("/acme/7/checked", Ct)).StatusCode);
+        Assert.Equal("listed acme", await web.GetStringAsync("/acme/listed", Ct));
+    }
+
+    [Fact]
+    public async Task A_route_routing_refuses_is_refused_as_the_web_starts()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { ApplicationName = "Levee.Web.Tests" });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddRazorComponents();
+        _web = builder.Build();
+
+        var refused = Assert.Throws<InvalidOperationException>(() => FragmentEndpoints.Map(_web, [typeof(Unmapped<int>.Unknown)]));
+
+        Assert.StartsWith($"{typeof(Unmapped<int>.Unknown).FullName} is a fragment ([Fragment(\"/{{tenant}}/{{id:nosuch}}/checked\")]) whose route ASP.NET's routing refuses",
+            refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -184,6 +240,43 @@ public sealed class FragmentReloadTests : IAsyncDisposable
         {
             [Parameter] public string Tenant { get; set; } = "";
         }
+
+        // Each way routing refuses a route, and the save that fixes them.
+        [Fragment("/{tenant}/{id:nosuch}/checked")]
+        public sealed class Unknown : Checked;
+
+        [Fragment("/{tenant}/{id:min(1,2)}/checked")]
+        public sealed class Misargued : Checked;
+
+        [Fragment("/{tenant}/{id/checked")]
+        public sealed class Malformed : Checked;
+
+        [Fragment("/{tenant}/{id:unmade}/checked")]
+        public sealed class Unmakeable : Checked;
+
+        // A constraint of the app's own, registered with routing.
+        [Fragment("/{tenant}/{id:even}/checked")]
+        public class Checked : ComponentBase
+        {
+            [Parameter] public string Tenant { get; set; } = "";
+
+            [Parameter] public int Id { get; set; }
+
+            protected override void BuildRenderTree(RenderTreeBuilder builder) => builder.AddMarkupContent(0, $"checked {Tenant} {Id}");
+        }
+    }
+
+    private sealed class Even : IRouteConstraint
+    {
+        public bool Match(HttpContext? httpContext, IRouter? route, string routeKey, RouteValueDictionary values, RouteDirection routeDirection) =>
+            int.TryParse(values[routeKey]?.ToString(), out var number) && number % 2 == 0;
+    }
+
+    private sealed class Unmade : IRouteConstraint
+    {
+        public Unmade() => throw new ArgumentException("Unmade takes a setting it wasn't given.");
+
+        public bool Match(HttpContext? httpContext, IRouter? route, string routeKey, RouteValueDictionary values, RouteDirection routeDirection) => true;
     }
 
     private sealed class Logged : ILoggerProvider, ILogger

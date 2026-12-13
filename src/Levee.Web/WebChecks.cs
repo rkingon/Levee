@@ -77,6 +77,12 @@ internal static class WebChecks
         + "Fix: declare it on the component, by that name, as a type a route carries (text, a number, a Guid, a date, a value object "
         + "that parses, IParsable<T>): [Parameter] public string Team {{ get; set; }} = \"\"; LEVEE035 refuses this in the build.");
 
+    public static readonly StartupCheck FragmentRouteRefused = new(Area,
+        "{0} is a fragment ([Fragment(\"{1}\")]) whose route ASP.NET's routing refuses, so MapLeveeWeb can't map it: {2} Fix: write "
+        + "it as routing reads it, literal segments and {{name}} or {{name:constraint}} ones, each constraint one routing knows (int, guid, "
+        + "alpha, min(1), length(1,64)) given the arguments it takes, or your own registered before builder.Build(): "
+        + "builder.Services.Configure<RouteOptions>(o => o.SetParameterPolicy<<YourConstraint>>(\"<your-name>\")).");
+
     public static readonly StartupCheck FragmentFieldUnbound = new(Area,
         "{0} is a post fragment ([Fragment(\"{1}\", Method = FragmentMethod.Post)]) whose [Parameter] {2} is a {3}, which no field of a form "
         + "binds, so it's never set, whatever the form posts. Fix: declare it as a type a field carries (text, a type that parses, IParsable<T>, "
