@@ -174,6 +174,15 @@ internal static partial class GenerateWeb
     /// </summary>
     internal static string BrowserTests(GenerateAdapter.Plan plan, WebApp app, bool signsIn)
     {
+        if (app.TestsUnclear is { } unclear)
+        {
+            throw new CliException(unclear);
+        }
+        if (!File.Exists(app.Tests) && !app.Solution.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CliException($"{Path.GetFileName(app.Solution)} is a .sln, and the webs' tests' project is added to the app's .slnx; nothing was written. "
+                + $"Fix: dotnet sln {Path.GetFileName(app.Solution)} migrate, which writes its .slnx, then remove the .sln.");
+        }
         var central = GenerateAdapter.Central(app.Solution, app.Root);
         var levee = GenerateAdapter.LeveeVersion(File.ReadAllText(app.Contracts));
         // Without central package management, each reference names its version, as the app's other projects' do.
@@ -184,20 +193,18 @@ internal static partial class GenerateWeb
         {
             plan.Create(app.Tests, NewApp.Project("BrowserTest", test: true));
             plan.Edit(app.Solution, text => AddToTests(text, Relative(app.Root, app.Tests)));
-            if (central is not null)
-            {
-                plan.Edit(central, text => NewApp.TestPackages.Aggregate(text, (t, p) => t.Contains($"""<PackageVersion Include="{p.Package}" """, StringComparison.Ordinal) ? t
-                    : GenerateAdapter.AddItem(t, "PackageVersion", $"""<PackageVersion Include="{p.Package}" Version="{p.Version}" />""")));
-            }
         }
         var there = File.Exists(app.Tests) ? File.ReadAllText(app.Tests) : "";
         foreach (var package in packages.Where(p => !there.Contains($"\"{p}\"", StringComparison.Ordinal)))
         {
             plan.Edit(app.Tests, text => GenerateAdapter.AddItem(text, "PackageReference", Reference(package)));
-        }
-        if (signsIn && central is not null)
-        {
-            plan.Edit(central, text => GenerateAdapter.AddPackageVersion(text, "Levee.Testing"));
+            // A reference central package management can't version fails the restore, so each one added has its version.
+            if (central is not null)
+            {
+                plan.Edit(central, text => package == "Levee.Testing" ? GenerateAdapter.AddPackageVersion(text, package)
+                    : text.Contains($"""<PackageVersion Include="{package}" """, StringComparison.Ordinal) ? text
+                    : GenerateAdapter.AddItem(text, "PackageVersion", $"""<PackageVersion Include="{package}" Version="{NewApp.TestPackages.Single(p => p.Package == package).Version}" />"""));
+            }
         }
         return app.Tests;
     }
@@ -1087,6 +1094,9 @@ internal static partial class GenerateWeb
 /// </summary>
 internal sealed partial record WebApp(string Root, string Name, string Solution, string Contracts, string Tests)
 {
+    /// <summary>Why the webs' tests can't be written into <see cref="Tests"/>: several BrowserTest projects, or another role at its path.</summary>
+    public string? TestsUnclear { get; init; }
+
     /// <summary>The app a new web <paramref name="web"/> joins: refused for a name that isn't one or is taken.</summary>
     public static WebApp Find(string workingDirectory, string web)
     {
@@ -1135,17 +1145,16 @@ internal sealed partial record WebApp(string Root, string Name, string Solution,
         var tests = Files.ProjectsOf(root, "BrowserTest");
         var conventional = Path.Combine(root, "tests", $"{name}.BrowserTests", $"{name}.BrowserTests.csproj");
         var browser = tests.FirstOrDefault(t => Path.GetFileNameWithoutExtension(t) == $"{name}.BrowserTests") ?? (tests.Count == 1 ? tests[0] : null);
-        if (browser is null && tests.Count > 1)
-        {
-            throw new CliException($"The app has {tests.Count} BrowserTest projects ({string.Join(", ", tests.Select(t => Path.GetRelativePath(root, t)))}) and none is {name}.BrowserTests, "
-                + $"so which holds the webs' tests isn't clear; nothing was written. Fix: name the one that does {name}.BrowserTests.");
-        }
-        if (browser is null && File.Exists(conventional))
-        {
-            throw new CliException($"{Path.GetRelativePath(root, conventional)} is there but isn't a BrowserTest project (<LeveeRole>BrowserTest</LeveeRole> in its own file), "
-                + "so the webs' tests aren't written into it; nothing was written. Fix: set its role there, or move it aside.");
-        }
-        return new(root, name, solution, contract, browser ?? conventional);
+        // Refused only where a web's tests are written (BrowserTests), so a command that reads the app for a hint isn't.
+        var unclear = browser is not null ? null
+            : tests.Count > 1
+                ? $"The app has {tests.Count} BrowserTest projects ({string.Join(", ", tests.Select(t => Path.GetRelativePath(root, t)))}) and none is {name}.BrowserTests, "
+                    + $"so which holds the webs' tests isn't clear; nothing was written. Fix: name the one that does {name}.BrowserTests."
+            : File.Exists(conventional)
+                ? $"{Path.GetRelativePath(root, conventional)} is there but isn't a BrowserTest project (<LeveeRole>BrowserTest</LeveeRole> in its own file), "
+                    + "so the webs' tests aren't written into it; nothing was written. Fix: set its role there, or move it aside."
+            : null;
+        return new(root, name, solution, contract, browser ?? conventional) { TestsUnclear = unclear };
     }
 
     /// <summary>The app's webs: each project of the Web role whose ui/ has a Vite config, so never the shared Web project.</summary>

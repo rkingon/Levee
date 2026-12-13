@@ -7,64 +7,10 @@ production has it, as the app's least-privilege role. What the pipeline guarante
 row-level security, the audit, the commit) lives in that composition and that database, so a test that fakes either
 proves none of it.
 
-## Three test projects
-
-A test goes in the project for what it needs, and each project's role holds it there in the build:
-
-| Project | Role | Holds | Runs |
-| --- | --- | --- | --- |
-| `tests/<Name>.UnitTests` | `UnitTest` | Pure code: the domain's rules, a handler's logic, a contract's shape. No container, database, Host or browser ([LEVEE193](rules.md#levee193-a-unit-test-reaches-no-database-container-host-or-browser)). | Before every commit. |
-| `tests/<Name>.PipelineTests` | `PipelineTest` | Operations sent through the `Dispatcher` of the Host's own composition, on Postgres as the app's role, on the `PipelineFixture`; held to what the catalog declares ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). No browser ([LEVEE194](rules.md#levee194-a-pipeline-test-drives-no-browser)). | In CI. |
-| `tests/<Name>.BrowserTests` | `BrowserTest` | A web's pages: through `WebApplicationFactory` against the platform stubbed on the wire, and in Chromium with Playwright. | In CI, a job of its own. |
-
-`dotnet levee new` scaffolds the unit and pipeline projects, and the browser project with the app's first web
-(`--web`, or `dotnet levee generate web` later, which writes each web's tests there). A fake several unit tests share
-(a clock, a port's in-memory stand-in) goes in a TestSupport project, which a unit test may reference while it carries
-none of what LEVEE193 refuses. Faking the database (EF Core's in-memory provider, SQLite) is refused on purpose: neither
-runs row-level security, so a test that passes on one proves nothing about isolation; anything touching persistence is
-the pipeline project's.
-
-A pre-commit hook runs the unit tests alone, in seconds, `.githooks/pre-commit` (once a clone runs
-`git config core.hooksPath .githooks`):
-
-```sh
-#!/bin/sh
-exec dotnet test tests/<Name>.UnitTests
-```
-
-and CI runs the pipeline and browser tests as jobs of their own, the browser's with Chromium installed and required:
-
-```yaml
-jobs:
-  pipeline:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - run: dotnet tool restore
-      - run: dotnet test tests/<Name>.PipelineTests
-  browser:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          global-json-file: global.json
-      - run: dotnet build tests/<Name>.BrowserTests
-      - run: pwsh tests/<Name>.BrowserTests/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
-      - run: dotnet test tests/<Name>.BrowserTests --no-build
-        env:
-          LEVEE_BROWSERS: required
-```
-
-A browser test skips where Chromium isn't installed, saying how to install it, and fails instead under
-`LEVEE_BROWSERS=required`, so CI never passes one it didn't run.
-
 ## You write
 
-`dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.PipelineTests/PipelineFixture.cs`: the Host's
+`dotnet levee new` scaffolds the fixture every pipeline test shares, `tests/<Name>.PipelineTests/PipelineFixture.cs`, in the
+pipeline project ([three test projects](#three-test-projects)): the Host's
 own composition (`WebApplicationFactory<Entry>`) on `LeveePostgres`, migrated as the owner, connected as the app's role.
 This is the scaffold's, with the owner's connection kept for assertions and, for a Host on Levee.Identity, sign-in's store
 set up (`LeveeIdentitySetup`, from `using Levee.Identity;`):
@@ -289,6 +235,61 @@ public sealed class WriteElsewhereTests(PipelineFixture pipeline)
 ```
 <!-- end-snippet -->
 
+## Three test projects
+
+A test goes in the project for what it needs, and each project's role holds it there in the build:
+
+| Project | Role | Holds | Runs |
+| --- | --- | --- | --- |
+| `tests/<Name>.UnitTests` | `UnitTest` | Pure code: the domain's rules, a handler's logic, a contract's shape. No container, database, Host or browser ([LEVEE193](rules.md#levee193-a-unit-test-reaches-no-database-container-host-or-browser)). | Before every commit. |
+| `tests/<Name>.PipelineTests` | `PipelineTest` | Operations sent through the `Dispatcher` of the Host's own composition, on Postgres as the app's role, on the `PipelineFixture`; held to what the catalog declares ([LEVEE127](rules.md#levee127-what-the-catalog-declares-a-test-asserts)). No browser ([LEVEE194](rules.md#levee194-a-pipeline-test-drives-no-browser)). | In CI. |
+| `tests/<Name>.BrowserTests` | `BrowserTest` | A web's pages: through `WebApplicationFactory` against the platform stubbed on the wire, and in Chromium with Playwright. | In CI, a job of its own. |
+
+`dotnet levee new` scaffolds the unit and pipeline projects, and the browser project with the app's first web
+(`--web`, or `dotnet levee generate web` later, which writes each web's tests there). A fake several unit tests share
+(a clock, a port's in-memory stand-in) goes in a TestSupport project, which a unit test may reference while it carries
+none of what LEVEE193 refuses. Faking the database (EF Core's in-memory provider, SQLite) is refused on purpose: neither
+runs row-level security, so a test that passes on one proves nothing about isolation; anything touching persistence is
+the pipeline project's.
+
+A pre-commit hook runs the unit tests alone, in seconds, `.githooks/pre-commit` (once a clone runs
+`git config core.hooksPath .githooks`):
+
+```sh
+#!/bin/sh
+exec dotnet test tests/<Name>.UnitTests
+```
+
+and CI runs the pipeline and browser tests as jobs of their own, the browser's with Chromium installed and required:
+
+```yaml
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet tool restore
+      - run: dotnet test tests/<Name>.PipelineTests
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build tests/<Name>.BrowserTests
+      - run: pwsh tests/<Name>.BrowserTests/bin/Debug/net10.0/playwright.ps1 install --with-deps chromium
+      - run: dotnet test tests/<Name>.BrowserTests --no-build
+        env:
+          LEVEE_BROWSERS: required
+```
+
+A browser test skips where Chromium isn't installed, saying how to install it, and fails instead under
+`LEVEE_BROWSERS=required`, so CI never passes one it didn't run.
+
 ## One Host, a tenant per test
 
 The fixture is the run's (an assembly fixture, `[assembly: AssemblyFixture(typeof(PipelineFixture))]`): a run starts one
@@ -473,7 +474,8 @@ public async Task A_charge_is_sent_once_under_its_send_id()
 ```
 <!-- end-snippet -->
 
-Nothing that ships runs code this way: only a test project (`Test`, or `TestSupport`) may reference `Levee.Testing`
+Nothing that ships runs code this way: only a pipeline or browser test project (`PipelineTest`, `BrowserTest`) or
+`TestSupport` may reference `Levee.Testing`
 ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)).
 
 ## Jobs and processes

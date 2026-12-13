@@ -16,8 +16,8 @@
   <Target Name="_LeveeRuntimeReferences" BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun" DependsOnTargets="ResolveReferences"
           Condition="'$(LeveeRole)' == 'UnitTest' or '$(LeveeRole)' == 'PipelineTest'">
     <ItemGroup>
-      <!-- An assembly's satellites (its resources, a folder per culture) are its own, not another package's. -->
-      <_LeveeRuntimeReference Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(Filename)')" Condition="'%(ReferenceCopyLocalPaths.DestinationSubDirectory)' == ''" />
+      <!-- An assembly's satellites (X.resources, a folder per culture) are its own; a runtimes/<rid> assembly is a package's. -->
+      <_LeveeRuntimeReference Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(Filename)')" Condition="!$([System.String]::Copy('%(Filename)').EndsWith('.resources'))" />
     </ItemGroup>
     <PropertyGroup>
       <LeveeRuntimeReferences>@(_LeveeRuntimeReference->Distinct(), ',')</LeveeRuntimeReferences>

@@ -529,7 +529,8 @@ internal static partial class NewApp
 
             [$"src/{name}.Domain/{name}.Domain.csproj"] = Project("Domain"),
 
-            [$"src/{name}.Application/{name}.Application.csproj"] = Project("Application", references: [$"../{name}.Contracts/{name}.Contracts.csproj", $"../{name}.Domain/{name}.Domain.csproj"]),
+            [$"src/{name}.Application/{name}.Application.csproj"] = Project("Application", references: [$"../{name}.Contracts/{name}.Contracts.csproj", $"../{name}.Domain/{name}.Domain.csproj"],
+                visibleTo: [$"{name}.UnitTests"]),
             [$"src/{name}.Application/Health/PingHandler.cs"] = $$"""
                 using Levee;
                 using {{name}}.Contracts.Health;

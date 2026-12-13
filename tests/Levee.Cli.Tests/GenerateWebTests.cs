@@ -49,6 +49,52 @@ public sealed class GenerateWebTests : IDisposable
     }
 
     [Fact]
+    public async Task A_web_added_beside_a_browser_project_missing_a_package_adds_it_with_its_central_version()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        // A browser project from before it drove a browser: no Playwright, nor its version.
+        var project = Path.Combine(App, "tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj");
+        await File.WriteAllTextAsync(project, Read("tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj")
+            .Replace("    <PackageReference Include=\"Microsoft.Playwright\" />\n", "", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        var central = Path.Combine(App, "Directory.Packages.props");
+        await File.WriteAllTextAsync(central, string.Join('\n', Read("Directory.Packages.props").Split('\n').Where(l => !l.Contains("\"Microsoft.Playwright\"", StringComparison.Ordinal))),
+            TestContext.Current.CancellationToken);
+
+        var (code, _, error) = await Run(App, "generate", "web", "Admin");
+
+        Assert.Equal((0, ""), (code, error));
+        Assert.Equal(1, Count(Read("tests", "Acme.Billing.BrowserTests", "Acme.Billing.BrowserTests.csproj"), "<PackageReference Include=\"Microsoft.Playwright\" />"));
+        Assert.Equal(1, Count(Read("Directory.Packages.props"), "<PackageVersion Include=\"Microsoft.Playwright\" "));
+    }
+
+    [Fact]
+    public async Task Two_browser_projects_neither_the_apps_refuse_a_webs_tests_and_nothing_else()
+    {
+        Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
+        var browser = Path.Combine(App, "tests", "Acme.Billing.BrowserTests");
+        foreach (var other in new[] { "Acme.Billing.Pages", "Acme.Billing.Clicks" })
+        {
+            Directory.CreateDirectory(Path.Combine(App, "tests", other));
+            File.Copy(Path.Combine(browser, "Acme.Billing.BrowserTests.csproj"), Path.Combine(App, "tests", other, $"{other}.csproj"));
+            await File.WriteAllTextAsync(Path.Combine(App, "Acme.Billing.slnx"), Read("Acme.Billing.slnx")
+                .Replace("</Solution>", $"  <Project Path=\"tests/{other}/{other}.csproj\" />\n</Solution>", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        }
+        await File.WriteAllTextAsync(Path.Combine(App, "Acme.Billing.slnx"), Read("Acme.Billing.slnx")
+            .Replace("    <Project Path=\"tests/Acme.Billing.BrowserTests/Acme.Billing.BrowserTests.csproj\" />\n", "", StringComparison.Ordinal), TestContext.Current.CancellationToken);
+        Directory.Delete(browser, recursive: true);
+
+        var refused = await Run(App, "generate", "web", "Admin");
+        // A subscription's operation names a live page as its next step, reading the app's webs: written, not refused.
+        var subscription = await Run(App, "generate", "operation", "notes.watch", "WatchNotes", "--access", "member", "--summary", "Watches notes.",
+            "--scoped-by", "Tenant", "--subscription", "--result", "NoteView");
+
+        Assert.Equal(1, refused.Code);
+        Assert.Contains("The app has 2 BrowserTest projects", refused.Error, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(App, "src", "Acme.Billing.Admin")));
+        Assert.Equal((0, ""), (subscription.Code, subscription.Error));
+    }
+
+    [Fact]
     public async Task New_with_two_webs_writes_each_through_the_generator_and_one_shared_project()
     {
         var (code, output, error) = await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--web", "Admin", "--no-build");

@@ -3874,7 +3874,7 @@ the pipeline project, which runs it on Postgres as the app's role.
 
 So a UnitTest project that references `Levee.Testing`, Testcontainers, Npgsql, EF Core (any provider, in-memory and
 SQLite included), another database client (`Microsoft.Data.SqlClient`, `Microsoft.Data.Sqlite`, `System.Data.*`,
-Dapper), Oxbow, `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory`, the app's Host composed whole) or Playwright
+MySqlConnector, MySql.Data, Oracle's, MongoDB's, Dapper), Oxbow, `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory`, the app's Host composed whole) or Playwright
 fails the build, whether the project names it or a project it references brings it: a TestSupport project carrying a
 `PipelineFixture` can't be a unit test's, and an Adapter project whose `DbContext` brings EF Core is the pipeline test's
 to reference. A package a referenced project keeps out of the compile (`PrivateAssets="compile"`) is judged by what the

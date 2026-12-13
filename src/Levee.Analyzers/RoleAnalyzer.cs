@@ -27,7 +27,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private static readonly string[] UnitTestRefuses =
     [
         "Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.SqlClient", "Microsoft.Data.Sqlite", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb",
-        "System.Data.SQLite", "SQLitePCLRaw", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
+        "System.Data.SQLite", "SQLitePCLRaw", "MySqlConnector", "MySql.Data", "Oracle.ManagedDataAccess", "MongoDB.Driver", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
         "Microsoft.AspNetCore.Mvc.Testing", .. Browsers,
     ];
 
