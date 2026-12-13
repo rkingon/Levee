@@ -25,9 +25,9 @@ public sealed class HeldReadTests
 
     private static string Tag() => Guid.NewGuid().ToString("N");
 
-    private static async Task<Result<int>> HeldAsync(Dispatcher dispatcher, IOperation<int> read)
+    private static async Task<Result<int>> HeldAsync(Dispatcher dispatcher, IOperation<int> read, string within = "acme")
     {
-        var held = await dispatcher.SendScopedAsync(read, Root, Ct, within: "acme");
+        var held = await dispatcher.SendScopedAsync(read, Root, Ct, within);
         return held.IsSuccess ? held.Value.Value : held.Error;
     }
 
@@ -116,6 +116,150 @@ public sealed class HeldReadTests
         Assert.Equal(ErrorKind.Internal, failed.Error!.Kind);
         Assert.Equal([("failed", "internal"), ("ok", null), ("refused", LeveeErrors.ScopeViolation)],
             closed.Select(e => (e.Outcome, e.ErrorCode)).Order());
+    }
+
+    [Fact]
+    public async Task A_streams_cleanup_run_as_a_held_reads_pull_is_refused_ends_it_is_held_to_that_partition()
+    {
+        var dispatcher = Build();
+        var (tag, control) = (Tag(), Tag());
+        var stream = (await dispatcher.SubscribeAsync(new CleansUp("acme", tag, "globex"), Root, Ct)).Value;
+        var begun = Opened.Handed[tag] = stream.GetAsyncEnumerator(Ct);
+        await begun.MoveNextAsync();
+        var unheld = (await dispatcher.SubscribeAsync(new CleansUp("acme", control, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        await unheld.MoveNextAsync();
+
+        Refused(await HeldAsync(dispatcher, new HeldPulls("acme", tag, Handed: true)));
+        await unheld.DisposeAsync();
+
+        Cleaned(tag, ran: false);
+        Cleaned(control, ran: true);
+    }
+
+    [Fact]
+    public async Task A_streams_cleanup_run_as_a_held_read_disposes_it_is_held_to_that_partition()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var begun = Opened.Handed[tag] = (await dispatcher.SubscribeAsync(new CleansUp("acme", tag, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        await begun.MoveNextAsync();
+
+        var disposed = await HeldAsync(dispatcher, new HeldPulls("acme", tag, Handed: true, Dispose: true));
+
+        Assert.Equal(1, disposed.Value);
+        Cleaned(tag, ran: false);
+    }
+
+    [Fact]
+    public async Task A_streams_cleanup_a_held_reads_fill_kept_across_scopes_disposes_is_held_to_its_partition()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        var begun = Opened.Handed[tag] = (await dispatcher.SubscribeAsync(new CleansUp("acme", tag, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        await begun.MoveNextAsync();
+
+        var disposed = await HeldAsync(dispatcher, new HeldPulls("acme", tag, Handed: true, Dispose: true, ByFill: true));
+
+        Assert.Equal(1, disposed.Value);
+        Cleaned(tag, ran: false);
+    }
+
+    [Fact]
+    public async Task A_streams_cleanup_an_unheld_read_disposes_keeps_the_hold_its_last_pull_was_under()
+    {
+        var dispatcher = Build();
+        var tag = Tag();
+        Opened.Handed[tag] = (await dispatcher.SubscribeAsync(new CleansUp("acme", tag, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+
+        var pulled = await HeldAsync(dispatcher, new HeldPulls("acme", tag, Handed: true));
+        var disposed = await dispatcher.SendAsync(new HeldPulls("acme", tag, Handed: true, Dispose: true), Root, Ct);
+
+        Assert.Equal((1, 1), (pulled.Value, disposed.Value));
+        Cleaned(tag, ran: false);
+    }
+
+    [Fact]
+    public async Task A_streams_services_disposed_as_it_ends_are_held_as_its_handlers_cleanup_is()
+    {
+        var dispatcher = Build(s => s.AddScoped<CleansUpAsDisposed>());
+        var tag = Tag();
+        Opened.Handed[tag] = (await dispatcher.SubscribeAsync(new CleansUpByItsServices("acme", tag, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+
+        var pulled = await HeldAsync(dispatcher, new HeldPulls("acme", tag, Handed: true));
+        await Opened.Handed[tag].DisposeAsync();
+
+        Assert.Equal(1, pulled.Value);
+        Cleaned(tag, ran: false);
+    }
+
+    [Fact]
+    public async Task A_streams_cleanup_ended_by_a_read_held_to_another_partition_than_its_last_pulls_reads_in_neither()
+    {
+        var dispatcher = Build();
+        var (own, theirs) = (Tag(), Tag());
+        Opened.Handed[own] = (await dispatcher.SubscribeAsync(new CleansUp("acme", own, "acme"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        Opened.Handed[theirs] = (await dispatcher.SubscribeAsync(new CleansUp("acme", theirs, "globex"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+
+        var pulled = (await HeldAsync(dispatcher, new HeldPulls("acme", own, Handed: true)), await HeldAsync(dispatcher, new HeldPulls("acme", theirs, Handed: true)));
+        var refused = (await HeldAsync(dispatcher, new HeldPulls("globex", own, Handed: true), within: "globex"),
+            await HeldAsync(dispatcher, new HeldPulls("globex", theirs, Handed: true), within: "globex"));
+
+        Assert.Equal((1, 1), (pulled.Item1.Value, pulled.Item2.Value));
+        Refused(refused.Item1);
+        Refused(refused.Item2);
+        Cleaned(own, ran: false);
+        Cleaned(theirs, ran: false);
+    }
+
+    [Fact]
+    public async Task A_stream_pulled_in_a_cleanup_held_to_two_partitions_is_held_to_both_as_it_is_disposed_later()
+    {
+        var dispatcher = Build();
+        var (inner, outer) = (Tag(), Tag());
+        Opened.Handed[inner] = (await dispatcher.SubscribeAsync(new CleansUpUnscoped(inner, "acme"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        Opened.Handed[outer] = (await dispatcher.SubscribeAsync(new CleansUp("acme", outer, "acme", Pulls: inner), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+
+        var pulled = await HeldAsync(dispatcher, new HeldPulls("acme", outer, Handed: true));
+        Refused(await HeldAsync(dispatcher, new HeldPulls("globex", outer, Handed: true), within: "globex"));
+        var disposed = await HeldAsync(dispatcher, new HeldPulls("acme", inner, Handed: true, Dispose: true));
+
+        Assert.Equal((1, 1), (pulled.Value, disposed.Value));
+        Cleaned(outer, ran: false);
+        Assert.Equal(1, CleansUpHandler.Cleaned[outer].Pulled!.Value.Value);
+        Cleaned(inner, ran: false);
+    }
+
+    [Fact]
+    public async Task A_stream_a_held_read_pulled_isnt_read_on_in_a_cleanup_held_to_two_partitions()
+    {
+        var dispatcher = Build();
+        var (inner, outer) = (Tag(), Tag());
+        Opened.Handed[inner] = (await dispatcher.SubscribeAsync(new CleansUpUnscoped(inner, "acme"), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+        Opened.Handed[outer] = (await dispatcher.SubscribeAsync(new CleansUp("acme", outer, "acme", Pulls: inner), Root, Ct)).Value.GetAsyncEnumerator(Ct);
+
+        var first = await HeldAsync(dispatcher, new HeldPulls("acme", inner, Handed: true));
+        var pulled = await HeldAsync(dispatcher, new HeldPulls("acme", outer, Handed: true));
+        Refused(await HeldAsync(dispatcher, new HeldPulls("globex", outer, Handed: true), within: "globex"));
+
+        Assert.Equal((1, 1), (first.Value, pulled.Value));
+        Cleaned(outer, ran: false);
+        Refused(CleansUpHandler.Cleaned[outer].Pulled!.Value);
+    }
+
+    /// <summary>What the stream's cleanup read: its partition's read run or refused as held, and no one's scope's read run either way.</summary>
+    private static void Cleaned(string tag, bool ran)
+    {
+        var (then, unscoped, _) = CleansUpHandler.Cleaned[tag];
+        Assert.True(unscoped);
+        Assert.Equal(ran, CleanupReadHandler.Ran.ContainsKey(tag));
+        if (ran)
+        {
+            Assert.True(then.IsSuccess);
+        }
+        else
+        {
+            Refused(then);
+        }
     }
 
     [Fact]
@@ -241,14 +385,17 @@ internal sealed class HeldOpensHandler(Dispatcher dispatcher) : IOperationHandle
     }
 }
 
-/// <summary>Reads the stream a test opened under its tag, or reads on an enumeration a test began.</summary>
+/// <summary>
+/// Reads the stream a test opened under its tag, or reads on (or disposes, itself or by a read kept across scopes) an
+/// enumeration a test began.
+/// </summary>
 [Operation("probe.held_pulls", "member")]
-public sealed record HeldPulls(string Tenant, string Tag, bool Handed = false) : IOperation<int>, IScopedOperation
+public sealed record HeldPulls(string Tenant, string Tag, bool Handed = false, bool Dispose = false, bool ByFill = false) : IOperation<int>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
 
-internal sealed class HeldPullsHandler : IOperationHandler<HeldPulls, int>
+internal sealed class HeldPullsHandler(Dispatcher dispatcher) : IOperationHandler<HeldPulls, int>
 {
     public async Task<Result<int>> HandleAsync(HeldPulls operation, OperationContext context, CancellationToken ct)
     {
@@ -257,6 +404,15 @@ internal sealed class HeldPullsHandler : IOperationHandler<HeldPulls, int>
             return await FirstItem.OfAsync(Opened.Streams[operation.Tag], ct);
         }
         var handed = Opened.Handed[operation.Tag];
+        if (operation.ByFill)
+        {
+            return await dispatcher.SendAsync(new DisposesAcrossScopes(operation.Tag), context.Principal, ct);
+        }
+        if (operation.Dispose)
+        {
+            await handed.DisposeAsync();
+            return 1;
+        }
         try
         {
             return await handed.MoveNextAsync() ? handed.Current : 0;
@@ -293,5 +449,125 @@ internal sealed class HeldSendsHandler(Dispatcher dispatcher) : IOperationHandle
             return alone.IsSuccess ? alone.Value.Value : alone.Error;
         }
         return await dispatcher.SendAsync(new KeptOverview(operation.Tag, operation.Tenant, operation.Sent), context.Principal, ct);
+    }
+}
+
+/// <summary>
+/// A stream of two in its tenant whose cleanup, as it's disposed, reads <see cref="Then"/>'s partition and no one's scope, and
+/// pulls the enumeration a test began under <see cref="Pulls"/>, keeping what each answered under its tag.
+/// </summary>
+[Operation("probe.cleans_up", "member")]
+public sealed record CleansUp(string Tenant, string Tag, string Then, string? Pulls = null) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+/// <summary>As <see cref="CleansUp"/>, in no one's scope.</summary>
+[Operation("probe.cleans_up_unscoped", "member", Unscoped = true)]
+public sealed record CleansUpUnscoped(string Tag, string Then) : ISubscription<int>;
+
+internal sealed class CleansUpHandler(Dispatcher dispatcher) : ISubscriptionHandler<CleansUp, int>, ISubscriptionHandler<CleansUpUnscoped, int>
+{
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, (Result<int> Then, bool Unscoped, Result<int>? Pulled)> Cleaned { get; } =
+        new(StringComparer.Ordinal);
+
+    public IAsyncEnumerable<int> SubscribeAsync(CleansUp subscription, SubscriptionContext context, CancellationToken ct) =>
+        Stream(context.Principal, subscription.Tag, subscription.Then, subscription.Pulls);
+
+    public IAsyncEnumerable<int> SubscribeAsync(CleansUpUnscoped subscription, SubscriptionContext context, CancellationToken ct) =>
+        Stream(context.Principal, subscription.Tag, subscription.Then, pulls: null);
+
+    private async IAsyncEnumerable<int> Stream(Principal principal, string tag, string then, string? pulls)
+    {
+        try
+        {
+            yield return 1;
+            yield return 2;
+        }
+        finally
+        {
+            var read = await dispatcher.SendAsync(new CleanupRead(tag, then), principal, CancellationToken.None);
+            var unscoped = await dispatcher.SendAsync(new Hello(), principal, CancellationToken.None);
+            Result<int>? pulled = null;
+            if (pulls is not null)
+            {
+                var handed = Opened.Handed[pulls];
+                try
+                {
+                    pulled = await handed.MoveNextAsync() ? handed.Current : 0;
+                }
+                catch (OperationFailedException e)
+                {
+                    pulled = e.Error;
+                }
+            }
+            Cleaned[tag] = (read, unscoped.IsSuccess, pulled);
+        }
+    }
+}
+
+/// <summary>Disposes the enumeration a test began under its tag, as a read kept for every tenant.</summary>
+[Operation("probe.disposes_across_scopes", "member", Unscoped = true)]
+[Cached(Seconds = 60, Shared = true, AcrossScopes = true)]
+public sealed record DisposesAcrossScopes(string Tag) : IOperation<int>;
+
+internal sealed class DisposesAcrossScopesHandler : IOperationHandler<DisposesAcrossScopes, int>
+{
+    public async Task<Result<int>> HandleAsync(DisposesAcrossScopes operation, OperationContext context, CancellationToken ct)
+    {
+        await Opened.Handed[operation.Tag].DisposeAsync();
+        return 1;
+    }
+}
+
+/// <summary>As <see cref="CleansUp"/>, its cleanup a scoped service's, disposed with the stream's services.</summary>
+[Operation("probe.cleans_up_by_its_services", "member")]
+public sealed record CleansUpByItsServices(string Tenant, string Tag, string Then) : ISubscription<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class CleansUpByItsServicesHandler(IServiceProvider services) : ISubscriptionHandler<CleansUpByItsServices, int>
+{
+    public async IAsyncEnumerable<int> SubscribeAsync(CleansUpByItsServices subscription, SubscriptionContext context,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
+    {
+        services.GetRequiredService<CleansUpAsDisposed>().Then = (context.Principal, subscription.Tag, subscription.Then);
+        await Task.Yield();
+        yield return 1;
+        yield return 2;
+    }
+}
+
+internal sealed class CleansUpAsDisposed(Dispatcher dispatcher) : IAsyncDisposable
+{
+    public (Principal Principal, string Tag, string Then)? Then { get; set; }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Then is var (principal, tag, then))
+        {
+            var read = await dispatcher.SendAsync(new CleanupRead(tag, then), principal, CancellationToken.None);
+            var unscoped = await dispatcher.SendAsync(new Hello(), principal, CancellationToken.None);
+            CleansUpHandler.Cleaned[tag] = (read, unscoped.IsSuccess, null);
+        }
+    }
+}
+
+[Operation("probe.cleanup_read", "member")]
+public sealed record CleanupRead(string Tag, string Tenant) : IOperation<int>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+internal sealed class CleanupReadHandler : IOperationHandler<CleanupRead, int>
+{
+    /// <summary>The tags whose read ran.</summary>
+    public static System.Collections.Concurrent.ConcurrentDictionary<string, bool> Ran { get; } = new(StringComparer.Ordinal);
+
+    public Task<Result<int>> HandleAsync(CleanupRead operation, OperationContext context, CancellationToken ct)
+    {
+        Ran[operation.Tag] = true;
+        return Task.FromResult<Result<int>>(1);
     }
 }

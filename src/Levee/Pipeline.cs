@@ -139,10 +139,10 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
     internal OperationContext? SentBy { get; init; }
 
     /// <summary>
-    /// The partition a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is
-    /// every read its handler sends: none of them reads another partition's rows, or every one's.
+    /// What a read Levee sent for one tenant alone is held to (<see cref="Dispatcher.SendScopedAsync"/>), and so is every read
+    /// its handler sends: none of them reads another partition's rows, or every one's.
     /// </summary>
-    internal string? HeldTo { get; init; }
+    internal ReadHold? HeldTo { get; init; }
 
     /// <summary>
     /// The call whose admission sent this one, or, a stream's admission, what opened the stream: what that call's kept result
@@ -279,6 +279,20 @@ public sealed class OperationContext(Principal principal, OperationDescriptor de
             }
         }
     }
+}
+
+/// <summary>
+/// What a held read runs in: its partition's own key, or no one's scope. Held to two partitions at once (a stream's cleanup
+/// ended by a read held to another than its last pull's), it runs in no one's scope alone.
+/// </summary>
+internal sealed record ReadHold(string? Partition)
+{
+    public static ReadHold? Both(ReadHold? one, ReadHold? other) =>
+        one is null ? other : other is null || one == other ? one : new ReadHold((string?)null);
+
+    public bool Admits(WorkScope scope) => scope.Unscoped || Partition is { } partition && scope.Key == partition && scope.Parent is null;
+
+    public override string ToString() => Partition ?? "no one's scope alone";
 }
 
 public sealed class SubscriptionContext(Principal principal, OperationDescriptor descriptor, WorkScope scope) : ICallContext

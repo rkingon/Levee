@@ -525,7 +525,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
     /// but that partition's own key or no one's scope.
     /// </summary>
     private static Error? HeldAway(OperationContext? reader, OperationDescriptor descriptor, WorkScope scope, string how) =>
-        reader?.HeldTo is { } heldTo && !(scope.Key == heldTo && scope.Parent is null || scope.Unscoped)
+        reader?.HeldTo is { } heldTo && !heldTo.Admits(scope)
             ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{descriptor.Name}, {how} a read held to {heldTo}, would run in {scope.Key ?? "every scope"}.")
             : null;
 
@@ -819,7 +819,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
-                HeldTo = observed.Within ?? observed.PartOf?.HeldTo,
+                HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
