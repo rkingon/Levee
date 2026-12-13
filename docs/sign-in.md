@@ -693,8 +693,8 @@ the commit's save, that's `conflict`, Levee's answer for any unique key taken, w
 writes a new provider at once, through `IFlush`, and answers whether its key refused it, and the handler answers its
 declared `sign_on.provider_taken`. A save that failed fails the operation, whatever the handler does next, so nothing it
 wrote commits; any other key taken is still `conflict`. A provider is found in turn with the tenant's other configurings
-of its id (`FindConfiguringAsync`, a lock on the tenant and the id until the write commits), so of two first
-configurings at once the second finds the first's row, never its key:
+of its id (`FindConfiguringAsync`, a lock on the tenant and the id until the write's transaction ends), so of two first
+configurings at once the second finds the first's row once it commits, never its key:
 
 <!-- snippet: tenant-sign-on-kept -->
 ```csharp
