@@ -623,14 +623,14 @@ public sealed class ReleaseUpgradeTests(OwnPostgresFixture postgres) : IClassFix
         Assert.Equal(amounts, await OwnerScalarAsync(owner, Policy("legacy_amounts", "levee_scope")));
         var left = Assert.Single(await KeysProblemsAsync(host));
         Assert.Contains("odd_rows (levee_scope); partition_text_rows (levee_scope)", left, StringComparison.Ordinal);
-        Assert.Contains("legacy_amounts.account numeric (levee_scope): drop policy levee_scope on legacy_amounts; alter table legacy_amounts alter column "
+        Assert.Contains("legacy_amounts.account numeric (levee_scope): drop policy if exists levee_scope on legacy_amounts; alter table legacy_amounts alter column "
             + "account type bigint using account::bigint where every value is a whole number in its range (else text, one spelling per owner); "
             + "migrationBuilder.EnableScopeIsolation(\"legacy_amounts\", \"account\")", left, StringComparison.Ordinal);
 
         // As the start's Fix says: the installer again takes the place of what it didn't write, the numeric column moved first;
         // again on a column the upgrade moved, it changes nothing.
         await OwnerAsync(owner, LeveeSchema.Isolation("odd_rows", "tenant") + LeveeSchema.PartitionIsolation("partition_text_rows", "tenant")
-            + "drop policy levee_scope on legacy_amounts; alter table legacy_amounts alter column account type bigint using account::bigint;"
+            + "drop policy if exists levee_scope on legacy_amounts; alter table legacy_amounts alter column account type bigint using account::bigint;"
             + LeveeSchema.Isolation("legacy_amounts", "account") + LeveeSchema.Isolation("legacy_wide", "workspace") + PostgresFixture.Grants);
 
         Assert.Empty(await KeysProblemsAsync(host));

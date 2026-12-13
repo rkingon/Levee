@@ -166,12 +166,36 @@ internal static partial class DevDatabase
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                     && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
-            // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it.
-            Leads: DeclaredLeads(sources.Where(f => composing.Contains(f.Project)).Select(f => f.Text)));
+            // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it; what
+            // it names may be declared in a project it references.
+            Leads: ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
+            {
+                var reached = Referenced([p]);
+                return new ComposedLeads.Composer([.. sources.Where(f => f.Project == p).Select(f => f.Text)],
+                    [.. sources.Where(f => f.Project != p && reached.Contains(f.Project)).Select(f => f.Text)]);
+            })));
     }
 
     /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>
     internal static Levee.CredentialLeads? DeclaredLeads(IEnumerable<string> sources) => ComposedLeads.Read(sources);
+
+    /// <summary><paramref name="projects"/> and every project they reference, directly or through another, by full path.</summary>
+    private static HashSet<string> Referenced(IEnumerable<string> projects)
+    {
+        var reached = new HashSet<string>(StringComparer.Ordinal);
+        var next = new Queue<string>(projects);
+        while (next.TryDequeue(out var project))
+        {
+            if (reached.Add(project) && File.Exists(project))
+            {
+                foreach (var reference in Check.ReferencesOf(project))
+                {
+                    next.Enqueue(reference);
+                }
+            }
+        }
+        return reached;
+    }
 
     private static bool InstallsJobs(string code) =>
         code.Contains("OxbowSchema.GetMigrations", StringComparison.Ordinal) || code.Contains("LeveeJobsSchema.Create(", StringComparison.Ordinal);

@@ -177,15 +177,17 @@ internal static class PostgresChecks
 
     public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
         "The Host declares the credential leads {0}, and {1}'s database lists {2}, so a client a write registers, a credential the Host reads "
-        + "or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration "
-        + "of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), each lead written there as it is; or, where the database's are "
-        + "the app's, declare them where it composes: o.CredentialLeads({2}).");
+        + "or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where "
+        + "the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what "
+        + "it says on every run; else in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({0}, \"{1}\")), each lead written there "
+        + "as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads({2}).");
 
     public static readonly StartupCheck CredentialLeadsUnlisted = new(Area,
         "{0}'s database holds credentials made under leads it doesn't list ({1}), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: "
-        + "a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: as the schema's owner, keep each listed, retired "
-        + "behind the app's own, in a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({2}, \"{0}\")), each lead written there as it "
-        + "is, and declare the same where the app composes: o.CredentialLeads({2}).");
+        + "a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, "
+        + "retired behind the app's own, in the one declaration the app composes with, o.CredentialLeads({2}), and as the schema's owner write the same "
+        + "after migrating: the Tool, from that declaration, or a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads({2}, \"{0}\")), "
+        + "each lead written there as it is.");
 
     public static readonly RunTimeCheck ClientUnadoptable = new(Area,
         "LeveeOwner.AdoptClientAsync was given the client id '{0}', and {1}: an adopted id is the app's own, of letters, digits, '-', '.', '_' and '~', "
@@ -261,7 +263,8 @@ internal static class PostgresChecks
         "Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before "
         + "0.15.0 took it: {0}. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, "
         + "for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one "
-        + "value in one spelling, as each names, with the entity's property, then the installer again.");
+        + "value in one spelling, as each names, with the entity's property, then the installer again, its call taken out of the migration that made "
+        + "it before, so a new database replaying that one doesn't refuse the column before this moves it.");
 
     public static readonly StartupCheck KeysNotInstalled = new(Area,
         "{0}'s Levee schema is from before 0.15.0, whose isolation compares each key exactly: its founding and its proofs of a table's policy "

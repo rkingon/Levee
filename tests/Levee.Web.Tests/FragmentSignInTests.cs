@@ -340,7 +340,7 @@ public sealed class FragmentSignInTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal("/acme/notes", signedIn.Headers.Location!.ToString());
-        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
+        Assert.StartsWith("https://identity.test/connect/authorize", elsewhere.Headers.Location!.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

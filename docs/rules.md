@@ -3896,6 +3896,13 @@ A schema of Levee's own is named, `EnableScopeIsolation("billing.invoices", "ten
 column itself is a key's: text or varchar, a uuid, or an integer; the installer refuses another type, whose text isn't
 one spelling of each value ([Postgres & RLS](postgres.md#setup-as-the-owner)).
 
+A call written before 0.15.0 on a column of another type (`"numeric"`) can't just lose the argument: replayed on a new
+database, the migration that made the column would install on it and be refused, before the later migration the Host's
+start names moves the column. So the call comes out of that migration, and the later one makes it after the move: Levee's
+policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else `text`,
+one spelling per owner), then the installer, as the start prints it. The database that ran the old migration is
+unchanged by the edit.
+
 ## LEVEE193: A unit test reaches no database, container, Host or browser
 
 A unit test runs before every commit, so it has to be fast: no Docker, no SQL, no Host, no browser. Kept in a project

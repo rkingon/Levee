@@ -3,9 +3,10 @@ using System.Text;
 namespace Levee.Cli;
 
 /// <summary>
-/// The credential leads an app's composition declares, read from its Composition and Host projects' source as <c>levee new</c>
-/// writes them, <c>o.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_"), ... })</c>, or passed by the name of a
-/// property or field initialized so, each lead a plain literal. Only a call on the options is the composition's:
+/// The credential leads an app's composition declares, read from its Composition and Host projects' source:
+/// <c>o.CredentialLeads(new CredentialLeads { RegisteredClients = new("acme_"), ... })</c>, or passed by the name of a property or
+/// field initialized so, each lead a plain literal, declared there or in a project they reference (<c>AcmeCredentials.Leads</c>
+/// in the Contracts project, as <c>levee new</c> writes it, which its Tool and tests read too). Only a call on the options is the composition's:
 /// <c>LeveeSchema.CredentialLeads(...)</c> is a migration's or a Tool's, which may be one the app has since moved off. Null where
 /// the composition declares none, two that differ, or one dev can't read whole (a lead that isn't a plain literal, a name no one
 /// initializer declares, anything besides the kinds, a declaration under <c>#if</c>), whose leads it would write wrong.
@@ -15,25 +16,70 @@ internal static class ComposedLeads
     private static readonly string[] Kinds =
         [nameof(CredentialLeads.RegisteredClients), nameof(CredentialLeads.ThirdPartyClients), nameof(CredentialLeads.ApiKeys)];
 
-    public static CredentialLeads? Read(IEnumerable<string> sources)
+    /// <summary>A Composition or Host project's own sources, and those of the projects it references, directly or through another.</summary>
+    internal sealed record Composer(IReadOnlyList<string> Own, IReadOnlyList<string> Referenced);
+
+    /// <summary>The leads of <paramref name="sources"/>, one project's references none.</summary>
+    public static CredentialLeads? Read(IEnumerable<string> sources) => Read([new Composer([.. sources], [])]);
+
+    /// <summary>
+    /// The leads each of <paramref name="composers"/> declares, a name its call passes found where that project's own compile
+    /// would: in its sources or a project it references, the type's namespace its file's, one it imports, or the one it names.
+    /// </summary>
+    public static CredentialLeads? Read(IEnumerable<Composer> composers)
     {
         var declared = new List<Dictionary<string, List<string>>>();
-        var named = new List<(string? Type, string Name, bool Qualified)>();
-        // Each property or field of type CredentialLeads, by its type's name and its own: what it's initialized with, or null where
-        // dev can't read that whole.
-        var members = new List<(string? Type, string Name, Dictionary<string, List<string>>? Kinds)>();
+        foreach (var composer in composers)
+        {
+            if (!Declared(composer, declared))
+            {
+                return null;
+            }
+        }
+        if (declared.DistinctBy(Canonical, StringComparer.Ordinal).ToList() is not [var only])
+        {
+            return null;
+        }
+        CredentialLead? Of(string kind) => only.GetValueOrDefault(kind) is [var current, .. var retired] ? new CredentialLead(current, retired) : null;
+        return new CredentialLeads
+        {
+            RegisteredClients = Of(nameof(CredentialLeads.RegisteredClients)),
+            ThirdPartyClients = Of(nameof(CredentialLeads.ThirdPartyClients)),
+            ApiKeys = Of(nameof(CredentialLeads.ApiKeys)),
+        };
+    }
+
+    /// <summary>What <paramref name="composer"/> declares, added to <paramref name="declared"/>; false where dev can't read it whole.</summary>
+    private static bool Declared(Composer composer, List<Dictionary<string, List<string>>> declared)
+    {
+        var named = new List<(string? Namespace, string? Type, string Name, bool Qualified, HashSet<string> Visible)>();
+        // Each property or field of type CredentialLeads, by its namespace, its type's name and its own: what it's initialized
+        // with, or null where dev can't read that whole.
+        var members = new List<(string? Namespace, string? Type, string Name, Dictionary<string, List<string>>? Kinds)>();
         // Names a local or a lambda's parameter takes somewhere, which may be what a call passes rather than a member.
         var shadowed = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var source in sources)
+        // The namespaces every file of the project imports (global using).
+        var global = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (source, composes) in composer.Own.Select(s => (s, true)).Concat(composer.Referenced.Select(s => (s, false))))
         {
             var tokens = Tokens(source).ToList();
             var conditional = Conditional(tokens);
             // The types the token is inside, innermost last, each with the brace depth its body opened at.
             var types = new Stack<(string Name, int Depth)>();
             string? declaring = null;
+            string? space = null;
+            var imported = new HashSet<string>(StringComparer.Ordinal);
             var depth = 0;
             for (var i = 0; i < tokens.Count; i++)
             {
+                if (tokens[i] is (Token.Name, "namespace") && Dotted(tokens, i + 1) is { } declaredSpace)
+                {
+                    space = declaredSpace.Name;
+                }
+                else if (tokens[i] is (Token.Name, "using") && depth == 0 && Dotted(tokens, i + 1) is { } usingSpace && usingSpace.End < tokens.Count && tokens[usingSpace.End].Text == ";")
+                {
+                    (i > 0 && tokens[i - 1] is (Token.Name, "global") ? global : imported).Add(usingSpace.Name);
+                }
                 if (tokens[i] is (Token.Name, "class" or "record" or "struct" or "interface") && i + 1 < tokens.Count && tokens[i + 1].Kind == Token.Name)
                 {
                     declaring = tokens[i + 1].Text;
@@ -68,16 +114,16 @@ internal static class ComposedLeads
                 }
                 if (Member(tokens, i) is { } member)
                 {
-                    members.Add((type, member.Name, conditional[i] ? null : member.Kinds));
+                    members.Add((space, type, member.Name, conditional[i] ? null : member.Kinds));
                 }
-                if (tokens[i] is not (Token.Name, nameof(CredentialLeads)) || i < 2 || i + 1 >= tokens.Count || tokens[i - 1].Text != "."
+                if (!composes || tokens[i] is not (Token.Name, nameof(CredentialLeads)) || i < 2 || i + 1 >= tokens.Count || tokens[i - 1].Text != "."
                     || tokens[i + 1].Text != "(" || tokens[i - 2] is (Token.Name, "LeveeSchema"))
                 {
                     continue;
                 }
                 if (conditional[i])
                 {
-                    return null;
+                    return false;
                 }
                 if (Initializer(tokens, i + 2) is ({ } inline, var end) && end < tokens.Count && tokens[end].Text == ")")
                 {
@@ -85,33 +131,49 @@ internal static class ComposedLeads
                 }
                 else if (Reference(tokens, i + 2) is { } reference)
                 {
-                    named.Add((reference.Type ?? type, reference.Name, reference.Type is not null));
+                    // The file's namespace and each that encloses it, then what it imports.
+                    var visible = new HashSet<string>(imported, StringComparer.Ordinal);
+                    for (var at = space; at is not null; at = at.LastIndexOf('.') is > 0 and var dot ? at[..dot] : null)
+                    {
+                        visible.Add(at);
+                    }
+                    named.Add(reference.Type is null ? (space, type, reference.Name, false, visible) : (reference.Namespace, reference.Type, reference.Name, true, visible));
                 }
                 else
                 {
-                    return null;
+                    return false;
                 }
             }
         }
-        foreach (var (type, name, qualified) in named)
+        foreach (var (space, type, name, qualified, visible) in named)
         {
-            if ((!qualified && shadowed.Contains(name)) || members.Where(m => m.Name == name && m.Type == type).ToList() is not [{ Kinds: { } kinds }])
+            bool Seen(string? declaredIn) => qualified && space is { } written
+                ? declaredIn == written || (declaredIn?.EndsWith("." + written, StringComparison.Ordinal) == true && visible.Contains(declaredIn[..^(written.Length + 1)]))
+                : qualified ? declaredIn is null || visible.Contains(declaredIn) || global.Contains(declaredIn) : declaredIn == space;
+            if ((!qualified && shadowed.Contains(name)) || members.Where(m => m.Name == name && m.Type == type && Seen(m.Namespace)).ToList() is not [{ Kinds: { } kinds }])
             {
-                return null;
+                return false;
             }
             declared.Add(kinds);
         }
-        if (declared.DistinctBy(Canonical, StringComparer.Ordinal).ToList() is not [var only])
+        return true;
+    }
+
+    /// <summary><c>Acme.Billing</c> at <paramref name="at"/>: the dotted name, and the token past it; or null.</summary>
+    private static (string Name, int End)? Dotted(List<(Token Kind, string Text)> tokens, int at)
+    {
+        if (at >= tokens.Count || tokens[at].Kind != Token.Name)
         {
             return null;
         }
-        CredentialLead? Of(string kind) => only.GetValueOrDefault(kind) is [var current, .. var retired] ? new CredentialLead(current, retired) : null;
-        return new CredentialLeads
+        var parts = new List<string> { tokens[at].Text };
+        var i = at + 1;
+        while (i + 1 < tokens.Count && tokens[i].Text == "." && tokens[i + 1].Kind == Token.Name)
         {
-            RegisteredClients = Of(nameof(CredentialLeads.RegisteredClients)),
-            ThirdPartyClients = Of(nameof(CredentialLeads.ThirdPartyClients)),
-            ApiKeys = Of(nameof(CredentialLeads.ApiKeys)),
-        };
+            parts.Add(tokens[i + 1].Text);
+            i += 2;
+        }
+        return (string.Join('.', parts), i);
     }
 
     private static string Canonical(Dictionary<string, List<string>> kinds) =>
@@ -131,19 +193,21 @@ internal static class ComposedLeads
     }
 
     /// <summary>
-    /// <c>Leads)</c> or <c>SampleCredentials.Leads)</c> at <paramref name="at"/>: the member it passes and the type it names it on
-    /// (null for the call's own), or null.
+    /// <c>Leads)</c>, <c>SampleCredentials.Leads)</c> or <c>Sample.Adapters.SampleCredentials.Leads)</c> at <paramref name="at"/>:
+    /// the member it passes, the type it names it on (null for the call's own) and the namespace it names that in, or null.
     /// </summary>
-    private static (string? Type, string Name)? Reference(List<(Token Kind, string Text)> tokens, int at)
+    private static (string? Namespace, string? Type, string Name)? Reference(List<(Token Kind, string Text)> tokens, int at)
     {
         var i = at;
-        string? type = null;
+        var qualifiers = new List<string>();
         while (i + 1 < tokens.Count && tokens[i].Kind == Token.Name && tokens[i + 1].Text == ".")
         {
-            type = tokens[i].Text;
+            qualifiers.Add(tokens[i].Text);
             i += 2;
         }
-        return i + 1 < tokens.Count && tokens[i].Kind == Token.Name && tokens[i + 1].Text == ")" ? (type, tokens[i].Text) : null;
+        return i + 1 < tokens.Count && tokens[i].Kind == Token.Name && tokens[i + 1].Text == ")"
+            ? (qualifiers.Count > 1 ? string.Join('.', qualifiers[..^1]) : null, qualifiers.Count > 0 ? qualifiers[^1] : null, tokens[i].Text)
+            : null;
     }
 
     /// <summary>

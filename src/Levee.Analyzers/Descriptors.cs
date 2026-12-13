@@ -1021,7 +1021,10 @@ internal static class Descriptors
         "LEVEE189", "An isolation's schema is named",
         "{0} is given {1} third, by position, where it takes the schema Levee's functions are in: before 0.15.0 that place was the column's type, so a call "
         + "written then names a schema that isn't Levee's, and its migration fails as it runs. Every key is now compared as its column's own text, whatever its type. "
-        + "Fix: drop it, {0}(\"<your_table>\", \"<YourScopeColumn>\"); a schema of Levee's own is named, {0}(\"<your_table>\", \"<YourScopeColumn>\", schema: \"<your_schema>\")");
+        + "Fix: drop it, {0}(\"<your_table>\", \"<YourScopeColumn>\"); a schema of Levee's own is named, {0}(\"<your_table>\", \"<YourScopeColumn>\", schema: \"<your_schema>\"). "
+        + "Where the column is of a type no key is (numeric), it moves first: take the call out of this migration, and in a new one drop Levee's policy on the "
+        + "table if one exists, alter the column to bigint where every owner is a whole number in its range, else to text, one spelling per owner, then the "
+        + "call, so a new database replaying this one never installs on the old type");
 
     public static readonly DiagnosticDescriptor UnitTestReaches = Rule(
         "LEVEE193", "A unit test reaches no database, container, Host or browser",

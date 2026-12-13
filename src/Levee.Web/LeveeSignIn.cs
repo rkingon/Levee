@@ -226,8 +226,9 @@ public static partial class LeveeSignIn
     /// <summary>
     /// <c>POST /_levee/sign-out</c>, its antiforgery token checked: the refresh token revoked at the provider (ending the
     /// session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to
-    /// <c>returnUrl</c> (a path of this web's, else its root). <c>GET</c> at <see cref="LeveeSignInOptions.SignInPath"/> signs in,
-    /// and back; <c>GET /_levee/guest?returnUrl=</c> starts a guest by a link (<see cref="SignInAsGuest"/>).
+    /// <c>returnUrl</c>. <c>GET</c> at <see cref="LeveeSignInOptions.SignInPath"/> signs in, and back; <c>GET /_levee/guest?returnUrl=</c>
+    /// starts a guest by a link (<see cref="SignInAsGuest"/>). A <c>returnUrl</c> that isn't a path of this web's is its root, never
+    /// refused: it's the caller's input, and a link that carries a bad one still signs in.
     /// </summary>
     public static IEndpointRouteBuilder MapLeveeSignIn(this IEndpointRouteBuilder endpoints)
     {
@@ -262,16 +263,12 @@ public static partial class LeveeSignIn
     /// Starts a guest's session for whoever has none, as an endpoint's result: the provider makes a guest (no page), held to a
     /// partition of its own, which signing in later promotes, and the browser comes back to <paramref name="returnUrl"/>. It's
     /// a challenge, which owns the response, so it's what the endpoint returns. A <paramref name="returnUrl"/> that isn't a
-    /// path of this web's is refused, 400. Someone already signed in stays who they are.
+    /// path of this web's is its root. Someone already signed in stays who they are.
     /// </summary>
     public static IResult SignInAsGuest(string? returnUrl = null) => new GuestResult(returnUrl, resume: false);
 
     private static IResult SignIn(string? returnUrl, HttpContext http)
     {
-        if (returnUrl is { Length: > 0 } && !IsLocal(returnUrl))
-        {
-            return Results.BadRequest();
-        }
         // A person goes straight back; a guest signs in from here, carrying what it made.
         return http.User.SignedIn() && http.User.LeveeCaller() != Caller.Guest
             ? Results.LocalRedirect(Local(returnUrl))
@@ -281,10 +278,6 @@ public static partial class LeveeSignIn
     /// <summary>The provider's page that makes this browser's guest its link back, for this web, at <paramref name="returnUrl"/>.</summary>
     private static async Task<IResult> GuestLink(string? returnUrl, IOptionsMonitor<OpenIdConnectOptions> oidc, HttpContext http)
     {
-        if (returnUrl is { Length: > 0 } && !IsLocal(returnUrl))
-        {
-            return Results.BadRequest();
-        }
         if (await GuestMerge.MadeByTheWebAsync(http))
         {
             return Results.Text("This guest is kept by this browser alone and has no link back: sign in to keep what you've made.", "text/plain; charset=utf-8",
@@ -293,7 +286,7 @@ public static partial class LeveeSignIn
         var options = oidc.Get(OpenIdConnectDefaults.AuthenticationScheme);
         var authority = (options.Authority ?? "").TrimEnd('/');
         return Results.Redirect($"{authority}/Identity/Account/Guest?client_id={Uri.EscapeDataString(options.ClientId ?? "")}"
-            + $"&returnUrl={Uri.EscapeDataString(returnUrl is { Length: > 0 } ? returnUrl : "/")}");
+            + $"&returnUrl={Uri.EscapeDataString(Local(returnUrl))}");
     }
 
     /// <summary>
@@ -304,11 +297,7 @@ public static partial class LeveeSignIn
     {
         public Task ExecuteAsync(HttpContext httpContext)
         {
-            if (returnUrl is { Length: > 0 } && !IsLocal(returnUrl))
-            {
-                return Results.BadRequest().ExecuteAsync(httpContext);
-            }
-            var back = returnUrl is { Length: > 0 } ? returnUrl : "/";
+            var back = Local(returnUrl);
             // Signed in to the web already (a person whose provider cookie lapsed, say): no guest replaces them; a guest is replaced
             // only by the one its link brought back.
             if (httpContext.User.SignedIn() && (!resume || httpContext.User.LeveeCaller() != Caller.Guest))

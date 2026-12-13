@@ -376,7 +376,7 @@ public static partial class LeveeSchema
                   using hint = pg_catalog.format('Fix: a key column of text, varchar, uuid, smallint, integer or bigint, its own text compared with the scope. '
                     || 'Before this, in the migration: drop Levee''s policy on it where an earlier release installed one (Postgres alters no column a policy '
                     || 'reads), then alter table %1$s alter column %2$I type %3$s using %2$I::%3$s%4$s (a parent''s with the parent mapping''s column, then EnableScopeParents again), '
-                    || 'the entity''s property with it.', v_table, '{column}',
+                    || 'the entity''s property with it. An earlier migration replayed on a new database: its call moves to the migration that moves the column, after the move.', v_table, '{column}',
                     case when v_number then 'bigint' else 'text' end,
                     case when v_number then ' where every value is a whole number in its range (text, one spelling per owner, otherwise)' else ' in one spelling per owner' end);
               end if;

@@ -638,7 +638,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Credential leads differ
 
 ```text wrap
-The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads(…).
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; else in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads(…).
 ```
 
 ### Credential leads not installed
@@ -650,7 +650,7 @@ The Host declares the credential leads …, and …'s database lists …, so a c
 ### Credential leads unlisted
 
 ```text wrap
-…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: as the schema's owner, keep each listed, retired behind the app's own, in a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is, and declare the same where the app composes: o.CredentialLeads(…).
+…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, retired behind the app's own, in the one declaration the app composes with, o.CredentialLeads(…), and as the schema's owner write the same after migrating: the Tool, from that declaration, or a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is.
 ```
 
 ### Declared isolation missing
@@ -680,7 +680,7 @@ A feed's table isn't held as Levee holds it, so an insert could carry an old tra
 ### Key column not a key
 
 ```text wrap
-Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before 0.15.0 took it: …. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one value in one spelling, as each names, with the entity's property, then the installer again.
+Levee's isolation on what the app's role reaches is keyed by a column whose text isn't one spelling of each value, as an installer before 0.15.0 took it: …. The upgrade leaves such a policy as it was, and the installer refuses the column. Fix: in a migration the owner runs, for each, as named: drop the policy (Postgres alters no column a policy reads), move the column to a key's type that keeps each owner one value in one spelling, as each names, with the entity's property, then the installer again, its call taken out of the migration that made it before, so a new database replaying that one doesn't refuse the column before this moves it.
 ```
 
 ### Keys inexact
@@ -1074,7 +1074,7 @@ AddLeveeIdentity declares a password's second factor and no code to send for it.
 ### Undeclared at start
 
 ```text wrap
-The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads where it composes, o.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") }), and the same in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the owner's work is migrations alone, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
 ```
 
 ### Undescribed word

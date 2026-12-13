@@ -132,10 +132,14 @@ public sealed class NewAppTests : IDisposable
         var plain = Read("Plain", "src", "Plain.Host", "Program.cs");
         const string Leads = "new CredentialLeads { RegisteredClients = new(\"plain_\"), ThirdPartyClients = new(\"plainc_\"), ApiKeys = new(\"plaink_\") }";
         Assert.Contains("builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m.Role(\"owner\", \"owner\", \"member\").Role(\"member\", \"member\"))\n"
-            + $"    .CredentialLeads({Leads}));", plain, StringComparison.Ordinal);
-        // The app's own credential prefixes, from its name: the Host declares them, the owner's Tool and the pipeline fixture write the same.
-        Assert.Contains($"Sql = LeveeSchema.CredentialLeads({Leads}),", Read("Plain", "tests", "Plain.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
-        Assert.Contains("LeveeSchema.CredentialLeads(new CredentialLeads { RegisteredClients = new(\"full_\")", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
+            + "    .CredentialLeads(PlainCredentials.Leads));", plain, StringComparison.Ordinal);
+        // The app's own credential prefixes, from its name, declared once: the Host composes with them, the owner's Tool and the
+        // pipeline fixture write the same declaration, so moving a lead is one edit.
+        Assert.Contains($"public static CredentialLeads Leads {{ get; }} = {Leads};", Read("Plain", "src", "Plain.Contracts", "PlainCredentials.cs"), StringComparison.Ordinal);
+        Assert.Contains("Sql = LeveeSchema.CredentialLeads(PlainCredentials.Leads),", Read("Plain", "tests", "Plain.PipelineTests", "PipelineFixture.cs"), StringComparison.Ordinal);
+        Assert.Contains("LeveeSchema.CredentialLeads(FullCredentials.Leads)", Read("Full", "src", "Full.Tool", "Program.cs"), StringComparison.Ordinal);
+        Assert.Contains(".CredentialLeads(FullCredentials.Leads));", Read("Full", "src", "Full.Composition", "FullComposition.cs"), StringComparison.Ordinal);
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(_dir, "Full"), "*.cs", SearchOption.AllDirectories), f => File.ReadAllText(f).Contains("\"full_\"", StringComparison.Ordinal));
         Assert.Contains("builder.Services.AddSingleton<IJobPrincipals, JobPrincipals>();", plain, StringComparison.Ordinal);
         Assert.Contains("ValueTask.FromResult<Principal>(job.Member ? new Member(job.Subject) : job);", Read("Plain", "src", "Plain.Host", "AccessPolicy.cs"), StringComparison.Ordinal);
         Assert.True(File.Exists(Path.Combine(_dir, "Plain", "tests", "Plain.PipelineTests", "JobPrincipalsTests.cs")));

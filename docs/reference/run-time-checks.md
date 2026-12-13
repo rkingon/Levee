@@ -1364,7 +1364,7 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 ### Undeclared
 
 ```text wrap
-… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads where it composes, o.CredentialLeads(new CredentialLeads { … = new("<your-lead>_") }), and the same in an owner's migration, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)).
+… was asked to issue a credential, and the app declares no lead for its kind (…), so it has no prefix of the app's to carry. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the owner's work is migrations alone, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
 ```
 
 ### Undeclared

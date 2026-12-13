@@ -3,10 +3,12 @@ bump: major
 ---
 
 ## Upgrading
-- **An app declares the prefixes of the credentials it hands out; Levee has none of its own:** where it composes,
-  `o.CredentialLeads(new CredentialLeads { RegisteredClients = new("<app>_"), ThirdPartyClients = new("<app>c_"), ApiKeys = new("<app>k_") })`,
-  and the same leads in an owner's migration, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`, after
-  `UpgradeLeveeSchema()` and before Levee's grants run again. A Host whose leads differ from the database's doesn't
+- **An app declares the prefixes of the credentials it hands out; Levee has none of its own:** once, in a property it
+  composes with, `o.CredentialLeads(<App>Credentials.Leads)`, `public static CredentialLeads Leads { get; } = new
+  CredentialLeads { RegisteredClients = new("<app>_"), ThirdPartyClients = new("<app>c_"), ApiKeys = new("<app>k_") }`, and
+  the owner writes the same after `UpgradeLeveeSchema()` and before Levee's grants run again: its Tool, from that
+  declaration, `LeveeSchema.CredentialLeads(<App>Credentials.Leads)`, or, where the owner runs only migrations, a
+  migration of their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`. A Host whose leads differ from the database's doesn't
   start, nor one that reads API keys (`AddLeveeApiKeys`) or registers clients at `connect/register` with no lead for
   them; `IApiKeys.IssueAsync` and `IRegisteredClients.IssueAsync` with none are refused at the call
   ([an app's credentials carry its own prefix](docs/decisions/an-apps-credentials-carry-its-own-prefix.md)).
@@ -47,10 +49,11 @@ bump: major
 - **A client a third party registers at `connect/register` is named under the app's lead.**
 
 ## Levee.Cli
-- **`levee new` declares the app's leads from its name** (`acme_`, `acmec_`, `acmek_`), the same in its composition, its
-  Tool and its pipeline fixture; `dotnet levee dev` writes the leads an app declares where neither its migrations nor its
+- **`levee new` declares the app's leads from its name** (`acme_`, `acmec_`, `acmek_`), once, `<App>Credentials.Leads` in
+  its Contracts, which its composition passes and its Tool and pipeline fixture write; `dotnet levee dev` writes the leads an app declares where neither its migrations nor its
   Tool do, and `dotnet levee db leads` prints the owner's SQL that writes them; both read the composition's own
-  declaration (in the call, or the property it names, each lead a plain literal), never a migration's, and write nothing
+  declaration (in the call, or the property it names, declared in its project or one it references, each lead a plain
+  literal), never a migration's, and write nothing
   where they can't read it whole.
 
 ## Docs

@@ -96,6 +96,21 @@ public sealed partial class SignInTests
         Assert.Equal("Guest", await caller.Content.ReadAsStringAsync(Ct));
     }
 
+    [Fact]
+    public async Task A_sign_in_carrying_the_webs_guest_asks_the_provider_afresh_and_one_carrying_none_doesnt()
+    {
+        _provider = _ => Task.FromResult(GuestAnswer());
+        await WebAsync();
+        using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
+
+        using var carrying = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
+        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null);
+
+        Assert.StartsWith("https://identity.test/connect/authorize?", carrying.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Contains("prompt=login", carrying.Headers.Location!.Query, StringComparison.Ordinal);
+        Assert.DoesNotContain("prompt=", none.Headers.Location!.Query, StringComparison.Ordinal);
+    }
+
     public static TheoryData<string> Unheld { get; } = new("partial", "person", "audience", "mixed", "sessionless", "unmarked", "another-webs");
 
     [Theory]
@@ -213,25 +228,38 @@ public sealed partial class SignInTests
     }
 
     [Fact]
-    public async Task An_endpoints_sign_out_of_a_guest_the_web_made_or_of_no_one_goes_straight_back_and_a_return_elsewhere_is_refused()
+    public async Task An_endpoints_sign_out_of_a_guest_the_web_made_or_of_no_one_goes_straight_back_and_a_return_elsewhere_is_the_webs_root()
     {
         _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
         await WebAsync();
         var guest = await SignedInAsync(madeHere: true);
-        var person = await SignedInAsync(madeHere: false);
 
         using var local = await SendAsync("/leave?returnUrl=%2Fbye", guest, method: HttpMethod.Post);
         var revoked = _asked.Count;
         using var noOne = await SendAsync("/leave?returnUrl=%2Fbye", cookie: null, method: HttpMethod.Post);
-        using var elsewhere = await SendAsync("/leave?returnUrl=https%3A%2F%2Fevil.test%2F", person, method: HttpMethod.Post);
+        using var elsewhere = await SendAsync("/leave?returnUrl=https%3A%2F%2Fevil.test%2F", guest, method: HttpMethod.Post);
 
         // A guest the web made has no session at the provider to end: its refresh token revoked, its cookie cleared, back.
         Assert.Equal(("/bye", 1), (local.Headers.Location!.ToString(), revoked));
         Assert.True(Cleared(local));
         Assert.Equal("/bye", noOne.Headers.Location!.ToString());
-        Assert.Equal(HttpStatusCode.BadRequest, elsewhere.StatusCode);
-        Assert.False(Cleared(elsewhere));
-        Assert.Single(_asked);
+        Assert.Equal("/", elsewhere.Headers.Location!.ToString());
+        Assert.True(Cleared(elsewhere));
+    }
+
+    [Fact]
+    public async Task An_endpoints_sign_out_given_a_return_elsewhere_still_ends_the_providers_session_and_comes_back_to_the_webs_root()
+    {
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var person = await SignedInAsync(madeHere: false);
+
+        using var left = await SendAsync("/leave?returnUrl=%2F%2Fevil.test", person, method: HttpMethod.Post);
+
+        Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.True(Cleared(left));
+        Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal));
+        Assert.Equal("/", ComesBackTo(left));
     }
 
     [Fact]

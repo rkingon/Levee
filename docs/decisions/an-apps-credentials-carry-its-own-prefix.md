@@ -12,11 +12,14 @@ its own: an API key is `acmek_<public id>_<secret>`, a registered client's id `a
 `acme_<secret>`, a client a third party registers at `connect/register` `acmec_<id>`. Each kind has the lead it issues
 under and the leads it retired, still read, so a key or a client the app issued before a rename keeps working. A lead is
 3 to 16 of `a-z`, `0-9` and `_`, a letter first and `_` last, and none is another's, or the start of another's, across
-every kind. The owner writes the same leads into the database, `LeveeSchema.CredentialLeads(...)` in a migration, which
-a write registers a client under (the issued lead alone) and the owner adopts no id under; a Host whose leads differ
-from the database's doesn't start, nor one that reads keys (`AddLeveeApiKeys`) or registers third parties' clients
-(`DynamicRegistration()`) with no lead for them, and issuing a kind with none is refused at the call. `levee new` writes
-the app's leads from its name. A client's tokens name it by whether the owner adopted it, read from its row, never by
+every kind. The leads are declared once, and the owner writes the same into the database after migrating,
+`LeveeSchema.CredentialLeads(...)`, which a write registers a client under (the issued lead alone) and the owner adopts
+no id under; a Host whose leads differ from the database's doesn't start, nor one that reads keys (`AddLeveeApiKeys`) or
+registers third parties' clients (`DynamicRegistration()`) with no lead for them, and issuing a kind with none is refused
+at the call. `levee new` declares the app's leads from its name, once, `<App>Credentials.Leads` in its Contracts: the
+composition passes it, the Tool writes it after its migrations on every run, and the pipeline fixture writes it as the
+Tool does, so moving a lead is an edit of that declaration alone. An app whose owner runs only migrations writes them in
+a migration per change, as literals. A client's tokens name it by whether the owner adopted it, read from its row, never by
 its id's spelling, so no change of the leads moves a subject. A key keeps the lead it was issued under on its row and is
 read under that lead alone, so its public id and secret under another lead the app lists are no key. The owner's write
 is refused where it would drop a lead a client was made under, revoked or not, or a live key was issued under, or take
@@ -36,5 +39,10 @@ Not taken:
   reads the same table, and a change of the leads is a migration rather than a reinstall.
 - **A rule for the leads written in source:** the options refuse a lead that isn't one as the Host starts, and the
   database's leads, which no analyzer sees, are the half that can differ.
+- **The leads in a migration alone, for every app:** a scaffold has no migration until the app writes its first, so its
+  Host and its tests would start with none; and a Tool holding a copy of its own put back the old leads on every run
+  after a migration moved them, the Host's Fix looping. One declaration the Tool reads can't differ from the Host's.
+- **The declaration in the Adapters project:** a Host that composes itself reads nothing of an Adapter's (LEVEE013);
+  Contracts is what the Host, the Tool and the tests all reach, and a lead is what a client sees on each credential.
 - **Telling at start which kinds an app's operations issue:** an issue with no lead is refused at the call instead, with
   the declaration it lacks; the scaffold declares every kind from the start.
