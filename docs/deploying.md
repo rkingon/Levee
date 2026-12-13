@@ -143,6 +143,19 @@ does `UpgradeLeveeSchema()` wherever a migration runs it. The runtime role holds
 Host runs beside the new ones. A login of the database's own that read an isolated table is refused once the grants run
 ([why](decisions/a-login-not-levees-reads-no-isolated-row.md)).
 
+### From 0.14 to 0.15
+
+0.15.0 upgrades Levee's schema, and a 0.15 Host doesn't start on one that isn't, naming the fix. Its build first: each
+isolation installer in the app's migrations (`EnableScopeIsolation`, `EnableScopePartitionIsolation`,
+`EnableScopePartitionReadOnly`, `EnableScopeParentIsolation`) drops its column type (`"uuid"`), and a child whose scope
+column is under a nondeterministic collation moves to a deterministic one. Its migration is one, whose model change may be
+none (`dotnet ef migrations add Levee015`): `migrationBuilder.UpgradeLeveeSchema()`, which moves each policy an earlier
+installer wrote on the app's tables to the key compared exactly ([Postgres](postgres.md#setup-as-the-owner)). The Tool
+runs it as the owner, then the grants, before a Host starts on 0.15; a policy under Levee's name written by hand, or
+changed since, is named at start, and the installer again in a migration takes its place. A key is compared as its
+column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its rows:
+`Guid.ToString()`, an integer's digits, text as stored.
+
 ## Every replica
 
 - **One key ring.** A sealed credential, a job's sealed input and the web's cookies are sealed under the app's Data
@@ -223,6 +236,12 @@ Kept off the public address, the probes are served on a port of their own that t
 listening on it, `RequireHost("*:8081")` on what `MapLeveeHealth` answers). `RequireHost` alone matches only the request's
 `Host` header, which a caller sets.
 
+**Held:** Levee's checks register themselves with their packages, each role's reach judged as an operation's connection
+is, the queue's producers as Oxbow reports them, each Unhealthy past 5 seconds; the answer names no check, role or row.
+Nothing refuses a hand-mapped `MapHealthChecks` or an app's check that reads a tenant's rows, except the app's context,
+which refuses every query but its probe outside an operation. **You decide:** where the probes answer and who reaches
+them, and the app's own checks, for what Levee doesn't reach.
+
 ## A start check of the app's own
 
 A Host composed so that a part of the app can't work (a module without what it needs, a drain without its client) refuses
@@ -253,6 +272,11 @@ Either way it's taken by constructor. The start-check runner `AddLeveePostgres` 
 Levee's checks that gate the rest (the connection's verified TLS) and beside its others (the role's reach among them,
 so a check that reads the database can't count on the role having passed), every problem in one refusal. The app's checks share one DI scope, each made once. A Tool runs none, as it runs none of Levee's, nor does a Host
 that's built but never started (a test resolving the dispatcher).
+
+**Held:** a module's check its registration can't name, which would never run, fails the build
+([LEVEE197](rules.md#levee197-a-grant-or-start-check-its-registration-can-name)); a `StartProblem` without what's wrong
+or its fix throws as it's made, and every problem refuses the start in one refusal, before any hosted service runs.
+**You decide:** what the part can't work without, and the fix each problem names.
 
 ## What holds it
 

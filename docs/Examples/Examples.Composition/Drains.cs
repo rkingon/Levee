@@ -28,6 +28,7 @@ internal static class Drains
             o.DataSource = _ => LeveeDataSource.Create(configuration, environment, "drain");
             o.Filter.WithoutSubjects(SubjectKind.Operator);
         });
+        // begin-snippet: event-drain-workflows
         // Only committed notes, from now: a receiver that acts on what it's sent is never sent history. Only where a bucket is
         // set, so a developer's machine drains to JSON Lines alone.
         if (configuration["Events:S3:Bucket"] is { Length: > 0 } bucket)
@@ -39,6 +40,7 @@ internal static class Drains
             });
             oxbow.Services.AddScoped<IStartCheck, S3DrainAtStart>(); // its client composed, or the Host doesn't start
         }
+        // end-snippet
         return oxbow;
     }
 }

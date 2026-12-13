@@ -62,6 +62,20 @@ internal sealed class FindAccountRateHandler(ITenantConnections connections, IAc
 }
 // end-snippet
 
+// The old secret keeps verifying from its slot until the app ends the overlap, once Acme stops signing with it.
+internal sealed class RotateAcmeWebhookKeyHandler(ITenantConnections connections) : IOperationHandler<RotateAcmeWebhookKey, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(RotateAcmeWebhookKey operation, OperationContext context, CancellationToken ct)
+    {
+        if (await connections.FindAsync(operation.Connection, ct) is not { } connection)
+        {
+            return Error.NotFound("acme.unknown_connection", "The tenant has no such Acme account connected.");
+        }
+        connection.RotateWebhookKey(new AcmeWebhookKey(operation.Secret));
+        return Unit.Value;
+    }
+}
+
 internal sealed class FindTenantBalanceHandler(ITenantConnections connections, IAccountRates rates) : IOperationHandler<FindTenantBalance, decimal>
 {
     public async Task<Result<decimal>> HandleAsync(FindTenantBalance operation, OperationContext context, CancellationToken ct) =>

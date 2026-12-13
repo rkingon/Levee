@@ -159,10 +159,10 @@ public sealed class BriefTests
             ("Work after a commit", "- `IJobs`: A job: IJobs.EnqueueAsync", "`dotnet levee docs jobs#committed-together`"),
             ("A nightly run over thousands of rows", "- `IProcess<TInput>`: An Oxbow periodic job (AddPeriodicJob", "`dotnet levee docs jobs#scheduled-work`"),
             ("A record that outlives the operation's rollback", "- `Dispatcher`: An internal operation", "`dotnet levee docs operations#a-record-that-outlives-its-operations-rollback`"),
-            ("A live screen", "- `ISubscription<TItem>`: ", "`dotnet levee docs subscriptions`"),
+            ("A live screen", "- `ISubscription<TItem>`: ", "`dotnet levee docs subscriptions#the-subscription`"),
             ("A vendor's API over HTTP", "- `[Provider]`: ", "`dotnet levee docs providers#the-typed-client`"),
             ("A vendor's API over HTTP", "- `dotnet levee generate adapter`: ", "`dotnet levee docs providers#scaffolding-an-adapter`"),
-            ("Who changed a record, and when", "- `IAggregateHistory`: ", "`dotnet levee docs postgres#per-operation`"),
+            ("Who changed a record, and when", "- `IAggregateHistory`: ", "`dotnet levee docs postgres#history`"),
             // A workflow's shape is briefed on its command: the old scaffold's AGENTS.md said it, and nothing else did.
             ("A change to an operation clients or queued jobs were built against", "- `dotnet levee diff`: Keep the old shape beside the new", "`dotnet levee docs clients#what-strands-whom`"),
             ("Seeing what the platform serves", "- `dotnet levee catalog`: ", "`dotnet levee docs clients#whats-in-it`"),

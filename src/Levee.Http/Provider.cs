@@ -11,7 +11,7 @@ namespace Levee.Http;
 /// </summary>
 [AttributeUsage(AttributeTargets.Class, Inherited = false)]
 [Brief("A vendor's API over HTTP",
-    Shape = "In its adapter, a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
+    Shape = "In the Adapter project, a class marked [Provider(\"name\")] taking ProviderClient<itself>, each action a method marked [ProviderAction] by its effect at the vendor (Acts.Reads, Idempotently, ByKey or Once), its records mapped into the app's types. Never its own HttpClient.",
     Index = "a `[Provider(\"name\")]` class taking `ProviderClient<itself>`",
     Doc = "docs/providers.md#The typed client")]
 [Brief("A vendor reached only by its SDK (AWS's, one that takes an HttpClient)",
@@ -39,7 +39,7 @@ public sealed class ProviderAttribute(string name) : Attribute
 /// </summary>
 [AttributeUsage(AttributeTargets.Method, Inherited = false)]
 [Brief("A vendor call that's billed per request, and a record of each for its invoice",
-    Shape = "[ProviderAction(..., Billed = true)] (SendIdHeader = \"...\" for a request id), sent only from a handler. Tests: AddLeveeBilledSendRecorder() (Levee.Testing), its Sends; a pipeline test's AddLeveeVendorWire(\"<provider>\"), LeveePostgres.BilledSendsAsync(tenant). No record or SQL of the app's.",
+    Shape = "[ProviderAction(..., Billed = true)] (SendIdHeader = \"...\" for a request id), sent only from an operation's handler or a process's long step. Tests: AddLeveeBilledSendRecorder() (Levee.Testing), its Sends; a pipeline test's AddLeveeVendorWire(\"<provider>\"), LeveePostgres.BilledSendsAsync(tenant). No record or SQL of the app's.",
     Index = "`[ProviderAction(..., Billed = true)]`, recorded before it leaves",
     Doc = "docs/providers.md#A send the vendor bills for")]
 [Brief("A vendor call that acts once per send the app decides on (a charge each billing period, a message per event)",

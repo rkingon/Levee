@@ -9,6 +9,11 @@ data, so the subscription reads again as its own caller.
 
 ## You write
 
+A live screen is a subscription, and a signal raised by each write it follows
+([Following changes](#following-changes)).
+
+### The subscription
+
 The contract, in Contracts:
 
 <!-- snippet: subscription-contract -->
@@ -67,6 +72,12 @@ internal sealed class WatchNotesHandler(IChangeSignals signals, Dispatcher dispa
 }
 ```
 <!-- end-snippet -->
+
+**Held:** a subscription is declared whole ([LEVEE104](rules.md#levee104-operations-are-declared-whole)) and declares its
+scope ([LEVEE106](rules.md#levee106-every-operation-declares-its-scope)); the dispatcher scopes, authorizes and admits it
+as it opens, holds no transaction while it streams, and over HTTP rechecks it every `SubscriptionRecheck`; sent as if it
+answered once, or enqueued as a job, it's refused. **You decide:** who may open it and keep it open (`IAccessPolicy`,
+`IAdmission`), what it reads, and the recheck and keepalive intervals.
 
 ## Opening and rechecking
 
@@ -127,6 +138,12 @@ internal sealed class PostNoteHandler(INotes notes, IJobs jobs, IChangeSignals s
   the next signal it reads (it kept the newest 1,024 and lost the older ones).
 - **One listening connection per process,** Levee's: an app opens none of its own (LEVEE018) and names Levee's channel in
   no SQL (LEVEE022).
+
+**Held:** a signal raised outside an operation, by a read, into another scope by an operation that isn't a platform one,
+or by a platform one naming none, and a watch outside a subscription's handler, are thrown
+([Run-time checks](reference/run-time-checks.md#subscriptions)); Postgres delivers a signal only when the transaction
+that raised it commits, in its scope. **You decide:** each signal's kind and key, the writes that raise it, and what the
+handler reads again.
 
 ## Over HTTP
 

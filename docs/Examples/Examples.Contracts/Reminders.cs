@@ -2,12 +2,15 @@ using Levee;
 
 namespace Examples.Contracts;
 
+// begin-snippet: operation-metadata-use
 [Operation("notes.schedule_reminder", "member", Summary = "Reminds the tenant's followers of a note tomorrow morning.", Effects = Effects.Write,
     Idempotency = Idempotency.Idempotent)]
+[Feature("reminders")]
 public sealed record ScheduleReminder(Guid NoteId, string Tenant) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Tenant;
 }
+// end-snippet
 
 // begin-snippet: job-discard
 // Run as a job until its attempts or its deadline run out; then the tenant is told, once, that its followers weren't.

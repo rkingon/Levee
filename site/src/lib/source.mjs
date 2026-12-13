@@ -15,7 +15,7 @@ export const ownTree = (line, to) => line.replace(/https:\/\/rkingon\.github\.io
 // A page's link to main's files on GitHub reads the tree it's built from, which main moves on from.
 export const ownRef = (line, ref) => line.replace(/https:\/\/github\.com\/rkingon\/Levee\/(blob|tree)\/main\//g, `${repo}/$1/${ref}/`);
 export const description =
-	"The .NET framework that keeps your AI in check: it makes an app's architecture decisions, holds them in the build and the database, and leaves each choice that's the app's own (who may do what, who the caller is, which adapter serves a port, its public API) to one hook.";
+	"Built for agents. Governed by architecture. Levee is the .NET framework that makes an app's architecture decisions, holds them in the build and the database, and leaves each choice that's the app's own (who may do what, who the caller is, which adapter serves a port, its public API) to one hook.";
 export const root = fileURLToPath(new URL('../../../', import.meta.url));
 // A checkout may have CRLF line ends (core.autocrlf); every parser here reads LF.
 export const lf = (text) => text.replace(/\r\n/g, '\n');

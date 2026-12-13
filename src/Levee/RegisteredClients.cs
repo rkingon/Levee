@@ -16,7 +16,7 @@ namespace Levee;
 [Brief("A client's token narrowed to some of its access words (a read-only token)",
     Shape = "The client asks connect/token for scope=<word> <word>, of the words IRegisteredClients.IssueAsync gave it: the token carries those alone, and a word it wasn't issued is refused. No second client per word.",
     Index = "`scope=` at `connect/token`",
-    Doc = "docs/sign-in.md#Registered clients")]
+    Doc = "docs/sign-in.md#A token narrowed to some of its words")]
 public interface IRegisteredClients
 {
     /// <summary>

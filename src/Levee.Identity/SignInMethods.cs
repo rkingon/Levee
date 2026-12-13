@@ -444,5 +444,5 @@ public sealed record ClientAttempt(string Client, string ScopeKey, IReadOnlySet<
 [Brief("An organization's own server calling any of its projects (a client registered at its level)",
     Shape = "IRegisteredClients in a Level = ScopeLevel.Parent write; its token a [SignedIn(Caller.ParentClient)] record (Subject, ParentKey, Access), each call naming its project; o.SignIn.AdmitsParentClients(...) asks whether it's issued one.",
     Index = "`IRegisteredClients` in a `Level = ScopeLevel.Parent` write, `[SignedIn(Caller.ParentClient)]`, `AdmitsParentClients`",
-    Doc = "docs/sign-in.md#Registered clients")]
+    Doc = "docs/sign-in.md#An organization's own server")]
 public sealed record ParentClientAttempt(string Client, string Parent, IReadOnlySet<string> Access);

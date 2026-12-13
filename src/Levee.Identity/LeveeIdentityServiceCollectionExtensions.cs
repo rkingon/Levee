@@ -26,7 +26,7 @@ namespace Levee.Identity;
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
     Shape = "builder.Services.AddLeveeIdentity(builder.Configuration, builder.Environment) and app.MapLeveeIdentity() after app.UseAuthentication() and app.UseAuthorization(); the Tool runs LeveeIdentitySetup. A tenant's provider whose first sign-in makes a member: its supplied scheme .ProvisionedIn(partition) and o.SignIn.Provisions(first => ...), never a middleware or UserManager in the Host.",
     Index = "`AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`",
-    Doc = "docs/sign-in.md")]
+    Doc = "docs/sign-in.md#You write")]
 public static partial class LeveeIdentityServiceCollectionExtensions
 {
     /// <summary>

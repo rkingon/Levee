@@ -30,7 +30,7 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
     }
 
     [Fact]
-    public async Task An_account_that_isnt_connected_is_unknown_to_its_check_its_price_and_its_balance()
+    public async Task An_account_that_isnt_connected_is_unknown_to_its_check_its_price_its_balance_and_its_webhook_key()
     {
         var ada = NewMember();
         var connection = Guid.CreateVersion7();
@@ -38,10 +38,12 @@ public sealed class ConnectionsTests(PipelineFixture pipeline)
         var checkedOut = await Dispatcher.SendAsync(new CheckAcmeConnection(connection, ada.Tenant), ada, Ct);
         var price = await Dispatcher.SendAsync(new FindAccountRate(connection, ada.Tenant, "100"), ada, Ct);
         var balance = await Dispatcher.SendAsync(new FindTenantBalance(connection, ada.Tenant, "ledger-1"), ada, Ct);
+        var key = await Dispatcher.SendAsync(new RotateAcmeWebhookKey(connection, ada.Tenant, "whsec_a2V5"), ada, Ct);
 
         Outcomes.Failed(checkedOut, ErrorKind.NotFound, "acme.unknown_connection");
         Outcomes.Failed(price, ErrorKind.NotFound, "acme.unknown_connection");
         Outcomes.Failed(balance, ErrorKind.NotFound, "acme.unknown_connection");
+        Outcomes.Failed(key, ErrorKind.NotFound, "acme.unknown_connection");
     }
 
     [Fact]

@@ -22,7 +22,7 @@ public interface IRepository<TAggregate>
 [Brief("Who changed a record, and when",
     Shape = "OfAsync(the root's id) in a handler, read from the audit every write records, held to the operation's scope. No history table of the app's.",
     Index = "`IAggregateHistory.OfAsync(id, ct)` in a handler",
-    Doc = "docs/postgres.md#Per operation")]
+    Doc = "docs/postgres.md#History")]
 public interface IAggregateHistory
 {
     /// <summary>

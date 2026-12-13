@@ -50,6 +50,18 @@ internal sealed class PublishRosterHandler(ITeams teams, INotes notes) : IOperat
 }
 // end-snippet
 
+// begin-snippet: aggregate-history
+internal sealed class TeamHistoryHandler(IAggregateHistory history) : IOperationHandler<TeamHistory, IReadOnlyList<TeamChange>>
+{
+    public async Task<Result<IReadOnlyList<TeamChange>>> HandleAsync(TeamHistory operation, OperationContext context, CancellationToken ct)
+    {
+        // The audit every write records, read in this operation's transaction: another tenant's team has no history here.
+        var changes = await history.OfAsync(new TeamId(operation.Team), ct);
+        return Result<IReadOnlyList<TeamChange>>.Success([.. changes.Select(c => new TeamChange(c.At, c.Subject, c.Operation))]);
+    }
+}
+// end-snippet
+
 public interface IBills : IRepository<Bill>
 {
     Task<Bill> FindAsync(Guid id, CancellationToken ct);
