@@ -8,6 +8,8 @@
     <!-- A web signing in for development, end to end against a Host (DevelopmentSignInTests). -->
     <ProjectReference Include="../../src/Levee.Web/Levee.Web.csproj" />
     <Compile Include="../../src/Shared/OAuthGrantLedgers.cs" Link="OAuthGrantLedgers.cs" />
+    <!-- The load tests' measuring, which needs no database: its arguments, percentiles and tables (LoadMeasureTests). -->
+    <Compile Include="../../benchmarks/Levee.LoadTests/Measure/*.cs" LinkBase="LoadTests" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
