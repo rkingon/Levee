@@ -266,9 +266,6 @@ internal static partial class DevVerbs
         }
     }
 
-    public static Func<Args, Cli.Call, Task<int>> NotYet(string verb) => (_, _) =>
-        throw new CliException($"dotnet levee dev {verb} isn't built in this version of Levee.");
-
     private static string Last(Args args) =>
         args.Option("last") is not { } last ? "50"
         : int.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out var n) && n > 0 ? n.ToString(CultureInfo.InvariantCulture)
