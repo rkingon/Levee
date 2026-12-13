@@ -144,6 +144,9 @@ public sealed record Visitor(string Subject, string ScopeKey, string SessionId) 
 /// <summary>What the probes' senders were handed: each address's codes, in the order sent, and each promotion sent.</summary>
 internal static class Outbox
 {
+    /// <summary>Guests whose promotion's handler, once it's entered, waits until it's released.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Gate> Gated = new();
+
     /// <summary>Guests whose promotion fails the first time it's sent.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> FailingOnce = new();
 
@@ -159,6 +162,13 @@ internal static class Outbox
 
     /// <summary>Addresses whose send the vendor refuses.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Refusing = new();
+
+    public sealed record Gate
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Released { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
 
     public static string Last(string address) => Codes.TryGetValue(address, out var sent) && sent.LastOrDefault() is { } code ? code : "";
 }
@@ -213,6 +223,11 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
 {
     public async Task<Result<Unit>> HandleAsync(KeepGuestWork operation, OperationContext context, CancellationToken ct)
     {
+        if (Outbox.Gated.TryGetValue(operation.Partition, out var gate))
+        {
+            gate.Entered.TrySetResult();
+            await gate.Released.Task.WaitAsync(ct);
+        }
         if (Outbox.FailingOnce.TryRemove(operation.Partition, out _))
         {
             throw new InvalidOperationException("The guest's work couldn't be kept this once.");

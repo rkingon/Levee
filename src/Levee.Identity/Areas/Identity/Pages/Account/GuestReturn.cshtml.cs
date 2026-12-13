@@ -30,11 +30,18 @@ internal sealed class GuestReturnModel(Accounts accounts, GuestReturns returns, 
         Private();
         var ct = HttpContext.RequestAborted;
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
-        if (cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone
-            && await accounts.GuestAsync(HttpContext, ct) is null && someone.Id != Key?.Split('.')[0])
+        if (cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone && someone.Id != Key?.Split('.')[0])
         {
-            Error = "Someone's signed in on this browser. Sign out first, then open the link again.";
-            return Page();
+            switch (await accounts.GuestAsync(HttpContext, ct))
+            {
+                // Its guest's promotion unresolved, the browser stays that guest's: refused, it's the guest's again.
+                case BrowserGuest.Pending:
+                    Error = "What you made here couldn't be kept just now. Open the link again in a moment.";
+                    return Page();
+                case BrowserGuest.None:
+                    Error = "Someone's signed in on this browser. Sign out first, then open the link again.";
+                    return Page();
+            }
         }
         // Read before the link is used, so a promotion that lands in between leaves this cookie with a stamp that's no longer the account's.
         var guest = Key?.Split('.')[0] is { Length: > 0 } subject ? await users.FindByIdAsync(subject) : null;

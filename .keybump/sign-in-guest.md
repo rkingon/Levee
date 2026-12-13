@@ -19,8 +19,12 @@ bump: patch
 - **A guest's refresh while its merge is decided and not finished answers `temporarily_unavailable`,** where it answered
   `invalid_grant` and ended the guest's grant: a merge the app refuses leaves the guest's tokens as they were.
 - **An identity login held under 4 connections is refused at start with guests declared,** as it was with third-party
-  clients: a guest's merge holds a connection for its turn while it takes another, as a consent does. Raise
-  `Postgres:Logins:<identity>:MaxConnections` to 4 or more where a ceiling is set.
+  clients: sign-in's sweep holds a connection for its run while it takes a guest's turn, as a consent holds one for its
+  turn while it takes another. Raise `Postgres:Logins:<identity>:MaxConnections` to 4 or more where a ceiling is set.
+- **A sign-in on a browser whose guest's merge is decided and not finished signs no one in,** the page asking to try
+  again, where it signed the person in and lost the browser's guest; a web's merge another transfer holds answers
+  `temporarily_unavailable` (the web's failure page) where it answered `guest_gone`. A merge decided longer ago than the
+  dispatcher keeps its answer still lets the person go on without it.
 - **A guest's password registration an earlier release began, finished by this one:** its code makes the person of the
   proved address alone, the password chosen on the earlier replica not carried over, and signs them in by that code;
   they set a password on `Identity/Account/Password` within ten minutes of it, or after signing in by a code again.
@@ -34,7 +38,14 @@ bump: patch
   refused. A merge the app's `Guests(...)` operation refuses on its first send, with nothing committed, is undone in the
   same turn: the sign-in says so (`Unmerged`) and the guest is as it was, its work never sent again by the sweep. A
   refusal after a send that failed as one that may have committed leaves the merge decided for the sweep, as before
-  ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
+  ([decision](docs/decisions/a-guest-kept-when-its-sign-in-is-refused.md)). Until it's finished or undone, the guest's
+  browser stays the guest's: a sign-in there (a retry, another tab) asks to try again, writing no cookie and making or
+  spending nothing (no account, no code, no provider's answer, no passkey), a native app's handoff waits, and a web's merge for another transfer is
+  unfinished, not gone; so a refusal gives the guest back to whoever held it.
+- **A guest's promotion runs in the guest's partition as its operation is read back from its wire,** refused before its
+  handler where that names another.
+- **Guests merging at once, and the sweep, no longer exhaust the identity login's pool:** a finisher decides and reads the
+  guest again on its turn's own connection.
 - **A passkey's sign-in Identity didn't keep (its count and state) signs no one in,** the guest on the browser kept.
 - **A return address held to what the browser reads as this site's:** a control character (a tab, a newline), `/\` or
   `~/` goes home, `/`, where the external login's confirmation answered 500

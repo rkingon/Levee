@@ -848,7 +848,7 @@ Postgres:Logins:…:MaxConnections holds the … login to … connections in thi
 ### Ceiling under least
 
 ```text wrap
-The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another, one a consent or a guest's merge holds for its turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent or merge that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
+The … login's data source pools … connections for sign-in, and with third-party clients or guests it needs … at least: one its sweep holds for its whole run while it takes another (a guest's turn, finishing its merge), one a consent holds for its turn while it takes another, and one the two take in turn. Under that, a turn and the sweep each hold one and wait on the other until the pool's timeout. Fix: Postgres:Logins:…:MaxConnections=… or more (Postgres__Logins__…__MaxConnections), one kept beside an operation's and … for sign-in, and one more for each consent that runs at once beyond the first; a data source registered in the default's place leaves its Maximum Pool Size at … or more.
 ```
 
 ### Ceiling unheld

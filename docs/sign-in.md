@@ -1058,8 +1058,9 @@ app's operation refuses on its first send (`guest_refused`) is the web's refused
 decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
 sent twice. The challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from
 any replica carries it, for an hour from the first try. A guest gone or merged by another sign-in lets the person sign in
-without it, logged; so does one whose merge was decided longer ago than the dispatcher keeps its answer, which is logged at
-Error and left for an operator to finish;
+without it, logged; one another sign-in's merge holds, not finished, is the failure page until that merge ends (refused,
+the guest is undecided again and the retry merges it); one whose merge was decided longer ago than the dispatcher keeps its
+answer lets the person sign in without it too, logged at Error and left for an operator to finish;
 a sign-in whose guest was signed out or replaced in another tab meanwhile writes nothing and leaves the browser as it is.
 So does a sign-in begun with no guest that comes back to one the web made meanwhile, or to a merge still to finish whose
 guest's session lapsed: its failure page's try is a sign-in that carries the guest (the app's own start where it began one,
@@ -1116,12 +1117,16 @@ the browser's next page or the sweep, below ([the decision](decisions/a-guest-ke
 effect it ran), undoes the decision before anyone else can finish it: no one is signed in, the page says the work couldn't
 be moved, and the guest is as it was, never sent again by the sweep. A refusal answered any later finisher, or one after a
 failure that may pass, leaves it decided: that send can't tell its refusal from one after an earlier send that committed.
+Until a decided merge is finished or undone, a sign-in on the guest's browser (a retry, another tab) signs no one in, the
+page asking to try again, nor does a native app's guest take that browser: the cookie stays the guest's, so a refusal gives
+the guest back to it. One decided longer ago than the dispatcher keeps its answer, an operator's now, no longer holds it.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
 on its sweep, the operation's answer replayed rather than sent again, each finisher (the sign-in, the browser's next page, a
 web's merge, the sweep) in the guest's turn on every replica; a guest's refresh meanwhile answers `temporarily_unavailable`; each sweep visits every one waiting, once, and one
 decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
-after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A guest
+after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition, and runs
+there alone: one that names another partition as it's read back from its wire is refused before its handler. A guest
 unused for `GuestLifetime` (30 days) is removed with its tokens, and an account a merge marked removed and didn't delete is
 deleted by the next sweep. What it made in its partition is the app's to keep or sweep
 ([the decision](decisions/a-webs-guest-made-server-to-server.md)).

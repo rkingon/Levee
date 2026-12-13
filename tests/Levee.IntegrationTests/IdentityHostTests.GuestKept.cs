@@ -5,7 +5,10 @@ using Levee.Identity.Pages.Account;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -276,11 +279,123 @@ public sealed partial class IdentityHostTests
         Assert.Equal((true, account), (held.Live, held.Member));
     }
 
+    /// <summary>
+    /// A sign-in on a browser whose guest's merge another finisher is still sending signs no one in, the browser's cookie the
+    /// guest's, nor does a native app's guest take the browser meanwhile; once that send is refused, the guest is the browser's
+    /// as it was, and the native guest's proof, unspent, still hands it off.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_while_the_guests_merge_is_unresolved_signs_no_one_in_and_the_guest_is_the_browsers_once_it_is_refused()
+    {
+        var db = await DatabaseAsync();
+        await NativeAsync(db);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()), services: s => s.AddSingleton<TimeProvider>(clock));
+        var (email, password) = ($"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
+        var account = await UserAsync(app, email, password);
+        await ConfirmedAsync(app, account, email);
+        using var http = Client(app);
+        var guest = await GuestAsync(http);
+        var subject = await SubjectOfAsync(http, guest);
+        var stamp = await StampAsync(app, subject);
+        using var native = Client(app);
+        var nativeGuest = Access((await GuestGrantAsync(native)).Body);
+        var handoff = NativeAuthorization();
+        var token = await FormTokenAsync(http, "Identity/Account/Login");
+        var gate = Outbox.Gated[subject] = new();
+        (string, string)[] signIn = [("Name", email), ("Password", password), ("ReturnUrl", For("web"))];
+        string? proof = null;
+
+        // Each waits for the guest's turn the first send holds, until its patience runs out on the clock, moved only while it waits.
+        async Task<HttpResponseMessage> RunOutAsync(Task<HttpResponseMessage> waiting)
+        {
+            while (await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(1), Ct)) != waiting)
+            {
+                clock.Advance(TimeSpan.FromSeconds(31));
+            }
+            return await waiting;
+        }
+
+        try
+        {
+            var first = PostTokenAsync(http, token, "Identity/Account/Login", "Password", signIn);
+            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            using var retried = await RunOutAsync(PostTokenAsync(http, token, "Identity/Account/Login", "Password", signIn));
+            // Made just before it's handed off, so the clock moved for the retry doesn't age it.
+            (_, proof) = await ProofAsync(native, nativeGuest);
+            using var unhanded = await RunOutAsync(HandoffAsync(http, handoff, proof!, go: true));
+            Assert.Contains("couldn't be kept just now", await TextAsync(retried), StringComparison.Ordinal);
+            Assert.All(AppCookies(app, retried), s => Assert.Equal(subject, s));
+            Assert.Contains("couldn't be kept just now", await TextAsync(unhanded), StringComparison.Ordinal);
+            Assert.All(AppCookies(app, unhanded), s => Assert.Equal(subject, s));
+
+            Outbox.RefusingWork[subject] = true;
+            gate.Released.SetResult();
+            using var refused = await first;
+            Assert.Contains(LoginModel.Unmerged, await TextAsync(refused), StringComparison.Ordinal);
+        }
+        finally
+        {
+            gate.Released.TrySetResult();
+            Outbox.Gated.TryRemove(subject, out _);
+            Outbox.RefusingWork.TryRemove(subject, out _);
+        }
+        await StillTheGuestAsync(app, http, guest, subject, stamp);
+        using var spent = await HandoffAsync(http, handoff, proof!, go: true);
+
+        Assert.Equal(HttpStatusCode.Redirect, spent.StatusCode);
+        Assert.Contains(IdentityEndpoints.Authorize, spent.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The subjects the application cookies <paramref name="response"/> writes name.</summary>
+    private static IEnumerable<string?> AppCookies(WebApplication app, HttpResponseMessage response)
+    {
+        var options = app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        var subject = app.Services.GetRequiredService<IOptions<IdentityOptions>>().Value.ClaimsIdentity.UserIdClaimType;
+        return (response.Headers.TryGetValues("Set-Cookie", out var set) ? set : [])
+            .Where(c => c.StartsWith(options.Cookie.Name + "=", StringComparison.Ordinal))
+            .Select(c => options.TicketDataFormat.Unprotect(Uri.UnescapeDataString(c[(options.Cookie.Name!.Length + 1)..].Split(';')[0]))?.Principal
+                .FindFirst(subject)?.Value);
+    }
+
+    /// <summary>
+    /// A guest whose merge was decided longer ago than any finisher sends it is an operator's: a sign-in on its browser goes on
+    /// without it, sending nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_on_a_browser_whose_guests_merge_is_stranded_goes_on_without_it()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Guests(m.Passwords()));
+        var (email, password) = ($"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
+        var account = await UserAsync(app, email, password);
+        await ConfirmedAsync(app, account, email);
+        var other = await UserAsync(app, $"bea.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
+        using var http = Client(app);
+        var subject = await SubjectOfAsync(http, await GuestAsync(http));
+        await OwnerAsync(db, $"""
+            update identity.levee_guests set member = '{other}', proof = 'password:{other}', decided_at = now() - interval '2 days' where subject = '{subject}'
+            """);
+
+        using var signedIn = await PostAsync(http, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("web")));
+
+        Assert.Equal(HttpStatusCode.Redirect, signedIn.StatusCode);
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(subject + "->", StringComparison.Ordinal));
+        Assert.Equal((true, other), ((await RowAsync(app, subject)).Live, (await RowAsync(app, subject)).Member));
+    }
+
     /// <summary>The sweep's resuming of every promotion decided and not finished, as if it ran once they had settled.</summary>
     private static async Task ResumedAsync(WebApplication app)
     {
         using var scope = app.Services.CreateScope();
         await IdentitySweep.ResumeAsync(scope.ServiceProvider, DateTimeOffset.UtcNow + SignInCaller.Settle + TimeSpan.FromMinutes(1), Ct);
+    }
+
+    /// <summary>The guest's merge decided as a sign-in decides it, in the guest's turn.</summary>
+    private static async Task<GuestRow?> DecidedAsync(GuestStore guests, string subject, string member, string proof)
+    {
+        await using var turn = await guests.TurnAsync(subject, Ct);
+        return (await turn!.DecideAsync(member, proof, Ct)).Decided;
     }
 
     private static async Task<GuestRow> RowAsync(WebApplication app, string subject)
@@ -301,7 +416,7 @@ public sealed partial class IdentityHostTests
         var (guests, promotions, accounts) = (scope.ServiceProvider.GetRequiredService<GuestStore>(), scope.ServiceProvider.GetRequiredService<GuestPromotions>(),
             scope.ServiceProvider.GetRequiredService<Accounts>());
         // Sent and committed, and the Host stopped before the guest was merged; then an admission refuses it before its key is read.
-        var (decided, _) = await guests.DecideAsync(subject, account, "password:" + account, Ct);
+        var decided = await DecidedAsync(guests, subject, account, "password:" + account);
         var first = await promotions.SendAsync(decided!, Ct);
         Outbox.NotAdmitting[subject] = true;
 
@@ -329,7 +444,7 @@ public sealed partial class IdentityHostTests
         using var scope = app.Services.CreateScope();
         var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
 
-        var (decided, _) = await guests.DecideAsync(subject, account, "password:" + account, Ct);
+        var decided = await DecidedAsync(guests, subject, account, "password:" + account);
         var waiting = await RefreshedAsync(http, guest, "web");
         await using (var turn = await guests.TurnAsync(subject, Ct))
         {

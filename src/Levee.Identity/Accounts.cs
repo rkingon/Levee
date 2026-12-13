@@ -87,6 +87,31 @@ internal enum Finished
 
     /// <summary>The guest went with another decision since, finished by a finisher before: nothing of this one's to finish.</summary>
     Gone,
+
+    /// <summary>
+    /// Decided longer ago than any finisher sends it (<see cref="PromotionSent.Stranded"/>), found so in the guest's turn, where
+    /// no send that could still undo it is in flight: an operator's to finish.
+    /// </summary>
+    Stranded,
+}
+
+/// <summary>The guest a browser's cookie names, as a sign-in reads it before signing anyone in (<see cref="Accounts.GuestAsync(HttpContext, CancellationToken)"/>).</summary>
+internal abstract record BrowserGuest
+{
+    /// <summary>No guest the sign-in carries: none, a web's, or one whose promotion has ended without it.</summary>
+    public sealed record None : BrowserGuest;
+
+    /// <summary>A live guest, undecided: merged into whoever signs in.</summary>
+    public sealed record Live(IdentityUser User) : BrowserGuest;
+
+    /// <summary>
+    /// A guest whose promotion is decided and unresolved (another finisher's send in flight, or one that may have committed):
+    /// no one signs in on this browser until it is, since a refusal then gives the guest back to this cookie.
+    /// </summary>
+    public sealed record Pending : BrowserGuest;
+
+    /// <summary>The live guest, if it's one.</summary>
+    public IdentityUser? LiveUser => (this as Live)?.User;
 }
 
 /// <summary>
@@ -115,22 +140,33 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// <summary>How recently a sign-in must have been proved for what changes how the account is reached (a password set, a login added).</summary>
     public static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(10);
 
-    /// <summary>The guest this browser is signed in as, read before anything signs anyone in; null when it's no live guest.</summary>
-    public async Task<IdentityUser?> GuestAsync(HttpContext http, CancellationToken ct)
+    /// <summary>The guest this browser is signed in as, read before anything signs anyone in.</summary>
+    public async Task<BrowserGuest> GuestAsync(HttpContext http, CancellationToken ct)
     {
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         // A web's server-made guest is that web's cookie's alone: never one a browser signed in here carries in.
         if (cookie.Principal is null || await users.GetUserAsync(cookie.Principal) is not { } user || await guests.FindAsync(user.Id, ct) is not { Web: null } row)
         {
-            return null;
+            return new BrowserGuest.None();
         }
+        return await GuestAsync(user, row, ct);
+    }
+
+    /// <summary>The guest <paramref name="row"/> keeps, as a browser holding <paramref name="user"/> carries it into a sign-in.</summary>
+    public async Task<BrowserGuest> GuestAsync(IdentityUser user, GuestRow row, CancellationToken ct)
+    {
         if (row is { Live: true, Member: not null })
         {
-            // A promotion decided and not finished: finish it, so nothing is lost; the browser still signs in as whoever it proves.
-            // One the app refused leaves the guest undecided, still this browser's.
-            return await FinishAsync(row, user, ct) == Finished.Refused ? user : null;
+            // A promotion decided and not finished: finish it, so nothing is lost. One the app refused leaves the guest undecided,
+            // still this browser's; one still unresolved keeps the browser the guest's until it is.
+            return await FinishAsync(row, user, ct) switch
+            {
+                Finished.Refused => new BrowserGuest.Live(user),
+                Finished.Unfinished => new BrowserGuest.Pending(),
+                _ => new BrowserGuest.None(),
+            };
         }
-        return row.Live ? user : null;
+        return row.Live ? new BrowserGuest.Live(user) : new BrowserGuest.None();
     }
 
     /// <summary>
@@ -165,14 +201,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// isn't them is merged into them, its work moved by the app's operation, its account removed, its tokens revoked: last,
     /// once nothing else can refuse the sign-in, so a refused one leaves the guest as it was, nothing decided. A guest another
     /// attempt decided meanwhile (another browser, by its link) goes where that one decided, finished here, and this sign-in
-    /// goes on without it. <paramref name="returnUrl"/> is
+    /// goes on without it; one whose promotion is still unresolved (<see cref="BrowserGuest.Pending"/>) signs no one in.
+    /// <paramref name="returnUrl"/> is
     /// where the sign-in goes on to, which names the client the app is asked about. <paramref name="existing"/> says the
     /// branch proved an account that was there before: only that sign-in, of an established person, takes a login this
     /// browser chose to link (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
-    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, string returnUrl, CancellationToken ct,
+    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, BrowserGuest guest, string method, string proof, string returnUrl, CancellationToken ct,
         bool existing = false, string? login = null, UserLoginInfo? provisions = null)
     {
+        if (guest is BrowserGuest.Pending)
+        {
+            return SignedIn.Unpromoted;
+        }
         // A guest is never the account a sign-in proves: only a credential an earlier release left on one could name it.
         if (await GuestAccountAsync(user.Id, ct))
         {
@@ -191,7 +232,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
         }
         var session = Guid.NewGuid().ToString("N");
-        if (guest is not null && guest.Id != user.Id)
+        if (guest is BrowserGuest.Live(var live) && live.Id != user.Id)
         {
             // Asked as the client will ask, before the work moves: once it's the person's, a client refusing them would leave
             // it where this browser can't reach it.
@@ -203,9 +244,9 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
                     return SignedIn.Undecided;
             }
             // One finished already is another attempt's, its work kept: nothing to finish again, and this sign-in goes on without it.
-            switch (await MergeAsync(guest, user.Id, proof, ct))
+            switch (await MergeAsync(live, user.Id, proof, ct))
             {
-                case (_, null) or (Finished.Unfinished, _):
+                case (_, null) or (Finished.Unfinished or Finished.Stranded, _):
                     return SignedIn.Unpromoted;
                 case (Finished.Refused, _):
                     return SignedIn.Unmerged;
@@ -351,7 +392,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
             {
                 return (Finished.Unfinished, null);
             }
-            (decided, var here) = await guests.DecideAsync(guest.Id, member, proof, ct);
+            (decided, var here) = await turn.DecideAsync(member, proof, ct);
             if (decided is null)
             {
                 return (Finished.Unfinished, null);
@@ -390,7 +431,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     private async Task<Finished?> SendInTurnAsync(GuestTurn turn, GuestRow decided, IdentityUser guest, bool first, CancellationToken ct)
     {
         // Read again in the turn: a finisher before it may have finished, undone or replaced the decision.
-        var now = await guests.FindAsync(guest.Id, ct);
+        var now = await turn.FindAsync(ct);
         if (now is not { Live: true } || now.Member != decided.Member || now.Proof != decided.Proof || now.DecidedAt != decided.DecidedAt)
         {
             return now switch
@@ -405,6 +446,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             PromotionSent.Moved => null,
             PromotionSent.Refused when first => await turn.UndecideAsync(decided, ct) ? Finished.Refused : Finished.Unfinished,
+            PromotionSent.Stranded => Finished.Stranded,
             _ => Finished.Unfinished,
         };
     }

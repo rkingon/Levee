@@ -48,6 +48,12 @@ internal sealed class GuestHandoffModel(Accounts accounts, GuestStore guests, Us
             Error = "This sign-in can't keep what you made. Go back to the app and try again.";
             return Page();
         }
+        // A guest whose promotion is unresolved keeps this browser, the question answered or not: refused, it's that guest's again.
+        if (await accounts.GuestAsync(HttpContext, ct) is BrowserGuest.Pending)
+        {
+            Error = "What you made here couldn't be kept just now. Go back to the app and try again in a moment.";
+            return Page();
+        }
         var cookie = await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         if (!go && cookie.Principal is { } principal && await signIn.ValidateSecurityStampAsync(principal) is { } someone
             && await guests.FindAsync(someone.Id, ct) is not { Live: true, Member: null })

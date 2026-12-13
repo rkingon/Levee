@@ -164,41 +164,17 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
 
     public async Task<GuestRow?> FindAsync(string subject, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand(
-            "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests where subject = $1");
+        await using var command = identity.CreateCommand(Select);
         command.Parameters.Add(new() { Value = subject });
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct) ? Read(reader) : null;
+        return await FoundAsync(command, ct);
     }
 
-    /// <summary>
-    /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
-    /// credential that proved the sign-in). The first decision stands: answers the decision as it now is, which may be an
-    /// earlier one's, finished by now, and whether this call made it; null when the guest is gone, or the proof is another
-    /// pending guest's.
-    /// </summary>
-    public async Task<(GuestRow? Decided, bool Here)> DecideAsync(string subject, string member, string proof, CancellationToken ct)
+    public const string Select = "select subject, member, proof, decided_at, promoted_at, deleted_at, keeps, web_client from identity.levee_guests where subject = $1";
+
+    public static async Task<GuestRow?> FoundAsync(NpgsqlCommand command, CancellationToken ct)
     {
-        var here = false;
-        await using (var command = identity.CreateCommand("""
-            update identity.levee_guests set member = $2, proof = $3, decided_at = $4
-            where subject = $1 and member is null and promoted_at is null and deleted_at is null
-            """))
-        {
-            command.Parameters.Add(new() { Value = subject });
-            command.Parameters.Add(new() { Value = member });
-            command.Parameters.Add(new() { Value = proof });
-            command.Parameters.Add(new() { Value = time.GetUtcNow() });
-            try
-            {
-                here = await command.ExecuteNonQueryAsync(ct) == 1;
-            }
-            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
-            {
-                return (null, false);
-            }
-        }
-        return await FindAsync(subject, ct) is { Member: not null } decided ? (decided, here) : (null, false);
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? Read(reader) : null;
     }
 
     /// <summary>How long a finisher waits for a guest's turn before it leaves the promotion to the next.</summary>
@@ -222,7 +198,7 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
                 take.Parameters.Add(new() { Value = subject });
                 if ((bool)(await take.ExecuteScalarAsync(ct))!)
                 {
-                    return new GuestTurn(connection, subject);
+                    return new GuestTurn(connection, subject, time);
                 }
             }
             catch
@@ -299,10 +275,49 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
 
 /// <summary>
 /// A guest's promotion held to one finisher (<see cref="GuestStore.TurnAsync"/>), on the connection that holds it, so what's
-/// done in the turn is done only while it's held.
+/// done in the turn is done only while it's held, and a finisher holding it never waits on the pool for another: finishers
+/// and the sweep each holding one would otherwise wait on each other at the identity login's least.
 /// </summary>
-internal sealed class GuestTurn(NpgsqlConnection connection, string subject) : IAsyncDisposable
+internal sealed class GuestTurn(NpgsqlConnection connection, string subject, TimeProvider time) : IAsyncDisposable
 {
+    /// <summary>
+    /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
+    /// credential that proved the sign-in). The first decision stands: answers the decision as it now is, which may be an
+    /// earlier one's, finished by now, and whether this call made it; null when the guest is gone, or the proof is another
+    /// pending guest's.
+    /// </summary>
+    public async Task<(GuestRow? Decided, bool Here)> DecideAsync(string member, string proof, CancellationToken ct)
+    {
+        bool here;
+        await using (var command = new NpgsqlCommand("""
+            update identity.levee_guests set member = $2, proof = $3, decided_at = $4
+            where subject = $1 and member is null and promoted_at is null and deleted_at is null
+            """, connection))
+        {
+            command.Parameters.Add(new() { Value = subject });
+            command.Parameters.Add(new() { Value = member });
+            command.Parameters.Add(new() { Value = proof });
+            command.Parameters.Add(new() { Value = time.GetUtcNow() });
+            try
+            {
+                here = await command.ExecuteNonQueryAsync(ct) == 1;
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+            {
+                return (null, false);
+            }
+        }
+        return await FindAsync(ct) is { Member: not null } decided ? (decided, here) : (null, false);
+    }
+
+    /// <summary>The guest as it is now.</summary>
+    public async Task<GuestRow?> FindAsync(CancellationToken ct)
+    {
+        await using var command = new NpgsqlCommand(GuestStore.Select, connection);
+        command.Parameters.Add(new() { Value = subject });
+        return await GuestStore.FoundAsync(command, ct);
+    }
+
     /// <summary>
     /// <paramref name="decided"/> undone, the guest live and undecided as before it, while it's still that decision: false when
     /// it isn't, or the turn's connection was lost, and its hold with it.

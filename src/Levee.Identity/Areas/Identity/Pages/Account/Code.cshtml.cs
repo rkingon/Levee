@@ -102,19 +102,25 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         // An earlier release's password registration set the password on the guest itself, which ended its cookie: the flow, which
         // only this browser holds, still names the guest, and isn't a registration of its own. The guest merges as any other.
         // Read before its row, so a promotion that lands in between leaves a cookie made below with a stamp that's no longer the account's.
-        if (guest is null && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
-            && await guests.FindAsync(registrant, ct) is { Live: true, Member: null })
+        if (guest is BrowserGuest.None && flow is { Purpose: CodePurpose.SignIn, Pending: { } registrant } && await users.FindByIdAsync(registrant) is { } earlier
+            && await guests.FindAsync(registrant, ct) is { Live: true } row && await accounts.GuestAsync(earlier, row, ct) is var carried and not BrowserGuest.None)
         {
-            guest = earlier;
+            guest = carried;
             // Where no one's signed in, the browser is the guest's again for this sign-in, as a native app's handoff is, so one
             // refused or failed leaves it there; a person signed in keeps their cookie until the code signs in someone else.
             if ((await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } principal
                 || await signIn.ValidateSecurityStampAsync(principal) is null)
             {
-                await accounts.HandoffCookieAsync(HttpContext, guest);
+                await accounts.HandoffCookieAsync(HttpContext, earlier);
             }
         }
-        var registering = flow.Purpose == CodePurpose.SignIn && flow.Pending != guest?.Id ? flow.Pending : null;
+        // Before the code is redeemed, so it still signs in once the guest's promotion is resolved.
+        if (guest is BrowserGuest.Pending)
+        {
+            Error = "What you made couldn't be kept just now, so you weren't signed in. Enter the code again in a moment.";
+            return Page();
+        }
+        var registering = flow.Purpose == CodePurpose.SignIn && flow.Pending != guest.LiveUser?.Id ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
         var holder = flow.Purpose == CodePurpose.SecondFactor
             ? await users.FindByIdAsync(flow.Pending!) is { } proved && await users.GetSecurityStampAsync(proved) == flow.Stamp ? proved : null
@@ -189,7 +195,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof,
                 Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
         }
-        if (await guests.ReservedAsync(proof, guest?.Id, ct))
+        if (await guests.ReservedAsync(proof, guest.LiveUser?.Id, ct))
         {
             Error = Kept;
             return Page();
