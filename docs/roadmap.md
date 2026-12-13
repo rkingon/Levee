@@ -23,7 +23,7 @@ everywhere, what 0.14's trials and review left, and an agent's way in that grows
   needn't check ([its decision](decisions/the-docs-written-for-the-agent-that-writes-the-app.md)).
 - **The brief grown without a ceiling:** a short index read first, each need's entry fetched when reached for
   ([its decision](decisions/the-brief-grows-without-a-ceiling.md)).
-- **The README and the front page say who Levee is for:** built for agents, governed by architecture
-  ([its decision](decisions/the-docs-front-page-says-who-it-is-for.md)).
+- **The README and the front page say who Levee is for, and show what it holds:** built for agents, governed by
+  architecture, each guarantee with how it's held ([its decision](decisions/the-docs-front-page-says-who-it-is-for.md)).
 - **An Examples test's schema made as the app makes it**
   ([its decision](decisions/an-examples-test-schema-made-as-the-app-makes-it.md)).
