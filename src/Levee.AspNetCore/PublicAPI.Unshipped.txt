@@ -1,3 +1,1 @@
 #nullable enable
-Levee.AspNetCore.LeveeHealthEndpointRouteBuilderExtensions
-static Levee.AspNetCore.LeveeHealthEndpointRouteBuilderExtensions.MapLeveeHealth(this Microsoft.AspNetCore.Routing.IEndpointRouteBuilder! endpoints, string! prefix = "/health") -> Microsoft.AspNetCore.Routing.RouteGroupBuilder!
