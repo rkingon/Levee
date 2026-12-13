@@ -87,7 +87,7 @@ public sealed class NoteReadsTests(PipelineFixture pipeline)
     public async Task The_feed_says_a_note_is_held_back_and_a_reader_from_now_gets_only_what_comes_after()
     {
         var ada = NewMember();
-        var before = await WriteAsync(ada, "Before");
+        await WriteAsync(ada, "Before");
         var now = await Dispatcher.SendAsync(new NotesNow(ada.Tenant), ada, Ct);
         await using var running = new Npgsql.NpgsqlConnection(pipeline.App);
         await running.OpenAsync(Ct);

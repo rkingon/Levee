@@ -3,11 +3,12 @@ bump: patch
 ---
 
 ## Docs
-- **The front page's guarantees say what holds:** the build refuses a failure code it can see in a handler that the
-  operation doesn't declare; one made at run time is logged and answered as returned, or as `internal` under
-  `RefuseUndeclaredErrors`. An action the vendor holds to no key, or an effect off HTTP, is never sent again blind once
-  an attempt may have landed: the rerun acts again only where the vendor's read says it never landed, and an outcome it
-  can't tell is left for the job's discard or an operator to reconcile.
+- **The front page's guarantees say what holds:** the build refuses a failure code a handler's class returns that none
+  of the operations it handles declares, and the dispatcher logs one its own operation doesn't declare and answers it
+  as returned, or as `internal` under `RefuseUndeclaredErrors`. An action the vendor holds to no key, or an effect off
+  HTTP, is never sent again blind while its marker is pending: the rerun acts again only where the action's read says
+  the earlier attempt never landed, and with no read, or one that can't tell, it stays unresolved until the job's
+  discard or an operator reconciles it.
 
 ## Repository
 - **The Examples run on each Postgres CI names:** `PipelineFixture` starts the image `LEVEE_POSTGRES_IMAGE` names, as
