@@ -151,6 +151,12 @@ internal static class Outbox
 
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Promotions = new();
 
+    /// <summary>Guests whose promotion the app's handler refuses, for as long as they're here.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> RefusingWork = new();
+
+    /// <summary>Guests whose promotion an admission refuses before its key is read, for as long as they're here.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> NotAdmitting = new();
+
     /// <summary>Addresses whose send the vendor refuses.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Refusing = new();
 
@@ -196,7 +202,8 @@ internal sealed class SendCodeOpenlyHandler : IOperationHandler<SendCodeOpenly, 
 }
 
 /// <summary>A guest's work kept: the member made its partition's owner, in the same write.</summary>
-[Operation("identity.keep_guest_work", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+[Operation("identity.keep_guest_work", "sign-in", Internal = true, Effects = Effects.Write, Idempotency = Idempotency.Idempotent,
+    Errors = ["probe.work_refused"])]
 public sealed record KeepGuestWork(string Partition, string Member) : IOperation<Unit>, IScopedOperation
 {
     string IScopedOperation.ScopeKey => Partition;
@@ -210,10 +217,40 @@ internal sealed class KeepGuestWorkHandler(IMemberships memberships) : IOperatio
         {
             throw new InvalidOperationException("The guest's work couldn't be kept this once.");
         }
+        if (Outbox.RefusingWork.ContainsKey(operation.Partition))
+        {
+            return Error.Forbidden("probe.work_refused", "The app keeps none of this guest's work.");
+        }
         await memberships.GrantAsync(operation.Member, "owner", ct);
         Outbox.Promotions.AddOrUpdate($"{operation.Partition}->{operation.Member}", 1, (_, n) => n + 1);
         return Unit.Value;
     }
+}
+
+/// <summary>A guest's work kept by a vendor as well, which a refusal after it can't take back.</summary>
+[Operation("identity.keep_guest_work_outside", "sign-in", Internal = true, Effects = Effects.Write | Effects.External, Idempotency = Idempotency.Idempotent,
+    Errors = ["probe.work_refused"])]
+public sealed record KeepGuestWorkOutside(string Partition, string Member) : IOperation<Unit>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Partition;
+}
+
+internal sealed class KeepGuestWorkOutsideHandler : IOperationHandler<KeepGuestWorkOutside, Unit>
+{
+    public Task<Result<Unit>> HandleAsync(KeepGuestWorkOutside operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult<Result<Unit>>(Outbox.RefusingWork.ContainsKey(operation.Partition)
+            ? Error.Forbidden("probe.work_refused", "The vendor was told, and then the app kept none of this guest's work.")
+            : Unit.Value);
+}
+
+/// <summary>Refuses a guest's promotion before its key is read, as an admission reading what a first send made may.</summary>
+[Refuses("probe.work_refused")]
+internal sealed class AdmitsNoGuestWork : IAdmission
+{
+    public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(operation is KeepGuestWork { Partition: var guest } && Outbox.NotAdmitting.ContainsKey(guest)
+            ? Error.Forbidden("probe.work_refused", "The app admits none of this guest's work now.")
+            : null);
 }
 
 /// <summary>A guest's write in a partition the input names: refused anywhere but its own, whatever the policy grants.</summary>

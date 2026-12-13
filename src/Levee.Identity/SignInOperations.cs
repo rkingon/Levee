@@ -68,30 +68,34 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 {
     public static string Key(string guest) => "levee.guest:" + guest;
 
-    /// <summary>Whether the guest's work now belongs to its member: sent and committed, or answered so by the replay.</summary>
-    public async Task<bool> SendAsync(GuestRow decided, CancellationToken ct)
+    /// <summary>
+    /// Whether the guest's work now belongs to its member: sent and committed, or answered so by the replay; refused with nothing
+    /// committed for it, known; or neither, so the decision stands.
+    /// </summary>
+    public async Task<PromotionSent> SendAsync(GuestRow decided, CancellationToken ct)
     {
         if (methods.Guest is not { } promoter || decided.Member is not { } member || decided.DecidedAt is not { } at)
         {
-            return false;
+            return PromotionSent.Unknown;
         }
         if (time.GetUtcNow() - at > SignInCaller.ReplayWindow(levee))
         {
             LogStranded(log, decided.Subject, member);
-            return false;
+            return PromotionSent.Unknown;
         }
         var operation = promoter.Make(new GuestPromotion(decided.Subject, member));
         if (operation.GetType() != promoter.Operation || ((IScopedOperation)operation).ScopeKey != decided.Subject)
         {
             LogMisplaced(log, promoter.Operation.Name, decided.Subject);
-            return false;
+            return PromotionSent.Unknown;
         }
-        var sent = await dispatcher.SendAsync(operation, SignInCaller.Principal, Key(decided.Subject), ct);
-        if (!sent.IsSuccess)
+        var (sent, nothing) = await dispatcher.SendKeyedAsync(operation, SignInCaller.Principal, Key(decided.Subject), decided.Subject, ct);
+        if (sent.IsSuccess)
         {
-            LogFailed(log, promoter.Operation.Name, decided.Subject, sent.Error.Code, sent.Error.Message);
+            return PromotionSent.Moved;
         }
-        return sent.IsSuccess;
+        LogFailed(log, promoter.Operation.Name, decided.Subject, sent.Error.Code, sent.Error.Message);
+        return nothing ? PromotionSent.Refused : PromotionSent.Unknown;
     }
 
     [LoggerMessage(LogLevel.Error, "Guest {Guest}'s promotion to {Member} was decided longer ago than the dispatcher keeps its answer, so it isn't sent again: "
@@ -103,6 +107,19 @@ internal sealed partial class GuestPromotions(SignInMethods methods, Dispatcher 
 
     [LoggerMessage(LogLevel.Warning, "{Operation} for guest {Guest} answered {Code}: {Message}")]
     private static partial void LogFailed(ILogger logger, string operation, string guest, string code, string message);
+}
+
+/// <summary>What sending a guest's promotion came to (<see cref="GuestPromotions.SendAsync"/>).</summary>
+internal enum PromotionSent
+{
+    /// <summary>The work is the member's: committed, or answered so by the replay.</summary>
+    Moved,
+
+    /// <summary>The app's operation refused it, for a reason that won't pass, and nothing committed for it, by this send or one before.</summary>
+    Refused,
+
+    /// <summary>Neither is known: a failure that may pass, one that may have committed, or none sent. The decision stands.</summary>
+    Unknown,
 }
 
 /// <summary>

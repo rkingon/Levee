@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.IntegrationTests;
 
@@ -48,6 +50,47 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal(HttpStatusCode.OK, phished.StatusCode);
         Assert.Equal("/Identity/Account/Login", At(await other.GetAsync(Authorization.New().Url, Ct)).AbsolutePath);
+    }
+
+    [Fact]
+    public async Task A_passkey_sign_in_whose_passkey_Identity_doesnt_keep_signs_no_one_in_and_keeps_the_guest()
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => KeptGuests(m.Passkeys()), services: s => s.AddScoped<IUserValidator<IdentityUser>, RefusingUpdates>());
+        using var http = Client(app);
+        using var other = Client(app);
+        var authenticator = new SoftwareAuthenticator("localhost");
+        var name = $"ada-{Guid.NewGuid():N}";
+        await PasskeyAsync(other, "Identity/Account/Register", "PasskeyOptions", "Passkey", ("Name", name), options => authenticator.Create(options, "https://localhost"));
+        string account;
+        using (var scope = app.Services.CreateScope())
+        {
+            account = (await scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>().FindByNameAsync(name))!.Id;
+        }
+        var guest = await GuestAsync(http);
+        var subject = await SubjectOfAsync(http, guest);
+        var stamp = await StampAsync(app, subject);
+        RefusingUpdates.Accounts[account] = true;
+
+        using var refused = await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null, options => authenticator.Get(options, "https://localhost"));
+        await StillTheGuestAsync(app, http, guest, subject, stamp);
+        RefusingUpdates.Accounts.TryRemove(account, out _);
+        using var admitted = await PasskeyAsync(http, "Identity/Account/Login", "PasskeyOptions", "Passkey", null, options => authenticator.Get(options, "https://localhost"));
+
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        Assert.Contains("That passkey didn't sign you in", await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal("/", admitted.Headers.Location?.ToString());
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
+    }
+
+    /// <summary>Identity refusing every update to the accounts named, as an app's own validator may.</summary>
+    private sealed class RefusingUpdates : IUserValidator<IdentityUser>
+    {
+        public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Accounts = new();
+
+        public Task<IdentityResult> ValidateAsync(UserManager<IdentityUser> manager, IdentityUser user) => Task.FromResult(Accounts.ContainsKey(user.Id)
+            ? IdentityResult.Failed(new IdentityError { Code = "refused", Description = "This account isn't updated just now." })
+            : IdentityResult.Success);
     }
 
     /// <summary>A passkey's ceremony as the page's script runs it: the options, the authenticator, the credential posted back.</summary>

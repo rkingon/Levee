@@ -174,10 +174,12 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
     /// <summary>
     /// Decides the guest's merge into <paramref name="member"/>, another account, on <paramref name="proof"/> (the address or
     /// credential that proved the sign-in). The first decision stands: answers the decision as it now is, which may be an
-    /// earlier one's, finished by now; null when the guest is gone, or the proof is another pending guest's.
+    /// earlier one's, finished by now, and whether this call made it; null when the guest is gone, or the proof is another
+    /// pending guest's.
     /// </summary>
-    public async Task<GuestRow?> DecideAsync(string subject, string member, string proof, CancellationToken ct)
+    public async Task<(GuestRow? Decided, bool Here)> DecideAsync(string subject, string member, string proof, CancellationToken ct)
     {
+        var here = false;
         await using (var command = identity.CreateCommand("""
             update identity.levee_guests set member = $2, proof = $3, decided_at = $4
             where subject = $1 and member is null and promoted_at is null and deleted_at is null
@@ -189,14 +191,52 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
             command.Parameters.Add(new() { Value = time.GetUtcNow() });
             try
             {
-                await command.ExecuteNonQueryAsync(ct);
+                here = await command.ExecuteNonQueryAsync(ct) == 1;
             }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                return null;
+                return (null, false);
             }
         }
-        return await FindAsync(subject, ct) is { Member: not null } decided ? decided : null;
+        return await FindAsync(subject, ct) is { Member: not null } decided ? (decided, here) : (null, false);
+    }
+
+    /// <summary>How long a finisher waits for a guest's turn before it leaves the promotion to the next.</summary>
+    private static readonly TimeSpan TurnPatience = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Holds <paramref name="subject"/>'s promotion to one finisher at a time, on every replica, until the returned turn is
+    /// disposed: the sign-in deciding it, the browser's next page, a web's merge, the sweep. Waited for holding no connection,
+    /// so finishers waiting never take the pool from the one whose turn it is; null when it didn't come within
+    /// <see cref="TurnPatience"/>.
+    /// </summary>
+    public async Task<GuestTurn?> TurnAsync(string subject, CancellationToken ct)
+    {
+        var until = time.GetUtcNow() + TurnPatience;
+        while (true)
+        {
+            var connection = await identity.OpenConnectionAsync(ct);
+            try
+            {
+                await using var take = new NpgsqlCommand("select pg_try_advisory_lock(hashtextextended('levee_guest_turn:' || $1, 0))", connection);
+                take.Parameters.Add(new() { Value = subject });
+                if ((bool)(await take.ExecuteScalarAsync(ct))!)
+                {
+                    return new GuestTurn(connection, subject);
+                }
+            }
+            catch
+            {
+                await connection.DisposeAsync();
+                throw;
+            }
+            await connection.DisposeAsync();
+            if (time.GetUtcNow() >= until)
+            {
+                return null;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(50), time, ct);
+        }
     }
 
     /// <summary>
@@ -255,4 +295,52 @@ internal sealed class GuestStore([FromKeyedServices(IdentitySchema.Login)] Npgsq
         reader.IsDBNull(5) ? null : reader.GetFieldValue<DateTimeOffset>(5),
         reader.IsDBNull(6) ? null : reader.GetString(6),
         reader.IsDBNull(7) ? null : reader.GetString(7));
+}
+
+/// <summary>
+/// A guest's promotion held to one finisher (<see cref="GuestStore.TurnAsync"/>), on the connection that holds it, so what's
+/// done in the turn is done only while it's held.
+/// </summary>
+internal sealed class GuestTurn(NpgsqlConnection connection, string subject) : IAsyncDisposable
+{
+    /// <summary>
+    /// <paramref name="decided"/> undone, the guest live and undecided as before it, while it's still that decision: false when
+    /// it isn't, or the turn's connection was lost, and its hold with it.
+    /// </summary>
+    public async Task<bool> UndecideAsync(GuestRow decided, CancellationToken ct)
+    {
+        try
+        {
+            await using var command = new NpgsqlCommand("""
+                update identity.levee_guests set member = null, proof = null, decided_at = null, keeps = null
+                where subject = $1 and member = $2 and proof is not distinct from $3 and decided_at = $4 and promoted_at is null and deleted_at is null
+                """, connection);
+            command.Parameters.Add(new() { Value = subject });
+            command.Parameters.Add(new() { Value = (object?)decided.Member ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+            command.Parameters.Add(new() { Value = (object?)decided.Proof ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text });
+            command.Parameters.Add(new() { Value = (object?)decided.DecidedAt ?? DBNull.Value, NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz });
+            return await command.ExecuteNonQueryAsync(ct) == 1;
+        }
+        catch (NpgsqlException)
+        {
+            return false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await using (connection)
+        {
+            try
+            {
+                await using var release = new NpgsqlCommand("select pg_advisory_unlock(hashtextextended('levee_guest_turn:' || $1, 0))", connection);
+                release.Parameters.Add(new() { Value = subject });
+                await release.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            catch (NpgsqlException)
+            {
+                // Its session gone, its hold went with it.
+            }
+        }
+    }
 }

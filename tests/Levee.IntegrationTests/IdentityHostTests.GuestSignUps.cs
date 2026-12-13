@@ -348,13 +348,13 @@ public sealed partial class IdentityHostTests
         await SweepAsync(app);
         using var person = Client(app);
         var tokens = await CodeSignInAsync(person, address);
-        bool again;
+        Finished again;
         using (var scope = app.Services.CreateScope())
         {
             again = await scope.ServiceProvider.GetRequiredService<Accounts>().ResumeAsync(stale, (await FindAsync(app, subject))!, Ct);
         }
 
-        Assert.True(again);
+        Assert.Equal(Finished.Done, again);
         Assert.Equal(subject, await SubjectOfAsync(person, tokens));
         Assert.True((await RefreshedAsync(person, tokens, "web")).TryGetProperty("access_token", out _));
         Assert.Equal(subject, await SubjectOfAsync(person, await AuthorizedAsync(person)));

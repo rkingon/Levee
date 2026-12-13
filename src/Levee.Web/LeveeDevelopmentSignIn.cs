@@ -95,7 +95,7 @@ public static class LeveeDevelopmentSignIn
             var properties = new AuthenticationProperties();
             properties.StoreTokens([new AuthenticationToken { Name = AccessToken, Value = DevelopmentToken.Make(given) }]);
             await http.SignInAsync(Scheme, user, properties);
-            return Results.LocalRedirect(Local(returnUrl));
+            return Results.LocalRedirect(LeveeSignIn.Local(returnUrl));
         });
         endpoints.MapPost(SignOutPath, async (HttpContext http) =>
         {
@@ -104,9 +104,6 @@ public static class LeveeDevelopmentSignIn
         });
         return endpoints;
     }
-
-    private static string Local(string? returnUrl) =>
-        returnUrl is { Length: > 1 } url && url[0] == '/' && url[1] != '/' && url[1] != '\\' ? url : "/";
 
     private static IResult Form(HttpContext http, IReadOnlyList<DevelopmentSignInField> fields, string? returnUrl, string? error)
     {
@@ -129,7 +126,7 @@ public static class LeveeDevelopmentSignIn
             {(error is null ? "" : $"<p role=\"alert\" style=\"color: #b91c1c\">{Encode(error)}</p>")}
             <form method="post" action="{Encode(http.Request.PathBase + Path)}" style="display: flex; flex-direction: column; gap: 0.5rem">
             <input type="hidden" name="{Encode(token.FormFieldName)}" value="{Encode(token.RequestToken)}" />
-            <input type="hidden" name="returnUrl" value="{Encode(Local(returnUrl))}" />
+            <input type="hidden" name="returnUrl" value="{Encode(LeveeSignIn.Local(returnUrl))}" />
             {inputs}
             <button type="submit">Sign in</button>
             </form>

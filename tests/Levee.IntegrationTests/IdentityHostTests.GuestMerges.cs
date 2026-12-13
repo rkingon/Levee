@@ -374,8 +374,8 @@ public sealed partial class IdentityHostTests
         {
             // Decided, sent and marked finished, and then the Host stopped before the account went.
             var guests = scope.ServiceProvider.GetRequiredService<GuestStore>();
-            var decided = await guests.DecideAsync(guest, member, "web:funnel:stopped-before-removal", Ct);
-            Assert.True(await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
+            var (decided, _) = await guests.DecideAsync(guest, member, "web:funnel:stopped-before-removal", Ct);
+            Assert.Equal(PromotionSent.Moved, await scope.ServiceProvider.GetRequiredService<GuestPromotions>().SendAsync(decided!, Ct));
             await guests.MergedAsync(guest, Ct);
         }
         await OwnerScalarAsync(db, $"update identity.levee_guests set deleted_at = now() - interval '2 hours', promoted_at = now() - interval '2 hours' where subject = '{guest}'");

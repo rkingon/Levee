@@ -5,9 +5,9 @@ using Npgsql;
 namespace Levee.Identity;
 
 /// <summary>
-/// The identity login's pool, where third-party clients consent, as a Host starts: sign-in's sweep holds a connection for its
-/// whole run while it takes another, as a consent does for its turn, so in a pool of two, the least another login's ceiling
-/// leaves, the two wait on each other until the pool's timeout.
+/// The identity login's pool, where third-party clients consent or guests merge, as a Host starts: sign-in's sweep holds a
+/// connection for its whole run while it takes another, as a consent or a guest's merge does for its turn, so in a pool of two,
+/// the least another login's ceiling leaves, the two wait on each other until the pool's timeout.
 /// </summary>
 internal sealed class IdentityCeilingAtStart : ILeveeStartCheck
 {
@@ -17,7 +17,7 @@ internal sealed class IdentityCeilingAtStart : ILeveeStartCheck
 
     public Task<IReadOnlyList<string>> ProblemsAsync(IServiceProvider services, CancellationToken ct)
     {
-        if (services.GetService<LeveeIdentityOptions>()?.ThirdParty is null)
+        if (services.GetService<LeveeIdentityOptions>() is not { } options || options.ThirdParty is null && options.SignIn.Guest is null)
         {
             return Task.FromResult<IReadOnlyList<string>>([]);
         }

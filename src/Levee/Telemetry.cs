@@ -141,6 +141,9 @@ internal sealed class Observation : ITransactionWitness, IDisposable
 
     public IdempotencyClaim? Claim { get; private set; }
 
+    /// <summary>The key its handler's own sends are claimed under, once it claimed one: what they sent, which commits on its own.</summary>
+    public KeyedSend? Keyed { get; set; }
+
     /// <summary>The claim a once-send takes in place of its caller's key, and the partition it's held to (<see cref="Dispatcher.SendOnceAsync"/>).</summary>
     public SentOnce? Once { get; set; }
 

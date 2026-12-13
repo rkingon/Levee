@@ -263,8 +263,9 @@ public static class IdentityEndpoints
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
-            // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone.
-            if (await holds.RefusedAsync(issued, http.RequestAborted) is not null)
+            // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
+            // merge is decided and not finished may yet be refused it and stay the guest: answered below, never ended.
+            if (await holds.RefusedAsync(issued, http.RequestAborted, pendingGuestHolds: true) is not null)
             {
                 await EndAsync(authorizations, tokens, issued, http.RequestAborted);
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
@@ -298,9 +299,13 @@ public static class IdentityEndpoints
             }
             // A guest is no confirmed account, and is one only while it's a guest; one being promoted is neither, until it's done.
             var row = await guests.FindAsync(subject, http.RequestAborted);
+            if (row is { Live: true, Member: not null })
+            {
+                return Refused(Errors.TemporarilyUnavailable, "The guest's merge is decided and not finished; try again.");
+            }
             var guest = row is { Live: true, Member: null };
             var kind = LeveeClaims.Parse(issued.GetClaim(LeveeClaims.Caller));
-            if (row is { Live: true, Member: not null } || kind is not (Caller.Person or Caller.Staff or Caller.Guest) || guest != (kind == Caller.Guest)
+            if (kind is not (Caller.Person or Caller.Staff or Caller.Guest) || guest != (kind == Caller.Guest)
                 || !guest && !await signIn.CanSignInAsync(user))
             {
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");

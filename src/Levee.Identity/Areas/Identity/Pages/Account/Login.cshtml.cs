@@ -138,13 +138,20 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
             return Page();
         }
         // Its signature count and state, kept as Identity's own sign-in keeps them.
-        await users.AddOrUpdatePasskeyAsync(user, passkey);
+        if (!(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
+        {
+            await ShowAsync("That passkey didn't sign you in. Try again, or another way.");
+            return Page();
+        }
         return await DoneAsync(await accounts.SignInAsync(HttpContext, user, guest, "passkey", "passkey:" + Convert.ToBase64String(passkey.CredentialId), Addresses.Local(ReturnUrl), ct,
             existing: true));
     }
 
     /// <summary>A sign-in the app refused, a guest on the browser kept as it was.</summary>
     public const string Unadmitted = "That sign-in isn't admitted here, so you weren't signed in.";
+
+    /// <summary>A sign-in whose guest's work the app refused to move, the guest on the browser kept as it was.</summary>
+    public const string Unmerged = "What you made here couldn't be moved to that account, so you weren't signed in.";
 
     private async Task<IActionResult> DoneAsync(SignedIn outcome)
     {
@@ -159,6 +166,9 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
                 return Page();
             case SignedIn.Unadmitted:
                 await ShowAsync(Unadmitted);
+                return Page();
+            case SignedIn.Unmerged:
+                await ShowAsync(Unmerged);
                 return Page();
             default:
                 await ShowAsync("This account can't sign in yet.");

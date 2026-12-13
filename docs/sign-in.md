@@ -1053,7 +1053,8 @@ member's cookie is written only once it commits, so what the guest made never go
 a web's or any other, is always merged, never promoted in place: a person who verifies for the first time is a new
 account, and the guest's work moves to it by that operation, as it moves into an account that was there. Whatever the guest held ends.
 
-A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one
+A merge that can't finish now is the web's failure page, the guest's session kept, and trying again finishes it; one the
+app's operation refuses on its first send (`guest_refused`) is the web's refused page, the guest kept and undecided; one
 decided and not finished is finished by that retry or by the sweep, and one whose answer was lost is reported done, never
 sent twice. The challenge writes a reference to the guest and its transfer as it sends the browser off, so a retry from
 any replica carries it, for an hour from the first try. A guest gone or merged by another sign-in lets the person sign in
@@ -1104,15 +1105,21 @@ person to the client the sign-in goes back to, asked as that authorization reque
 before the guest's work is theirs. A sign-in one of them refuses, or that fails, signs no one in and leaves the guest as it
 was: its cookie, its tokens and its work, with nothing decided for the sweep to finish; signed in again once admitted, the
 guest moves then. A sign-in on the provider's own pages goes back to no client, so no decision is asked there; one for a
-client that isn't registered is refused. Nothing is attached to a guest: a guest signing up, by a password, a passkey, a
+client that isn't registered, read from its registration as it is now, is refused whether or not `Decides` is declared, as
+is one whose return address goes through more of the provider's pages than are followed, or names two. Nothing is attached to a guest: a guest signing up, by a password, a passkey, a
 code or an external login, is merged into the account that sign-up makes, made as it is with no guest on the browser, and
 a refusal leaves that account signed out for its next sign-in. The decision is asked once before the move, so one that
 answers otherwise at the authorization a moment later (unanswered just then, or reading the membership the move granted)
 is past it, and the guest's work is the person's. A merge an admitted sign-in decided and couldn't finish is finished by
 the browser's next page or the sweep, below ([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
+`Guests(...)`'s operation refusing it on that sign-in's own send, with nothing committed (no write it sent, no external
+effect it ran), undoes the decision before anyone else can finish it: no one is signed in, the page says the work couldn't
+be moved, and the guest is as it was, never sent again by the sweep. A refusal answered any later finisher, or one after a
+failure that may pass, leaves it decided: that send can't tell its refusal from one after an earlier send that committed.
 
 The promotion is decided before the operation is sent and finished after, so a Host that stops between the two finishes it
-on its sweep, the operation's answer replayed rather than sent again; each sweep visits every one waiting, once, and one
+on its sweep, the operation's answer replayed rather than sent again, each finisher (the sign-in, the browser's next page, a
+web's merge, the sweep) in the guest's turn on every replica; a guest's refresh meanwhile answers `temporarily_unavailable`; each sweep visits every one waiting, once, and one
 decided longer ago than the dispatcher keeps its answer is logged at Error and left for an operator, holding back none
 after it. Its operation is idempotent, internal, a write in an `IScopedOperation` keyed by the guest's partition. A guest
 unused for `GuestLifetime` (30 days) is removed with its tokens, and an account a merge marked removed and didn't delete is

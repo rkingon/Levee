@@ -366,6 +366,29 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_webs_guest_whose_merge_the_apps_operation_refuses_is_kept_undecided_and_the_person_isnt_signed_in()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
+        await using var _web = web;
+        using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        var (_, guestToken) = await StartAsync(browser);
+        var guest = await SubjectAsync(host, guestToken);
+        Outbox.RefusingWork[guest] = true;
+
+        using var refused = await WebCodeSignInAsync(browser, Address());
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("Guest", await browser.GetStringAsync("https://web.test/caller", Ct));
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(Client(host), "identity.whoami", new { }, await AccessAsync(browser))).Status);
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(guest, StringComparison.Ordinal));
+        using var scope = host.Services.CreateScope();
+        var row = await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(guest, Ct);
+        Assert.Equal((true, null), (row!.Live, row.Member));
+    }
+
+    [Fact]
     public async Task A_browser_holding_a_guest_at_the_provider_and_a_webs_guest_keeps_both_in_the_person_who_signs_in()
     {
         var db = await DatabaseAsync();
