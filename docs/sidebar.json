@@ -49,6 +49,7 @@
         "reference/options",
         "reference/api",
         "reference/product-events",
+        "reference/architecture",
         "benchmarks"
       ]
     },
