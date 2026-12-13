@@ -127,3 +127,22 @@ service collection) fails the build (LEVEE039).
 
 A contract in Contracts, its handler in Application, and where the app composes, the registration the generator wrote:
 [Operations & the pipeline](operations.md#you-write) has the three, and what the pipeline does with them.
+
+## Seen whole
+
+`dotnet levee diagram` draws the app from its Host's build, as `catalog` reads it, nothing of it run: its projects by role
+and what each references, its modules, the operations and subscriptions it serves, its ports and their adapters, the
+vendors its build declares, the tables its migrations make and the isolation each installs, and the clients and Tool its
+solution lists beside it. As Mermaid, a view (`--view modules`, `roles`, `operations` or `data`); `--c4`, its containers;
+`--json`, the model itself, in a fixed order, so the same build prints the same bytes and two of them diff.
+
+```sh
+dotnet levee diagram --view data
+```
+
+What the build doesn't prove is unknown, saying why, never drawn as if it were known: who the access policy lets call an
+operation, what a handler writes or enqueues, which adapter a setting chooses, the sign-in methods Identity is configured
+with. A table's isolation is read from each migration's `Up` as compiled; raw SQL, a helper of the app's given the
+`MigrationBuilder`, a branch or a table named at run time leaves what it could change unknown, and a policy installed after
+it only declared, since what came before may have left another. [The examples' architecture](reference/architecture.md)
+is the docs' examples, drawn.
