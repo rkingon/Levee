@@ -1,0 +1,163 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Playwright;
+
+namespace Levee.Cli.Tests;
+
+/// <summary>
+/// dev ui in a real browser, opened through its launch URL on the collector's own origin: a delivery's HTML renders in its
+/// frame and does nothing else (no script, no request out, no navigation of the page), a code shows only when asked for and
+/// only its own, and Mermaid draws under the page's policy with nothing reached but the collector. Chromium alone: skipped
+/// where it isn't installed, unless <c>LEVEE_BROWSERS=required</c>.
+/// </summary>
+[Trait("Category", "Browser")]
+public sealed class DevUiBrowserTests : IAsyncLifetime
+{
+    private readonly string _root = Directory.CreateTempSubdirectory("levee-ui-browser-").FullName;
+    private DevCollector _collector = null!;
+    private IPlaywright? _playwright;
+    private IBrowser? _browser;
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync() => _collector = await DevCollector.StartAsync(_root, new DevRun(_root), Ct);
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_browser is not null)
+        {
+            await _browser.DisposeAsync();
+        }
+        _playwright?.Dispose();
+        await _collector.DisposeAsync();
+        Directory.Delete(_root, recursive: true);
+    }
+
+    private async Task<IBrowser> ChromiumAsync()
+    {
+        try
+        {
+            _playwright = await Playwright.CreateAsync();
+            return _browser = await _playwright.Chromium.LaunchAsync();
+        }
+        catch (PlaywrightException e) when (Environment.GetEnvironmentVariable("LEVEE_BROWSERS") != "required" && e.Message.Contains("Executable doesn't exist", StringComparison.Ordinal))
+        {
+            Assert.Skip($"Playwright's chromium isn't installed here. Install it with `pwsh {Path.Combine(AppContext.BaseDirectory, "playwright.ps1")} install chromium`.");
+            throw;
+        }
+    }
+
+    private async Task IngestAsync(params JsonObject[] sends)
+    {
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = _collector.Url };
+        using var request = new HttpRequestMessage(HttpMethod.Post, DevShapes.SendsIngest.TrimStart('/'))
+        {
+            Content = new StringContent(new JsonArray([.. sends]).ToJsonString(), Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _collector.Token);
+        Assert.Equal(HttpStatusCode.Accepted, (await http.SendAsync(request, Ct)).StatusCode);
+    }
+
+    /// <summary>A page signed in through a launch URL, every request off the collector's origin aborted and kept.</summary>
+    private async Task<(IPage Page, ConcurrentQueue<string> Outside, ConcurrentQueue<string> Console)> OpenAsync()
+    {
+        var context = await (await ChromiumAsync()).NewContextAsync();
+        var outside = new ConcurrentQueue<string>();
+        await context.RouteAsync("**/*", async route =>
+        {
+            if (new Uri(route.Request.Url).Host == _collector.BrowserHost)
+            {
+                await route.ContinueAsync();
+            }
+            else
+            {
+                outside.Enqueue(route.Request.Url);
+                await route.AbortAsync();
+            }
+        });
+        var page = await context.NewPageAsync();
+        var console = new ConcurrentQueue<string>();
+        page.Console += (_, message) => console.Enqueue(message.Text);
+        await page.GotoAsync(_collector.Launch());
+        await page.WaitForSelectorAsync("nav a");
+        return (page, outside, console);
+    }
+
+    [Fact]
+    public async Task A_deliverys_html_shows_in_its_frame_and_does_nothing_else()
+    {
+        const string Hostile = """
+            <p id="hello">Hello from the inbox</p>
+            <script>window.ran = true; parent.document.title = 'taken'; fetch('http://example.com/x');</script>
+            <img src="http://example.com/pixel.png">
+            <a id="away" href="http://example.com/" target="_top">away</a>
+            <form action="http://example.com/" target="_top"><button id="post">post</button></form>
+            """;
+        await IngestAsync(DevUiTests.Send("hostile", Hostile));
+        var (page, outside, _) = await OpenAsync();
+
+        await page.GotoAsync($"{_collector.BrowserOrigin}/#/inbox/hostile");
+        var frame = page.FrameLocator("iframe.send");
+        // What the frame is for, first: else every assertion after it passes on a frame that never loaded.
+        await Assertions.Expect(frame.Locator("#hello")).ToHaveTextAsync("Hello from the inbox");
+        await frame.Locator("#away").ClickAsync();
+        await frame.Locator("#post").ClickAsync();
+        await page.WaitForTimeoutAsync(500);
+
+        Assert.Equal("Levee dev", await page.TitleAsync());
+        Assert.StartsWith(_collector.BrowserOrigin, page.Url, StringComparison.Ordinal);
+        Assert.Empty(outside);
+        Assert.Equal("undefined", await page.EvaluateAsync<string>("() => typeof window.ran"));
+
+        var direct = await page.GotoAsync($"{_collector.BrowserOrigin}/sends/hostile/html");
+        Assert.StartsWith("sandbox;", (await direct!.AllHeadersAsync())["content-security-policy"], StringComparison.Ordinal);
+        Assert.Equal("undefined", await page.EvaluateAsync<string>("() => typeof window.ran"));
+        Assert.Empty(outside);
+    }
+
+    [Fact]
+    public async Task A_code_shows_only_when_asked_for_and_only_its_own()
+    {
+        await IngestAsync(DevUiTests.Send("first", null, codeBearing: true, text: "Your code is 111111."),
+            DevUiTests.Send("second", null, codeBearing: true, text: "Your code is 222222."));
+        var (page, _, _) = await OpenAsync();
+
+        await page.GotoAsync($"{_collector.BrowserOrigin}/#/inbox/first");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Show the code" }).WaitForAsync();
+        Assert.DoesNotContain("111111", await page.ContentAsync(), StringComparison.Ordinal);
+
+        await page.GetByRole(AriaRole.Button, new() { Name = "Show the code" }).ClickAsync();
+        await Assertions.Expect(page.GetByText("Your code is 111111.")).ToBeVisibleAsync();
+        Assert.DoesNotContain("222222", await page.ContentAsync(), StringComparison.Ordinal);
+        Assert.Equal(0, await page.Locator("iframe").CountAsync());
+    }
+
+    [Fact]
+    public async Task Mermaid_draws_under_the_pages_policy_from_the_tools_own_copy()
+    {
+        var (page, outside, console) = await OpenAsync();
+
+        var drawn = await page.EvaluateAsync<string>("""
+            async () => {
+              await new Promise((loaded, failed) => {
+                const script = document.createElement('script');
+                script.src = '/ui/mermaid.min.js';
+                script.onload = loaded;
+                script.onerror = failed;
+                document.head.append(script);
+              });
+              mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false } });
+              const { svg } = await mermaid.render('probe', 'flowchart LR\n  a["notes.create"] --> b[("notes")]');
+              const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+              return parsed.getElementsByTagName('parsererror').length === 0 ? parsed.documentElement.nodeName : 'parsererror';
+            }
+            """);
+
+        Assert.Equal("svg", drawn);
+        Assert.Empty(outside);
+        Assert.DoesNotContain(console, m => m.Contains("Content Security Policy", StringComparison.Ordinal));
+    }
+}

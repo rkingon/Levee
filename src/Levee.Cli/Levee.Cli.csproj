@@ -27,6 +27,9 @@
     <EmbeddedResource Include="../../docs/reference/*.md" LogicalName="Levee.Cli.docs/reference/%(Filename).md" />
     <!-- A page's links to its decisions open from the tool too. -->
     <EmbeddedResource Include="../../docs/decisions/*.md" LogicalName="Levee.Cli.decisions/%(Filename).md" />
+    <!-- dev ui's page and its files, Mermaid's among them, served from the tool itself: no CDN, and a diagram offline. -->
+    <EmbeddedResource Include="Dev/Ui/index.html;Dev/Ui/app.js;Dev/Ui/app.css;Dev/Ui/mermaid.min.js" LogicalName="Levee.Cli.ui/%(Filename)%(Extension)" />
+    <None Include="Dev/Ui/mermaid.LICENSE" Pack="true" PackagePath="licenses/mermaid.LICENSE" />
     <!-- The catalog names scalars as the generator does. -->
     <Compile Include="../Shared/ContractLanguage.cs" Link="ContractLanguage.cs" />
     <Compile Include="../Shared/AccessLines.cs" Link="AccessLines.cs" />

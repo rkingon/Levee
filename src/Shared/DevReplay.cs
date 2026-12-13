@@ -26,6 +26,12 @@ internal static class DevReplay
     /// <summary>Asked of a Host before a replay's bytes go to it: it answers <see cref="Hello"/>, which only a holder of the run's token can.</summary>
     public const string HelloPath = "/_levee/dev/hello";
 
+    /// <summary>
+    /// The operations' own hello, under their prefix: what the collector's playground asks before a credential goes to a
+    /// Host, so a Host whose <c>/ops</c> isn't Levee's operations, or isn't this run's, never sees one.
+    /// </summary>
+    public const string OperationsHelloPath = "_levee/dev/hello";
+
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(60);
 
     /// <summary>The largest body a replay carries: past any webhook's own cap, which the route still holds it to.</summary>
@@ -59,6 +65,10 @@ internal static class DevReplay
 
     public static string Hello(string token, string challenge, string authority) =>
         Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"hello\n{challenge}\n{authority.ToLowerInvariant()}")));
+
+    /// <summary>Apart from <see cref="Hello"/>, so a webhook route's answer never stands for the operations'.</summary>
+    public static string OperationsHello(string token, string challenge, string authority) =>
+        Base64Url(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes($"ops-hello\n{challenge}\n{authority.ToLowerInvariant()}")));
 
     public static bool Same(string expected, string? offered) =>
         offered is not null && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(expected), Encoding.UTF8.GetBytes(offered));

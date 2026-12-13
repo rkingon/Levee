@@ -91,6 +91,7 @@ public sealed class DevCollectorTests : IAsyncLifetime
         { "GET", "/codes?to=ada@example.com" }, { "GET", "/model" }, { "GET", "/session" }, { "GET", "/" },
         { "POST", "/ingest/traces" }, { "POST", "/ingest/sends" }, { "POST", "/launch" }, { "POST", "/run/launches" }, { "DELETE", "/run/launches/x" },
         { "GET", "/signin/arm" }, { "POST", "/signin/arm" }, { "DELETE", "/signin/arm" }, { "POST", "/signin/take" },
+        { "GET", "/ui/app.js" }, { "GET", "/ui/mermaid.min.js" }, { "GET", "/sends/x/html" }, { "POST", "/playground" },
     };
 
     [Theory]
