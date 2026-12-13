@@ -286,6 +286,11 @@ public sealed partial class IdentityHostTests
             await Task.Delay(TimeSpan.FromSeconds(5), Ct);
             using var refused = await browser.GetAsync("https://web.test/caller", Ct);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+            // A form's post goes back to its page once the sign-in is finished, never to where it posted.
+            using var form = new HttpRequestMessage(HttpMethod.Post, "https://web.test/checked") { Headers = { Referrer = new Uri("https://web.test/caller?tab=2") } };
+            using var posted = await browser.SendAsync(form, Ct);
+            Assert.Equal("/_levee/sign-in?returnUrl=%2Fcaller%3Ftab%3D2",
+                System.Net.WebUtility.HtmlDecode(FinishSigningIn().Match(await posted.Content.ReadAsStringAsync(Ct)).Groups[1].Value));
         }
         using var tried = await browser.GetAsync("https://web.test" + System.Net.WebUtility.HtmlDecode(TryAgain().Match(page).Groups[1].Value), Ct);
         // Tried again at the app's own page, which the session can't reach just now: the page offers to finish the sign-in.
@@ -410,6 +415,62 @@ public sealed partial class IdentityHostTests
         using var scope = host.Services.CreateScope();
         var row = await scope.ServiceProvider.GetRequiredService<GuestStore>().FindAsync(guest, Ct);
         Assert.Equal((true, null), (row!.Live, row.Member));
+    }
+
+    /// <summary>The provider's token endpoint failing a web's refresh, while <see cref="Down"/>, and nothing else.</summary>
+    private sealed class RefreshesDown(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        public bool Down { get; set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (Down && request.RequestUri!.AbsolutePath.EndsWith("/connect/token", StringComparison.Ordinal)
+                && (await request.Content!.ReadAsStringAsync(cancellationToken)).Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// A sign-in carrying one guest that comes back to a browser now holding another's session, kept though its refresh
+    /// couldn't be made: that session is read as the browser sent it, offered no sign-in of the other's, and never written over.
+    /// </summary>
+    [Fact]
+    public async Task A_sign_in_carrying_one_guest_comes_back_to_anothers_session_kept_unrefreshed_and_writes_nothing_over_it()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests, identity: o => o.AccessTokenLifetime = TimeSpan.FromSeconds(4));
+        RefreshesDown? provider = null;
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel", backchannel: h => provider = new RefreshesDown(h));
+        await using var _web = web;
+        var sites = new TwoSites(host, web);
+        using var browser = new HttpClient(sites) { BaseAddress = new Uri("https://localhost/") };
+        var first = await SubjectAsync(host, (await StartAsync(browser)).Token);
+        using var login = await browser.GetAsync("https://web.test" + LeveeSignIn.SignInPath + "?returnUrl=%2Fcaller", Ct);
+        var back = System.Web.HttpUtility.ParseQueryString(login.RequestMessage!.RequestUri!.Query)["ReturnUrl"]!;
+        // Another tab's guest, its session's cookies over the first's; the first gone meanwhile.
+        using var tab = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        var second = await SubjectAsync(host, (await StartAsync(tab)).Token);
+        foreach (var cookie in (await tab.GetStringAsync("https://web.test/cookie", Ct)).Split("; ").Where(c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal)))
+        {
+            sites.Put(new Uri("https://web.test/"), cookie + "; path=/");
+        }
+        await OwnerAsync(db, $"delete from identity.levee_guests where subject = '{first}'");
+        await Task.Delay(TimeSpan.FromSeconds(5), Ct);
+        provider!.Down = true;
+
+        using var refused = await browser.GetAsync("https://web.test/anyone", Ct);
+        var address = Address();
+        using var sent = await SendCodeAsync(browser, address, back);
+        using var signedIn = await VerifyAsync(browser, address);
+        provider.Down = false;
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+        Assert.DoesNotMatch(FinishSigningIn(), await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.BadRequest, signedIn.StatusCode);
+        Assert.Equal(second, await SubjectAsync(host, await browser.GetStringAsync("https://web.test/anyone", Ct)));
     }
 
     /// <summary>

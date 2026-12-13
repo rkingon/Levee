@@ -218,6 +218,8 @@ public sealed partial class IdentityHostTests(OwnPostgresFixture postgres) : ICl
     {
         private readonly CookieContainer _jar = new();
 
+        public void Put(Uri site, string cookie) => _jar.SetCookies(site, cookie);
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (_jar.GetCookieHeader(request.RequestUri!) is { Length: > 0 } cookies)

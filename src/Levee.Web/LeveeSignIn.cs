@@ -603,11 +603,15 @@ public static partial class LeveeSignIn
     /// <summary>
     /// A page's request whose session couldn't be refreshed just now, answered 503 with a page of its own: the app's status
     /// pages, run again for it, would meet the same session. Where a sign-in carrying the guest is still to be answered, it
-    /// offers to finish it from the web's sign-in, back to this page; otherwise to try the page again.
+    /// offers to finish it from the web's sign-in, back to this page (a form's, for a post); otherwise to try the page again.
     /// </summary>
     internal static async Task UnavailablePageAsync(HttpContext http)
     {
-        var back = Back(http.Request);
+        var request = http.Request;
+        var back = HttpMethods.IsGet(request.Method) ? Back(request)
+            : Uri.TryCreate(request.Headers.Referer.ToString(), UriKind.Absolute, out var referer) && SameOrigin(referer, request) && IsLocal(referer.PathAndQuery)
+                ? referer.PathAndQuery
+                : Local(request.PathBase + "/");
         var (said, again) = GuestMerge.Outstanding(http)
             ? ("The sign-in you started hasn't finished, and nothing of what you made is lost.",
                 $"""<p><a href="{WebUtility.HtmlEncode($"{http.Request.PathBase}{SignInPathOf(http.RequestServices)}{QueryString.Create("returnUrl", back)}")}">Finish signing in</a></p>""")

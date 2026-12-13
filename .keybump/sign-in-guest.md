@@ -68,7 +68,8 @@ bump: patch
 - **A web's session outlives a refresh the provider can't answer:** past its access token's expiry the request is refused
   (`session.unavailable`) and the cookie kept, never cleared, so a guest, whose cookie is its only credential, goes on
   once its merge is refused, and a person once the provider is back; the web's sign-in path (its GET) goes on as no
-  one, so a sign-in carrying a guest's merge still to be answered starts from it, and the refusing page offers it.
+  one, so a sign-in carrying a guest's merge still to be answered starts from it, and the refusing page offers it; one
+  that comes back to another guest's session kept so writes nothing over it.
 - **A web's guest whose merge the app refuses is kept:** the provider answers `guest_refused`, and the web writes no
   cookie and answers its refused sign-in's page (400), the guest's session as it was.
 - **Development's sign-in (`MapLeveeDevelopmentSignIn`) holds its return address as every sign-in does:** one with a control
