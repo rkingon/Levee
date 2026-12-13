@@ -225,11 +225,12 @@ public static partial class LeveeSignIn
 }
 
 /// <summary>
-/// A guest the web made server-to-server, carried into the sign-in its session starts and merged into whoever signs in, by
-/// the web asking the provider before it writes their cookie. The challenge asks for a fresh login (so a person the provider
-/// already had signed in never silently takes a visitor's work) and writes, in its own redirect, a reference to the guest and
-/// this transfer, which every retry of the sign-in carries until the provider answers it: so a merge decided and not finished,
-/// or finished with its answer lost, is finished or reported on the next try, from any replica, never made twice.
+/// A guest the web's session holds (one it made server-to-server, or the provider's it took through the browser), carried
+/// into the sign-in its session starts and merged into whoever signs in, by the web asking the provider before it writes
+/// their cookie. The challenge asks for a fresh login (so a person the provider already had signed in never silently takes
+/// a visitor's work) and writes, in its own redirect, a reference to the guest and this transfer, which every retry of the
+/// sign-in carries until the provider answers it: so a merge decided and not finished, or finished with its answer lost, is
+/// finished or reported on the next try, from any replica, never made twice.
 /// </summary>
 internal static partial class GuestMerge
 {
@@ -320,8 +321,8 @@ internal static partial class GuestMerge
     }
 
     /// <summary>
-    /// Whether the sign-in goes on to write the person's cookie: with no guest bound, unless the web made one since (another
-    /// tab), or a sign-in carrying one is still to be answered; bound, once the provider merged the guest, or answered that
+    /// Whether the sign-in goes on to write the person's cookie: with no guest bound, unless the browser holds one since
+    /// (another tab's), or a sign-in carrying one is still to be answered; bound, once the provider merged the guest, or answered that
     /// it's gone. Otherwise the response is handled here, the failure page, the browser's session as it is.
     /// </summary>
     public static async Task<bool> MergeAsync(TicketReceivedContext context)
