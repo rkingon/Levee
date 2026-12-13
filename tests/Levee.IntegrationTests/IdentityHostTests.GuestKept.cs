@@ -1,0 +1,202 @@
+using System.Net;
+using System.Text.Json;
+using Levee.Identity;
+using Levee.Identity.Pages.Account;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Npgsql;
+
+namespace Levee.IntegrationTests;
+
+/// <summary>
+/// A sign-in carrying a guest that its provisioning or the app's decision for its client refuses, or that fails, leaves the
+/// guest as it was (its cookie, its tokens, its work), the guest merged only once the sign-in is admitted; and a return
+/// address held to what the browser reads as this site's.
+/// </summary>
+public sealed partial class IdentityHostTests
+{
+    /// <summary>A web the app's decision admits only members and invitees to.</summary>
+    private static async Task MembersWebAsync(Database db)
+    {
+        await using var source = NpgsqlDataSource.Create(db.Owner);
+        await LeveeIdentitySetup.WebClientAsync(source, "members", "members-secret", new Uri(Web), new Uri("https://members.test/signout-callback-oidc"), Ct);
+    }
+
+    /// <summary>The authorization request a sign-in for <paramref name="client"/> goes back to, as the provider's challenge carries it.</summary>
+    private static string For(string client) => "/" + Authorization.New(client: client).Url;
+
+    private static async Task<string> SubjectOfAsync(HttpClient http, JsonElement tokens) =>
+        (await SendAsync(http, "identity.whoami", new { }, Access(tokens))).Body.GetProperty("subject").GetString()!;
+
+    /// <summary>
+    /// The guest as it was: its first access token still the guest's, its refresh token refreshing, its partition written,
+    /// the browser's cookie still the guest's, and no login of its own.
+    /// </summary>
+    private static async Task StillTheGuestAsync(WebApplication app, HttpClient http, JsonElement tokens, string subject)
+    {
+        var who = await SendAsync(http, "identity.whoami", new { }, Access(tokens));
+        var refreshed = await RefreshedAsync(http, tokens, "web");
+        var wrote = await SendAsync(http, "identity.guest_write", new { scope = subject }, Access(tokens));
+        var resumed = await SubjectOfAsync(http, await GuestAsync(http));
+
+        Assert.Equal((HttpStatusCode.OK, "Visitor", subject), (who.Status, who.Body.GetProperty("kind").GetString(), who.Body.GetProperty("subject").GetString()));
+        Assert.True(refreshed.TryGetProperty("access_token", out _), refreshed.ToString());
+        Assert.Equal(HttpStatusCode.OK, wrote.Status);
+        Assert.Equal(subject, resumed);
+        Assert.Empty(await LoginsAsync(app, subject));
+        Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(subject + "->", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_guests_external_sign_in_a_client_refuses_keeps_the_guest_and_merges_it_once_admitted()
+    {
+        var db = await DatabaseAsync();
+        await MembersWebAsync(db);
+        await using var app = await HostAsync(db, m =>
+        {
+            Guests(m.ExternalLogins());
+            Decided(m);
+        }, services: TestProviderAdded);
+        var key = Guid.NewGuid().ToString("N");
+        using var http = ExternalClient(app, key, "Ada");
+        var guest = await GuestAsync(http);
+        var subject = await SubjectOfAsync(http, guest);
+
+        // Its first: the login's own account made, and the web only members sign into refusing a person with no standing.
+        using var asked = await ExternalAsync(http, For("members"));
+        using var first = await PostAsync(http, "Identity/Account/ExternalLogin", "New", ("Nonce", Nonce(await asked.Content.ReadAsStringAsync(Ct))));
+        var account = await HolderOfAsync(app, key);
+        await StillTheGuestAsync(app, http, guest, subject);
+        // Then into that account, the decision unanswered just now.
+        Staffing.FailingClients["members"] = true;
+        using var unanswered = await ExternalAsync(http, For("members"));
+        await StillTheGuestAsync(app, http, guest, subject);
+        using var refused = await ExternalAsync(http, For("members"));
+        await StillTheGuestAsync(app, http, guest, subject);
+        using var admitted = await ExternalAsync(http, For("web"));
+
+        Assert.Contains(LoginModel.Unadmitted, await TextAsync(first), StringComparison.Ordinal);
+        Assert.NotNull(account);
+        Assert.NotEqual(subject, account);
+        Assert.Contains("couldn't be finished just now", await TextAsync(unanswered), StringComparison.Ordinal);
+        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.StartsWith("/connect/authorize?client_id=web", admitted.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
+        Assert.Equal(account, await HolderOfAsync(app, key));
+    }
+
+    [Fact]
+    public async Task A_guests_external_sign_in_whose_provisioning_is_refused_keeps_the_guest_and_the_sweep_provisions_only_the_logins_account()
+    {
+        var db = await DatabaseAsync();
+        var (provider, name, partition) = Provisioned();
+        var (keys, key) = (Keys(), Guid.NewGuid().ToString("N"));
+        await using var app = await HostAsync(db, m => Provisioning(m.Guests(p => new KeepGuestWork(p.Partition, p.Member))), services: Reaching(keys, provider));
+        await FoundedAsync(app, partition);
+        using var http = Client(app);
+        var guest = await GuestAsync(http);
+        var subject = await SubjectOfAsync(http, guest);
+        // The provider answered an address outside the domains its tenant has verified.
+        ProvisionedSchemes.Outside[partition] = true;
+
+        var first = await SignInWithAsync(http, provider, name, key);
+        var account = (await HolderOfAsync(app, name, key))!;
+        await StillTheGuestAsync(app, http, guest, subject);
+        // Into that account now, its provisioning still refused.
+        var again = await SignInWithAsync(http, provider, name, key);
+        await StillTheGuestAsync(app, http, guest, subject);
+        ProvisionedSchemes.Outside.TryRemove(partition, out _);
+        await OwnerAsync(db, $"update identity.levee_provisionings set attached_at = now() - interval '10 minutes' where subject = '{account}'");
+        await SweepAsync(app);
+        await StillTheGuestAsync(app, http, guest, subject);
+        var merged = await SignInWithAsync(http, provider, name, key);
+
+        Assert.Contains(LoginModel.Unadmitted, first.Page, StringComparison.Ordinal);
+        Assert.Contains(LoginModel.Unadmitted, again.Page, StringComparison.Ordinal);
+        Assert.NotEqual(subject, account);
+        Assert.Equal(1, Effects(partition, account));
+        Assert.Equal(0, Effects(partition, subject));
+        Assert.Equal("/", merged.Location);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
+        Assert.Equal((true, false), await RecordAsync(db, account, name));
+    }
+
+    [Fact]
+    public async Task A_password_sign_in_a_client_refuses_keeps_the_guest_it_carried()
+    {
+        var db = await DatabaseAsync();
+        await MembersWebAsync(db);
+        await using var app = await HostAsync(db, m =>
+        {
+            Guests(m.Passwords());
+            Decided(m);
+        });
+        var (email, password) = ($"ada.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
+        var account = await UserAsync(app, email, password);
+        await ConfirmedAsync(app, account, email);
+        using var http = Client(app);
+        var guest = await GuestAsync(http);
+        var subject = await SubjectOfAsync(http, guest);
+
+        using var refused = await PostAsync(http, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("members")));
+        await StillTheGuestAsync(app, http, guest, subject);
+        using var admitted = await PostAsync(http, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("web")));
+
+        Assert.Contains(LoginModel.Unadmitted, await TextAsync(refused), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Redirect, admitted.StatusCode);
+        Assert.Equal(1, Outbox.Promotions[$"{subject}->{account}"]);
+    }
+
+    [Theory]
+    [InlineData("/\t/evil.example")]
+    [InlineData("/\u0001x")]
+    [InlineData("/\n/evil.example")]
+    [InlineData("~/path")]
+    [InlineData("//evil.example")]
+    [InlineData("/\\evil.example")]
+    public async Task The_external_login_pages_send_a_return_address_the_browser_reads_as_elsewhere_home(string returnUrl)
+    {
+        var db = await DatabaseAsync();
+        await using var app = await HostAsync(db, m => Codes(m.ExternalLogins()), services: TestProviderAdded);
+        using var http = Client(app);
+
+        using var confirm = await http.GetAsync("Identity/Account/ExternalLogin?handler=Confirm&returnUrl=" + Uri.EscapeDataString(returnUrl), Ct);
+        using var confirmed = await PostAsync(http, "Identity/Account/ExternalLogin", "Confirm", ("ReturnUrl", returnUrl));
+        using var declined = await PostAsync(http, "Identity/Account/ExternalLogin", "Decline", ("ReturnUrl", returnUrl));
+
+        Assert.All([confirm, confirmed, declined], r => Assert.Equal((HttpStatusCode.Redirect, "/"), (r.StatusCode, r.Headers.Location?.ToString())));
+    }
+
+    [Theory]
+    [InlineData("/", "/")]
+    [InlineData("/a/b?c=d#e", "/a/b?c=d#e")]
+    [InlineData("/\t/evil.example", "/")]
+    [InlineData("/x\u007F", "/")]
+    [InlineData("/x\u0085", "/")]
+    [InlineData("/\r\n", "/")]
+    [InlineData("//evil.example", "/")]
+    [InlineData("/\\evil.example", "/")]
+    [InlineData("~/path", "/")]
+    [InlineData("https://evil.example/", "/")]
+    [InlineData("", "/")]
+    [InlineData(null, "/")]
+    public void A_return_address_is_root_relative_and_one_ASP_NET_takes_as_local(string? returnUrl, string local)
+    {
+        var kept = Levee.Identity.Addresses.Local(returnUrl);
+
+        Assert.Equal(local, kept);
+        Assert.True(new Microsoft.AspNetCore.Mvc.Routing.UrlHelper(new Microsoft.AspNetCore.Mvc.ActionContext(new DefaultHttpContext(), new(), new())).IsLocalUrl(kept));
+    }
+
+    [Theory]
+    [InlineData("/connect/authorize?client_id=web&response_type=code", "web")]
+    [InlineData("/Identity/Account/Passkeys?add=1&returnUrl=%2Fconnect%2Fauthorize%3Fclient_id%3Dmembers", "members")]
+    [InlineData("/Identity/Account/ExternalLogin?handler=Confirm&returnUrl=%2FIdentity%2FAccount%2FPasskeys%3Fadd%3D1%26returnUrl%3D%252Fconnect%252Fauthorize%253Fclient_id%253Dweb", "web")]
+    [InlineData("/connect/authorize?response_type=code", "")]
+    [InlineData("/connect/authorize?client_id=web&client_id=admin", "")]
+    [InlineData("/some-page?returnUrl=%2Fconnect%2Fauthorize%3Fclient_id%3Dweb", null)]
+    [InlineData("/", null)]
+    public void A_sign_ins_client_is_its_authorization_requests_through_the_providers_own_pages(string returnUrl, string? client) =>
+        Assert.Equal(client, SignInDecisions.ClientOf(PathString.Empty, returnUrl));
+}

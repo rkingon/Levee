@@ -57,8 +57,14 @@ internal enum SignedIn
     /// </summary>
     Unprovisioned,
 
-    /// <summary>The app's provisioning refused the login's sign-in (an address outside its tenant's domains): no one was signed in.</summary>
+    /// <summary>
+    /// The app's provisioning refused the login's sign-in (an address outside its tenant's domains), or its decision refused
+    /// the person the client the sign-in is for: no one was signed in, and a guest on the browser is still that guest.
+    /// </summary>
     Unadmitted,
+
+    /// <summary>Whether the app admits the person to the client couldn't be decided just now: no one was signed in, the guest kept.</summary>
+    Undecided,
 
     /// <summary>
     /// Unpromoted, and never will be by this attempt: another's decided the guest, or it's gone. What this attempt attached is
@@ -74,7 +80,7 @@ internal enum SignedIn
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -133,11 +139,13 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// Signs <paramref name="user"/> in, proved by <paramref name="method"/>; a <paramref name="guest"/> on this browser that
-    /// isn't them is merged into them first: its work moved by the app's operation, its account removed, its tokens revoked.
-    /// <paramref name="existing"/> says the branch proved an account that was there before: only that sign-in, of an established
-    /// person, takes a login this browser chose to link (<see cref="PendingLogin"/>); any other ends it.
+    /// isn't them is merged into them, its work moved by the app's operation, its account removed, its tokens revoked: last,
+    /// once nothing else can refuse the sign-in, so a refused one leaves the guest as it was. <paramref name="returnUrl"/> is
+    /// where the sign-in goes on to, which names the client the app is asked about. <paramref name="existing"/> says the
+    /// branch proved an account that was there before: only that sign-in, of an established person, takes a login this
+    /// browser chose to link (<see cref="PendingLogin"/>); any other ends it.
     /// </summary>
-    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, CancellationToken ct,
+    public async Task<SignedIn> SignInAsync(HttpContext http, IdentityUser user, IdentityUser? guest, string method, string proof, string returnUrl, CancellationToken ct,
         bool existing = false, string? login = null, UserLoginInfo? provisions = null)
     {
         if (users.SupportsUserLockout && await users.IsLockedOutAsync(user))
@@ -148,18 +156,33 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return SignedIn.NotAllowed;
         }
+        if (provisions is not null && await provisionings.SendAsync(user.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
+        {
+            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
+        }
+        var session = Guid.NewGuid().ToString("N");
         if (guest is not null && guest.Id != user.Id)
         {
+            // Another browser's guest is no one's account to sign into, nor to move this one's work to.
+            if (await guests.FindAsync(user.Id, ct) is { Live: true })
+            {
+                return SignedIn.NotAllowed;
+            }
+            // Asked as the client will ask, before the work moves: once it's the person's, a client refusing them would leave
+            // it where this browser can't reach it.
+            switch (await decisions.AdmitsAsync(http, returnUrl, new SignInAttempt(user.Id, "", method, SignInEvidence.Read(login)) { Session = session }, ct))
+            {
+                case Admission.Refused:
+                    return SignedIn.Unadmitted;
+                case Admission.Unanswered:
+                    return SignedIn.Undecided;
+            }
             if (await guests.DecideAsync(guest.Id, user.Id, proof, ct) is not { } decided || !await FinishAsync(decided, guest, ct))
             {
                 return SignedIn.Unpromoted;
             }
         }
-        if (provisions is not null && await provisionings.SendAsync(user.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
-        {
-            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
-        }
-        var signedIn = await CookieAsync(http, user, method, login: login);
+        var signedIn = await CookieAsync(http, user, method, login: login, session: session);
         if (existing && PendingLogin.Read(http) is { Subject: null } pending && await EstablishedAsync(user, ct))
         {
             if ((pending with { Subject = user.Id, SignIn = signedIn }).Keep(http))
@@ -191,8 +214,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// verified it. A credential (a passkey, a login, a password) is the caller's to attach before; an address is confirmed
     /// after the app's operation commits, under the reservation the decision holds.
     /// </summary>
-    public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct, string? keeps = null,
-        string? login = null, UserLoginInfo? provisions = null)
+    public async Task<SignedIn> PromoteAsync(HttpContext http, IdentityUser guest, string method, string proof, CancellationToken ct, string? keeps = null)
     {
         PendingLogin.End(http);
         if (await guests.DecideAsync(guest.Id, guest.Id, proof, ct, keeps) is not { } decided)
@@ -214,14 +236,49 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return SignedIn.Unpromoted;
         }
-        // After the promotion: a guest's credential is its own only once no other attempt can take it.
-        if (provisions is not null && await provisionings.SendAsync(guest.Id, provisions.LoginProvider, provisions.ProviderKey, ct) is not ProvisionSent.Done and var unsent)
-        {
-            return unsent == ProvisionSent.Refused ? SignedIn.Unadmitted : SignedIn.Unprovisioned;
-        }
         var promoted = await users.FindByIdAsync(guest.Id) ?? guest;
-        await CookieAsync(http, promoted, method, login: login);
+        await CookieAsync(http, promoted, method);
         return SignedIn.Yes;
+    }
+
+    /// <summary>
+    /// The account <paramref name="login"/> signs into: <paramref name="holder"/>, or, where that's a live guest (an earlier
+    /// release's in-place promotion that stopped short), a new account of the login's own, which the login moves to with its
+    /// provisioning as it was recorded, the guest's stamp unmoved so its sessions and its work go on. Null while that guest's
+    /// promotion is decided and not finished.
+    /// </summary>
+    public async Task<IdentityUser?> OwnAsync(IdentityUser holder, UserLoginInfo login, CancellationToken ct)
+    {
+        if (await guests.FindAsync(holder.Id, ct) is not { Live: true })
+        {
+            return holder;
+        }
+        if (await CreateAsync() is not { } own)
+        {
+            return null;
+        }
+        await using (var transaction = await db.Database.BeginTransactionAsync(ct))
+        {
+            // Locked as it's read, so no promotion decides the guest, taking the login with it, while the login moves.
+            var undecided = await db.Database.SqlQuery<bool>($"""
+                select member is null as "Value" from identity.levee_guests where subject = {holder.Id} and promoted_at is null and deleted_at is null for update
+                """).ToListAsync(ct);
+            // Moved as rows: Identity's removal would move the guest's stamp, ending its sessions.
+            if (undecided is [true] && await db.Database.ExecuteSqlAsync($"""
+                update identity."AspNetUserLogins" set "UserId" = {own.Id}
+                where "UserId" = {holder.Id} and "LoginProvider" = {login.LoginProvider} and "ProviderKey" = {login.ProviderKey}
+                """, ct) == 1)
+            {
+                await db.Database.ExecuteSqlAsync($"""
+                    update identity.levee_provisionings set subject = {own.Id}
+                    where subject = {holder.Id} and provider = {login.LoginProvider} and provider_key = {login.ProviderKey} and done_at is null
+                    """, ct);
+                await transaction.CommitAsync(ct);
+                return own;
+            }
+        }
+        await users.DeleteAsync(own);
+        return null;
     }
 
     /// <summary>A new account of nothing yet (a login attaches to it); null when Identity refused it.</summary>

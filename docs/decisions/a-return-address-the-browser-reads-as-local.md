@@ -1,11 +1,16 @@
 ---
-status: open
+status: built
 release: next
 from: an audit
 ---
 
 # A return address judged local as the browser reads it
 
-Open, slotted into [0.15.0](../roadmap.md#0150): sign-in's own check of a return address (`Addresses.Local`) accepts one ASP.NET's `IsLocalUrl` refuses, such as `/` then a tab, so the external-login confirmation page answers 500 where it redirects. Sign-in returns the person to a valid root-relative path, or home.
+Built: sign-in's check of a return address (`Addresses.Local`) keeps one only where ASP.NET's `IsLocalUrl` would, and
+only root-relative: `/`, not then `/` or `\`, no control character anywhere, and never `~/`. Any other is home, `/`, so a
+page that goes on to it (the external login's confirmation, its decline, a code's sign-in) redirects and never answers
+500, a return address a cookie kept from an earlier release included.
 
-**Why:** a return address is the caller's input; one that isn't local is refused quietly, never a 500.
+**Why:** a return address is the caller's input; one that isn't local is refused quietly, never a 500. A browser drops a
+tab or a newline from a URL, so `/`, a tab, `/` is another host; and `~/` is the app's root to ASP.NET alone, never to the
+browser a link is written for.
