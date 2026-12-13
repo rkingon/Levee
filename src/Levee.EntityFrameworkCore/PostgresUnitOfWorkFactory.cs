@@ -259,8 +259,12 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             select distinct c.oid::int8 as "Oid", c.oid::regclass::text as "Name" from reached
             join pg_catalog.pg_class c on c.oid = reached.oid
             where c.relkind in ('r', 'p') and not (c.oid = any (select r from unnest({2}) t, pg_catalog.to_regclass(t) r where r is not null))
-              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_parent_read'))
-            """, names, theirs, LeveeSchema.OwnPoliced(Schema))).ToListAsync(ct);
+              and exists (select 1 from pg_catalog.pg_policy p where p.polrelid = c.oid and p.polname in ('levee_scope', 'levee_partition_read', 'levee_parent_read')
+                -- Another installation's, reading its own schema's functions, is its own role's to hold, as Levee's grants leave it.
+                and not exists (select 1 from pg_catalog.pg_depend d join pg_catalog.pg_proc f on f.oid = d.refobjid
+                  where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass
+                    and f.proname in ('levee_scope', 'levee_parent', 'levee_platform') and f.pronamespace <> pg_catalog.to_regnamespace({3})))
+            """, names, theirs, LeveeSchema.OwnPoliced(Schema), Schema)).ToListAsync(ct);
         var problems = new List<string>();
         foreach (var relation in keyed.OrderBy(r => r.Name, StringComparer.Ordinal))
         {
