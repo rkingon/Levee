@@ -107,3 +107,24 @@ public sealed record ConfigureSignOn(string Tenant, Guid Provider, string Issuer
 
 public sealed record SignOnConfigured(string Scheme);
 // end-snippet
+
+// A tenant's owner claims a domain for its provider: the answer is the proof to publish at the domain, as a TXT record.
+[Operation("sign_on.claim_domain", "owner", Summary = "Claims an email domain for the tenant's provider: the proof to publish in its DNS.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.domain_claimed", "sign_on.domain_invalid", "sign_on.provider_missing"])]
+public sealed record ClaimSignOnDomain(string Tenant, Guid Provider, string Domain) : IOperation<SignOnDomainClaim>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+
+public sealed record SignOnDomainClaim(string Domain, string Proof, bool Verified);
+
+// begin-snippet: sign-on-domain-verify
+// Verifies the tenant's claim by the proof published at the domain: its addresses then sign in by the tenant's provider. One
+// tenant verifies a domain; another's claim on it is refused, taken.
+[Operation("sign_on.verify_domain", "owner", Summary = "Verifies a domain the tenant claimed, by the proof published in its DNS.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.domain_unclaimed", "sign_on.domain_unproven", "sign_on.domain_taken"])]
+public sealed record VerifySignOnDomain(string Tenant, string Domain) : IOperation<SignOnDomainClaim>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+// end-snippet

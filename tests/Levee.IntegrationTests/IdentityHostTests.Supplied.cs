@@ -681,6 +681,8 @@ public sealed partial class IdentityHostTests
         using var kept = await PostAsync(http, "Identity/Account/Logins", "Remove", ("Provider", "Test"), ("Key", key));
 
         Assert.Contains("the only way you have to sign in", await kept.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Contains("Other <span>(not offered here now, so it doesn't sign you in)</span>",
+            string.Join(' ', (await kept.Content.ReadAsStringAsync(Ct)).Split((char[])[' ', '\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)), StringComparison.Ordinal);
         Assert.Equal(account, await HolderOfAsync(app, key));
     }
 }

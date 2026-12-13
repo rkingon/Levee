@@ -11,10 +11,18 @@
 {
     <h2>Yours</h2>
     <ul>
-        @foreach (var login in Model.Logins)
+        @foreach (var (login, standing) in Model.Logins)
         {
             <li>
                 @(login.ProviderDisplayName ?? login.LoginProvider)
+                @if (standing == LoginStanding.Unadmitted)
+                {
+                    <span>(waiting to be admitted here: it doesn't sign you in yet)</span>
+                }
+                else if (standing == LoginStanding.Unoffered)
+                {
+                    <span>(not offered here now, so it doesn't sign you in)</span>
+                }
                 <form method="post" asp-page-handler="Remove">
                     <input type="hidden" name="Provider" value="@login.LoginProvider" />
                     <input type="hidden" name="Key" value="@login.ProviderKey" />

@@ -334,7 +334,9 @@ waits in a short-lived cookie of that browser, bound to the account and the sign
 that confirmation: on a shared browser whoever signs in next is asked, and their no, any other sign-in, or signing out ends
 it. Signed in within the last ten minutes, a person adds a login on the Logins page, the provider's answer bound to their
 account, and removes one there or a passkey on the Passkeys page, never the last way in that still works (a method still
-declared, a scheme still added, a login whose provisioning has committed). A guest manages neither: its credentials come
+declared, a scheme still added, a login whose provisioning has committed). Beside a login that isn't a way in now, the
+Logins page says why: its provider isn't offered here now, or it's waiting to be admitted here
+([A first sign-in the app provisions](#a-first-sign-in-the-app-provisions)). A guest manages neither: its credentials come
 from verifying.
 
 ## External logins the app supplies
@@ -611,8 +613,10 @@ migrationBuilder.HoldAggregates<AppDbContext>();
 ```
 <!-- end-snippet -->
 
-The tenant's owner configures it, in the tenant's scope, and enters the secret there; the answer is the scheme's name, which
-the tenant registers its redirect URI under:
+The tenant's first owner is the person who founded it, signed in before any provider of its own was: their founding write
+declares `Joins = Join.Found` ([A tenant founded by a person](security.md#a-tenant-founded-by-a-person)). An owner
+configures the provider, in the tenant's scope, and enters the secret there; the answer is the scheme's name, which the tenant
+registers its redirect URI under:
 
 <!-- snippet: tenant-sign-on-configure -->
 ```csharp
@@ -732,6 +736,103 @@ internal sealed class RouteSignInAddressHandler(ISignOnProviders providers) : IO
 ```
 <!-- end-snippet -->
 
+The route reads one tenant's provider for a domain, so one tenant verifies it. A tenant's claims on its domains are its
+own rows, isolated as the rest of it is, so a tenant's write can't see another's verified claim to look before it writes:
+the database holds it, a unique index on the domain over verified claims alone, across every tenant's rows. Many tenants
+may claim a domain (each with a proof of its own to publish in the domain's DNS); the first to verify holds it. The index
+compares the domain as it's kept, so every read and write takes it in one form (its ASCII form, lower case, no trailing
+dot), or one domain would be two keys:
+
+<!-- snippet: sign-on-domain-mapping -->
+```csharp
+// One verified claim per domain, across every tenant: the database's unique index holds it, since no tenant's write can
+// see another's rows to look first. Claims stay one per tenant and domain, verified or not.
+public static void MapSignOnDomains(this ModelBuilder modelBuilder) =>
+    modelBuilder.Entity<SignOnDomain>(e =>
+    {
+        e.ToTable(DomainsTable);
+        e.HasKey(d => d.Id);
+        e.HasIndex(d => new { d.Tenant, d.Name }).IsUnique();
+        e.HasIndex(d => d.Name).IsUnique().HasFilter("\"Verified\"").HasDatabaseName(OneVerified);
+    });
+```
+<!-- end-snippet -->
+
+Verifying is the owner's write, and declares the refusal a client branches on:
+
+<!-- snippet: sign-on-domain-verify -->
+```csharp
+// Verifies the tenant's claim by the proof published at the domain: its addresses then sign in by the tenant's provider. One
+// tenant verifies a domain; another's claim on it is refused, taken.
+[Operation("sign_on.verify_domain", "owner", Summary = "Verifies a domain the tenant claimed, by the proof published in its DNS.", Effects = Effects.Write,
+    Idempotency = Idempotency.Idempotent, Errors = ["sign_on.domain_unclaimed", "sign_on.domain_unproven", "sign_on.domain_taken"])]
+public sealed record VerifySignOnDomain(string Tenant, string Domain) : IOperation<SignOnDomainClaim>, IScopedOperation
+{
+    string IScopedOperation.ScopeKey => Tenant;
+}
+```
+<!-- end-snippet -->
+
+<!-- snippet: sign-on-domain-verify-handler -->
+```csharp
+internal sealed class VerifySignOnDomainHandler(ISignOnDomains domains, IDomainProofs proofs) : IOperationHandler<VerifySignOnDomain, SignOnDomainClaim>
+{
+    public async Task<Result<SignOnDomainClaim>> HandleAsync(VerifySignOnDomain operation, OperationContext context, CancellationToken ct)
+    {
+        if (SignOnDomain.Canonical(operation.Domain) is not { } name || await domains.FindAsync(name, ct) is not { } claim)
+        {
+            return Error.NotFound("sign_on.domain_unclaimed", "Claim the domain first.");
+        }
+        if (!claim.Verified)
+        {
+            if (!await proofs.PublishedAsync(name, claim.Proof, ct))
+            {
+                return Error.Validation("sign_on.domain_unproven", "The domain's DNS doesn't publish the claim's proof yet.");
+            }
+            claim.Verify();
+            // Another tenant's verified claim is a row this tenant can't read, so the index answers, as the claim is written.
+            if (!await domains.KeepVerifiedAsync(ct))
+            {
+                return Error.Conflict("sign_on.domain_taken", "That domain is already verified.");
+            }
+        }
+        return SignOnDomains.View(claim);
+    }
+}
+```
+<!-- end-snippet -->
+
+The index refuses another tenant's verified claim as the row is written. Left to the commit's save, that's `conflict`,
+Levee's answer for any unique key taken, which a client can't tell from another. So the repository writes the
+verification at once, through `IFlush`, and answers whether that index refused it, and the handler answers its declared
+`sign_on.domain_taken`. A save that failed fails the operation, whatever the handler does next, so nothing it wrote
+commits:
+
+<!-- snippet: sign-on-domain-verified -->
+```csharp
+internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDomains
+{
+    public void Add(SignOnDomain domain) => db.Set<SignOnDomain>().Add(domain);
+
+    public Task<SignOnDomain?> FindAsync(string name, CancellationToken ct) => db.Set<SignOnDomain>().SingleOrDefaultAsync(d => d.Name == name, ct);
+
+    // Written now, so the index judges it here: refused, the operation fails, and nothing it wrote commits.
+    public async Task<bool> KeepVerifiedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await flush.FlushAsync(ct);
+            return true;
+        }
+        catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: SignOnModel.OneVerified })
+        {
+            return false;
+        }
+    }
+}
+```
+<!-- end-snippet -->
+
 - **None:** the address signs in as any other, and Login keeps every declared method: codes, passkeys, passwords, a
   client's hint, a guest's and a linking login's messages.
 - **A scheme:** no code is issued; the person is sent to that provider, back to the ExternalLogin page as its own button
@@ -838,7 +939,10 @@ the partition it says and it's provisioned in no other, so one tenant's trust ne
 of no partition has its trust read name the scheme alone, judged against the partition before and after it.
 
 A login whose provisioning hasn't committed isn't a way in until it does, so taking off another credential counts it as
-none ([An external login added to an account](#an-external-login-added-to-an-account)).
+none ([An external login added to an account](#an-external-login-added-to-an-account)). The person sees it: adding the
+login, on the Logins page or by confirming it on their account, says it was added and isn't admitted here, or that it
+couldn't be finished just now, rather than going on as if it worked; and the Logins page lists it as waiting to be admitted
+here, so it doesn't sign them in yet, until a sign-in with it, or the sweep, commits its provisioning.
 
 Only a supplied scheme is provisioned: one added at start is bound to no partition. A partition holding `:` names a scope
 within one, and `ProvisionedIn` throws; a scheme answered provisioned where no `Provisions` is declared resolves to nothing,

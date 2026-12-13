@@ -363,6 +363,45 @@ namespace Examples.Adapters.Migrations
                     b.ToTable("sent_messages", (string)null);
                 });
 
+            modelBuilder.Entity("Examples.Domain.SignOnDomain", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("Provider")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Tenant")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Verified")
+                        .HasColumnType("boolean");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("sign_on_domains_one_verified")
+                        .HasFilter("\"Verified\"");
+
+                    b.HasIndex("Tenant", "Name")
+                        .IsUnique();
+
+                    b.ToTable("sign_on_domains", (string)null);
+                });
+
             modelBuilder.Entity("Examples.Domain.Subscription", b =>
                 {
                     b.Property<Guid>("Id")
