@@ -18,7 +18,7 @@ no id under; a Host whose leads differ from the database's doesn't start, nor on
 registers third parties' clients (`DynamicRegistration()`) with no lead for them, and issuing a kind with none is refused
 at the call. `levee new` declares the app's leads from its name, once, `<App>Credentials.Leads` in its Contracts: the
 composition passes it, the Tool writes it after its migrations on every run, and the pipeline fixture writes it as the
-Tool does, so moving a lead is an edit of that declaration alone. An app whose owner runs only migrations writes them in
+Tool does, so moving a lead is an edit of that declaration alone. An app whose migrations write them instead writes them in
 a migration per change, as literals. A client's tokens name it by whether the owner adopted it, read from its row, never by
 its id's spelling, so no change of the leads moves a subject. A key keeps the lead it was issued under on its row and is
 read under that lead alone, so its public id and secret under another lead the app lists are no key. The owner's write

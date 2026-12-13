@@ -158,8 +158,8 @@ installer wrote on the app's tables to the key compared exactly ([Postgres](post
 under Levee's name written by hand, or changed since, is named at start, and the installer again in a migration takes its
 place; one keyed by a column of no key's type (a `numeric`) is named with the migration that moves the column first:
 Levee's policy dropped if it's there, the column moved to `bigint` where every owner is a whole number in its range (else
-`text`, one spelling per owner), then the installer, and for a parent's rows its mapping's column and `EnableScopeParents`
-with it. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
+`text`, one spelling per owner), then the installer; for a parent's rows, its mapping's column and every table that reads
+it move before any installer runs, and `EnableScopeParents` follows once. That installer, and a mapping's, come out of the migration that made the column (LEVEE189 names the call), so a
 new database replaying every migration (a pipeline test's, a new developer's) installs nothing on the old type before
 the later one moves it; the upgraded database ran them long ago and is unchanged by the edit. A key
 is compared as its column spells it, so a Guid sent upper case or in braces, or an integer as `01`, reaches none of its
@@ -176,7 +176,7 @@ from the moment the Tool commits. In order:
    processes stay stopped: fix and run it again. 0.14 issued registered clients under `lvs_` and API keys under `lvk_`,
    which the upgrade lists nowhere: the leads keep each retired behind the app's own,
    `RegisteredClients = new("acme_", "lvs_")` and `ApiKeys = new("acmek_", "lvk_")`, in the app's one declaration,
-   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the owner runs only migrations, a migration of
+   `o.CredentialLeads(...)`, which the Tool writes after migrating (where the app's migrations write them instead, a migration of
    their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.

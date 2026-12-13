@@ -2569,9 +2569,9 @@ doesn't start where its leads differ from what's written there.
 Contracts project, since a Host that composes itself reads nothing of an Adapter's. The composition passes it, the Tool
 writes it after its migrations on every run, `LeveeSchema.CredentialLeads(AcmeCredentials.Leads)`, and the pipeline
 fixture writes it as the Tool does. Nothing else holds the leads: a second copy, in the Tool or a test, puts back what it
-says on every run, and the Host doesn't start. An app whose owner runs only its migrations (no Tool) writes them in a
-migration of their own instead, each lead written there as it is, never read from the composition: a migration is what
-the database was at its time, and a later change of the leads is a migration of its own:
+says on every run, and the Host doesn't start. An app may have its migrations write them instead, its Tool none (these
+docs' examples do): a migration of their own, each lead written there as it is, never read from the composition, since a
+migration is what the database was at its time, and a later change of the leads is a migration of its own:
 
 <!-- snippet: credential-leads-migration -->
 ```csharp
@@ -2600,7 +2600,7 @@ writes the leads: then it goes, so a migration missing fails the pipeline tests 
 - **A lead:** 3 to 16 of `a-z`, `0-9` and `_`, a letter first and `_` last; none another kind's, nor the start of
   another's, retired ones included.
 - **Moving off one:** the new lead issued, the old one retired, `new("acmenext_", "acme_")`, in the one declaration: one
-  deploy, whose Tool writes it before the Hosts roll (where the owner runs only migrations, the same leads in a migration
+  deploy, whose Tool writes it before the Hosts roll (where the app's migrations write them, the same leads in a migration
   of its own too). A Host still on the leads before isn't restarted while the deploy rolls (it doesn't start), and reads
   nothing under the new lead until it's replaced. A lead a client was made under stays retired for good:
   the owner's write refuses to drop it, the client revoked or not, so its id is never read as another's. A key is read

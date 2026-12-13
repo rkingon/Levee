@@ -37,7 +37,7 @@ public sealed class CredentialLead
 /// the owner (<c>LeveeSchema.CredentialLeads</c>): a Host whose leads differ doesn't start. A kind the app doesn't use stays unset.
 /// </summary>
 [Brief("A credential the app hands out (an API key, a client's id and secret), written with the app's own prefix",
-    Shape = "Declared once, in Contracts as levee new writes it: public static class <YourApp>Credentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"<yourapp>_\"), ThirdPartyClients = new(\"<yourapp>c_\"), ApiKeys = new(\"<yourapp>k_\") }; }. The app composes with it, o.CredentialLeads(<YourApp>Credentials.Leads); the Tool writes it after migrating, every run, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), and the pipeline fixture the same (an app whose owner runs migrations alone writes the leads as literals in a migration per change). Moving off a lead is an edit there: new(\"<new>_\", \"<old>_\"), the old one retired.",
+    Shape = "Declared once, in Contracts as levee new writes it: public static class <YourApp>Credentials { public static CredentialLeads Leads { get; } = new CredentialLeads { RegisteredClients = new(\"<yourapp>_\"), ThirdPartyClients = new(\"<yourapp>c_\"), ApiKeys = new(\"<yourapp>k_\") }; }. The app composes with it, o.CredentialLeads(<YourApp>Credentials.Leads); the Tool writes it after migrating, every run, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), and the pipeline fixture the same (an app whose migrations write the leads instead writes them as literals in a migration per change). Moving off a lead is an edit there: new(\"<new>_\", \"<old>_\"), the old one retired.",
     Index = "`<YourApp>Credentials.Leads`, declared once: `o.CredentialLeads(...)`, and the Tool's `LeveeSchema.CredentialLeads(...)`",
     Doc = "docs/sign-in.md#Your credentials' prefix")]
 public sealed partial class CredentialLeads
@@ -188,7 +188,7 @@ internal static class CredentialLeadChecks
 
     /// <summary>Who writes the leads into the database, as each Fix that names them says it.</summary>
     internal const string OwnerWrites = "the owner writes the same after migrating: its Tool, every run, from that one declaration, "
-        + "LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the owner's work is migrations alone, a migration of their own, "
+        + "LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, "
         + "migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is";
 
     public static readonly StartupCheck UndeclaredAtStart = new(Area,

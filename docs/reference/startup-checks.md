@@ -638,7 +638,7 @@ The quota … is declared differently by the operations that share it (…), so 
 ### Credential leads differ
 
 ```text wrap
-The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; else in a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, declare them where it composes: o.CredentialLeads(…).
+The Host declares the credential leads …, and …'s database lists …, so a client a write registers, a credential the Host reads or one the owner adopts would be judged by leads the other doesn't hold. Fix: as the schema's owner, write the Host's after migrating: where the Tool writes them, from the one declaration the Host composes with (<YourApp>Credentials.Leads), never a copy of its own, which puts back what it says on every run; or, where the app's migrations write them, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is; or, where the database's are the app's, make them its one declaration: public static CredentialLeads Leads { get; } = …, which the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads).
 ```
 
 ### Credential leads not installed
@@ -650,7 +650,7 @@ The Host declares the credential leads …, and …'s database lists …, so a c
 ### Credential leads unlisted
 
 ```text wrap
-…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, retired behind the app's own, in the one declaration the app composes with, o.CredentialLeads(…), and as the schema's owner write the same after migrating: the Tool, from that declaration, or a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is.
+…'s database holds credentials made under leads it doesn't list (…), as an upgrade from 0.14.0 leaves its lvs_ clients and lvk_ keys: a key under one isn't read, a client under one isn't held to the app's leads, and the owner's next write of them is refused. Fix: keep each listed, retired behind the app's own, in the one declaration the app composes with (o.CredentialLeads(<YourApp>Credentials.Leads)), public static CredentialLeads Leads { get; } = …, and as the schema's owner write the same after migrating: the Tool, from that declaration, or, where the app's migrations write the leads, a migration of its own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(…, "…")), each lead written there as it is.
 ```
 
 ### Declared isolation missing
@@ -1074,7 +1074,7 @@ AddLeveeIdentity declares a password's second factor and no code to send for it.
 ### Undeclared at start
 
 ```text wrap
-The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the owner's work is migrations alone, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
+The Host …, and the app declares no lead for those credentials (…), so none it hands out or reads carries the app's prefix. Fix: declare the app's leads once, in a property the app composes with, o.CredentialLeads(<YourApp>Credentials.Leads), public static CredentialLeads Leads { get; } = new CredentialLeads { … = new("<your-lead>_") }; and the owner writes the same after migrating: its Tool, every run, from that one declaration, LeveeSchema.CredentialLeads(<YourApp>Credentials.Leads), or, where the app's migrations write the leads instead, a migration of their own, migrationBuilder.Sql(LeveeSchema.CredentialLeads(...)), each lead written there as it is.
 ```
 
 ### Undescribed word

@@ -77,7 +77,9 @@ internal static class ComposedLeads
                 {
                     space = declaredSpace.Name;
                 }
-                else if (composes && tokens[i] is (Token.Name, "using") && depth == 0 && Dotted(tokens, i + 1) is { } usingSpace && usingSpace.End < tokens.Count)
+                // A namespace block's imports and aliases are its file's, as near enough: an alias anywhere makes its name one dev
+                // doesn't follow.
+                else if (composes && tokens[i] is (Token.Name, "using") && Dotted(tokens, i + 1) is { } usingSpace && usingSpace.End < tokens.Count)
                 {
                     // An import under #if may never be compiled: what it would bring is left unread, so nothing is read through it.
                     if (tokens[usingSpace.End].Text == "=")

@@ -185,7 +185,7 @@ dotnet levee db grants app_role [--jobs-role jobs_role]   # what the runtime rol
 - **Upgrading.** An installation from an earlier release runs `migrationBuilder.UpgradeLeveeSchema()`
   (`LeveeSchema.Upgrade(schema)`), safe to run again, then Levee's grants once more. The app's credential leads, which
   the upgrade leaves as the owner wrote them, are written after it from the app's one declaration: by the Tool, or, where
-  the owner runs only migrations, a migration of their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`
+  the app's migrations write them instead, a migration of their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`
   ([its prefix](sign-in.md#your-credentials-prefix)); a client or a key made under a lead the database doesn't list
   (0.14.0's `lvs_` and `lvk_`, after its upgrade) starts no Host until that write keeps it. The upgrade names Oxbow's job table (`public.oxbow_job`) for processes' keys where it's
   there; one configured otherwise (another schema or prefix) is named by `LeveeSchema.ProcessJobTable(jobs)`. Until an

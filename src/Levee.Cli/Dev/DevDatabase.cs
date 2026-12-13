@@ -168,12 +168,37 @@ internal static partial class DevDatabase
                     && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
             // The composition's alone: a test project composing a Host of its own, or a migration's leads, are no part of it; what
             // it names may be declared in a project it references.
-            Leads: ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
+            Leads: composing.Any(p => Referenced([p]).Any(r => CompilesOtherwise(r, root))) ? null : ComposedLeads.Read(composing.Order(StringComparer.Ordinal).Select(p =>
             {
                 var reached = Referenced([p]);
                 return new ComposedLeads.Composer([.. sources.Where(f => f.Project == p).Select(f => f.Text)],
                     [.. sources.Where(f => f.Project != p && reached.Contains(f.Project)).Select(f => f.Text)]);
             })));
+    }
+
+    private static readonly string[] BuildFiles = ["Directory.Build.props", "Directory.Build.targets"];
+
+    /// <summary>
+    /// Whether <paramref name="project"/> compiles anything but the sources under it (a <c>Compile</c> item removed, linked or
+    /// added, or the defaults turned off), in its file or a <c>Directory.Build</c> file above it up to <paramref name="root"/>: dev
+    /// reads its directory, so it reads no leads through such a project rather than the wrong ones.
+    /// </summary>
+    private static bool CompilesOtherwise(string project, string root)
+    {
+        var top = Path.GetFullPath(root);
+        IEnumerable<string> Files()
+        {
+            yield return project;
+            for (var dir = Path.GetDirectoryName(project); dir is not null && dir.StartsWith(top, StringComparison.Ordinal); dir = Path.GetDirectoryName(dir))
+            {
+                foreach (var build in BuildFiles.Select(f => Path.Combine(dir, f)).Where(File.Exists))
+                {
+                    yield return build;
+                }
+            }
+        }
+        return File.Exists(project) && Files().Select(File.ReadAllText)
+            .Any(text => text.Contains("<Compile ", StringComparison.Ordinal) || text.Contains("EnableDefaultCompileItems", StringComparison.Ordinal));
     }
 
     /// <summary>The credential leads the app's composition declares (<see cref="ComposedLeads"/>), or null.</summary>

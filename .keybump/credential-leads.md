@@ -7,7 +7,7 @@ bump: major
   composes with, `o.CredentialLeads(<App>Credentials.Leads)`, `public static CredentialLeads Leads { get; } = new
   CredentialLeads { RegisteredClients = new("<app>_"), ThirdPartyClients = new("<app>c_"), ApiKeys = new("<app>k_") }`, and
   the owner writes the same after `UpgradeLeveeSchema()` and before Levee's grants run again: its Tool, from that
-  declaration, `LeveeSchema.CredentialLeads(<App>Credentials.Leads)`, or, where the owner runs only migrations, a
+  declaration, `LeveeSchema.CredentialLeads(<App>Credentials.Leads)`, or, where the app's migrations write them instead, a
   migration of their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`. A Host whose leads differ from the database's doesn't
   start, nor one that reads API keys (`AddLeveeApiKeys`) or registers clients at `connect/register` with no lead for
   them; `IApiKeys.IssueAsync` and `IRegisteredClients.IssueAsync` with none are refused at the call

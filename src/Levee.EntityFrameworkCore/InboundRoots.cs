@@ -602,9 +602,10 @@ internal static class InboundRootIsolation
         var parent = p.Name == "levee_parent_read";
         return $"{table}.{p.Columns[0]} {p.Types[0]} ({p.Name}): drop policy if exists {p.Name} on {relation}; alter table {relation} alter column {p.Printed[0]} type {to} "
             + $"using {p.Printed[0]}::{to}{where}"
-            + (parent ? ", and the parent mapping's parent column, where one is declared, to the same type" : "") + "; "
+            + (parent ? ", and the parent mapping's parent column, where one is declared, to the same type, with every other table named here that reads it, "
+                + "each policy dropped and each column moved before any installer runs" : "") + "; "
             + (installer is null ? "the installer it was isolated with" : $"migrationBuilder.{installer}(\"{table}\", \"{p.Columns[0]}\"{named})")
-            + (parent ? $", then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\"{named}) again" : "")
+            + (parent ? $", then, once for them all, migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\"{named})" : "")
             + (parent ? ", each call" : ", the call") + " taken out of the migration that made it before";
     }
 

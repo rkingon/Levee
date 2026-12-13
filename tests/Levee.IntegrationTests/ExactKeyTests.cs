@@ -354,8 +354,10 @@ public sealed partial class ExactKeyTests(PostgresFixture postgres) : IClassFixt
 
         Assert.Contains("weighed_members.org numeric (levee_parent_read): drop policy if exists levee_parent_read on weighed_members; alter table weighed_members "
             + "alter column org type bigint using org::bigint where every value is a whole number in its range (else text, one spelling per owner), and the "
-            + "parent mapping's parent column, where one is declared, to the same type; migrationBuilder.EnableScopeParentIsolation(\"weighed_members\", \"org\"), "
-            + "then migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\") again", named, StringComparison.Ordinal);
+            + "parent mapping's parent column, where one is declared, to the same type, with every other table named here that reads it, each policy dropped and "
+            + "each column moved before any installer runs; migrationBuilder.EnableScopeParentIsolation(\"weighed_members\", \"org\"), then, once for them all, "
+            + "migrationBuilder.EnableScopeParents(\"<YourParentsTable>\", \"<YourPartitionColumn>\", \"<YourParentColumn>\"), each call taken out of the migration "
+            + "that made it before", named, StringComparison.Ordinal);
 
         await PostgresFixture.ExecuteOnAsync(db.Owner, $"""
             drop policy levee_parent_read on weighed_members;

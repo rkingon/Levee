@@ -75,7 +75,7 @@ public sealed class LeveeOptions
     /// The leads the credentials the app hands out are written with (an API key's, a registered client's, a third party's client's),
     /// each kind's current lead issued and its retired ones still read, declared once (<c>levee new</c>'s <c>&lt;App&gt;Credentials.Leads</c>).
     /// The database lists the same, which the owner writes after migrating, <c>LeveeSchema.CredentialLeads</c>: its Tool from that
-    /// declaration, or a migration where the owner runs only migrations. A Host whose leads differ doesn't start, nor one that reads
+    /// declaration, or a migration where the app's migrations write them instead. A Host whose leads differ doesn't start, nor one that reads
     /// a kind it declares none for (API keys, clients registered at <c>connect/register</c>); a credential issued with none is
     /// refused at the call.
     /// </summary>

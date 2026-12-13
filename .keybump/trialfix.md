@@ -6,7 +6,8 @@ bump: patch
 - **A 0.14 migration that isolated a `numeric` column moves its installer:** dropping its type argument (LEVEE189) left a
   migration a new database can't replay, its installer refusing the column before the later migration the Host's start
   names moves it. That call comes out of the earlier migration (and a parent mapping's `EnableScopeParents` with it), and
-  the later one makes it after the column moves: Levee's policy dropped if it's there (`drop policy if exists`), the
+  the later one makes it after the column moves (a mapping's column and every table that reads it before any installer,
+  `EnableScopeParents` once): Levee's policy dropped if it's there (`drop policy if exists`), the
   column to `bigint` where every owner is a whole number in its range, else `text`, then the installer
   ([deploying](docs/deploying.md#from-014-to-015)). The upgraded database is unchanged by the edit.
 - **A web's return address that isn't its own is its root, never a 400:** `/_levee/sign-in` (or the app's sign-in path),
@@ -16,7 +17,7 @@ bump: patch
 
 ## Levee
 - **The Fix of a Host with no leads, or issuing a kind with none, names the one declaration and who writes it:** the Tool,
-  from that declaration, or a migration of its own where the owner runs only migrations.
+  from that declaration, or a migration of its own where the app's migrations write them instead.
 
 ## Levee.EntityFrameworkCore
 - **The start's Fix for leads that differ from the database's names the Tool's write**, from the declaration the Host
