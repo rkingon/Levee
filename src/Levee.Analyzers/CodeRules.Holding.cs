@@ -316,69 +316,113 @@ public sealed partial class CodeRules
     /// from one, which MVC binds element by element). A delegate holds only what it hands back: one that takes a principal
     /// (Action&lt;Principal&gt;) is given the caller's, and gives none.
     /// </summary>
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type) => HeldPrincipal(type, new Expanding());
-
-    // Type arguments only shrink; what a delegate returns or a collection holds can be itself (delegate Next Next()) or grow
-    // (Rows<T> : List<Rows<T[]>>), so a definition on the path is expanded again only for another instance of it no larger than
-    // its first there (Func<Func<SystemPrincipal>>, Func<Factory> where Factory returns a Func<SystemPrincipal>): a path holds
-    // finitely many such instances, so it ends.
-    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type, Expanding expanding)
+    private static INamedTypeSymbol? HeldPrincipal(ITypeSymbol type)
     {
-        switch (type)
+        var held = new Held();
+        List<ISymbol> reached;
+        do
         {
-            case INamedTypeSymbol named when Derives(named.OriginalDefinition, "Levee.Principal"):
-                return named;
-            case INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } named:
-                return Expanded(named, expanding, invoke.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType));
-            case INamedTypeSymbol named:
-                return named.TypeArguments.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null)
-                    ?? Expanded(named, expanding, named.AllInterfaces
-                        .Where(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T).Select(i => i.TypeArguments[0]));
-            case IArrayTypeSymbol array:
-                return HeldPrincipal(array.ElementType, expanding);
-            default:
-                return null;
+            held.Pass();
+            reached = held.Reach(type);
         }
+        while (held.Grew);
+        return reached.OfType<INamedTypeSymbol>().FirstOrDefault();
     }
 
-    private static INamedTypeSymbol? Expanded(INamedTypeSymbol named, Expanding expanding, IEnumerable<ITypeSymbol> held)
+    /// <summary>
+    /// What a type hands back: the principal types, and the type parameters whose arguments it hands back. Each definition's is
+    /// read once, as its own type parameters (or a containing type's: <c>Box&lt;T&gt;.Next</c> returns T), and grown pass by pass
+    /// to the least that holds: a signature that hands back itself (delegate Next Next()) or a larger instance of itself
+    /// (delegate Grows&lt;T[]&gt; Grows&lt;T&gt;()) is read as a finite definition, never by building the types it reaches.
+    /// </summary>
+    private sealed class Held
     {
-        var definition = named.OriginalDefinition;
-        var first = !expanding.Bounds.TryGetValue(definition, out var bound);
-        if (!first && Size(named) > bound || !expanding.Instances.Add(named))
+        private readonly Dictionary<INamedTypeSymbol, List<ISymbol>> _definitions = new(SymbolEqualityComparer.Default);
+
+        private readonly HashSet<INamedTypeSymbol> _read = new(SymbolEqualityComparer.Default);
+
+        /// <summary>Whether a definition's estimate grew this pass, so what read it earlier may have missed some.</summary>
+        public bool Grew { get; private set; }
+
+        public void Pass()
         {
-            return null;
+            _read.Clear();
+            Grew = false;
         }
-        if (first)
+
+        public List<ISymbol> Reach(ITypeSymbol type)
         {
-            expanding.Bounds[definition] = Size(named);
-        }
-        try
-        {
-            return held.Select(t => HeldPrincipal(t, expanding)).FirstOrDefault(p => p is not null);
-        }
-        finally
-        {
-            expanding.Instances.Remove(named);
-            if (first)
+            switch (type)
             {
-                expanding.Bounds.Remove(definition);
+                case INamedTypeSymbol named when Derives(named.OriginalDefinition, "Levee.Principal"):
+                    return [named];
+                case ITypeParameterSymbol parameter:
+                    return [parameter];
+                case IArrayTypeSymbol array:
+                    return Reach(array.ElementType);
+                case INamedTypeSymbol named:
+                    var reached = new List<ISymbol>();
+                    if (named.TypeKind != TypeKind.Delegate)
+                    {
+                        foreach (var argument in named.TypeArguments)
+                        {
+                            Add(reached, Reach(argument));
+                        }
+                    }
+                    foreach (var symbol in Definition(named.OriginalDefinition).ToList())
+                    {
+                        Add(reached, symbol is ITypeParameterSymbol parameter ? Argument(named, parameter) is { } argument ? Reach(argument) : [] : [symbol]);
+                    }
+                    return reached;
+                default:
+                    return [];
             }
         }
+
+        private List<ISymbol> Definition(INamedTypeSymbol definition)
+        {
+            if (!_definitions.TryGetValue(definition, out var held))
+            {
+                _definitions[definition] = held = [];
+            }
+            if (!_read.Add(definition))
+            {
+                return held;
+            }
+            var outputs = definition is { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke }
+                ? invoke.Parameters.Where(p => p.RefKind is RefKind.Out or RefKind.Ref).Select(p => p.Type).Prepend(invoke.ReturnType)
+                : definition.AllInterfaces.Where(i => i.OriginalDefinition.SpecialType == SpecialType.System_Collections_Generic_IEnumerable_T).Select(i => i.TypeArguments[0]);
+            foreach (var output in outputs.ToList())
+            {
+                Grew |= Add(held, Reach(output));
+            }
+            return held;
+        }
+
+        private static ITypeSymbol? Argument(INamedTypeSymbol named, ITypeParameterSymbol parameter)
+        {
+            for (var at = named; at is not null; at = at.ContainingType)
+            {
+                if (SymbolEqualityComparer.Default.Equals(at.OriginalDefinition, parameter.ContainingSymbol))
+                {
+                    return at.TypeArguments[parameter.Ordinal];
+                }
+            }
+            return null;
+        }
+
+        private static bool Add(List<ISymbol> to, List<ISymbol> more)
+        {
+            var added = false;
+            foreach (var symbol in more)
+            {
+                if (!to.Contains(symbol, SymbolEqualityComparer.Default))
+                {
+                    to.Add(symbol);
+                    added = true;
+                }
+            }
+            return added;
+        }
     }
-
-    /// <summary>The instances on the path being read, and the size of each definition's first among them.</summary>
-    private sealed class Expanding
-    {
-        public Dictionary<ISymbol, int> Bounds { get; } = new(SymbolEqualityComparer.Default);
-
-        public HashSet<ISymbol> Instances { get; } = new(SymbolEqualityComparer.Default);
-    }
-
-    private static int Size(ITypeSymbol type) => type switch
-    {
-        INamedTypeSymbol named => 1 + named.TypeArguments.Sum(Size) + (named.ContainingType is { } containing ? Size(containing) : 0),
-        IArrayTypeSymbol array => 1 + Size(array.ElementType),
-        _ => 1,
-    };
 }

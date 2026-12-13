@@ -806,7 +806,9 @@ The index refuses another tenant's verified claim as the row is written. Left to
 Levee's answer for any unique key taken, which a client can't tell from another. So the repository writes the
 verification at once, through `IFlush`, and answers whether that index refused it, and the handler answers its declared
 `sign_on.domain_taken`. A save that failed fails the operation, whatever the handler does next, so nothing it wrote
-commits:
+commits. A claim is found in turn with the tenant's other claims on the domain (`FindClaimingAsync`, a lock on the
+tenant and the domain until the claim commits), so of two first claims at once the second finds the first's: its proof
+again, or `sign_on.domain_claimed` for another provider, never the unique key's `conflict`:
 
 <!-- snippet: sign-on-domain-verified -->
 ```csharp
@@ -815,6 +817,13 @@ internal sealed class EfSignOnDomains(AppDbContext db, IFlush flush) : ISignOnDo
     public void Add(SignOnDomain domain) => db.Set<SignOnDomain>().Add(domain);
 
     public Task<SignOnDomain?> FindAsync(string name, CancellationToken ct) => db.Set<SignOnDomain>().SingleOrDefaultAsync(d => d.Name == name, ct);
+
+    // Read committed, so the read after the lock sees a claim committed while it waited.
+    public async Task<SignOnDomain?> FindClaimingAsync(string tenant, string name, CancellationToken ct)
+    {
+        await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('sign_on_domains:' || {tenant} || ':' || {name}, 0))", ct);
+        return await FindAsync(name, ct);
+    }
 
     // Written now, so the index judges it here: refused, the operation fails, and nothing it wrote commits.
     public async Task<bool> KeepVerifiedAsync(CancellationToken ct)

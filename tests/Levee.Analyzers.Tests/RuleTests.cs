@@ -718,6 +718,10 @@ public sealed partial class RuleTests
     [InlineData("Adapter", "public delegate System.Func<T> Make<T>(); internal sealed class Holder(Make<System.Func<Make<Principal>>> make) { public object As => make; }", true)]
     [InlineData("Application", "public class Box<T> { public delegate T Next(); } internal sealed class Holder(Box<Box<SystemPrincipal>.Next>.Next next) { public object As => next; }", true)]
     [InlineData("Application", "public delegate System.Func<SystemPrincipal> Factory(); internal sealed class Holder(System.Func<Factory> factory) { public object As => factory; }", true)]
+    [InlineData("Application", "public delegate System.Func<SystemPrincipal[]> PeopleFactory(); internal sealed class Holder(System.Func<PeopleFactory> people) { public object As => people; }", true)]
+    [InlineData("Application", "public delegate T[] Batch<T>(); public delegate Batch<SystemPrincipal[]> Factory(); internal sealed class Holder(Batch<Factory> batch) { public object As => batch; }", true)]
+    [InlineData("Application", "public delegate void Hand<T>(out T held); public delegate Hand<SystemPrincipal[]> Factory(); internal sealed class Holder(Hand<Factory> hand) { public object As => hand; }", true)]
+    [InlineData("Adapter", "public delegate System.Collections.Generic.List<T> Rows<T>(); public delegate Rows<SystemPrincipal[]> Factory(); internal sealed class Holder(Rows<Factory> rows) { public object As => rows; }", true)]
     [InlineData("Contracts", "public sealed record Envelope(string Text, Principal From);", true)]
     [InlineData("Application", """
         internal sealed class Escalator(Dispatcher dispatcher)
@@ -729,6 +733,8 @@ public sealed partial class RuleTests
     [InlineData("Application", "public delegate Next Next(); internal sealed class Callbacks : System.Collections.Generic.List<Next>; internal sealed class Holder(Callbacks callbacks) { public int Count => callbacks.Count; }", false)]
     // Nor one that hands back a larger one of itself.
     [InlineData("Application", "public delegate Grows<T[]> Grows<T>(); internal sealed class Holder(Grows<int> grows) { public object Next => grows; }", false)]
+    // Nor one that hands back its own instances through a principal-free argument it nests deeper each time.
+    [InlineData("Application", "public delegate Deeper<System.Func<T>[]> Deeper<T>(); internal sealed class Holder(Deeper<int> deeper) { public object Next => deeper; }", false)]
     [InlineData("Kernel", "public sealed record Member(string Subject, string Tenant) : Principal(Subject);", false)]
     [InlineData("Composition", "internal sealed class Runtime(Dispatcher dispatcher, SystemPrincipal system) { public object Hold => (dispatcher, system); }", false)]
     public async Task Only_where_the_app_composes_is_a_principal_held(string role, string code, bool refused)
