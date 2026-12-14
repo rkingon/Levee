@@ -141,6 +141,7 @@
     "reference/needs": {
       "fragments": {
         "a-record-that-outlives-the-operations-rollback-a-paid-vendor-call": "reference/needs/#a-record-that-outlives-the-operations-rollback-an-attempt-kept-when-it-fails",
+        "a-vendors-stand-in-on-a-developers-machine": "reference/needs/#a-vendors-emulator-or-local-server-on-a-developers-machine-dev--devuseslocal",
         "a-fact-the-operation-itself-doesnt-say-first-invoice-sent-a-trial-converted": "reference/needs/#a-fact-no-operation-says-a-trial-converted-a-quota-crossed",
         "a-later-query-in-the-same-operation-must-see-its-own-pending-writes": "reference/needs/#a-later-query-seeing-pending-writes-or-answering-what-a-save-writes-a-roots-new-version",
         "a-key-a-password-or-a-token": "reference/needs/#a-key-password-token-or-identifier-only-the-handler-reads-a-tax-id",
