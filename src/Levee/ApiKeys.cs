@@ -1,3 +1,5 @@
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Levee;
 
 /// <summary>
@@ -68,11 +70,11 @@ internal interface IApiKeyStore
 internal sealed record BearerScheme(string Scheme, Func<IServiceProvider, IReadOnlyList<string?>, bool> Takes)
 {
     /// <summary>Adds <paramref name="scheme"/> once, however often its activation runs.</summary>
-    public static void Add(Microsoft.Extensions.DependencyInjection.IServiceCollection services, BearerScheme scheme)
+    public static void Add(IServiceCollection services, BearerScheme scheme)
     {
         if (!services.Any(d => d.ImplementationInstance is BearerScheme added && added.Scheme == scheme.Scheme))
         {
-            Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services, scheme);
+            services.AddSingleton(scheme);
         }
     }
 }
