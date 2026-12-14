@@ -63,6 +63,7 @@ jobs and `LeveeClient` try it again.
 | `store.stale` | Conflict | 409 | no | An update or delete found no row: changed first (a concurrency token), or hidden from the scope by row-level security. Nothing was written; repeating it as is can't help. |
 | `store.unavailable` | Unavailable | 503 | yes | The store unreachable, or timed out: try again. |
 | `unauthenticated` | Unauthenticated | 401 | no | No credentials, or ones the platform doesn't accept. |
+| `webhooks.event_unknown` | Validation | 400 | no | An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an event the app declares (`[ProductEvent]`). Nothing was subscribed. |
 
 ## A web's own
 

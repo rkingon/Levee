@@ -105,6 +105,9 @@ public static partial class LeveeSchema
               p_facts jsonb)
               returns void language sql security definer set search_path = {schema}, pg_temp
               as $$
+                -- The name this write's own event is published under, for what the transaction does as its record lands (a
+                -- module's trigger): this release's word, never kept on the record.
+                select set_config('levee.audit_event', coalesce(p_facts->>'event', ''), true);
                 insert into {schema}.{AuditTable} (id, at, scope, subject, operation, input, result, subject_kind, entry, credential, trace_id, app_version, events, http,
                     ui, parent, client)
                   values (p_id, now(), p_scope, p_subject, p_operation, p_input, p_facts->'result', p_facts->>'subject_kind', p_facts->>'entry',

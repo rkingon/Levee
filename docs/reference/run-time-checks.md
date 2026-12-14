@@ -2263,6 +2263,44 @@ A send was signed by ….…, which isn't marked a secret, so it would print. Fi
 …'s SDK sent a … request outside any of its typed client's actions: nothing declares what it does at the vendor, and it isn't sent. Fix: make each SDK call in an action of its typed client, [ProviderAction("<your-action>", Acts.Reads)] (or Acts.Idempotently, Acts.ByKey) public Task<Result<<YourSdkResult>>> <YourActionAsync>(CancellationToken ct) => <yourClient>.SendAsync<<YourSdkResult>>(async t => await <yourSdkCall>(t), ct); enumerate an SDK's paginator inside the action, and make an operation the SDK sends in several requests one action per request.
 ```
 
+## Webhooks
+
+### Webhook delivery unset
+
+```text wrap
+… asked IWebhooks to subscribe an endpoint, and the app declares no operation that delivers to one, so nothing recorded for it would be sent. Fix: o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))), its handler returning await <yourWebhooks>.SendAsync(operation.Delivery, ct).
+```
+
+### Webhook sent elsewhere
+
+```text wrap
+… asked IWebhooks to send a delivery, and only …, run by Levee's webhooks job for the delivery it was made for, sends one. Fix: send nothing from …; a tenant resends a delivery with IWebhooks.ReplayAsync(<yourDelivery>) from a write of its scope.
+```
+
+### Webhooks cached
+
+```text wrap
+… asked IWebhooks for … from a [Cached] read, and Levee's job changes them with no write of the tenant's, so a kept answer would outlive them. Fix: take [Cached] off the read.
+```
+
+### Webhooks outside handler
+
+```text wrap
+IWebhooks was asked to … outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to the scope. Fix: ask it in the handler of the scope's operation, awaited before it returns.
+```
+
+### Webhooks outside scope
+
+```text wrap
+… asked IWebhooks to … …: a tenant's webhooks are its scope's. Fix: ….
+```
+
+### Webhooks uncomposed
+
+```text wrap
+… …, and the app doesn't compose Levee's webhooks. Fix: reference Levee.Webhooks from the Adapter project that declares the app's context (<PackageReference Include="Levee.Webhooks" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules), and declare its delivery, o.Webhooks(w => w.Deliver(d => new <YourDeliverWebhook>(d.Delivery, d.Scope))).
+```
+
 ## Webs
 
 ### Image not built

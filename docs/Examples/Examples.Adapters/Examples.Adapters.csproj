@@ -19,6 +19,8 @@
     <ProjectReference Include="../../../src/Levee.Plans/Levee.Plans.csproj" />
     <!-- A module of Levee's own with tables: product events' drains, composed where the app's context is (LEVEE210). -->
     <ProjectReference Include="../../../src/Levee.Events/Levee.Events.csproj" />
+    <!-- And outbound webhooks: a tenant's endpoints sent its events (LEVEE210). -->
+    <ProjectReference Include="../../../src/Levee.Webhooks/Levee.Webhooks.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
     <!-- dotnet ef's alone (migrations add), never the app's. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

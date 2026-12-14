@@ -161,7 +161,8 @@ app's SQL could otherwise end another holder's send, or disconnect its grant, by
 membership or an invitation, a partition's or a parent's (`levee_membership_*`, `levee_invitation_*`,
 `levee_parent_membership_*`, `levee_parent_invitation_*`): the app's SQL could otherwise grant a role no declaration names,
 pass a top role of its own past the last owner's hold, or accept an invitation for an address its caller never verified.
-SQL that does (text that begins as a statement does, `select`, `with`, a `DO` block or a `VALUES`, wherever it's written) is
+Only `IWebhooks` and Levee's webhooks job reach a tenant's webhooks (`levee_webhook_*`): the app's SQL could otherwise claim,
+open or settle a tenant's delivery. SQL that does (text that begins as a statement does, `select`, `with`, a `DO` block or a `VALUES`, wherever it's written) is
 refused; a message that names one, even as a call, is fine. A setting's bare name is allowed only where it's read: passed with SQL
 that reads it (`current_setting`) and sets nothing, or held in a `const` or a local used only that way. Anywhere else (a
 `static readonly` field, a parameter's value, a format string's argument) it's refused. An EF migration's SQL is the

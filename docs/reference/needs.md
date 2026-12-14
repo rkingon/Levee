@@ -102,6 +102,7 @@ what's still missing as Levee's gap.
 - [Rows the platform decides for a partition (its plan, its limits), which the partition only reads](#rows-the-platform-decides-for-a-partition-its-plan-its-limits-which-the-partition-only-reads) → `EnableScopePartitionReadOnly`, in a migration
 - [Script a page runs in the browser (a picker, a relative time, a menu)](#script-a-page-runs-in-the-browser-a-picker-a-relative-time-a-menu) → `ui/src/elements/x-name.ts`: `export default class XName extends LeveeElement`
 - [Seeing what the platform serves (every operation, its input, result and errors)](#seeing-what-the-platform-serves-every-operation-its-input-result-and-errors) → `dotnet levee catalog`
+- [Sending a tenant's endpoints the platform's events (outbound webhooks)](#sending-a-tenants-endpoints-the-platforms-events-outbound-webhooks) → `IWebhooks` in the scope's operations, `o.Webhooks(w => w.Deliver(...))`
 - [Settings: a vendor's address and key, a limit, a feature's switch](#settings-a-vendors-address-and-key-a-limit-a-features-switch) → `[Settings("Section")]` on a sealed record, taken by constructor
 - [Signing in while developing (a web, curl, an MCP client, a test over HTTP)](#signing-in-while-developing-a-web-curl-an-mcp-client-a-test-over-http) → `AddLeveeDevelopment()` on the Host, `AddLeveeDevelopmentSignIn(fields)` on a web, Development only; `dotnet levee token sub=... tenant=...`, or `LeveeDevelopmentToken.For(...)` in a test
 - [Signing people in, in production (a password, a passkey, an external login)](#signing-people-in-in-production-a-password-a-passkey-an-external-login) → a tenant's provider's secret: `AddLeveeSchemeSecrets<TRoot, TCredential>`; a guest: `o.SignIn.Guests(...)`; `IStaff` in a platform write; `IWebSessionStore` for a web over another provider; an external provider: `AddLeveeSignIn` in a web, `AddJwtBearer` in the Host; `AddLeveeIdentity`, `MapLeveeIdentity` in the Host; a tenant's provider's first sign-in: `o.SignIn.Provisions(...)`; `LeveeIdentitySetup` in the Tool; `AddLeveeSignIn`, `MapLeveeSignIn` in a web; `[SignedIn]` principal records
@@ -472,6 +473,10 @@ what's still missing as Levee's gap.
 ### Seeing what the platform serves (every operation, its input, result and errors)
 
 - `dotnet levee catalog`: Builds the Host and lists every operation it serves; `--json` prints it as it's published. ([Clients, catalog & MCP: What's in it](../clients.md#whats-in-it))
+
+### Sending a tenant's endpoints the platform's events (outbound webhooks)
+
+- `IWebhooks`: IWebhooks in the scope's own operations: SubscribeAsync(operation.Endpoint, operation.Url, operation.Events) answering WebhookSubscribed once ([property: Secret] Url on the input), UnsubscribeAsync, RotateSecretAsync, TurnOnAsync, ListAsync, DeliveriesAsync, ReplayAsync; the delivery operation's handler calls SendAsync(operation.Delivery) alone, o.Webhooks(w => w.Deliver(d => new &lt;YourDeliverWebhook>(d.Delivery, d.Scope))). Never an HTTP call to a tenant's URL of the app's own, or a drain that sends webhooks. ([Outbound webhooks: Subscribing an endpoint](../webhooks.md#subscribing-an-endpoint))
 
 ### Settings: a vendor's address and key, a limit, a feature's switch
 

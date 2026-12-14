@@ -1117,6 +1117,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                     TraceId = observed.TraceId,
                     AppVersion = options.AppVersion,
                     Events = context.Tracked,
+                    Published = descriptor.Internal ? null : EventFacts.EventOf(descriptor),
                 });
             }
             else if (observed.Drained || KeepsResults)

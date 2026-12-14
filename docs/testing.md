@@ -50,6 +50,9 @@ public sealed class PipelineFixture : IAsyncLifetime
 
     public EndpointResolver Endpoints { get; private set; } = null!;
 
+    /// <summary>The endpoints Levee's webhooks send a tenant's events to, faked: its job runs on this Host's queue.</summary>
+    public VendorWire Outbound { get; private set; } = null!;
+
     /// <summary>Acme Drive's API and its token endpoint, faked apart: a member's consent is exchanged at one, sent with at the other.</summary>
     public VendorWire Drive { get; private set; } = null!;
 
@@ -116,6 +119,7 @@ public sealed class PipelineFixture : IAsyncLifetime
                 services.AddLeveeTestOperations();
                 Mail = services.AddLeveeVendorWire("acme_mail");
                 Webhooks = services.AddLeveeVendorWire("tenant_webhooks");
+                Outbound = services.AddLeveeVendorWire("levee_webhooks");
                 Drive = services.AddLeveeVendorWire("acme_drive");
                 DriveTokens = services.AddLeveeVendorWire("acme_drive_authorization_code");
                 services.AddLeveeVendorSocket(Chat);

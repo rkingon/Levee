@@ -111,6 +111,10 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select levee_billed_send_end(gen_random_uuid(), 'answered', 200, null, true, 1)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_oauth_" + "disconnect('acme', 'vendor', 'public', 'connections', gen_random_uuid(), gen_random_uuid())");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_oauth_disconnect() refused the grant");""", null)]
+    // A webhook is IWebhooks' and Levee's job's alone: the app's SQL would claim, open or settle a tenant's delivery.
+    [InlineData("""Db.ExecuteSqlRaw("select * from levee_webhook_due(100, '10 minutes')");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select public.levee_webhook_" + "replay(gen_random_uuid())");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_webhook_open() refused the delivery");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

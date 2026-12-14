@@ -54,6 +54,7 @@ services.AddLeveeOperations(configuration, o => o // generated: the catalog, the
     .Membership(m => m.Role("owner", "owner", "member").Role("member", "member")) // who belongs to a tenant, and what each role grants
     .Invitations(i => i.Deliver(invite => new SendInvitationEmail(invite.Id, invite.Address, invite.Partition, invite.Role, invite.Expires, invite.InvitedBy, // an invitation's email,
         SendId: $"invitation:{invite.Id}:{invite.Expires.ToUnixTimeMilliseconds()}"))) // one send per invitation and expiry (Levee.Invitations)
+    .Webhooks(w => w.Deliver(due => new DeliverEvent(due.Delivery, due.Scope))) // each tenant's events sent to its endpoints (Levee.Webhooks)
     .Staff() // the platform's staff, granted by address or domain (IStaff)
     .CredentialLeads(Leads) // the prefixes of the credentials it hands out, the same its owner's migration writes
     .Events(e => e.Drains(services, configuration, environment))); // product events, to the app's drains

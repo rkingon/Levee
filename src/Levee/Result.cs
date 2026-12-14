@@ -334,6 +334,13 @@ public static class LeveeErrors
     public const string ProviderDestinationRefused = "provider.destination_refused";
 
     /// <summary>
+    /// An endpoint subscribed to an event name the catalog doesn't publish to a tenant: no write operation's event, nor an
+    /// event the app declares (<c>[ProductEvent]</c>). Nothing was subscribed.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation)]
+    public const string WebhookEventUnknown = "webhooks.event_unknown";
+
+    /// <summary>
     /// The job's <c>JobOptions.Deadline</c> passed: not run, and none of it that changes a vendor sent. Repeating it can't
     /// help.
     /// </summary>
@@ -462,7 +469,7 @@ public static class LeveeErrors
         Internal, Unauthenticated, UnknownOperation, InvalidInput, Streams, AnswersOnce, ScopeMissing, ScopeUndeclared, CallerUnscoped, ParentElsewhere, NotAMember, GuestElsewhere, HolderElsewhere, RoleRefused, LastOwner, Taken, Uninvited, AccessNotGranted, AccessBeyondIssuer, AccessUnknown, Cancelled, NotImplemented,
         UndeclaredWrite, ScopeViolation, Conflict, ConstraintViolation, Contention, StoreUnavailable, Stale, InvalidValue, CallerUnconfirmed,
         InvalidIdempotencyKey, IdempotencyMismatch, IdempotencyReplayed, Unreachable, ProviderUnavailable, ProviderRateLimited, ProviderUnexpectedResponse,
-        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
+        ProviderCredentialRefused, ProviderCredentialUnreadable, ProviderCredentialUnavailable, ProviderConsentRequired, ProviderConsentSuperseded, ProviderEndpointRefused, ProviderDestinationRefused, WebhookEventUnknown, JobDeadlinePassed, EffectInFlight, EffectMayHaveActed, InboundUndecided, InboundUnreadable, InboundBindingChanged, InboundHandedElsewhere, InboundAttemptsSpent,
         QuotaExceeded, FlagOff,
     };
 }

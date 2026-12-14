@@ -17,6 +17,7 @@
     <ProjectReference Include="../../src/Levee.Testing/Levee.Testing.csproj" />
     <!-- Levee's invitations composed for the suite: the Sample composes none, and invitations' tests are here. -->
     <ProjectReference Include="../../src/Levee.Invitations/Levee.Invitations.csproj" />
+    <ProjectReference Include="../../src/Levee.Webhooks/Levee.Webhooks.csproj" />
     <ProjectReference Include="../Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />

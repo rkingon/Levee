@@ -22,6 +22,7 @@
         "providers",
         "connections",
         "inbound",
+        "webhooks",
         "subscriptions",
         "clients",
         "web",
