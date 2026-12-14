@@ -1482,13 +1482,16 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   and begins after it, so the late answer is the older credential, retired; once presented, it's the browser's and the
   stale sign-in writes nothing. A credential's cookie is the web's by its exact name, its prefix and a twelve-character
   label, so a web whose name extends another's on the same path (`Acme.Admin` beside `Acme`) never opens or deletes the
-  other's. A sign-out sent while the browser presents a session that moved on ends what it moved to and the browser
-  hasn't presented, racing that one's first presentation on its own record, so a sign-in's answer delivered after the
-  sign-out signs no one in. Over Levee.Identity's store a sign-out's own write ends the provider's sign-in of the ticket it
+  other's. A sign-out ends what the session's record holds as it's written, read again whenever another write came first
+  (a sign-in's callback marking it, or moving it on), so a sign-in begun before it never writes after it. Sent while the
+  browser presents a session that moved on, it ends what it moved to and the browser hasn't presented, racing that one's
+  first presentation on its own record, so a sign-in's answer delivered after the sign-out signs no one in. A sign-in's
+  callback that loses to it writes nothing, and revokes nothing: the person's provider sign-in may be another client's too. Over Levee.Identity's store a sign-out's own write ends the provider's sign-in of the ticket it
   clears: every token of it is refused from then, a rotation the web never received included. A sign-out revokes the
   refresh token of the ticket it cleared, so a refresh its own request made first is the one revoked, asked again by every
-  replica until the provider acknowledges it, and a refresh still on its way as the browser signed out revokes the token it
-  was answered; the provider's
+  replica until the provider acknowledges it, and the token a refresh still on its way as the browser signed out was
+  answered is kept with the sign-out's own before it's revoked, so a provider that doesn't answer leaves it to every
+  replica's worker; the provider's
   own front-channel sign-out of a person (`/signout-oidc`) signs the browser out, no one from then, never sent to sign in
   again. A session 0.14 kept whole in its cookie is no one's: the cookie is deleted at its first request and the person
   signs in again. A web over Levee.Identity keeps its sessions
@@ -1550,11 +1553,16 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   reserved for its guest, one per browser so every form it sends goes on into the same one; the form sent again makes the
   guest in it, so its first write is under a credential the browser held before it, and no answer lost or late on the way
   can take it. A person's sign-in begun with no session takes the browser's guest claim before its callback writes, so a
-  first guest made meanwhile keeps the browser. Signing in carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before their cookie is written
-  ([Sign-in](sign-in.md#guests), [the decision](decisions/a-webs-guest-made-server-to-server.md)), and a sign-in begun
-  before the guest was made, coming back after, writes nothing over it: its try carries the guest. Every replica of the web
-  runs this release, as the Host does, before the web makes a guest: an earlier one's callback writes the person's cookie
-  with no merge. Such a guest has no way back, `/_levee/guest/link` answers it 409, and its sign-out ends nothing at the provider:
+  first guest made meanwhile keeps the browser; one a first form made and never got the answer of is given back as the
+  sign-in begins, and carried. A sign-in begun by a link from another site, which never carries the browser's Strict
+  antiforgery cookie, takes one step of the web's own first (`/_levee/sign-in/continue`, its challenge protected in the
+  address, the app's handler not run again), where the cookie is read; a browser with none is given its first. Signing in
+  carries the guest's work to the person, merged server-to-server, at the sign-in's last step, before their cookie is
+  written: the one way a guest's work moves ([Sign-in](sign-in.md#guests), [the
+  decision](decisions/a-guest-moved-only-by-its-webs-sign-in.md)), and a sign-in begun before the guest was made, coming
+  back after, writes nothing over it: its try carries the guest. Every replica of the web runs this release, as the Host
+  does, before the web makes a guest: an earlier one's callback writes the person's cookie with no merge. Such a guest has
+  no way back, and its sign-out ends nothing at the provider:
 
 <!-- snippet: web-guest -->
 ```csharp
@@ -1575,16 +1583,12 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
 ```
 <!-- end-snippet -->
 
-- **Or a guest is a link.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>` (`LeveeSignIn.GuestPath`): the
-  provider makes a guest on its own page ([Sign-in](sign-in.md#guests)), and the browser comes back to the path. A
-  `returnUrl` that isn't a path of the web's own is its root, `/`, as at the sign-in path; someone already signed in stays
-  who they are. An
-  endpoint of the app's own returns `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so
-  it's the endpoint's result, never awaited ahead of a result of the endpoint's own.
-- **A link's guest has a way back, a link too.** A guest's page links to `GET /_levee/guest/link?returnUrl=/<your-path>`
-  (`LeveeSignIn.GuestLinkPath`): the provider's page makes the guest a link back to itself, for another device or a cleared
-  cookie ([Sign-in](sign-in.md#guests)), and comes back to the path, or to `/` for one that isn't the web's own. Opened, it comes back through `/_levee/guest?resume=1`, where the guest it brought
-  replaces the session's guest, and none is started where there's none to take; a person's session stays theirs.
+- **Or a guest is started through the provider.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>`
+  (`LeveeSignIn.GuestPath`): the provider makes a guest with no page ([Sign-in](sign-in.md#guests)), the web's session holds
+  it as one made on its server, and the browser comes back to the path. A `returnUrl` that isn't a path of the web's own is
+  its root, `/`, as at the sign-in path; someone already signed in stays who they are. An endpoint of the app's own returns
+  `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so it's the endpoint's result, never
+  awaited ahead of a result of the endpoint's own. A guest has no link back to itself: its web's session is all that holds it.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`
   (the refresh token revoked, the cookie cleared, the provider's session ended, so the next sign-in doesn't come straight back
   as the same person), then back to `returnUrl`, a path of the web's own (else `/`); a guest the web made, or no one, goes

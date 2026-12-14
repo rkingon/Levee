@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -19,14 +20,13 @@ internal static class SignInPages
     public const string Password = "/Identity/Account/Password";
     public const string External = "/Identity/Account/ExternalLogin";
     public const string Logins = "/Identity/Account/Logins";
-    public const string Guest = "/Identity/Account/Guest";
-    public const string GuestReturn = "/Identity/Account/GuestReturn";
-    public const string GuestHandoff = "/Identity/Account/GuestHandoff";
     public const string Logout = "/Identity/Account/Logout";
     public const string Lockout = "/Identity/Account/Lockout";
     public const string AccessDenied = "/Identity/Account/AccessDenied";
     public const string SignedOut = "/Identity/Account/SignedOut";
-    public const string Finish = "/Identity/Account/Finish";
+
+    /// <summary>Where a cookie of the pages' own is sent: the area, under the provider's mount.</summary>
+    public static string CookiePath(HttpContext http) => http.Request.PathBase.Add("/" + Area).Value!;
 
     /// <summary>Each page, by its path in the area, and whether the declared methods route it.</summary>
     public static IReadOnlyList<(string Page, Func<SignInMethods, bool> Routed)> All { get; } =
@@ -38,10 +38,6 @@ internal static class SignInPages
         ("/Account/Password", m => m.PasswordsDeclared),
         ("/Account/ExternalLogin", m => m.ExternalDeclared),
         ("/Account/Logins", m => m.ExternalDeclared),
-        ("/Account/Guest", m => m.Guest is not null),
-        ("/Account/GuestReturn", m => m.Guest is not null),
-        ("/Account/GuestHandoff", m => m.Guest is not null),
-        ("/Account/Finish", m => m.Guest is not null),
         ("/Account/Logout", m => m.Any),
         ("/Account/Lockout", m => m.Any),
         ("/Account/AccessDenied", m => m.Any),

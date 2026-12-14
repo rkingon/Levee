@@ -105,6 +105,9 @@ public sealed partial class IdentityHostTests
     [System.Text.RegularExpressions.GeneratedRegex("<input type=\"hidden\" name=\"([^\"]+)\" value=\"([^\"]*)\"")]
     private static partial System.Text.RegularExpressions.Regex Field();
 
+    [System.Text.RegularExpressions.GeneratedRegex("<meta http-equiv=\"refresh\" content=\"0;url=([^\"]+)\"")]
+    private static partial System.Text.RegularExpressions.Regex Refresh();
+
     /// <summary>A browser across the two sites: each request to the server its host names, one cookie jar, redirects followed.</summary>
     private sealed class TwoSites(WebApplication host, WebApplication web) : DelegatingHandler(new Cookies(new Router(host, web)))
     {
@@ -153,6 +156,15 @@ public sealed partial class IdentityHostTests
                 }
                 // The provider's answer as a form the page posts back at once (response_mode=form_post), as a browser's script does.
                 var html = response.Content.Headers.ContentType?.MediaType == "text/html" ? await response.Content.ReadAsStringAsync(cancellationToken) : "";
+                // A page that refreshes to another address at once (a sign-in's same-site step), as a browser follows it.
+                if (Refresh().Match(html) is { Success: true } refresh)
+                {
+                    var at = new Uri(response.RequestMessage?.RequestUri ?? request.RequestUri!, WebUtility.HtmlDecode(refresh.Groups[1].Value));
+                    Visited.Enqueue(at);
+                    response.Dispose();
+                    response = await base.SendAsync(new HttpRequestMessage(HttpMethod.Get, at), cancellationToken);
+                    continue;
+                }
                 if (FormPost().Match(html) is not { Success: true } form)
                 {
                     return response;
@@ -371,7 +383,8 @@ public sealed partial class IdentityHostTests
         Assert.Equal(HttpStatusCode.Unauthorized, fragment.StatusCode);
         Assert.Equal("/_levee/sign-in?returnUrl=%2Fnotes%3Ftab%3D2", fragment.Headers.GetValues("HX-Redirect").Single());
         Assert.False(fragment.Headers.Contains("HX-Refresh"));
-        Assert.StartsWith("https://localhost/connect/authorize", signIn.Headers.Location!.ToString(), StringComparison.Ordinal);
+        // A browser presenting nothing takes the sign-in's one step of the web's own first.
+        Assert.Contains("/_levee/sign-in/continue?state=", await signIn.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(LeveeErrors.Unauthenticated, JsonDocument.Parse(await fragment.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
         // Ended in the store, its credential kept: what the sign-in it's sent to moves on from.
         Assert.False(fragment.Headers.Contains("Set-Cookie"));

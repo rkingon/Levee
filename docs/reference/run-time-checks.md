@@ -1583,6 +1583,12 @@ AddLeveeSchemeSecrets reads the secret from ….…, which isn't [Secret]: a cli
 … moves a guest's work, and sent …, a write that would commit on its own: a move is one transaction, so a refusal of it is known to have left nothing. Fix: make …'s change in …'s handler, through its ports, or enqueue a job for it there.
 ```
 
+### Unfinished merges
+
+```text wrap
+A guest's merge 0.14 decided isn't finished (…), and this release finishes none, so the upgrade stops before anything is migrated. Fix: run 0.14 until its sweep has finished them (select subject, member, decided_at from identity.levee_guests where member is not null and promoted_at is null and deleted_at is null returns none), then deploy again; one 0.14 logged at Error as too old to send is an operator's to settle under 0.14 first.
+```
+
 ## Subscriptions
 
 ### From read

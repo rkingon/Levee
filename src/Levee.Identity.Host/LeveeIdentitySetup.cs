@@ -14,11 +14,36 @@ namespace Levee.Identity;
 /// grants, and the clients the provider issues tokens to. Each is safe to run again. A Tool's alone (LEVEE018).
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true for a web that starts guests server-to-server), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
+    Shape = "In the Tool, as the owner, every deploy: LeveeIdentitySetup.CheckUpgradeAsync(owner, ct) before any migration (the app's first); LeveeIdentitySetup.MigrateAsync(owner, ct); Grants(\"identity\") after LeveeSchema.Roles(app, jobs, \"identity\"); WebClientAsync (guests: true for a web that starts guests server-to-server), ScopedClientAsync, PlatformClientAsync or NativeClientAsync per client (guests attested by the Host's IGuestAttestation).",
     Index = "`LeveeIdentitySetup` in the Tool",
     Doc = "docs/sign-in.md#You write")]
 public static class LeveeIdentitySetup
 {
+    /// <summary>
+    /// Refuses, before anything is migrated, an upgrade this release can't finish: run first in the Tool, ahead of the app's own
+    /// migrations, so a refusal leaves every schema as the running release has it. A fresh install passes. Throws
+    /// <see cref="InvalidOperationException"/>, its message the fix.
+    /// </summary>
+    public static async Task CheckUpgradeAsync(NpgsqlDataSource owner, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        await using (var installed = owner.CreateCommand("select to_regclass('identity.levee_guests') is not null"))
+        {
+            if (await installed.ExecuteScalarAsync(ct) is not true)
+            {
+                return;
+            }
+        }
+        await using var command = owner.CreateCommand("""
+            select string_agg(subject, ', ' order by decided_at) from identity.levee_guests
+            where member is not null and promoted_at is null and deleted_at is null
+            """);
+        if (await command.ExecuteScalarAsync(ct) is string unfinished)
+        {
+            throw new InvalidOperationException(IdentityChecks.UnfinishedMerges.Format(unfinished));
+        }
+    }
+
     /// <summary>The tables Identity and OpenIddict keep, made or brought up to this release's, in the <c>identity</c> schema.</summary>
     public static async Task MigrateAsync(NpgsqlDataSource owner, CancellationToken ct)
     {

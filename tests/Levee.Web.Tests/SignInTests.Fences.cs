@@ -1,0 +1,347 @@
+using System.Net;
+using Levee.Web;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+
+namespace Levee.Web.Tests;
+
+/// <summary>
+/// What a sign-out, a refresh and a guest's start hold to as another request writes meanwhile: a late successor token queued
+/// before it's asked to be revoked, a merge's mark that doesn't drop a refresh, a claim a sign-out takes after a first form did,
+/// and a form's own antiforgery proof.
+/// </summary>
+public sealed partial class SignInTests
+{
+    [Fact]
+    public async Task A_refresh_answered_after_a_sign_out_queues_its_successor_before_it_asks_the_provider_and_another_replica_revokes_it()
+    {
+        var (gate, reachable) = (new TaskCompletionSource(), false);
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+                return Tokens("next-access", "next-refresh", 900);
+            }
+            return new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) && !reachable ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        // Signed out on another replica while the refresh waits on the provider.
+        await using (var scope = _web!.Services.CreateAsyncScope())
+        {
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = cookie;
+            Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+        }
+
+        gate.SetResult();
+        using (await refreshing)
+        {
+        }
+        var kept = await StateAsync(cookie);
+        var listed = await _sessions!.RevokingAsync(Ct);
+        // The browser gone, another replica's worker asks again once the provider answers.
+        reachable = true;
+        await _web.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single().RevokeAsync(Ct);
+
+        Assert.Contains("next-refresh", kept!.Unrevoked!);
+        Assert.NotEmpty(listed);
+        Assert.Contains(_asked, a => reachable && Revoked(a, "next-refresh"));
+        Assert.Null((await StateAsync(cookie))!.Unrevoked);
+        Assert.Empty(await _sessions.RevokingAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_record_the_store_cant_read_keeps_no_other_waiting_on_the_revoker()
+    {
+        _provider = form => Task.FromResult(new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK));
+        await WebAsync();
+        var first = await SessionAsync(TimeSpan.FromMinutes(15), refresh: "first-refresh");
+        var second = await SessionAsync(TimeSpan.FromMinutes(15), refresh: "second-refresh");
+        using (await SendAsync("/leave", first, method: HttpMethod.Post))
+        using (await SendAsync("/leave", second, method: HttpMethod.Post))
+        {
+        }
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        var failing = (await _sessions!.RevokingAsync(Ct))[0];
+        _sessions.OnRead = key => key == failing ? throw new InvalidOperationException("The store can't read this record just now.") : Task.CompletedTask;
+
+        await _web!.Services.GetServices<IHostedService>().OfType<PendingRevocations>().Single().RevokeAsync(Ct);
+        _sessions.OnRead = null;
+
+        Assert.Equal([failing], await _sessions.RevokingAsync(Ct));
+    }
+
+    [Fact]
+    public async Task A_refresh_begun_before_a_merges_mark_publishes_its_successor_and_the_next_refresh_presents_it()
+    {
+        var gate = new TaskCompletionSource();
+        var next = 0;
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                var mine = Interlocked.Increment(ref next);
+                if (mine == 1)
+                {
+                    await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+                }
+                return Tokens($"access-{mine}", $"refresh-{mine}", 900);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        // A sign-in carrying the session marks it as it asks for a merge, which the app then refuses: the session goes on.
+        await MarkAsync(cookie);
+
+        gate.SetResult();
+        using var answered = await refreshing;
+        _time.Advance(TimeSpan.FromMinutes(16));
+        using (await SendAsync("/anyone", cookie, htmx: true))
+        {
+        }
+
+        Assert.Equal("access-1", await answered.Content.ReadAsStringAsync(Ct));
+        Assert.Contains(_asked, a => a.Contains("grant_type=refresh_token", StringComparison.Ordinal) && a.Contains("refresh_token=refresh-1", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_refresh_whose_claim_another_replica_took_over_still_publishes_its_successor()
+    {
+        var gate = new TaskCompletionSource();
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+                return Tokens("next-access", "next-refresh", 900);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        // Past the claim, another replica takes it over as abandoned before the answer is published.
+        var credential = (await StateAsync(cookie))!;
+        await TakeOverAsync(cookie);
+
+        gate.SetResult();
+        using (await refreshing)
+        {
+        }
+
+        Assert.NotNull(credential.Refreshing);
+        Assert.Equal(credential.Generation + 1, (await StateAsync(cookie))!.Generation);
+    }
+
+    [Fact]
+    public async Task A_browser_with_no_session_signing_out_as_a_first_form_takes_its_claim_ends_that_forms_guest()
+    {
+        _provider = Guests;
+        await WebAsync();
+        HttpResponseMessage? made = null;
+        var first = true;
+        _sessions!.BeforeWrite = async () =>
+        {
+            // The sign-out read no claim, and a first form takes it before the sign-out writes.
+            if (first)
+            {
+                first = false;
+                made = await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: RenderedNow);
+            }
+        };
+
+        using (await SendAsync("/leave", Browser, method: HttpMethod.Post))
+        {
+        }
+        _sessions.BeforeWrite = null;
+
+        Assert.Equal(HttpStatusCode.OK, made!.StatusCode);
+        Assert.Equal("none", await CallerAsync(Kept(made)));
+    }
+
+    [Fact]
+    public async Task A_guest_starts_only_from_a_form_whose_token_its_browsers_cookie_holds()
+    {
+        _provider = Guests;
+        await WebAsync();
+
+        // The browser's own cookie, and a form posting no token it holds.
+        using var client = _web!.GetTestClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Cookie", Browsed(Browser).Header }, { "Idempotency-Key", RenderedNow } } };
+        using var tokenless = await client.SendAsync(request, Ct);
+        using var proved = await SendAsync("/start", Browser, method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.BadRequest, tokenless.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, proved.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_form_key_whose_time_no_clock_reads_is_a_missing_key_never_an_exception()
+    {
+        _provider = Guests;
+        await WebAsync();
+
+        using var refused = await SendAsync("/start", Browser, method: HttpMethod.Post, guestKey: "ffffffff-ffff-7fff-bfff-ffffffffffff");
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(0, GuestsAsked);
+    }
+
+    /// <summary>The session a cookie selects, marked as a merge's callback marks it before it asks the provider.</summary>
+    private async Task MarkAsync(string cookie)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        var sessions = WebSessions.Of(http);
+        Assert.NotNull(await sessions.MarkAsync(http, (await sessions.LoadAsync(http)).State!.Epoch));
+    }
+
+    /// <summary>A refresh's claim taken over as abandoned, as another replica past its deadline does.</summary>
+    private async Task TakeOverAsync(string cookie)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        var sessions = WebSessions.Of(http);
+        var credential = (await sessions.LoadAsync(http)).Selected!;
+        Assert.True((await sessions.UpdateAsync(credential, null, s => s.Refreshing is null ? null : s with { Refreshing = null, Uncertain = true }, Ct)).Written);
+    }
+
+    /// <summary>A sign-in's same-site step as the browser's refresh takes it: its address, and the cookies its page set.</summary>
+    private static async Task<(string At, string Cookie)> StepAsync(HttpResponseMessage page)
+    {
+        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var at = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(await page.Content.ReadAsStringAsync(Ct), "content=\"0;url=([^\"]+)\"").Groups[1].Value);
+        return (at, string.Join("; ", page.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
+    }
+
+    [Fact]
+    public async Task A_sign_ins_same_site_step_is_its_own_carries_what_the_app_asked_and_another_entry_its_cookie_rides_with_takes_another()
+    {
+        await WebAsync();
+
+        using var first = await SendAsync("/account/fresh", cookie: null, browser: null);
+        var (at, cookie) = await StepAsync(first);
+        // Another tab's entry from elsewhere while this one's step is on its way: its cookie rides along, its own state doesn't.
+        using var other = await SendAsync("/account/checkout", cookie, browser: null);
+        using var stranger = await SendAsync(at, cookie: null, browser: null);
+        using var continued = await SendAsync(at, cookie, browser: null);
+
+        Assert.Equal(HttpStatusCode.OK, other.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, stranger.StatusCode);
+        Assert.Equal(HttpStatusCode.Redirect, continued.StatusCode);
+        var asked = System.Web.HttpUtility.ParseQueryString(continued.Headers.Location!.Query);
+        Assert.Equal(("login", "60"), (asked["prompt"], asked["max_age"]));
+        Assert.Contains("reports", asked["scope"]!.Split(' '));
+    }
+
+    [Fact]
+    public async Task A_person_callback_whose_answer_was_lost_leaves_the_next_sign_in_free_to_take_the_browser()
+    {
+        _provider = Guests;
+        await WebAsync();
+        var (first, _) = await ChallengedAsync("/me", cookie: Browser);
+        _ = await PersonCallbackAsync(first, Browser);
+
+        var (again, _) = await ChallengedAsync("/me", cookie: Browser);
+        var jar = new Jar();
+        jar.Apply(await PersonCallbackAsync(again, Browser));
+
+        Assert.Equal("Person", await CallerAsync(jar.Header));
+    }
+
+    [Fact]
+    public async Task A_sign_out_with_no_session_retires_a_reservation_a_first_form_is_about_to_publish_into()
+    {
+        var (held, asked) = (new TaskCompletionSource(), new TaskCompletionSource());
+        var (guests, holding) = (Guests, false);
+        _provider = async form =>
+        {
+            if (holding && form.Contains("grant_type=urn", StringComparison.Ordinal))
+            {
+                asked.TrySetResult();
+                await held.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            }
+            return await guests(form);
+        };
+        await WebAsync();
+        var signedOut = await SessionAsync(TimeSpan.FromMinutes(15));
+        using (await SendAsync("/leave", signedOut, method: HttpMethod.Post))
+        {
+        }
+        var jar = new Jar();
+        jar.Put(signedOut);
+        // The browser holds a session that isn't live: its first form reserves a credential, and its retry waits on the provider.
+        jar.Apply(await SendAsync("/start", jar.Header, method: HttpMethod.Post, htmx: true, guestKey: RenderedNow));
+        holding = true;
+        var making = SendAsync("/start", jar.Header, method: HttpMethod.Post, htmx: true, guestKey: RenderedNow);
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        // Another tab, its cookies gone but the browser's own, signs out.
+        using (await SendAsync("/leave", Browser, method: HttpMethod.Post))
+        {
+        }
+        held.SetResult();
+        using var made = await making;
+
+        Assert.NotEqual(HttpStatusCode.OK, made.StatusCode);
+        Assert.Empty(_notes);
+    }
+
+    [Fact]
+    public async Task A_successor_whose_publication_the_store_couldnt_read_for_is_kept_for_a_sign_out_that_came_first()
+    {
+        var gate = new TaskCompletionSource();
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                await gate.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+                return Tokens("next-access", "next-refresh", 900);
+            }
+            return new HttpResponseMessage(form.Contains("token_type_hint", StringComparison.Ordinal) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        await using (var scope = _web!.Services.CreateAsyncScope())
+        {
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = cookie;
+            Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+        }
+        // The store fails the first read after the successor arrives, and answers the next.
+        var failing = 1;
+        _sessions!.BeforeRead = () =>
+        {
+            if (Interlocked.Exchange(ref failing, 0) == 1)
+            {
+                throw new InvalidOperationException("The store didn't answer.");
+            }
+        };
+
+        gate.SetResult();
+        using (await refreshing)
+        {
+        }
+        _sessions.BeforeRead = null;
+
+        Assert.Contains("next-refresh", (await StateAsync(cookie))!.Unrevoked!);
+    }
+}

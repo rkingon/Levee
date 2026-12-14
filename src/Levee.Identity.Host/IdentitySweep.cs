@@ -117,8 +117,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
     }
 
     // A guest's move begun a while ago and not settled (a stop, or a failure that may pass): settled now, by its claim; never
-    // given up on, since the claim always says what happened. Moves waiting past their time cancelled; settled ones forgotten
-    // once no guest cookie could still be presented to a sign-out that ends what they became.
+    // given up on, since the claim always says what happened.
     internal static async Task ResumeAsync(IServiceProvider services, DateTimeOffset now, CancellationToken ct, int page = 100)
     {
         var store = services.GetRequiredService<GuestMoveStore>();
@@ -128,9 +127,15 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             (move, token) => moves.SettleAsync(move, token), page, ct);
     }
 
-    // A guest unused past its lifetime (not started or returned to since, and no token of its own unexpired), with no move of it
-    // under way, is removed, its row kept an hour more for its client's quota; tokens a guest gone still holds (one issued as it
-    // went) are revoked. Whether it's still live is GuestReturns.Live's, read again as it's removed.
+    // A guest unused past its lifetime (not started, or come back to by a 0.14 link, since, and no token of its own unexpired),
+    // with no move of it under way, is removed, its row kept an hour more for its client's quota; tokens a guest gone still
+    // holds (one issued as it went) are revoked. Whether it's still live is read again as it's removed.
+    private const string Live = """
+        g.member is null and g.promoted_at is null and g.deleted_at is null
+        and (coalesce(g.used_at, g.created_at) >= @cutoff
+             or exists (select 1 from identity."OpenIddictTokens" t where t."Subject" = g.subject and t."Status" = 'valid' and t."ExpirationDate" > @now))
+        """;
+
     private async Task ExpireGuestsAsync(IServiceProvider services, NpgsqlConnection connection, DateTimeOffset now, CancellationToken ct)
     {
         var users = services.GetRequiredService<UserManager<IdentityUser>>();
@@ -138,7 +143,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
         var idle = new List<(string Subject, long Revision)>();
         await using (var find = new NpgsqlCommand($"""
             select g.subject, g.revision from identity.levee_guests g
-            where g.promoted_at is null and g.deleted_at is null and not ({GuestReturns.Live})
+            where g.promoted_at is null and g.deleted_at is null and not ({Live})
               and not exists (select from identity.levee_guest_moves m where m.guest = g.subject and m.state = 'moving')
             limit 500
             """, connection))
@@ -158,7 +163,7 @@ internal sealed partial class IdentitySweep(IServiceScopeFactory scopes, [FromKe
             // is locked, so the two are never both.
             await using var gone = new NpgsqlCommand($"""
                 update identity.levee_guests g set deleted_at = @at
-                where g.subject = @subject and g.revision = @revision and g.promoted_at is null and g.deleted_at is null and not ({GuestReturns.Live})
+                where g.subject = @subject and g.revision = @revision and g.promoted_at is null and g.deleted_at is null and not ({Live})
                 """, connection);
             gone.Parameters.AddWithValue("subject", subject);
             gone.Parameters.AddWithValue("revision", revision);

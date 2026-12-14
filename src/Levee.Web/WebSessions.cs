@@ -25,7 +25,7 @@ namespace Levee.Web;
 /// compare-and-swap its replicas share. Levee seals what it keeps: the store never reads a session.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "Over a provider other than Levee.Identity, builder.Services.AddSingleton<IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version); a web over Levee.Identity registers none.",
+    Shape = "Over a provider other than Levee.Identity, builder.Services.AddSingleton<IWebSessionStore, YourStore>() beside AddLeveeSignIn: ReadAsync(key) and WriteAsync(key, expected, record), the write kept only over the version read, atomically, in anything every replica of the web shares (a Redis WATCH or script, a SQL row version), and RevokingAsync() listing the unexpired keys whose latest record says Revoking; a web over Levee.Identity registers none.",
     Index = "`IWebSessionStore` for a web over another provider",
     Doc = "docs/web.md#In production")]
 public interface IWebSessionStore
@@ -137,12 +137,6 @@ internal sealed record SessionState
     /// writes its guest here, so the guest's first write is under a credential the browser held before it.
     /// </summary>
     public Reservation? Reserved { get; init; }
-
-    /// <summary>
-    /// The session a guest's link is replacing this one's guest with, marked before the provider is asked: a merge of the guest
-    /// begun after finishes that replacement rather than racing it.
-    /// </summary>
-    public string? Replacing { get; init; }
 
     /// <summary>A sign-in carrying this session's guest, still to be answered.</summary>
     public MergeReference? Reference { get; init; }
@@ -510,7 +504,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
     }
 
-    private static IReadOnlyList<string> Union(IReadOnlyList<string>? kept, IEnumerable<string> more) =>
+    internal static IReadOnlyList<string> Union(IReadOnlyList<string>? kept, IEnumerable<string> more) =>
         [.. kept ?? [], .. more.Where(t => kept?.Contains(t) != true).Distinct()];
 
     /// <summary>
@@ -757,6 +751,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 }
                 if (!held)
                 {
+                    // Written, and lost to what the browser's session became since (a sign-out, another sign-in): no one's, its
+                    // tokens left at the provider, whose sign-in another client may share.
+                    await UpdateAsync(credential, record, s => s.Ticket is null ? null : s with { Ticket = null, Ended = EndedHere, EndedAt = now, Epoch = NewId() },
+                        http.RequestAborted);
                     return false;
                 }
                 // Revocations another request's retirement gave the predecessor after it was read: its cookie is deleted below.
@@ -1121,7 +1119,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 }
                 // Sent before the browser had it (its form rendered before its first presentation, as far apart as any two replicas'
                 // clocks can be): told to try again, never a second.
-                if (named is { Ticket: not null } && !(rendered > (named.SeenAt ?? DateTimeOffset.MaxValue) + ClockSkew))
+                if (named is { Ticket: not null } && !(named.SeenAt is { } seen && rendered > seen + ClockSkew))
                 {
                     return (false, null, false);
                 }
@@ -1199,12 +1197,23 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         return opened;
     }
 
-    /// <summary>The browser a request comes from, as far as a form key binds it: its antiforgery cookie, digested.</summary>
+    /// <summary>
+    /// The browser a request comes from, as far as a form key binds it: its antiforgery cookie, digested; or the one this request
+    /// gave it (<see cref="Issued"/>).
+    /// </summary>
     internal static string BrowserOf(HttpContext http) =>
-        http.RequestServices.GetService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>()?.Value.Cookie.Name is { } name
-        && http.Request.Cookies.TryGetValue(name, out var cookie) && cookie is { Length: > 0 }
-            ? Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)))
+        http.Items[IssuedKey] is string issued ? Digest(issued)
+        : http.RequestServices.GetService<IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>()?.Value.Cookie.Name is { } name
+            && http.Request.Cookies.TryGetValue(name, out var cookie) && cookie is { Length: > 0 }
+            ? Digest(cookie)
             : "";
+
+    /// <summary>The antiforgery cookie this request gave a browser that had none: the browser it is from now on.</summary>
+    internal static void Issued(HttpContext http, string cookie) => http.Items[IssuedKey] = cookie;
+
+    private static readonly object IssuedKey = new();
+
+    private static string Digest(string cookie) => Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(cookie)));
 
     /// <summary>A form key's record, under a key of the store's shape (a SHA-256), which no credential's id hashes to.</summary>
     private static string KeyOf(string key) => Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes("levee.guest-key\n" + key)));
@@ -1222,12 +1231,13 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     /// <summary>
-    /// The session's end, conditional on the epoch the request read (and on <paramref name="generation"/>, the refresh that
-    /// decided it, where one did), its credential kept: it stays the session every later sign-in on this browser moves on from,
-    /// so two of them are ordered by it. The ticket it cleared, which a refresh may have replaced since the request read it,
-    /// so its refresh token is the one to revoke; null where the session had already ended, moved, begun anew or been
-    /// refreshed past since, which this changes nothing of. A test's self-contained session ends by its cookie's deletion,
-    /// which can be no other session's.
+    /// The session's end, its credential kept: it stays the session every later sign-in on this browser moves on from, so two
+    /// of them are ordered by it. An explicit sign-out (<see cref="SignedOut"/>) ends what the record holds as it's written
+    /// (<see cref="SignOutAsync"/>); any other end is conditional on the epoch the request read (and on
+    /// <paramref name="generation"/>, the refresh that decided it, where one did), and changes nothing of a session that ended,
+    /// moved, began anew or was refreshed past since. The ticket it cleared, which a refresh may have replaced since the request
+    /// read it, so its refresh token is the one to revoke. A test's self-contained session ends by its cookie's deletion, which
+    /// can be no other session's.
     /// </summary>
     public async Task<AuthenticationTicket?> EndAsync(HttpContext http, string reason, long? generation = null)
     {
@@ -1256,30 +1266,14 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             return session.Ticket;
         }
         var now = time.GetUtcNow();
-        if (reason == SignedOut && session.Selected is null)
+        if (reason == SignedOut)
         {
-            await EndUnpresentedAsync(http, now);
-            return null;
-        }
-        if (reason == SignedOut && session is { Selected: { } gone, State: null })
-        {
-            // Its record gone: a signed-out one in its place, so a sign-in started from it before is refused from now.
-            // Moved to a successor it can't name (one may live on past this record): a sign-in from it still begins just after it.
-            var signedOut = new SessionState { Epoch = NewId(), BegunAt = gone.BegunAt, Ends = now + Options.ExpireTimeSpan, Ended = SignedOut, EndedAt = now, MovedTo = "" };
-            await store.WriteAsync(gone.Key, session.Record?.Version, Seal(signedOut, signedOut.Ends), http.RequestAborted);
-            return null;
-        }
-        if (reason == SignedOut && session is { Selected: { } over, State: { Ticket: null } already })
-        {
-            // Ended or moved already (the guard's end, another tab's sign-out, a sign-in whose answer hasn't arrived): a sign-in
-            // started from it before is refused from now, as this browser asked to be no one; where it moved stays as it is.
-            var seen = already.Epoch;
-            // What it moved to and the browser hasn't presented (a sign-in's answer on its way) ends first, as this browser asked
-            // to be no one: one presented first is the browser's, kept.
-            await EndSuccessorsAsync(http, over, already, now);
-            await UpdateAsync(http, over, s => s.Epoch != seen || s.Ticket is not null ? null
-                : s.MovedTo is not null ? s with { Epoch = NewId() } : s with { Epoch = NewId(), Ended = SignedOut, Reference = null });
-            return null;
+            if (session.Selected is not { } presented)
+            {
+                await EndUnpresentedAsync(http, now);
+                return null;
+            }
+            return await SignOutAsync(http, session, presented, now);
         }
         if (session is not { Selected: { } credential, State: { Ticket: not null } read })
         {
@@ -1295,31 +1289,85 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             }
             // The last state asked about is the one the write that landed replaced.
             cleared = s.Ticket;
-            return s with
-            {
-                Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false,
-                Reference = reason == SignedOut ? null : s.Reference,
-                SignedOutGeneration = reason == SignedOut ? s.Generation : s.SignedOutGeneration,
-                Unrevoked = reason == SignedOut && s.Ticket is { } ticket && TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
-                    ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
-            };
-        }, reason == SignedOut ? IdentityTokenOf : null);
-        if (ended is null && reason == SignedOut && session.State is { MovedTo: { Length: > 0 } } moved)
-        {
-            // Moved between this request's read and its write (a sign-in's answer landed meanwhile): its successor ends as one
-            // moved before would.
-            var movedEpoch = moved.Epoch;
-            await EndSuccessorsAsync(http, credential, moved, now);
-            await UpdateAsync(http, credential, s => s.Epoch != movedEpoch || s.Ticket is not null ? null : s with { Epoch = NewId() });
-            return null;
-        }
+            return s with { Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false };
+        });
         if (ended is null || cleared is null)
         {
             return null;
         }
         session.Ticket = null;
-        session.Status = reason == SignedOut ? SessionStatus.NoOne : SessionStatus.Ended;
+        session.Status = SessionStatus.Ended;
         return TicketSerializer.Default.Deserialize(cleared);
+    }
+
+    /// <summary>
+    /// An explicit sign-out of <paramref name="credential"/>, against what its record holds as it's written, never only what the
+    /// request read: read again whenever another write came first (a callback's mark, its move, a refresh), so a sign-in begun
+    /// before it never writes after it. What it moved to and the browser hasn't presented ends first, one presented first being
+    /// the browser's, kept; then the credential itself, so a sign-in begun from it is refused from now. The ticket it cleared,
+    /// which a refresh may have replaced since the request read it, so its refresh token is the one to revoke; null where it
+    /// cleared none.
+    /// </summary>
+    private async Task<AuthenticationTicket?> SignOutAsync(HttpContext http, BrowserSession session, Credential credential, DateTimeOffset now)
+    {
+        var ct = http.RequestAborted;
+        var record = session.Record;
+        for (var tries = 0; tries < 8; tries++)
+        {
+            if (record is null || Open(record) is not { } state)
+            {
+                // Its record gone, or none the key ring opens: a signed-out one in its place, so a sign-in started from it before is
+                // refused from now. Moved to a successor it can't name (one may live on past this record): a sign-in from it still
+                // begins just after it.
+                var signedOut = new SessionState
+                {
+                    Epoch = NewId(), BegunAt = credential.BegunAt, Ends = now + Options.ExpireTimeSpan, Ended = SignedOut, EndedAt = now, MovedTo = "",
+                };
+                if (await store.WriteAsync(credential.Key, record?.Version, Seal(signedOut, signedOut.Ends), ct))
+                {
+                    return null;
+                }
+                record = await store.ReadAsync(credential.Key, ct);
+                continue;
+            }
+            if (state.MovedTo is { Length: > 0 })
+            {
+                await EndSuccessorsAsync(http, credential, state, now);
+            }
+            byte[]? cleared = null;
+            var ended = await UpdateAsync(credential, record, s =>
+            {
+                if (s.Epoch != state.Epoch)
+                {
+                    return null;
+                }
+                if (s.Ticket is not { } ticket)
+                {
+                    return s.MovedTo is not null ? s with { Epoch = NewId() } : s with { Epoch = NewId(), Ended = SignedOut, Reference = null };
+                }
+                cleared = ticket;
+                return s with
+                {
+                    Ticket = null, Ended = SignedOut, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false, Reference = null,
+                    SignedOutGeneration = s.Generation,
+                    Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
+                        ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
+                };
+            }, ct, IdentityTokenOf);
+            if (ended is { Written: true, Record: { } written, State: { } kept })
+            {
+                Remember(http, credential, written, kept);
+                if (cleared is null)
+                {
+                    return null;
+                }
+                session.Ticket = null;
+                session.Status = SessionStatus.NoOne;
+                return TicketSerializer.Default.Deserialize(cleared);
+            }
+            record = ended.Record;
+        }
+        throw new InvalidOperationException("The web's session store kept answering that another write came first.");
     }
 
     /// <summary>
@@ -1390,8 +1438,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     /// <summary>The browser's guest claim as a browser with no session holds it (its version, "-" for none): what a sign-in it begins is bound to.</summary>
-    public async Task<string> SlotAsync(string browser, CancellationToken ct) =>
-        browser.Length > 0 && await store.ReadAsync(KeyOf("browser\n" + browser + "\n"), ct) is { } slot ? slot.Version : Absent;
+    public async Task<string> SlotAsync(HttpContext http, string browser, CancellationToken ct) =>
+        browser.Length > 0 && http.Items[IssuedKey] is null && await store.ReadAsync(KeyOf("browser\n" + browser + "\n"), ct) is { } slot ? slot.Version : Absent;
 
     /// <summary>
     /// A person's sign-in begun with no session taking this browser's guest claim from the version its challenge read: its
@@ -1411,69 +1459,102 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             return false;
         }
         var now = time.GetUtcNow();
+        // A guest the claim named, published since the challenge read it (a first form's, its answer lost), is the browser's: the
+        // sign-in's try carries it. One still being made, or a reservation a form may yet publish into, is made unwritable first, so
+        // it never publishes under the person's claim. A person's unpresented session (a callback whose answer was lost) is no one's
+        // work: this sign-in takes the claim over.
+        if (slot is not null && OpenKey(slot) is { } kept)
+        {
+            var named = new Credential(kept.Credential, "", default);
+            var state = await store.ReadAsync(named.Key, ct) is { } record ? Open(record) : null;
+            if (state is { Ticket: { } ticket, Seen: false, MovedTo: null }
+                ? TicketSerializer.Default.Deserialize(ticket) is { } opened && GuestMerge.MadeByTheWeb(opened.Properties)
+                : state is null or { Ticket: null } && !await UnwritableAsync(named, now, ct))
+            {
+                return false;
+            }
+        }
         var claim = new WebSessionRecord(NewId(), _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(credential, browser, null), Json)),
             now + Options.ExpireTimeSpan);
         return await store.WriteAsync(stored, slot?.Version, claim, ct);
     }
 
     /// <summary>
-    /// The session the request read marked before what's asked of the provider for it (a guest's merge, or a link's end of it):
-    /// its epoch moved on from <paramref name="epoch"/>, so of two such begun from the same view, one goes on. The new epoch, or
-    /// null where it moved on already.
+    /// The guest a browser presenting no session has had made and never presented (a first form's, its answer lost), as its
+    /// guest claim names it: the credential to give back to it as its sign-in begins, so that sign-in carries it. Null for none.
     /// </summary>
-    /// <param name="replacing">The session a link replaces the guest with; null for a merge, which a replacement marked first refuses.</param>
-    public async Task<string?> MarkAsync(HttpContext http, string epoch, string? replacing = null)
+    public async Task<string?> UnpresentedAsync(HttpContext http)
+    {
+        // A browser given its first antiforgery cookie just now has no claim under it yet.
+        if (BrowserOf(http) is not { Length: > 0 } browser || http.Items[IssuedKey] is not null
+            || await store.ReadAsync(KeyOf("browser\n" + browser + "\n"), http.RequestAborted) is not { } slot
+            || OpenKey(slot) is not { Browser: var named } kept || named != browser)
+        {
+            return null;
+        }
+        return await store.ReadAsync(new Credential(kept.Credential, "", default).Key, http.RequestAborted) is { } record
+            && Open(record) is { Ticket: not null, Seen: false, MovedTo: null, Ended: null } ? kept.Credential : null;
+    }
+
+    /// <summary>
+    /// The session the request read marked before a guest's merge is asked of the provider for it: its epoch moved on from
+    /// <paramref name="epoch"/>, so of two such begun from the same view, one goes on. The new epoch, or null where it moved on already.
+    /// </summary>
+    public async Task<string?> MarkAsync(HttpContext http, string epoch)
     {
         if ((await LoadAsync(http)).Selected is not { } credential)
         {
             return null;
         }
         var next = NewId();
-        return await UpdateAsync(http, credential, s => s.Epoch != epoch || s.MovedTo is not null || replacing is null && s.Replacing is not null ? null
-            : s with { Epoch = next, Replacing = replacing ?? s.Replacing }) is not null ? next : null;
-    }
-
-    /// <summary>A link's replacement the provider didn't make: its mark taken off, so a merge of the guest goes on.</summary>
-    public async Task ForgetReplacingAsync(HttpContext http, string replacing)
-    {
-        if ((await LoadAsync(http)).Selected is { } credential)
-        {
-            await UpdateAsync(http, credential, s => s.Replacing == replacing ? s with { Replacing = null } : null);
-        }
+        return await UpdateAsync(http, credential, s => s.Epoch != epoch || s.MovedTo is not null ? null : s with { Epoch = next }) is not null ? next : null;
     }
 
     /// <summary>
     /// A browser with no session signing out: a first guest its claim started and the browser hasn't presented ends (one still
-    /// being made makes nothing), and a sign-in begun under the claim's version writes nothing.
+    /// being made makes nothing), and a sign-in begun under the claim's version writes nothing. Against the claim as it's
+    /// written: one taken meanwhile (another tab's first form) is read again and ended as well.
     /// </summary>
     private async Task EndUnpresentedAsync(HttpContext http, DateTimeOffset now)
     {
         var browser = BrowserOf(http);
-        var stored = KeyOf("browser\n" + browser + "\n");
         if (browser.Length == 0)
         {
             return;
         }
-        if (await store.ReadAsync(stored, http.RequestAborted) is not { } slot || OpenKey(slot) is not { } kept)
+        var ct = http.RequestAborted;
+        var stored = KeyOf("browser\n" + browser + "\n");
+        for (var tries = 0; tries < 8; tries++)
         {
-            // None yet: one now, so a sign-in challenged under none writes nothing.
-            await store.WriteAsync(stored, null, new WebSessionRecord(NewId(),
-                _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(NewId(), browser, null), Json)), now + Options.ExpireTimeSpan), http.RequestAborted);
-            return;
-        }
-        var named = new Credential(kept.Credential, CookieName(kept.Credential), default);
-        if (!await store.WriteAsync(named.Key, null, Seal(new SessionState { Epoch = NewId(), BegunAt = default, Ends = now, Ended = SignedOut, MovedTo = "" }, now),
-            http.RequestAborted))
-        {
-            await UpdateAsync(named, null, s => s.Seen || s.Ticket is not { } ticket ? null
-                : s with
+            var slot = await store.ReadAsync(stored, ct);
+            if (slot is null || OpenKey(slot) is not { } kept)
+            {
+                // None yet: one now, so a sign-in challenged under none writes nothing.
+                if (await store.WriteAsync(stored, slot?.Version, new WebSessionRecord(NewId(),
+                    _keys.Protect(JsonSerializer.SerializeToUtf8Bytes(new KeyedGuest(NewId(), browser, null), Json)), now + Options.ExpireTimeSpan), ct))
                 {
-                    Ticket = null, Ended = SignedOut, EndedAt = now, Epoch = NewId(), Refreshing = null, Reference = null, SignedOutGeneration = s.Generation,
-                    Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
-                        ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
-                }, http.RequestAborted, IdentityTokenOf);
+                    return;
+                }
+                continue;
+            }
+            var named = new Credential(kept.Credential, CookieName(kept.Credential), default);
+            // Nothing there yet, or a reservation still unused: made unwritable, so no form publishes into it after this.
+            if (!await UnwritableAsync(named, now, ct))
+            {
+                await UpdateAsync(named, null, s => s.Seen || s.Ticket is not { } ticket ? null
+                    : s with
+                    {
+                        Ticket = null, Ended = SignedOut, EndedAt = now, Epoch = NewId(), Refreshing = null, Reference = null, SignedOutGeneration = s.Generation,
+                        Unrevoked = TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
+                            ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
+                    }, ct, IdentityTokenOf);
+            }
+            if (await store.WriteAsync(stored, slot.Version, slot with { Version = NewId() }, ct))
+            {
+                return;
+            }
         }
-        await store.WriteAsync(stored, slot.Version, slot with { Version = NewId() }, http.RequestAborted);
+        throw new InvalidOperationException("The web's session store kept answering that another write came first.");
     }
 
     /// <summary>

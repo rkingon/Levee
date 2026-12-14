@@ -249,3 +249,4 @@ static Levee.Identity.SignInAttempt.operator !=(Levee.Identity.SignInAttempt? le
 static Levee.Identity.SignInAttempt.operator ==(Levee.Identity.SignInAttempt? left, Levee.Identity.SignInAttempt? right) -> bool
 static Levee.Identity.SignInCode.operator !=(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
 static Levee.Identity.SignInCode.operator ==(Levee.Identity.SignInCode? left, Levee.Identity.SignInCode? right) -> bool
+static Levee.Identity.LeveeIdentitySetup.CheckUpgradeAsync(Npgsql.NpgsqlDataSource! owner, System.Threading.CancellationToken ct) -> System.Threading.Tasks.Task!

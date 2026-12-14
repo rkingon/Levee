@@ -8,7 +8,7 @@ namespace Levee.Identity.Pages.Account;
 /// <summary>
 /// One-time codes: sent to an address (answered the same whether it has an account, is out of codes for the hour, or the
 /// send failed), then verified once, here, in the browser that asked. A code signs into the account that confirmed the
-/// address, or makes one; a guest on this browser is merged into it.
+/// address, or makes one.
 /// </summary>
 internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts,
     SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
@@ -67,7 +67,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         switch (await routes.AskAsync(via, address, ct))
         {
             case AddressRoute.To(var scheme):
-                return await AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
+                return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
             case AddressRoute.Unavailable:
                 (Error, Refused, Back) = (Unrouted, true, Addresses.Local(ReturnUrl));
                 return Page();
@@ -101,13 +101,6 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         var ct = HttpContext.RequestAborted;
-        var guest = await accounts.GuestAsync(HttpContext, ct);
-        // Before the code is spent: a proof the browser can't carry to its sign-in's last step is never taken.
-        if (guest is BrowserGuest.Live && GuestMoveFlow.Full(HttpContext))
-        {
-            Error = LoginModel.Crowded;
-            return Page();
-        }
         var registering = flow.Purpose == CodePurpose.SignIn ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
         var holder = flow.Purpose == CodePurpose.SecondFactor
@@ -166,11 +159,12 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 Error = NoCode;
                 return Page();
         }
+        // Spent: a flow's code signs in once.
+        flow.End(HttpContext);
         if (otherwise)
         {
             return await NotHereAsync(registering, ct);
         }
-        var proof = Accounts.Proof(flow.Channel, flow.Address);
         if (holder is not null)
         {
             if (registering is not null && registering != holder.Id)
@@ -179,8 +173,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 await registrations.DiscardAsync(registering, ct);
             }
             await users.ResetAccessFailedCountAsync(holder);
-            return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof,
-                Addresses.Local(flow.ReturnUrl), ct, existing: true, move: Moving(flow)), flow);
+            return Done(await accounts.SignInAsync(HttpContext, holder, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", ct, existing: true), flow);
         }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
         var registered = registering is not null && await registrations.PendingAsync(registering, ct) ? await users.FindByIdAsync(registering) : null;
@@ -196,7 +189,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.EndAsync(made.Id, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, made, guest, "otp", proof, Addresses.Local(flow.ReturnUrl), ct, move: Moving(flow)), flow);
+                return Done(await accounts.SignInAsync(HttpContext, made, "otp", ct), flow);
             case { Outcome: ClaimOutcome.Held, User: { } held } when !Accounts.HeldAs(held, flow.Channel, flow.Address):
                 return await NotHereAsync(registering, ct);
             case { Outcome: ClaimOutcome.Held, User: { } held }:
@@ -205,7 +198,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                 {
                     await registrations.DiscardAsync(registering, ct);
                 }
-                return Done(await accounts.SignInAsync(HttpContext, held, guest, "otp", proof, Addresses.Local(flow.ReturnUrl), ct, existing: true, move: Moving(flow)), flow);
+                return Done(await accounts.SignInAsync(HttpContext, held, "otp", ct, existing: true), flow);
             default:
                 return Done(SignedIn.NotAllowed, flow);
         }
@@ -222,27 +215,14 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         return Page();
     }
 
-    /// <summary>
-    /// The move a guest on this browser makes with this code's sign-in, named by its flow, which only this browser holds: so a
-    /// verification asked again (its answer lost, or its sign-in stopped after the code was spent) finds the same one.
-    /// </summary>
-    private static (string Id, byte[] Secret) Moving(CodeFlow flow) =>
-        (GuestMoveStore.Keyed("code", flow.Challenge.ToString()),
-            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("levee.guest-move\n" + flow.Challenge.ToString())));
-
-    // A flow ends only once its sign-in is made: until then, its code verifies again for it.
     private IActionResult Done(SignedIn outcome, CodeFlow flow)
     {
         switch (outcome)
         {
             case SignedIn.Yes:
-                flow.End(HttpContext);
                 return LocalRedirect(Accounts.Next(HttpContext, Addresses.Local(flow.ReturnUrl)));
             case SignedIn.LockedOut:
                 Error = NoCode;
-                return Page();
-            case SignedIn.Unpromoted:
-                Error = LoginModel.Crowded;
                 return Page();
             case SignedIn.Unadmitted:
                 Error = LoginModel.Unadmitted;

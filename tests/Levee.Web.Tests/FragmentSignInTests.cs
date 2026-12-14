@@ -335,14 +335,28 @@ public sealed class FragmentSignInTests : IAsyncDisposable
     {
         await WebAsync();
 
-        using var signedOut = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page);
+        // A browser that sent no antiforgery cookie takes one step of the web's own first; the challenge goes on from there.
+        using var signedOut = await ContinuedAsync(await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes%3Ftab%3D2", cookie: null, As.Page));
         using var signedIn = await SendAsync("/_levee/sign-in?returnUrl=%2Facme%2Fnotes", await SessionAsync(), As.Page);
-        using var elsewhere = await SendAsync("/_levee/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page);
+        using var elsewhere = await ContinuedAsync(await SendAsync("/_levee/sign-in?returnUrl=https%3A%2F%2Fevil.test", cookie: null, As.Page));
 
         Assert.Equal(HttpStatusCode.Redirect, signedOut.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", signedOut.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal("/acme/notes", signedIn.Headers.Location!.ToString());
         Assert.StartsWith("https://identity.test/connect/authorize", elsewhere.Headers.Location!.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>The same-site step a sign-in answered taken, as the browser's refresh to its address does, its cookie with it.</summary>
+    private async Task<HttpResponseMessage> ContinuedAsync(HttpResponseMessage step)
+    {
+        using (step)
+        {
+            Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+            var page = await step.Content.ReadAsStringAsync(Ct);
+            var at = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(page, "content=\"0;url=([^\"]+)\"").Groups[1].Value);
+            Assert.StartsWith("/_levee/sign-in/continue?state=", at, StringComparison.Ordinal);
+            return await SendAsync(at, string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])), As.Page);
+        }
     }
 
     [Fact]

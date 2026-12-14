@@ -1,4 +1,5 @@
 #nullable enable
+*REMOVED*const Levee.Web.LeveeSignIn.GuestLinkPath = "/_levee/guest/link" -> string!
 Levee.Web.GuestKey
 Levee.Web.GuestKey.GuestKey() -> void
 Levee.Web.IWebSessionStore

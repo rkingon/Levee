@@ -1,3 +1,4 @@
+using System.Net;
 using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Levee.Oxbow;
@@ -172,8 +173,8 @@ public sealed partial class IdentityHostTests
     }
 
     /// <summary>
-    /// At its least, guests' moves made at once while the sweep holds its connection and settles moves left under way: no move
-    /// holds a connection across its send, so the sign-ins and the sweep never all wait on the pool.
+    /// At its least, webs' merges made at once while the sweep holds its connection and settles moves left under way: no move
+    /// holds a connection across its send, so the merges and the sweep never all wait on the pool.
     /// </summary>
     [Fact]
     public async Task Guests_moves_at_once_settle_at_the_identity_logins_least_while_the_sweep_settles_others()
@@ -181,31 +182,27 @@ public sealed partial class IdentityHostTests
         var db = await DatabaseAsync();
         await using var app = await HostAsync(db, m => Guests(m.Passwords()), settings: IdentityCeiling(4),
             services: s => s.Remove(s.Single(d => d.ServiceType == typeof(IHostedService) && d.ImplementationType == typeof(IdentitySweep))));
-        const string password = "Correct-horse-41";
-        var browsers = new List<(HttpClient Http, string Guest, string Account, HttpResponseMessage SignedIn)>();
+        using var api = Client(app);
+        var merging = new List<(string Guest, string GuestToken, string Person, string Since)>();
         for (var i = 0; i < 4; i++)
         {
-            var http = Client(app);
-            var guest = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
-            var email = $"ada.{Guid.NewGuid():N}@example.test";
-            var account = await UserAsync(app, email, password);
-            await ConfirmedAsync(app, account, email);
-            browsers.Add((http, guest, account,
-                await PostAsync(http, "Identity/Account/Login", "Password", ("Name", email), ("Password", password), ("ReturnUrl", For("web")))));
+            var (guest, guestToken) = await WebGuestTokenAsync(api, app);
+            var since = Now();
+            merging.Add((guest, guestToken, Access(await CodeSignInAsync(Client(app), Address(), client: "funnel")), since));
         }
         var resumed = new List<(string Guest, string Account)>();
         for (var i = 0; i < 2; i++)
         {
             using var http = Client(app);
             var guest = (await SendAsync(http, "identity.whoami", new { }, Access(await GuestAsync(http)))).Body.GetProperty("subject").GetString()!;
-            var account = await UserAsync(app, $"bea.{Guid.NewGuid():N}@example.test", password);
+            var account = await UserAsync(app, $"bea.{Guid.NewGuid():N}@example.test", "Correct-horse-41");
             await BegunMoveAsync(app, guest, account);
             await OwnerAsync(db, $"update identity.levee_guest_moves set created_at = now() - interval '10 minutes' where guest = '{guest}'");
             resumed.Add((guest, account));
         }
         var identity = new NpgsqlConnectionStringBuilder(db.Owner) { Username = "identity", Password = "identity" }.ConnectionString;
 
-        // The sweep's first statement waits, holding its connection, while every browser's last step makes its move.
+        // The sweep's first statement waits, holding its connection, while every web's merge makes its move.
         await using var locker = new NpgsqlConnection(identity);
         await locker.OpenAsync(Ct);
         var held = await locker.BeginTransactionAsync(Ct);
@@ -214,11 +211,12 @@ public sealed partial class IdentityHostTests
             await hold.ExecuteNonQueryAsync(Ct);
         }
         var swept = ActivatorUtilities.CreateInstance<IdentitySweep>(app.Services).SweepAsync(Ct);
-        HttpResponseMessage[] answered;
+        (HttpStatusCode, string)[] answered;
         bool finished;
         try
         {
-            answered = await Task.WhenAll(browsers.Select(b => MovedAsync(b.Http, b.SignedIn))).WaitAsync(TimeSpan.FromSeconds(60), Ct);
+            answered = await Task.WhenAll(merging.Select(m => MergeAsync(api, m.Person, m.GuestToken, m.Guest, NewTransfer(), m.Since)))
+                .WaitAsync(TimeSpan.FromSeconds(60), Ct);
         }
         finally
         {
@@ -226,9 +224,12 @@ public sealed partial class IdentityHostTests
         }
         finished = await swept.WaitAsync(TimeSpan.FromSeconds(60), Ct);
 
-        Assert.All(answered, a => Assert.StartsWith(Web, a.Headers.Location!.ToString(), StringComparison.Ordinal));
+        Assert.All(answered, a => Assert.Equal((HttpStatusCode.OK, "True"), a));
         Assert.True(finished);
-        Assert.All(browsers, b => Assert.Equal(1, Outbox.Promotions[$"{b.Guest}->{b.Account}"]));
+        foreach (var m in merging)
+        {
+            Assert.Equal(1, Outbox.Promotions[$"{m.Guest}->{await SubjectAsync(app, m.Person)}"]);
+        }
         Assert.All(resumed, r => Assert.Equal(1, Outbox.Promotions[$"{r.Guest}->{r.Account}"]));
     }
 }

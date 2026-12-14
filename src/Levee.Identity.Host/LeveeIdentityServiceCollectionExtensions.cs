@@ -108,14 +108,12 @@ public static partial class LeveeIdentityServiceCollectionExtensions
         services.AddScoped<SignInCodeStore>();
         services.AddScoped<GuestStore>();
         services.AddScoped<Registrations>();
-        services.AddScoped<GuestReturns>();
         services.AddScoped<WebSessions>();
         services.TryAddSingleton<WebClients>();
         services.AddScoped<SecretComparison>();
         services.AddScoped<CodeDeliveries>();
         services.AddScoped<GuestMoveStore>();
         services.AddScoped<GuestMoves>();
-        services.AddSingleton<GuestMoveFlow>();
         services.AddScoped<SignInDecisions>();
         services.TryAddSingleton<StaffUnit>();
         services.AddScoped<TokenHolds>();
@@ -262,15 +260,18 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 o.LoginPath = SignInPages.Login;
                 o.LogoutPath = SignInPages.Logout;
                 o.AccessDeniedPath = SignInPages.AccessDenied;
-                // A sign-in's own deadline (a native app's guest carried into its sign-in), ahead of the stamp check whose
-                // renewal would otherwise carry the cookie past it.
                 // A sign-in ended (as below) is never renewed either: the renewal is scheduled before the principal is validated,
-                // and would write the ended cookie back over the one that replaced it.
+                // and would write the ended cookie back over the one that replaced it. Nor is a guest's: its web holds it, and a
+                // renewal answered after a person signed in on this browser would write the guest back over them.
                 var sliding = o.Events.OnCheckSlidingExpiration;
                 o.Events.OnCheckSlidingExpiration = async context =>
                 {
                     await sliding(context);
-                    if (context.ShouldRenew && context.Properties.Items.TryGetValue(Accounts.SignInId, out var renewed) && renewed is { Length: > 0 }
+                    if (context.ShouldRenew && Accounts.IsGuest(context.Properties))
+                    {
+                        context.ShouldRenew = false;
+                    }
+                    else if (context.ShouldRenew && context.Properties.Items.TryGetValue(Accounts.SignInId, out var renewed) && renewed is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(renewed, context.HttpContext.RequestAborted))
                     {
                         context.ShouldRenew = false;
@@ -279,34 +280,36 @@ public static partial class LeveeIdentityServiceCollectionExtensions
                 var stamp = o.Events.OnValidatePrincipal;
                 o.Events.OnValidatePrincipal = async context =>
                 {
-                    var guest = context.Properties.Items.TryGetValue(Accounts.Method, out var method) && method == Accounts.GuestMethod;
-                    if (guest && context.Properties.Items.TryGetValue(Accounts.SignInId, out var carried) && carried is { Length: > 0 }
-                        && context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { Length: > 0 } holder)
-                    {
-                        RawSignIn.Keep(context.HttpContext, holder, carried);
-                    }
-                    // A guest moved is no one's, from the moment its move is recorded done, ahead of its account's removal.
-                    if (guest && context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is { Length: > 0 } subject
-                        && await context.HttpContext.RequestServices.GetRequiredService<GuestStore>().FindAsync(subject, context.HttpContext.RequestAborted) is { Live: false })
+                    // A native app's guest carried into a 0.14 sign-in, a shape no sign-in writes now: no one's, its cookie left as
+                    // it is, since this request may have been sent before a person's sign-in wrote over it.
+                    if (context.Properties.Items.ContainsKey("levee.until"))
                     {
                         context.RejectPrincipal();
                         return;
                     }
-                    if (Accounts.Past(context.Properties, context.HttpContext.RequestServices.GetRequiredService<TimeProvider>()))
+                    var guest = Accounts.IsGuest(context.Properties);
+                    // A guest moved or swept is no one's, from the moment its move is recorded done, ahead of its account's removal; its
+                    // cookie left as it is, as above.
+                    if (guest && (context.Principal?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value is not { Length: > 0 } subject
+                        || await context.HttpContext.RequestServices.GetRequiredService<GuestStore>().FindAsync(subject, context.HttpContext.RequestAborted) is not { Live: true }))
                     {
                         context.RejectPrincipal();
-                        await context.HttpContext.SignOutAsync(context.Scheme.Name);
                         return;
                     }
-                    // A sign-in ended for every client (its web revoked it, it signed out elsewhere, another guest replaced it
-                    // here) signs no one in here either; who it was is kept for this request alone, so the sign-out it's ending
-                    // in still names it. Its cookie is left, not deleted: this request may have been sent before the cookie that
-                    // replaced it was written, and answered after.
+                    // A sign-in ended for every client (its web revoked it, it signed out elsewhere) signs no one in here either;
+                    // who it was is kept for this request alone, so the sign-out it's ending in still names it. Its cookie is left,
+                    // not deleted: this request may have been sent before the cookie that replaced it was written, and answered after.
                     if (context.Properties.Items.TryGetValue(Accounts.SignInId, out var session) && session is { Length: > 0 }
                         && await context.HttpContext.RequestServices.GetRequiredService<SessionEnds>().EndedAsync(session, context.HttpContext.RequestAborted))
                     {
                         EndedCookie.Keep(context.HttpContext, context.Principal, session);
                         context.RejectPrincipal();
+                        return;
+                    }
+                    // A guest's cookie is neither renewed nor checked against a stamp, whose failure would delete it: a guest holds no
+                    // credential to change, and its web holds it, not this cookie.
+                    if (guest)
+                    {
                         return;
                     }
                     await stamp(context);
@@ -442,6 +445,12 @@ internal static class IdentityChecks
         "A password was set, and AddLeveeIdentity declares no passwords, so none is hashed or stored. "
         + "Fix: declare them where the Host composes sign-in, AddLeveeIdentity(configuration, environment, o => o.SignIn.Passwords()), or sign people in "
         + "the ways it declares (a passkey, a code).");
+
+    public static readonly RunTimeCheck UnfinishedMerges = new("Sign-in",
+        "A guest's merge 0.14 decided isn't finished ({0}), and this release finishes none, so the upgrade stops before anything is migrated. "
+        + "Fix: run 0.14 until its sweep has finished them (select subject, member, decided_at from identity.levee_guests where member is not null "
+        + "and promoted_at is null and deleted_at is null returns none), then deploy again; one 0.14 logged at Error as too old to send is an "
+        + "operator's to settle under 0.14 first.");
 
     public static readonly StartupCheck CertificateOutlived = new("Security",
         "AddLeveeIdentity's {0} certificate {1} expires no sooner than {2}, the one valid from last, so {1} would be the one in use. "
