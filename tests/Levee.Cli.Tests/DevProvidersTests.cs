@@ -42,9 +42,9 @@ public sealed class DevProvidersTests : IDisposable
     {
         var (host, site) = App();
 
-        var chosen = Dev.Providers(Flags("--off", "acme", "--record", "zip_lookup", "--scenario", "acme=slow"), [host, site], _ => null);
+        var chosen = Dev.Providers(Flags("--off", "acme", "--record", "zip_lookup", "--scenario", "zip_lookup=slow"), [host, site], _ => null);
 
-        Assert.Equal("acme=off;zip_lookup=record;acme:scenario=slow".Split(';').Order(StringComparer.Ordinal),
+        Assert.Equal("acme=off;zip_lookup=record;zip_lookup:scenario=slow".Split(';').Order(StringComparer.Ordinal),
             chosen.Written().Split(';').Order(StringComparer.Ordinal));
     }
 

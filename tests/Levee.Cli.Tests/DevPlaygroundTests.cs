@@ -303,8 +303,9 @@ public sealed class DevPlaygroundTests : IAsyncLifetime
         var root = Directory.CreateTempSubdirectory("levee-playground-").FullName;
         try
         {
-            var host = await HostAsync();
             await using var collector = await DevCollector.StartAsync(root, new DevRun(root), Ct);
+            // The Host proves the collector's own run token, as one dev started would.
+            await using var host = await FakeHost.StartAsync(collector.Token, Hello.Proves, null);
             collector.Run.Add(Run(Api(host.Url))[0]);
             using var http = new HttpClient(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false }) { BaseAddress = collector.Url };
             var browser = $"{collector.BrowserHost}:{collector.Port}";

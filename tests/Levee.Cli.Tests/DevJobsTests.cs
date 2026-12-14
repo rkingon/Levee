@@ -320,7 +320,8 @@ public sealed class DevJobsTests : IAsyncLifetime
         var response = await Send(Request(HttpMethod.Post, "/jobs/4/retry"));
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Contains("isn't stuck and no rescue was requested", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        using var refusal = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Contains("isn't stuck and no rescue was requested", refusal.RootElement.GetProperty("message").GetString(), StringComparison.Ordinal);
         Assert.Null(_queue.Client.Rows.Single().RescueRequestedAt);
     }
 

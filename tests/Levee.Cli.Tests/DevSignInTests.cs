@@ -35,7 +35,7 @@ public sealed class DevSignInTests : IAsyncLifetime
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, path.TrimStart('/'))
         {
-            Content = new StringContent(JsonSerializer.Serialize(body, DevJson.Served), Encoding.UTF8, "application/json"),
+            Content = new StringContent(JsonSerializer.Serialize(body, DevJson.Wire), Encoding.UTF8, "application/json"),
         };
         if (bearer)
         {

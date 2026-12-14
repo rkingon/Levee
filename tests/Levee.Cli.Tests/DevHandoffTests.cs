@@ -33,7 +33,8 @@ public sealed class DevHandoffTests : IDisposable
         var site = new Dev.Runnable("Site", Project("Site"), Web: true);
         var worker = new Dev.Runnable("Worker", Project("Worker"), Web: false, Listens: false);
         var ports = Dev.Origins(DevPorts.Assign([host, site, worker], new Dictionary<string, int>(), _ => null, new Dictionary<string, int>(), _ => true, _ => null), named);
-        return Dev.Commands([host, site, worker], ports, _dir, inherited ?? (_ => null), collector: Collector);
+        var urls = Dev.Urls([host, site, worker], ports, new Dictionary<string, int>(), new Dictionary<string, IReadOnlyList<DevPorts.Launched>>(), _ => null);
+        return Dev.Commands([host, site, worker], ports, _dir, inherited ?? (_ => null), urls: urls, collector: Collector);
     }
 
     [Fact]
