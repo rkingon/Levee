@@ -32,12 +32,6 @@ internal sealed class LogoutModel(SessionEnds sessions, Accounts accounts, IOpti
             }
             await sessions.SignedOutAsync(subject, session, HttpContext.RequestAborted);
         }
-        // An earlier release's registration flow is its guest's only credential here: kept while that guest's merge is unresolved.
-        else if ((await accounts.CarriedAsync(new BrowserGuest.None(), CodeFlow.Read(HttpContext), HttpContext.RequestAborted)).Guest is BrowserGuest.Pending)
-        {
-            (Error, ReturnUrl) = (Unsigned, Addresses.Local(ReturnUrl));
-            return Page();
-        }
         await HttpContext.SignOutAsync(IdentityConstants.ApplicationScheme);
         await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
         CodeFlow.End(HttpContext);

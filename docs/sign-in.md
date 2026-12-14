@@ -328,8 +328,7 @@ if (args is ["persona", { } address, { } workspace])
 
 `LeveeIdentitySetup.PersonAsync` answers the same subject however the address is written (`+1 (555) 010-0100` and
 `+15550100100` are one person), however many Tools run at once, and beside live sign-in: whatever confirms an address takes
-one claim on it, so a code's sign-in racing the Tool signs into the persona, and an address an earlier release's guest
-promotion is confirming for itself just now is refused the Tool until it's the guest's, when the Tool answers the guest. An email another account holds spelled
+one claim on it, so a code's sign-in racing the Tool signs into the persona. An email another account holds spelled
 otherwise (two spellings Identity normalizes alike) is refused, not answered as that account, as a code to it signs into no
 one ([One-time codes](#one-time-codes)), and a Host that replaces Identity's normalizer doesn't start, so the Tool and sign-in compare alike. The address's form is its method, and
 the persona signs in by a code to it, so the Host declares that method (`SmsCodes` for a phone number, `EmailCodes` for an

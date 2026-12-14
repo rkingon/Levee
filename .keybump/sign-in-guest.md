@@ -9,13 +9,14 @@ bump: patch
 - **A guest is merged into an account of its own, never promoted in place:** a guest signing up, by a password, a
   passkey, a code or an external login, gets the account that sign-up makes and `Guests(...)`'s operation is sent with a
   `Member` that isn't the guest's `Partition`, where the guest's subject became the person's; a handler that moves the
-  work to the member already takes both. A promotion an earlier release decided in place, finished by this one, still
-  names the guest as both.
-- **Through a rolling deploy:** a code's flow this release began isn't read by an earlier replica, so a code sent again
-  there starts over, and a password registration sent again there is made of its address alone; an earlier replica
-  finishing a promotion it decided in place can still end the sessions of the person it became, as it could before. An
-  earlier replica finishing a guest's merge doesn't wait for this release's turn on it, so a merge this release undid,
-  the app refusing it, can still be finished by an earlier replica's retry the app no longer refuses.
+  work to the member already takes both.
+- **A code 0.14 sent, or a password registration it began, starts over:** a code's flow 0.14 sealed opens as none (a code it
+  sent, a password registration it began on a guest), a credential it attached to a guest signs no one in, and a guest's
+  promotion it decided in place and didn't finish is never sent again or removed, logged at Error for an operator (its
+  send may have committed; a web's merge of that guest answers `guest_stranded`). What it finished stays: a guest it
+  promoted in place is the person's
+  ([a 0.14 session signs in again](docs/decisions/a-0-14-session-signs-in-again.md)). Every 0.14 process is stopped
+  before the upgrade ([Deploying](docs/deploying.md#from-014-to-015)).
 - **A guest's refresh while its merge is decided and not finished answers `temporarily_unavailable`,** where it answered
   `invalid_grant` and ended the guest's grant: a merge the app refuses leaves the guest's tokens as they were.
 - **A web's session whose access token expired while the provider couldn't refresh it is kept,** where it was ended and its
@@ -30,9 +31,6 @@ bump: patch
   again, where it signed the person in and lost the browser's guest; a web's merge another transfer holds answers
   `temporarily_unavailable` (the web's failure page) where it answered `guest_gone`. A merge decided longer ago than the
   dispatcher keeps its answer still lets the person go on without it.
-- **A guest's password registration an earlier release began, finished by this one:** its code makes the person of the
-  proved address alone, the password chosen on the earlier replica not carried over, and signs them in by that code;
-  they set a password on `Identity/Account/Password` within ten minutes of it, or after signing in by a code again.
 - **Schema: `identity.levee_ended_sessions` gains `replaced_by`** (the Identity store's migration `SessionReplacements`,
   applied as its other migrations are): the session that replaced a guest's on its browser.
 - **A guest replaced on a browser ends that browser session of it for every client it reached:** another guest's link or
@@ -67,8 +65,6 @@ bump: patch
 - **A web's refresh refused for its own credentials (`invalid_client`, a secret rolled on one replica first) keeps the
   session,** as a provider out of reach does (503 `session.unavailable` past the access token's expiry), logged at Error,
   where it ended the session and cleared its cookie, a guest's only credential; it goes on once the credentials hold.
-- **An earlier release's guest registration flow** (0.14's, its guest carried by the flow alone) is held by the guest's turn
-  as a cookie's guest is, but not tied to a session: a resend to its address carries it on.
 
 ## Levee.Identity
 - **A guest kept when its sign-in is refused:** its work moves last, once the account's provisioning has committed,

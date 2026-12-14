@@ -125,15 +125,6 @@ internal sealed record SessionState
     /// </summary>
     public Reservation? Reserved { get; init; }
 
-    /// <summary>Imported from an earlier release's cookie, which reads as this session only until it begins, ends or moves.</summary>
-    public bool Imported { get; init; }
-
-    /// <summary>
-    /// The token an earlier release's whole cookie was imported with, digested: a cookie naming this import that carries
-    /// another (a renewal after the import, a sign-in no field tells from this one) is never given this session's tokens.
-    /// </summary>
-    public string? ImportedFrom { get; init; }
-
     /// <summary>A sign-in carrying this session's guest, still to be answered.</summary>
     public MergeReference? Reference { get; init; }
 
@@ -169,7 +160,7 @@ internal enum SessionStatus
     /// <summary>Signed out, or moved to a credential this browser doesn't hold (yet): no one, nothing to end.</summary>
     NoOne,
 
-    /// <summary>A credential whose session is gone (swept, its key ring lost, an earlier release's ended): answered as ended.</summary>
+    /// <summary>A credential whose session is gone (swept, its key ring lost): answered as ended.</summary>
     Ended,
 
     /// <summary>The store couldn't answer: refused, the credential kept.</summary>
@@ -192,9 +183,6 @@ internal sealed class BrowserSession
 
     /// <summary>The session's ticket, opened: a live one's, or the self-contained cookie's.</summary>
     public AuthenticationTicket? Ticket { get; set; }
-
-    /// <summary>The earlier release's cookie this request read, to delete as its session moves into the store.</summary>
-    public bool Legacy { get; set; }
 
     /// <summary>The latest reservation the browser sent and nothing has used yet, its record as read: a guest start's to use.</summary>
     public (Credential Credential, WebSessionRecord Record, SessionState State)? Reservation { get; set; }
@@ -220,7 +208,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     public const string EndedHere = "ended";
 
-    /// <summary>A test's ticket, whole in the earlier release's cookie, read as it is.</summary>
+    /// <summary>A test's ticket, whole in the web's sign-in cookie, read as it is.</summary>
     public const string SelfContainedItem = "levee.self_contained";
 
     /// <summary>
@@ -237,9 +225,6 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     /// <summary>How long a refresh at a provider that doesn't answer a refresh token twice alike waits for the provider at most.</summary>
     public static readonly TimeSpan ClaimFor = TimeSpan.FromSeconds(10);
-
-    /// <summary>An earlier release's guest-merge reference cookie, read once as its session moves into the store.</summary>
-    private const string LegacyReferencePurpose = "Levee.Web.GuestMerge";
 
     private static readonly object Key = new();
 
@@ -269,9 +254,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     private string Prefix => LeveeCookies.Name(LeveeCookies.Session, environment.ApplicationName) + ".";
 
-    /// <summary>Whether the request sent any session cookie, this release's or an earlier one's.</summary>
+    /// <summary>Whether the request sent any session cookie, a credential or a test's whole one.</summary>
     public bool Presents(HttpRequest request) =>
-        request.Cookies.Keys.Any(IsCredential) || Options.Cookie.Name is { } legacy && request.Cookies.ContainsKey(legacy);
+        request.Cookies.Keys.Any(IsCredential) || Options.Cookie.Name is { } whole && request.Cookies.ContainsKey(whole);
 
     /// <summary>
     /// A credential cookie of this web's: its prefix and a label, exactly. A web whose name extends this one's (<c>Acme.Admin</c>
@@ -386,18 +371,22 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 session.Reservation = null;
                 session.Reservations.Clear();
             }
-            if (Options.Cookie.Name is { } earlier && http.Request.Cookies.ContainsKey(earlier))
+            if (Options.Cookie.Name is { } whole && http.Request.Cookies.ContainsKey(whole))
             {
-                // An earlier release's whole session beside a credential of this one's never outranks it: only its weight is left.
-                DeleteLegacy(http);
+                // A whole cookie beside a credential never outranks it: only its weight is left.
+                DeleteWhole(http);
             }
             return session;
         }
-        if (Options.Cookie.Name is { } legacyName && Options.CookieManager.GetRequestCookie(http, legacyName) is { Length: > 0 } legacy)
+        if (Options.Cookie.Name is { } wholeName && Options.CookieManager.GetRequestCookie(http, wholeName) is { Length: > 0 } cookie)
         {
-            session.Legacy = true;
-            await ReadLegacyAsync(http, session, legacy);
-            return session;
+            // A test's session alone: any other ticket whole in it (0.14's) is no one's, and the browser signs in again.
+            if (Options.TicketDataFormat.Unprotect(cookie) is { } ticket && ticket.Properties.Items.ContainsKey(SelfContainedItem))
+            {
+                (session.Ticket, session.Status) = (ticket, SessionStatus.SelfContained);
+                return session;
+            }
+            DeleteWhole(http);
         }
         session.Status = unreadable ? SessionStatus.Ended : SessionStatus.None;
         return session;
@@ -455,184 +444,6 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         session.Status = session.Ticket is not null ? SessionStatus.Live
             : state.Ended == EndedHere && state.EndedAt is { } at && time.GetUtcNow() - at < EndedFor ? SessionStatus.Ended
             : SessionStatus.NoOne;
-    }
-
-    /// <summary>
-    /// An earlier release's cookie: its session moved into the store once, under an id its own ticket names, so every request
-    /// that carries any renewal of it finds the one record, and reads as that session only while it's the import's.
-    /// </summary>
-    private async Task ReadLegacyAsync(HttpContext http, BrowserSession session, string cookie)
-    {
-        if (Options.TicketDataFormat.Unprotect(cookie) is not { } sealedTicket)
-        {
-            session.Status = SessionStatus.Ended;
-            return;
-        }
-        AuthenticationTicket? ticket;
-        string? storedUnder;
-        try
-        {
-            (ticket, storedUnder) = await StoredAsync(http, sealedTicket);
-        }
-        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
-        {
-            // Its ticket store couldn't answer: the cookie, maybe a guest's only credential, is kept for the next request.
-            Unavailable(e);
-            session.Status = SessionStatus.Unavailable;
-            return;
-        }
-        if (ticket is null)
-        {
-            session.Status = SessionStatus.Ended;
-            return;
-        }
-        if (ticket.Properties.Items.ContainsKey(SelfContainedItem))
-        {
-            session.Ticket = ticket;
-            session.Status = SessionStatus.SelfContained;
-            return;
-        }
-        if (ImportedId(ticket, storedUnder) is not { } id)
-        {
-            session.Status = SessionStatus.Ended;
-            return;
-        }
-        var credential = new Credential(id, CookieName(id), DateTimeOffset.MinValue);
-        session.Selected = credential;
-        WebSessionRecord? record;
-        try
-        {
-            record = await store.ReadAsync(credential.Key, http.RequestAborted);
-            var now = time.GetUtcNow();
-            if (record is null && ticket.Properties.ExpiresUtc is { } over && over <= now)
-            {
-                session.Status = SessionStatus.NoOne;
-                return;
-            }
-            if (record is null)
-            {
-                var ends = ticket.Properties.ExpiresUtc ?? now;
-                // Begun when its session did, so it never outranks a session begun on this browser since.
-                var began = ends - Options.ExpireTimeSpan < now ? ends - Options.ExpireTimeSpan : now;
-                var imported = new SessionState
-                {
-                    Epoch = NewId(),
-                    BegunAt = began,
-                    Ends = ends,
-                    Ticket = TicketSerializer.Default.Serialize(new AuthenticationTicket(ticket.Principal, ticket.Properties, ticket.AuthenticationScheme)),
-                    Imported = true,
-                    Seen = true,
-                    ImportedFrom = storedUnder is null && PerLogin(ticket) is null ? Lineage(ticket) : null,
-                    Reference = LegacyReference(http),
-                };
-                var made = Seal(imported, ends);
-                record = await store.WriteAsync(credential.Key, null, made, http.RequestAborted) ? made : await store.ReadAsync(credential.Key, http.RequestAborted);
-            }
-        }
-        catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
-        {
-            Unavailable(e);
-            session.Status = SessionStatus.Unavailable;
-            return;
-        }
-        session.Record = record;
-        if (record is null || Open(record) is not { } state)
-        {
-            session.Status = SessionStatus.NoOne;
-            return;
-        }
-        if (state.ImportedFrom is { } from && from != Lineage(ticket))
-        {
-            // Not the session imported under this id, or not one that can be told from it: none of its, signed in afresh.
-            (session.Selected, session.Record, session.Status) = (null, null, SessionStatus.Ended);
-            return;
-        }
-        if (!state.Imported || state.Ticket is null)
-        {
-            // It moved on or ended since its import: no one's now, kept only as what a sign-in from it moves on from.
-            session.Selected = credential with { BegunAt = state.BegunAt };
-            session.State = state;
-            session.Status = SessionStatus.NoOne;
-            return;
-        }
-        session.Selected = credential with { BegunAt = state.BegunAt };
-        session.Record = record;
-        session.State = state;
-        session.Ticket = TicketSerializer.Default.Deserialize(state.Ticket);
-        session.Status = SessionStatus.Live;
-        // Every request carrying the earlier cookie writes the same credential cookie, which never outranks a sign-in since.
-        Append(http, session.Selected);
-        DeleteLegacy(http);
-    }
-
-    /// <summary>An earlier release's ticket, through the cookie's own ticket store where the app had configured one, and its key there.</summary>
-    private async Task<(AuthenticationTicket? Ticket, string? Key)> StoredAsync(HttpContext http, AuthenticationTicket ticket)
-    {
-        if (Options.SessionStore is not { } stored)
-        {
-            return (ticket, null);
-        }
-        return ticket.Principal.FindFirst("Microsoft.AspNetCore.Authentication.Cookies-SessionId")?.Value is { } key
-            ? (await stored.RetrieveAsync(key, http, http.RequestAborted), key)
-            : (null, null);
-    }
-
-    /// <summary>
-    /// The id an earlier release's session is imported under, which no renewal of it changes: its key in the app's ticket store,
-    /// which ASP.NET renews it under; else its subject, the sign-in's own identity token id (<c>jti</c>, which a renewal never
-    /// replaced) and its end as Levee stamped it at that sign-in, to the tick (the cookie's own expiry is rewritten as it's
-    /// renewed). Without one, every claim it signed in with and that stamp, which a sign-in under the same provider session at
-    /// the same instant shares: <see cref="Lineage"/> then decides.
-    /// </summary>
-    private static string? ImportedId(AuthenticationTicket ticket, string? storedUnder)
-    {
-        string named;
-        if (storedUnder is not null)
-        {
-            named = string.Join('\n', "levee.import.stored", storedUnder);
-        }
-        else if (ticket.Principal.FindFirst(LeveeClaims.Subject)?.Value is { Length: > 0 } subject && LeveeSignIn.SessionEnds(ticket.Properties) is { } ends)
-        {
-            var stamp = ends.UtcTicks.ToString(CultureInfo.InvariantCulture);
-            named = PerLogin(ticket) is { } login
-                ? string.Join('\n', "levee.import", subject, "jti=" + login, stamp)
-                : string.Join('\n', ["levee.import.claims", subject, stamp, .. ticket.Principal.Claims.Select(c => c.Type + "=" + c.Value).Order(StringComparer.Ordinal)]);
-        }
-        else
-        {
-            return null;
-        }
-        return "i" + Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(named)));
-    }
-
-    /// <summary>
-    /// The claim an earlier release's sign-in carries that no other sign-in shares: its identity token's id. Not the provider's
-    /// <c>sid</c>, which every sign-in under one provider session shares.
-    /// </summary>
-    private static string? PerLogin(AuthenticationTicket ticket) => ticket.Principal.FindFirst("jti")?.Value is { Length: > 0 } jti ? jti : null;
-
-    /// <summary>The token an earlier release's whole ticket carries, digested: its refresh token, else its access token.</summary>
-    private static string Lineage(AuthenticationTicket ticket) =>
-        Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(ticket.Properties.GetTokenValue("refresh_token") ?? ticket.Properties.GetTokenValue("access_token") ?? "")));
-
-    private MergeReference? LegacyReference(HttpContext http)
-    {
-        if (!http.Request.Cookies.TryGetValue(LeveeCookies.Name(LeveeCookies.GuestMerge, environment.ApplicationName), out var sealedReference) || sealedReference is null)
-        {
-            return null;
-        }
-        try
-        {
-            return JsonSerializer.Deserialize<string[]>(protection.CreateProtector(LegacyReferencePurpose).Unprotect(sealedReference)) is [var guest, var sid, var transfer, var until]
-                && long.TryParse(until, NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
-                && DateTimeOffset.FromUnixTimeSeconds(seconds) is var deadline && deadline > time.GetUtcNow()
-                    ? new(guest, sid, transfer, deadline)
-                    : null;
-        }
-        catch (Exception e) when (e is CryptographicException or JsonException)
-        {
-            return null;
-        }
     }
 
     /// <summary>
@@ -902,7 +713,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         return s.Epoch != since || s.MovedTo != read.MovedTo ? null
                             : s with
                             {
-                                MovedTo = credential.Id, Successor = begun, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId(),
+                                MovedTo = credential.Id, Successor = begun, Ticket = null, Reference = null, Refreshing = null, Epoch = NewId(),
                                 Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
                             };
                     }) is not null;
@@ -928,9 +739,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         {
             Delete(http, earlier.Cookie);
         }
-        if (from.Legacy)
+        if (from.Status == SessionStatus.SelfContained)
         {
-            DeleteLegacy(http);
+            DeleteWhole(http);
         }
         Append(http, credential);
         var ticket = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
@@ -1071,7 +882,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 var moved = await UpdateAsync(origin, null, s => s.MovedTo == credential.Id || s.Epoch != claim.FromEpoch || s.MovedTo is { Length: > 0 } ? null
                     : s with
                     {
-                        MovedTo = credential.Id, Successor = credential.BegunAt, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId(),
+                        MovedTo = credential.Id, Successor = credential.BegunAt, Ticket = null, Reference = null, Refreshing = null, Epoch = NewId(),
                         Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
                     }, ct);
                 latest = moved.State?.Unrevoked;
@@ -1121,9 +932,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             {
                 Delete(http, earlier.Cookie);
             }
-            if (from.Legacy)
+            if (from.Status == SessionStatus.SelfContained)
             {
-                DeleteLegacy(http);
+                DeleteWhole(http);
             }
             http.Items[Key] = new BrowserSession
             {
@@ -1334,8 +1145,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// decided it, where one did), its credential kept: it stays the session every later sign-in on this browser moves on from,
     /// so two of them are ordered by it. The ticket it cleared, which a refresh may have replaced since the request read it,
     /// so its refresh token is the one to revoke; null where the session had already ended, moved, begun anew or been
-    /// refreshed past since, which this changes nothing of. A test's self-contained session, or an earlier release's cookie,
-    /// ends by that cookie's deletion, which can be no other session's.
+    /// refreshed past since, which this changes nothing of. A test's self-contained session ends by its cookie's deletion,
+    /// which can be no other session's.
     /// </summary>
     public async Task<AuthenticationTicket?> EndAsync(HttpContext http, string reason, long? generation = null)
     {
@@ -1358,16 +1169,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             session.Reservations.Clear();
             session.Reservation = null;
         }
-        if (session.Status == SessionStatus.SelfContained || session.Legacy && session.Status is SessionStatus.Ended or SessionStatus.NoOne)
+        if (session.Status == SessionStatus.SelfContained)
         {
-            if (reason == SignedOut && session is { Legacy: true, Selected: { } imported, State: { } was })
-            {
-                // A sign-in already on its way with the earlier cookie is refused, as this browser asked to be no one.
-                var seen = was.Epoch;
-                await UpdateAsync(http, imported, s => s.Epoch != seen ? null : s with { Epoch = NewId() });
-            }
-            DeleteLegacy(http);
-            return session.Status == SessionStatus.SelfContained ? session.Ticket : null;
+            DeleteWhole(http);
+            return session.Ticket;
         }
         var now = time.GetUtcNow();
         if (reason == SignedOut && session is { Selected: { } gone, State: null })
@@ -1403,7 +1208,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             cleared = s.Ticket;
             return s with
             {
-                Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false, Imported = false,
+                Ticket = null, Ended = reason, EndedAt = now, Epoch = NewId(), Refreshing = null, Uncertain = false,
                 Reference = reason == SignedOut ? null : s.Reference,
                 SignedOutGeneration = reason == SignedOut ? s.Generation : s.SignedOutGeneration,
                 Unrevoked = reason == SignedOut && s.Ticket is { } ticket && TicketSerializer.Default.Deserialize(ticket)?.Properties.GetTokenValue("refresh_token") is { } refresh
@@ -1495,16 +1300,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
 
     private void Delete(HttpContext http, string name) => http.Response.Cookies.Delete(name, CookieOptions(http));
 
-    private void DeleteLegacy(HttpContext http)
+    private void DeleteWhole(HttpContext http)
     {
-        if (Options.Cookie.Name is { } legacy)
+        if (Options.Cookie.Name is { } whole)
         {
-            Options.CookieManager.DeleteCookie(http, legacy, Options.Cookie.Build(http));
-        }
-        var reference = LeveeCookies.Name(LeveeCookies.GuestMerge, environment.ApplicationName);
-        if (http.Request.Cookies.ContainsKey(reference))
-        {
-            http.Response.Cookies.Delete(reference, CookieOptions(http));
+            Options.CookieManager.DeleteCookie(http, whole, Options.Cookie.Build(http));
         }
     }
 

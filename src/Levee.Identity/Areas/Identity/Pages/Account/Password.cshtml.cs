@@ -72,7 +72,7 @@ internal sealed class PasswordModel(SignInMethods methods, SignInManager<Identit
 
     private async Task<IdentityUser?> ReadAsync()
     {
-        // A person's, never a guest's: a guest's password (an earlier release's) moving its stamp would end the sessions that carry it.
+        // A person's, never a guest's: a password set on a guest would move its stamp, ending the sessions that carry it.
         if (await users.GetUserAsync(User) is not { } user || await guests.FindAsync(user.Id, HttpContext.RequestAborted) is { Live: true })
         {
             return null;

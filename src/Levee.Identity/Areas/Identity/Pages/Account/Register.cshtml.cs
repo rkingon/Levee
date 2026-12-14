@@ -85,14 +85,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
         {
             // Its guest held undecided until the code and its flow are made, as a code asked for is: a merge decided since the
             // check above would otherwise find the code it may yet be given back to superseded.
-            // An earlier release's registration flow this one replaces carries its guest as a cookie would.
-            var (carried, _) = await accounts.CarriedAsync(guest, CodeFlow.Read(HttpContext), ct);
-            var (turn, pending) = carried switch
-            {
-                BrowserGuest.Live live => await accounts.HoldAsync(live, ct),
-                BrowserGuest.Pending => (null, true),
-                _ => (null, false),
-            };
+            var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
             IssuedCode? issued;
             await using (turn)
             {
@@ -152,7 +145,7 @@ internal sealed class RegisterModel(SignInMethods methods, SignInManager<Identit
             Error = "The passkey wasn't made. Try again.";
             return Page();
         }
-        // Options an earlier release issued name the guest as the passkey's user: never an account that is, or was, anyone.
+        // Options 0.14 issued named the browser's guest: never an account that is, or was, anyone.
         if (await users.FindByIdAsync(entity.Id) is not null || await guests.FindAsync(entity.Id, ct) is not null)
         {
             Error = "The passkey wasn't made. Try again.";

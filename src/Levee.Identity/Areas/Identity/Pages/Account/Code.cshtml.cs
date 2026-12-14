@@ -10,11 +10,9 @@ namespace Levee.Identity.Pages.Account;
 /// send failed), then verified once, here, in the browser that asked. A code signs into the account that confirmed the
 /// address, or makes one; a guest on this browser is merged into it.
 /// </summary>
-internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts, GuestStore guests,
+internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, Accounts accounts,
     SignInCodeStore codes, CodeDeliveries deliveries, Registrations registrations, AddressRoutes routes) : PageModel
 {
-    private const string Kept = "This address is being kept for another sign-in just now. Try again in a minute.";
-
     private const string NoCode = "That code didn't sign you in: it expired, was used, or this account is locked for a while. Send a new one later.";
 
     private const string NotHere = "This address can't sign you in here. Sign in another way, or with another address.";
@@ -70,8 +68,8 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         var ct = HttpContext.RequestAborted;
         var kept = CodeFlow.Read(HttpContext);
         // A guest whose promotion is unresolved keeps this browser's flow, and its code, as they are: no code sent, none superseded.
-        var (carried, _) = await accounts.CarriedAsync(await accounts.GuestAsync(HttpContext, ct), kept, ct);
-        if (carried is BrowserGuest.Pending)
+        var guest = await accounts.GuestAsync(HttpContext, ct);
+        if (guest is BrowserGuest.Pending)
         {
             return Unkept(kept);
         }
@@ -85,7 +83,7 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
         }
         // Its guest held undecided until the code and its flow are made: a merge decided since the check above would otherwise find
         // the code it may yet be given back to superseded. Nothing in the turn takes a connection but the turn's.
-        var (turn, pending) = carried is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
+        var (turn, pending) = guest is BrowserGuest.Live live ? await accounts.HoldAsync(live, ct) : (null, false);
         IssuedCode? issued;
         await using (turn)
         {
@@ -126,32 +124,22 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Page();
         }
         var ct = HttpContext.RequestAborted;
-        var (guest, earlier) = await accounts.CarriedAsync(await accounts.GuestAsync(HttpContext, ct), flow, ct);
+        var guest = await accounts.GuestAsync(HttpContext, ct);
         // Before the code is redeemed, so it still signs in once the guest's promotion is resolved.
         if (guest is BrowserGuest.Pending)
         {
             Error = Unspent;
             return Page();
         }
-        if (earlier is not null)
-        {
-            // Where no one's signed in, the browser is the guest's again for this sign-in, as a native app's handoff is, so one
-            // refused or failed leaves it there; a person signed in keeps their cookie until the code signs in someone else.
-            if ((await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Principal is not { } principal
-                || await signIn.ValidateSecurityStampAsync(principal) is null)
-            {
-                await accounts.HandoffCookieAsync(HttpContext, earlier);
-            }
-        }
-        var registering = flow.Purpose == CodePurpose.SignIn && flow.Pending != guest.LiveUser?.Id ? flow.Pending : null;
+        var registering = flow.Purpose == CodePurpose.SignIn ? flow.Pending : null;
         // Who the address names: for a second factor, the account the password proved, its address unchanged since.
         var holder = flow.Purpose == CodePurpose.SecondFactor
             ? await users.FindByIdAsync(flow.Pending!) is { } proved && await users.GetSecurityStampAsync(proved) == flow.Stamp ? proved : null
             : await accounts.HolderAsync(flow.Channel, flow.Address, ct);
-        // An earlier release's promotion in place confirms its guest's address before it finishes: the address is that promotion's.
+        // A guest is no one's account to sign into, whatever it holds.
         if (holder is not null && await accounts.GuestAccountAsync(holder.Id, ct))
         {
-            Error = Kept;
+            (Error, Refused) = (NotHere, true);
             return Page();
         }
         // Held spelled otherwise, the account isn't this mailbox's: until the code proves the mailbox, the address answers as one
@@ -231,11 +219,6 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
             return Done(await accounts.SignInAsync(HttpContext, holder, guest, flow.Purpose == CodePurpose.SecondFactor ? "pwd+otp" : "otp", proof,
                 Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
         }
-        if (await guests.ReservedAsync(proof, guest.LiveUser?.Id, ct))
-        {
-            Error = Kept;
-            return Page();
-        }
         // A registration's account goes on only while it's still a registration: removed since, or anyone else by now, it's no one's to confirm.
         var registered = registering is not null && await registrations.PendingAsync(registering, ct) ? await users.FindByIdAsync(registering) : null;
         if (registering is not null && registered is null)
@@ -260,9 +243,6 @@ internal sealed class CodeModel(SignInMethods methods, UserManager<IdentityUser>
                     await registrations.DiscardAsync(registering, ct);
                 }
                 return Done(await accounts.SignInAsync(HttpContext, held, guest, "otp", proof, Addresses.Local(flow.ReturnUrl), ct, existing: true), flow);
-            case { Outcome: ClaimOutcome.Reserved }:
-                Error = Kept;
-                return Page();
             default:
                 return Done(SignedIn.NotAllowed, flow);
         }

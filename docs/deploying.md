@@ -181,8 +181,9 @@ from the moment the Tool commits. In order:
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
 3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
-   its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add), and a
-   browser's 0.14 session cookie moves into it at its first request, signed in as it was. A web over another provider
+   its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add). A web's
+   0.14 sessions aren't carried: each is no one's (its cookie deleted at its first request), and the browser signs in again
+   through the provider; a code 0.14 sent, or a password registration it began, starts over. A web over another provider
    registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)).
 
 ## Every replica
@@ -193,9 +194,10 @@ from the moment the Tool commits. In order:
   itself opens nothing another sealed.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
   its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
-  still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until each such session
-  moves into the store at its first request, past a proxy's default 8 KB: nginx answers it `400 Request Header Or Cookie
-  Too Large`. Keep the limit raised for a session's lifetime (`SessionLifetime`, 14 days) after the upgrade, in nginx:
+  still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until its first request
+  deletes it, past a proxy's default 8 KB: nginx answers it `400 Request Header Or Cookie Too Large`, and the request
+  never reaches the web to delete it. Keep the limit raised for a session's lifetime (`SessionLifetime`, 14 days) after
+  the upgrade, in nginx:
 
   ```nginx
   large_client_header_buffers 4 16k;  # a request's Cookie header
