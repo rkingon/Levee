@@ -54,7 +54,8 @@ public sealed class ScaffoldPipelineTests : IDisposable
         var (packages, version) = await LeveePackages.PackedAsync(_steps.Next("pack"), Ct);
 
         using var said = new StringWriter();
-        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--tool", .. composition ? ["--composition"] : Array.Empty<string>(),
+        // With a Composition, API access too: the module composed, its leads written by the generated fixture after the modules.
+        Assert.Equal(0, await global::Levee.Cli.Cli.RunAsync(["new", "Acme.Billing", "--tool", .. composition ? ["--composition", "--api-access"] : Array.Empty<string>(),
             "--package-source", packages, "--no-build"], said, said, _dir, ct: TestContext.Current.CancellationToken));
         var app = Path.Combine(_dir, "Acme.Billing");
         var scaffolded = global::Levee.Cli.Cli.Version;
@@ -135,6 +136,7 @@ public sealed class ScaffoldPipelineTests : IDisposable
             """);
 
         await Greetings(app, composition ? "Composition" : "Host");
+        await CredentialTables(app, apiAccess: composition);
 
         var build = await Processes.DotnetAsync(app, ["build", "Acme.Billing.slnx", "-c", Configuration, "-nologo", "-v:q", "-nodeReuse:false", "--disable-build-servers"], _steps.Next("build"), Ct,
             new Dictionary<string, string> { ["NUGET_PACKAGES"] = restored });
@@ -155,9 +157,10 @@ public sealed class ScaffoldPipelineTests : IDisposable
         // another tenant, and where their role doesn't grant the access.
         var members = Path.Combine(_dir, "members.xml");
         var member = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
-            "-class", "Acme.Billing.PipelineTests.Greetings.GreetLaterTests", "-class", "Acme.Billing.PipelineTests.JobPrincipalsTests", "-xml", members], _steps.Next("member test"), Ct);
+            "-class", "Acme.Billing.PipelineTests.Greetings.GreetLaterTests", "-class", "Acme.Billing.PipelineTests.JobPrincipalsTests",
+            "-class", "Acme.Billing.PipelineTests.CredentialTablesTests", "-xml", members], _steps.Next("member test"), Ct);
         Assert.True(member.Code == 0, member.Output);
-        Assert.Equal(3, XDocument.Load(members).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
+        Assert.Equal(4, XDocument.Load(members).Descendants("test").Count(t => (string?)t.Attribute("result") == "Pass"));
 
         var policy = Path.Combine(_dir, "policy.xml");
         var granted = await Processes.DotnetAsync(app, [Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "bin", Configuration, "net10.0", "Acme.Billing.PipelineTests.dll"),
@@ -325,4 +328,37 @@ public sealed class ScaffoldPipelineTests : IDisposable
             }
             """);
     }
+
+    /// <summary>
+    /// What the generated fixture made of credentials, as the owner reads it: with API access, its module installed and the app's
+    /// leads written after it; without, no credential table at all, the leads' entry point never called.
+    /// </summary>
+    private static Task CredentialTables(string app, bool apiAccess) =>
+        Write(Path.Combine(app, "tests", "Acme.Billing.PipelineTests", "CredentialTablesTests.cs"), $$"""
+            using Npgsql;
+
+            namespace Acme.Billing.PipelineTests;
+
+            public sealed class CredentialTablesTests(PipelineFixture pipeline)
+            {
+                [Fact]
+                public async Task The_database_holds_the_credentials_the_app_composes()
+                {
+                    var ct = TestContext.Current.CancellationToken;
+                    await using var owner = new NpgsqlConnection(pipeline.Owner);
+                    await owner.OpenAsync(ct);
+                    // A statement naming a table that isn't there fails as it's planned: each shape asks only what it may name.
+                    await using var read = new NpgsqlCommand({{(apiAccess ? ApiAccessRead : CoreRead)}}, owner);
+                    Assert.Equal("{{(apiAccess ? "1 acmebilling_,acmebillingc_,acmebillingk_" : "true")}}", (string?)await read.ExecuteScalarAsync(ct));
+                }
+            }
+            """);
+
+    private const string ApiAccessRead = """
+        "select (select version from levee_module where name = 'api_access') || ' ' || (select string_agg(lead, ',' order by lead) from levee_credential_lead)"
+        """;
+
+    private const string CoreRead = """
+        "select (to_regclass('levee_api_key') is null and to_regclass('levee_registered_client') is null and to_regclass('levee_credential_lead') is null and not exists (select from levee_module))::text"
+        """;
 }

@@ -1570,7 +1570,11 @@ app's `IJobPrincipals` restores.
 A tenant's integration that calls with a key rather than a token: issued in the scope's own write, bound to its scope key
 whole (mode and all), limited to the access words it's issued, answered once and kept as a SHA-256 hash, since a key is
 256 random bits and a fast hash is the right one. The table is Levee's (`levee_api_key`), reached by the app's role through
-Levee's functions alone. The contract is the app's, the issuing write's answer `[Secret]`:
+Levee's functions alone. Keys, [registered clients](#registered-clients) and [the leads they're written with](#your-credentials-prefix)
+are API access, [a module of Levee's own](modules.md#a-module-of-levees-own): composed by one reference from the Adapter
+project that declares the app's context, `<PackageReference Include="Levee.ApiAccess" />`, installed by the owner's
+`LeveeSchema.Modules`, its key scheme its Host side's, `<PackageReference Include="Levee.ApiAccess.Host" />` in the Host. The
+contract is the app's, the issuing write's answer `[Secret]`:
 
 <!-- snippet: security-marks -->
 ```csharp
@@ -2591,12 +2595,13 @@ private static CredentialLeads Leads { get; } = new CredentialLeads
 <!-- end-snippet -->
 
 `o.CredentialLeads(Leads)` beside `Membership`. That declaration is the one place the leads live. The owner writes the same
-into the database after migrating, before the grants run again; the database registers a client under them, and the Host
-doesn't start where its leads differ from what's written there.
+into the database API access keeps them in, after `LeveeSchema.Modules` installs it and before the grants run again; the
+database registers a client under them, and the Host doesn't start where its leads differ from what's written there, nor
+where it declares leads and doesn't compose API access.
 
-`levee new` declares them once, from the app's name (`acme_`, `acmec_`, `acmek_`): `AcmeCredentials.Leads` in the
+`levee new --api-access` declares them once, from the app's name (`acme_`, `acmec_`, `acmek_`): `AcmeCredentials.Leads` in the
 Contracts project, since a Host that composes itself reads nothing of an Adapter's. The composition passes it, the Tool
-writes it after its migrations on every run, `LeveeSchema.CredentialLeads(AcmeCredentials.Leads)`, and the pipeline
+writes it after its migrations and modules on every run, `LeveeSchema.CredentialLeads(AcmeCredentials.Leads)`, and the pipeline
 fixture writes it as the Tool does. Nothing else holds the leads: a second copy, in the Tool or a test, puts back what it
 says on every run, and the Host doesn't start. An app may have its migrations write them instead, its Tool none (these
 docs' examples do): a migration of their own, each lead written there as it is, never read from the composition, since a
@@ -2617,7 +2622,13 @@ migrationBuilder.Sql(LeveeSchema.CredentialLeads(new Levee.CredentialLeads
 ```
 <!-- end-snippet -->
 
-`dotnet levee dev` writes the leads an app declares where neither its migrations nor its Tool do; `dotnet levee db leads`
+`LeveeSchema.CredentialLeads` installs API access first wherever it isn't at its package's release, so a migration from
+before the module, replayed on a new database, still finds its tables; the Tool's `LeveeSchema.Modules` brings it up after.
+Every owner's step takes one lock first, the leads' (then the modules', then its DDL), so a migration, a module's install
+and the owner's adoption of a client, in any schema of the database, take turns and never wait on each other.
+
+`dotnet levee dev` writes the leads an app declares where neither its migrations nor its Tool do, where its Hosts compose
+API access, and refuses a Host declaring them that doesn't; `dotnet levee db leads`
 prints the owner's SQL that writes them. Both read the composition's declaration alone (written in the call, or in the
 property it names, declared in its project or one it references, each lead a plain literal, in the lambda
 `AddLeveeOperations` is passed), never a migration's, and write nothing where they can't read it whole, nor where it's

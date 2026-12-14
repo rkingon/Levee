@@ -124,14 +124,27 @@ internal static partial class DevDatabase
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
         bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
-        bool LeadsConditional = false, bool ToolInstallsModules = false, IReadOnlyList<ComposedModule>? Modules = null)
+        bool LeadsConditional = false, bool ToolInstallsModules = false, IReadOnlyList<ComposedModule>? Modules = null, bool LeadsDeclared = false)
     {
+        /// <summary>
+        /// Whether the Hosts compose API access, whose database keeps the leads: unknown (null) until the modules are read from the
+        /// build.
+        /// </summary>
+        public bool? ComposesApiAccess => Modules?.Any(m => m.Name == Levee.EntityFrameworkCore.ApiAccessSchema.Name);
+
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
     }
 
     /// <summary>A module of Levee's own the app's Hosts compose, by name, at its schema's version (0 for one with no tables).</summary>
     internal sealed record ComposedModule(string Name, int Schema);
+
+    internal const string LeadsUncomposed = "The app's Hosts declare credential leads (o.CredentialLeads) and compose no API access, whose database keeps them, "
+        + "so they wouldn't start. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, "
+        + "<PackageReference Include=\"Levee.ApiAccess\" />, or take o.CredentialLeads(...) out of AddLeveeOperations.";
+
+    [GeneratedRegex(@"(?<!LeveeSchema)\.CredentialLeads\(")]
+    private static partial Regex Declares();
 
     internal static string SeveralTools(IReadOnlyList<string> tools) =>
         $"The app's solution lists {tools.Count} Tool projects ({string.Join(", ", tools.Select(Path.GetFileName))}), and dev runs one as the database's owner. "
@@ -181,7 +194,9 @@ internal static partial class DevDatabase
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                     && (MigrationId().IsMatch(f.Text) || f.Text.Contains("void Up(MigrationBuilder", StringComparison.Ordinal))),
             Leads: leads.Leads,
-            LeadsConditional: leads.Conditional);
+            LeadsConditional: leads.Conditional,
+            // Apart from whether they could be read: a declaration dev can't read is still one.
+            LeadsDeclared: sources.Any(f => composing.Contains(f.Project) && Declares().IsMatch(f.Text)));
     }
 
     private static readonly string[] BuildFiles = ["Directory.Build.props", "Directory.Build.targets"];
@@ -1163,6 +1178,11 @@ internal static partial class DevDatabase
                 + "then LeveeIdentitySetup.Grants(<yourIdentityRole>) and each client (LeveeIdentitySetup.WebClientAsync for a web)"
                 + (app.Tool is null ? "; dotnet levee new --tool writes a Tool" : "") + ".");
         }
+        // The leads are kept in the database API access installs: a Host declaring them without it doesn't start.
+        if (app.ComposesApiAccess == false && app.LeadsDeclared)
+        {
+            throw new CliException(LeadsUncomposed);
+        }
         // Levee's modules with tables are installed by the owner's Tool alone: dev can't run what the app composes.
         var installs = (app.Modules ?? []).Where(m => m.Schema > 0).ToList();
         if (installs.Count > 0 && (app.Tool is null || !app.ToolInstallsModules))
@@ -1218,7 +1238,7 @@ internal static partial class DevDatabase
                 : "The app runs jobs (Levee.Oxbow), and its migrations name OxbowSchema.GetMigrations but didn't install Oxbow's tables. Fix: apply them in a migration (migrationBuilder.Sql of each), then what dotnet levee db jobs-guard prints.");
         }
         // The leads the app declares, where neither its migrations nor its Tool write them (the scaffold's, until it has either).
-        if (!app.OwnerWritesLeads && app.Leads is { } leads)
+        if (app.ComposesApiAccess != false && !app.OwnerWritesLeads && app.Leads is { } leads)
         {
             try
             {

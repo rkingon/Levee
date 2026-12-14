@@ -98,7 +98,7 @@ public class PostgresFixture : IAsyncLifetime
     /// <summary>Oxbow's data source, as the jobs role: what every <c>AddLeveeOxbow</c> here is given.</summary>
     public Func<IServiceProvider, NpgsqlDataSource> JobsSource => _ => NpgsqlDataSource.Create(Jobs);
 
-    /// <summary>The modules of Levee's own the suite composes (its invitations), installed as the Tool installs them, before the grants.</summary>
+    /// <summary>The modules of Levee's own the suite composes (its invitations, its API access), installed as the Tool installs them, before the grants.</summary>
     public static string Modules { get; } = LeveeSchema.Modules(Levee.Generated.LeveeComposition.Modules);
 
     /// <summary>
