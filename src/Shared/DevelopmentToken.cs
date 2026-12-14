@@ -13,7 +13,7 @@ internal static class DevelopmentToken
     /// <summary>Where a Development token starts: never a JWT's (three dotted parts), so a Host's own bearer handler and this one tell them apart.</summary>
     public const string Prefix = "levee-dev.";
 
-    private const int MaxLength = 4096;
+    public const int MaxLength = 4096;
 
     /// <summary>A token carrying <paramref name="values"/>, in the order given: at least one, each named once and none blank.</summary>
     public static string Make(IEnumerable<KeyValuePair<string, string>> values)

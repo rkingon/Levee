@@ -27,7 +27,7 @@ namespace Levee.Cli;
 internal sealed class DevCollector : IAsyncDisposable
 {
     /// <summary>The collector's own routes, then each feature's: a feature adds its <c>Map</c> here.</summary>
-    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map, DevJobsRoutes.Map, DevSignInRoutes.Map];
+    private static readonly Action<IEndpointRouteBuilder, DevCollector>[] Features = [DevCollectorRoutes.Map, DevInbound.Map, DevJobsRoutes.Map, DevSignInRoutes.Map, DevUi.Map, DevPlayground.Map];
 
     internal const string Cookie = "levee";
 
@@ -347,9 +347,6 @@ internal static class DevCollectorRoutes
         routes.MapGet("/session", (HttpContext http) => http.Items[typeof(DevCollector.Session)] is DevCollector.Session session
             ? Results.Json(new { antiforgery = session.Antiforgery, header = DevCollector.Antiforgery }, DevJson.Served)
             : Results.Json(new { message = "/session is a browser's: open dotnet levee dev ui's URL." }, DevJson.Served, statusCode: StatusCodes.Status403Forbidden));
-
-        routes.MapGet("/", () => Results.Text("<!doctype html><meta charset=utf-8><title>Levee dev</title><p>The collector is running. Its routes: /traces (?last=, operation=, status=, linked=), /sends, /codes?to=, /model (?host=, format=json|mermaid|c4, view=), /jobs (?state=), /run.",
-            "text/html; charset=utf-8"));
     }
 
     private static bool ChannelOf(string? channel, out DevChannel? chosen)

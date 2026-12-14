@@ -156,7 +156,33 @@ the containers.
 
 `dotnet levee dev ui` opens the collector in a browser at its own origin, `<checkout>.collector.localhost`, which
 browsers resolve to this machine: its one session cookie never sits beside the app's, nor another checkout's. The URL it
-opens is good once, for a minute. The rest is To be written.
+opens is good once, for a minute.
+
+The page reads what the CLI reads, from the same routes, and shows nothing an agent can't get at a terminal:
+
+- **Traces:** the calls, newest first (`/traces`), and one call whole: its steps against its start, its provider calls,
+  its SQL, what it enqueued and the attempts linked to it, the call it was sent from. A trace id links out to the app's
+  own trace viewer, Aspire's dashboard by default (`http://localhost:18888/traces/detail/{traceId}`), another kept in the
+  page's settings, in that browser alone.
+- **Inbox:** the captured deliveries (`/sends`). A delivery's HTML renders in a sandboxed frame, served apart with a
+  policy of its own: no script, no request out, no form, nothing it can do to the page. A code-bearing one shows its code
+  only when asked, through `/codes`, and only its own.
+- **Jobs:** the queue (`/jobs`), one job's attempts, and a retry.
+- **Catalog:** one running Host's model (`/model`): its modules, operations, ports, vendors and what each uses in
+  development, tables and their isolation, clients, sign-in methods, with what the build can't prove shown as unknown.
+- **Diagram:** the model's views, drawn as Mermaid in the page, from a copy compiled into the tool: no CDN, and it draws
+  offline.
+- **Sign in:** opens a web's sign-in in this browser, where the dev provider's page takes who signs in; what a
+  `dotnet levee dev signin` armed is shown, since it takes the next sign-in first, and can be disarmed.
+- **Playground:** runs an operation on a Host, through its own `/ops`: its authentication, its principal's delegate, its
+  access policy and admissions, as a client of it would. A Host with `AddLeveeDevelopment()` is called as the claims you
+  give, the first naming who, as `dotnet levee token` makes them; a Host on Levee.Identity takes its own tokens alone, so
+  you paste one it issued (a device sign-in). Without an operation, it lists the catalog as that caller sees it, each
+  operation's input schema with it.
+
+The playground's call goes from the collector, never the browser, and only to a Host dev runs in Development that
+listens on this machine: first the Host proves, under `/ops`, that it holds the run's token, and the call then rides the
+connection that proof came on, or isn't sent. A call whose answer never comes may have run, and isn't sent again.
 
 ## Sign in
 
@@ -252,7 +278,8 @@ A Host handed the collector outside Development refuses to start, and so does on
 collector that isn't http on a loopback address. Nothing for an app to register: the Host's unit of work
 (`AddLeveePostgres`) turns it on, only where `dotnet levee dev` hands it the collector, so a Host built and deployed as it
 always is has none. The collector is the tool's own process, never a Host's. A browser's change through it needs the
-collector's own origin and its session's antiforgery header.
+collector's own origin and its session's antiforgery header. The UI's page runs only the tool's own scripts and is
+framed by nothing; a delivery's HTML is framed only by it, and runs nothing.
 
 A provider declares what it uses in development ([LEVEE205](rules.md#levee205-a-provider-declares-what-it-uses-in-dev)),
 drops only where no action answers ([LEVEE206](rules.md#levee206-drop-is-for-a-provider-that-answers-nothing)) and reaches
@@ -290,4 +317,6 @@ client id and secret then the app's own, as they'd be anywhere. Every other sche
 
 ## Not here
 
-None yet.
+The outbox and a queue's depth, which no route serves yet; choosing who signs in from the UI itself, before the web's
+sign-in opens (the arm is a web's client's, not a browser's); and a playground for a subscription's stream
+([the decision](decisions/dev-ui-reads-what-the-cli-reads.md)).
