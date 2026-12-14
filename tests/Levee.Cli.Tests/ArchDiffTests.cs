@@ -62,7 +62,7 @@ public sealed class ArchDiffTests
 
         var diff = Diff(head);
 
-        Assert.Contains("- changed `notes` (`App.AppDb`, migrations in `App.Adapters`): isolation `scope(Tenant: text)` → unknown[^1] (as of `001_Notes`)\n",
+        Assert.Contains("- changed `notes` (`App.AppDb`, migrations in `App.Adapters`): isolation `scope(Tenant)` → unknown[^1] (as of `001_Notes`)\n",
             diff, StringComparison.Ordinal);
         Assert.EndsWith("\n[^1]: Unknown: raw SQL in 003\\_Fix.\n", diff, StringComparison.Ordinal);
     }
@@ -112,9 +112,9 @@ public sealed class ArchDiffTests
     [Fact]
     public void A_declared_isolation_that_changes_while_the_proved_one_stays_unknown_is_shown()
     {
-        var head = Base with { Tables = [Notes, Base.Tables[1] with { Declared = new("scope", "Tenant", "uuid") }] };
+        var head = Base with { Tables = [Notes, Base.Tables[1] with { Declared = new("scope", "Owner") }] };
 
-        Assert.Contains("declared `scope(Tenant: text)` → `scope(Tenant: uuid)`", Diff(head), StringComparison.Ordinal);
+        Assert.Contains("declared `scope(Tenant)` → `scope(Owner)`", Diff(head), StringComparison.Ordinal);
     }
 
     [Fact]

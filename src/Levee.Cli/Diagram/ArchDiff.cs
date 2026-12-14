@@ -366,8 +366,7 @@ internal sealed class ArchDiff
     private string Isolation(TableNode table) =>
         table.Isolation.Known || table.Declared is null ? Fact(table.Isolation, Isolation) : $"{Fact(table.Isolation, Isolation)}, declared {Isolation(table.Declared)}";
 
-    private static string Isolation(IsolationView view) => Code(view.Column is null ? view.Kind
-        : view.ColumnType is null ? $"{view.Kind}({view.Column})" : $"{view.Kind}({view.Column}: {view.ColumnType})");
+    private static string Isolation(IsolationView view) => Code(view.Column is null ? view.Kind : $"{view.Kind}({view.Column})");
 
     private static string Table(TableNode table) => $"{Code(table.Name)} ({Code(table.Context)}, migrations in {Code(table.Assembly)})";
 

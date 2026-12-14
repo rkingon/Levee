@@ -128,8 +128,7 @@ internal sealed record TableNode(
 /// <param name="Kind"><c>scope</c>, <c>partition</c>, <c>partition-read-only</c>, <c>parent</c>, <c>shared</c> or <c>platform</c>.</param>
 internal sealed record IsolationView(
     string Kind,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Column,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ColumnType);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Column);
 
 internal sealed record ChildView(string Root, string Key, string RootKey, string Column);
 

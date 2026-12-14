@@ -314,11 +314,10 @@ internal static partial class MigrationTables
                     "EnableScopePartitionReadOnly" => "partition-read-only",
                     _ => "parent",
                 };
-                var proved = Arg("column") is not null && (!Has("columnType") || Arg("columnType") is not null);
-                Isolate(Arg("table"), proved ? new IsolationView(kind, Arg("column"), Arg("columnType")) : null, context, id, branched, source);
+                Isolate(Arg("table"), Arg("column") is { } column ? new IsolationView(kind, column) : null, context, id, branched, source);
                 return;
             case "ShareAcrossScopes" or "EnablePlatformOnly" when Has("table"):
-                Isolate(Arg("table"), new IsolationView(callee.Name == "ShareAcrossScopes" ? "shared" : "platform", null, null), context, id, branched, source);
+                Isolate(Arg("table"), new IsolationView(callee.Name == "ShareAcrossScopes" ? "shared" : "platform", null), context, id, branched, source);
                 return;
             case "HoldChildToRoot" when Has("table") && Has("key") && Has("root") && Has("rootKey") && Has("column"):
                 Fact(Arg("table"), context, id, t => t.Child = branched is null && Arg("key") is { } key && Arg("root") is { } root && Arg("rootKey") is { } rootKey
@@ -451,11 +450,11 @@ internal static partial class MigrationTables
             if (column is null)
             {
                 seen.Isolation = Evidence.Unknown<IsolationView>($"{id}'s target model maps its scope's column in a way the reader can't place");
-                seen.Declared = new("scope", null, null);
+                seen.Declared = new("scope", null);
                 seen.Taint ??= seen.Isolation.Source;
                 continue;
             }
-            seen.Isolation = Evidence.Of(new IsolationView("scope", column, null), $"HasScopeIsolation, installed by EnableDeclaredIsolation in {id}");
+            seen.Isolation = Evidence.Of(new IsolationView("scope", column), $"HasScopeIsolation, installed by EnableDeclaredIsolation in {id}");
             seen.Declared = null;
             seen.Taint = null;
         }

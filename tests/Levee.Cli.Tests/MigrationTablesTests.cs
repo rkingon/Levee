@@ -70,7 +70,7 @@ public sealed class MigrationTablesTests : IDisposable
             migrationBuilder.EnableFeed("notes", "Id");
             migrationBuilder.EnableScopePartitionIsolation("connections", "Partition");
             migrationBuilder.EnableScopePartitionReadOnly("plans", "Partition");
-            migrationBuilder.EnableScopeParentIsolation("members", "Organization", "uuid");
+            migrationBuilder.EnableScopeParentIsolation("members", "Organization");
             migrationBuilder.ShareAcrossScopes("rates");
             migrationBuilder.EnablePlatformOnly("operators");
             migrationBuilder.MakeAppendOnly("rates");
@@ -80,15 +80,15 @@ public sealed class MigrationTablesTests : IDisposable
             """);
 
         var notes = tables.Single(t => t.Name == "notes");
-        Assert.Equal(Evidence.Of(new IsolationView("scope", "Tenant", "text"), "EnableScopeIsolation in 000_M0"), notes.Isolation);
+        Assert.Equal(Evidence.Of(new IsolationView("scope", "Tenant"), "EnableScopeIsolation in 000_M0"), notes.Isolation);
         Assert.Equal(Evidence.Of(true, "EnableFeed in 000_M0"), notes.Feed);
         Assert.Equal(("App.AppDb", "App.Adapters", "000_M0"), (notes.Context, notes.Assembly, notes.Migration));
-        Assert.Equal(new IsolationView("partition", "Partition", "text"), tables.Single(t => t.Name == "connections").Isolation.Value);
-        Assert.Equal(new IsolationView("partition-read-only", "Partition", "text"), tables.Single(t => t.Name == "plans").Isolation.Value);
-        Assert.Equal(new IsolationView("parent", "Organization", "uuid"), tables.Single(t => t.Name == "members").Isolation.Value);
-        Assert.Equal(new IsolationView("shared", null, null), tables.Single(t => t.Name == "rates").Isolation.Value);
+        Assert.Equal(new IsolationView("partition", "Partition"), tables.Single(t => t.Name == "connections").Isolation.Value);
+        Assert.Equal(new IsolationView("partition-read-only", "Partition"), tables.Single(t => t.Name == "plans").Isolation.Value);
+        Assert.Equal(new IsolationView("parent", "Organization"), tables.Single(t => t.Name == "members").Isolation.Value);
+        Assert.Equal(new IsolationView("shared", null), tables.Single(t => t.Name == "rates").Isolation.Value);
         Assert.Equal(Evidence.Of(true, "MakeAppendOnly in 000_M0"), tables.Single(t => t.Name == "rates").AppendOnly);
-        Assert.Equal(new IsolationView("platform", null, null), tables.Single(t => t.Name == "operators").Isolation.Value);
+        Assert.Equal(new IsolationView("platform", null), tables.Single(t => t.Name == "operators").Isolation.Value);
         Assert.Equal(new ChildView("notes", "note_id", "Id", "tenant"), tables.Single(t => t.Name == "lines").Child.Value);
         Assert.Equal(new ParentsView("Partition", "Organization"), tables.Single(t => t.Name == "plans").Parents.Value);
         Assert.False(notes.Writers.Known);
@@ -100,7 +100,7 @@ public sealed class MigrationTablesTests : IDisposable
         var notes = Assert.Single(Read("""migrationBuilder.EnableScopeIsolation("notes", "Tenant");"""));
 
         Assert.Equal(Evidence.Unknown<IsolationView>("EnableScopeIsolation in 000_M0, after made where its migrations don't show, first named in 000_M0"), notes.Isolation);
-        Assert.Equal(new IsolationView("scope", "Tenant", "text"), notes.Declared);
+        Assert.Equal(new IsolationView("scope", "Tenant"), notes.Declared);
         Assert.False(notes.Child.Known);
     }
 
@@ -131,7 +131,7 @@ public sealed class MigrationTablesTests : IDisposable
 
         var memos = Assert.Single(tables);
         Assert.Equal(("memos", "001_M1"), (memos.Name, memos.Migration));
-        Assert.Equal(new IsolationView("scope", "Tenant", "text"), memos.Isolation.Value);
+        Assert.Equal(new IsolationView("scope", "Tenant"), memos.Isolation.Value);
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class MigrationTablesTests : IDisposable
         var notes = Assert.Single(Read(Notes + """if (Environment.ProcessorCount > 64) { migrationBuilder.EnableScopeIsolation("notes", "Tenant"); }"""));
 
         Assert.Equal(Evidence.Unknown<IsolationView>("000_M0's Up branches, so what it installs isn't proved to run"), notes.Isolation);
-        Assert.Equal(new IsolationView("scope", "Tenant", "text"), notes.Declared);
+        Assert.Equal(new IsolationView("scope", "Tenant"), notes.Declared);
     }
 
     [Fact]
@@ -177,7 +177,7 @@ public sealed class MigrationTablesTests : IDisposable
         // Levee's installer adds its policy beside whatever the SQL left: installed, not proved alone.
         var notes = tables.Single(t => t.Name == "notes");
         Assert.Equal(Evidence.Unknown<IsolationView>("EnableScopeIsolation in 002_M2, after raw SQL in 001_M1, which the reader doesn't read"), notes.Isolation);
-        Assert.Equal(new IsolationView("scope", "Tenant", "text"), notes.Declared);
+        Assert.Equal(new IsolationView("scope", "Tenant"), notes.Declared);
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public sealed class MigrationTablesTests : IDisposable
         var notes = Assert.Single(Read(Notes, """migrationBuilder.Sql("update notes set tenant = 'a';");""",
             """migrationBuilder.DropTable(name: "notes");""" + Notes + """migrationBuilder.EnableScopeIsolation("notes", "Tenant");"""));
 
-        Assert.Equal(Evidence.Of(new IsolationView("scope", "Tenant", "text"), "EnableScopeIsolation in 002_M2"), notes.Isolation);
+        Assert.Equal(Evidence.Of(new IsolationView("scope", "Tenant"), "EnableScopeIsolation in 002_M2"), notes.Isolation);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed class MigrationTablesTests : IDisposable
             migrationBuilder.EnableScopeIsolation("digests", "tenant");
             """);
 
-        Assert.Equal(new IsolationView("scope", "tenant", "text"), Assert.Single(tables).Isolation.Value);
+        Assert.Equal(new IsolationView("scope", "tenant"), Assert.Single(tables).Isolation.Value);
     }
 
     [Theory]
@@ -252,7 +252,7 @@ public sealed class MigrationTablesTests : IDisposable
     {
         var notes = Assert.Single(Read(Notes + "migrationBuilder.EnableDeclaredIsolation(TargetModel);" + TargetModel.Replace("SECOND", "", StringComparison.Ordinal)));
 
-        Assert.Equal(Evidence.Of(new IsolationView("scope", "tenant_id", null), "HasScopeIsolation, installed by EnableDeclaredIsolation in 000_M0"), notes.Isolation);
+        Assert.Equal(Evidence.Of(new IsolationView("scope", "tenant_id"), "HasScopeIsolation, installed by EnableDeclaredIsolation in 000_M0"), notes.Isolation);
     }
 
     [Fact]
@@ -275,7 +275,7 @@ public sealed class MigrationTablesTests : IDisposable
                 .Replace("SECOND", """modelBuilder.Entity("App.Note", b => b.Property<string>("Tenant").HasColumnName("tenant_key"));""", StringComparison.Ordinal)));
 
         Assert.False(renamed.Isolation.Known);
-        Assert.Equal(new IsolationView("scope", "tenant_key", null), joined.Isolation.Value);
+        Assert.Equal(new IsolationView("scope", "tenant_key"), joined.Isolation.Value);
     }
 
     [Fact]

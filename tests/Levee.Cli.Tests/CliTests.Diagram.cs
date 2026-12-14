@@ -76,7 +76,7 @@ public sealed partial class CliTests
     [Theory]
     [InlineData("\"subscriptions\": []", "\"subscriptions\": [null]", "base.json isn't an architecture model: $.subscriptions[0] is null")]
     // Known to be none is a child's or parents' alone: a table's isolation is a policy or unknown.
-    [InlineData("\"isolation\": {\n        \"known\": true,\n        \"source\": \"EnableScopeIsolation in 001_Notes\",\n        \"value\": {\n          \"kind\": \"scope\",\n          \"column\": \"Tenant\",\n          \"columnType\": \"text\"\n        }\n      }",
+    [InlineData("\"isolation\": {\n        \"known\": true,\n        \"source\": \"EnableScopeIsolation in 001_Notes\",\n        \"value\": {\n          \"kind\": \"scope\",\n          \"column\": \"Tenant\"\n        }\n      }",
         "\"isolation\": {\"known\": true, \"source\": \"test\", \"value\": null}", "base.json isn't an architecture model: $.tables[0].isolation.value is null")]
     [InlineData("\"v\": 1,", "\"v\": 1, \"v\": 1,", "base.json isn't an architecture model: ")]
     public async Task Diagram_diff_refuses_what_v1_never_writes(string written, string instead, string refused)
