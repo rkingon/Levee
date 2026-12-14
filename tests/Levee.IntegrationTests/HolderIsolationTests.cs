@@ -165,17 +165,51 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
         Assert.Contains("isn't under one scope's isolation alone", refused.MessageText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Founding's probe, as an owner that isn't a superuser has it (row-level security forced on its own tables): the held row
+    /// is hidden from the owner across scopes until it reaches every holder, and the probe, run by the app's role through it,
+    /// reaches it so and leaves the role's setting as it was. Its own transaction, rolled back: the role is never the server's.
+    /// </summary>
     [Fact]
-    public async Task A_partition_whose_only_row_is_held_is_taken_and_the_probe_leaves_its_callers_reach_as_it_was()
+    public async Task A_partition_whose_only_row_is_held_is_taken_by_an_owner_that_isnt_a_superuser()
     {
         await HeldTableAsync("held_founding", LeveeSchema.Isolation("held_founding", "Project"));
         await postgres.ExecuteAsync("""insert into held_founding ("Project", "Holder", "Name") values ('newco', 'agent:9', 'only')""");
-
-        var probed = await postgres.TextAsync("""
-            select set_config('levee.holders', 'mine', true) || ',' || levee_partition_written('newco')::text || ',' || current_setting('levee.holders', true)
+        await using var db = new NpgsqlConnection(postgres.Owner);
+        await db.OpenAsync(Ct);
+        await using var tx = await db.BeginTransactionAsync(Ct);
+        async Task<object?> AnswerAsync(string sql)
+        {
+            await using var command = new NpgsqlCommand(sql, db, tx);
+            return await command.ExecuteScalarAsync(Ct);
+        }
+        await AnswerAsync("""
+            create role levee_holder_owner nologin nosuperuser nobypassrls;
+            do $$
+            declare r record;
+            begin
+              for r in select c.oid::regclass as t, n.nspname as s from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                       where c.relkind in ('r', 'p') and n.nspname not like 'pg\_%' and n.nspname <> 'information_schema' loop
+                execute format('grant usage on schema %I to levee_holder_owner', r.s);
+                execute format('grant select on %s to levee_holder_owner', r.t);
+              end loop;
+            end $$;
+            grant execute on function levee_scope(), levee_platform(), levee_holder(), levee_holders_any() to levee_holder_owner;
+            alter table held_founding owner to levee_holder_owner;
+            alter function levee_partition_written(text) owner to levee_holder_owner;
+            grant execute on function levee_partition_written(text) to app;
             """);
 
-        Assert.Equal("mine,true,mine", probed);
+        await AnswerAsync("set local role levee_holder_owner; select set_config('levee.platform', 'on', true)");
+        var unreached = await AnswerAsync("""select exists (select 1 from held_founding where "Project" = 'newco')""");
+        await AnswerAsync("select set_config('levee.holders', 'any', true)");
+        var reached = await AnswerAsync("""select exists (select 1 from held_founding where "Project" = 'newco')""");
+        await AnswerAsync("select set_config('levee.platform', '', true), set_config('levee.holders', 'mine', true); reset role; set local role app");
+        var taken = await AnswerAsync("select levee_partition_written('newco')");
+        var after = await AnswerAsync("select current_setting('levee.holders', true)");
+        await tx.RollbackAsync(Ct);
+
+        Assert.Equal((false, true, true, "mine"), ((bool)unreached!, (bool)reached!, (bool)taken!, (string)after!));
     }
 
     [Fact]
@@ -245,6 +279,44 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
         }
     }
 
+    /// <summary>
+    /// A held aggregate's root and its part, the part keyed to the root over its id, scope and holder: where the root's holder
+    /// may be null, that key holds a part to no root's holder, though every column of the part's side is never null.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_held_aggregates_root_with_parts_keeps_its_holder_never_null(bool nullable)
+    {
+        var (units, slots) = nullable ? ("held_units_nullable", "held_slots_nullable") : ("held_units", "held_slots");
+        await postgres.ExecuteAsync($"""
+            create table {units} (id uuid primary key, tenant text not null, holder text {(nullable ? "" : "not null")}, unique (id, tenant, holder));
+            {LeveeSchema.Isolation(units, "tenant")}
+            {LeveeSchema.HolderIsolation(units, "holder")}
+            create table {slots} (id uuid primary key, unit_id uuid not null, tenant text not null, holder text not null,
+              foreign key (unit_id, tenant, holder) references {units} (id, tenant, holder) on delete cascade);
+            {LeveeSchema.Isolation(slots, "tenant")}
+            {LeveeSchema.HolderIsolation(slots, "holder")}
+            {LeveeSchema.HoldAggregates(UnitsModel(units, slots))}
+            """);
+        var builder = Host.CreateApplicationBuilder();
+        builder.Services.AddSingleton(new HeldUnitTables(units, slots));
+        builder.Services.AddDbContext<HeldUnitsDb>(o => o.UseNpgsql(postgres.App));
+        builder.Services.AddLeveeOperations(builder.Configuration);
+        builder.Services.AddLeveePostgres<HeldUnitsDb>();
+        builder.Services.AddLeveeOxbow(postgres.JobsSource);
+        using var host = builder.Build();
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var problems = await ActivatorUtilities.CreateInstance<PostgresUnitOfWorkFactory<HeldUnitsDb>>(scope.ServiceProvider).ProblemsAtStartAsync(Ct);
+
+        var refusal = $"{units} (HeldUnit's aggregate holds parts, and its holder holder may be null";
+        Assert.Equal(nullable, problems.Any(p => p.Contains(refusal, StringComparison.Ordinal)));
+        // The part is held as its root is, by the key and the policies the start proves of every part.
+        Assert.DoesNotContain(problems, p => p.Contains($"{slots}, where HeldUnit's Slots are kept", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.Contains("aren't held by Levee's triggers", StringComparison.Ordinal) && p.Contains($"{units} (", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task The_unit_of_work_sets_the_holder_beside_its_scope()
     {
@@ -272,6 +344,12 @@ public sealed class HolderIsolationTests(PostgresFixture postgres) : IClassFixtu
         Assert.Equal("a1,a2,p", await SeenAsync(new WorkScope("acme", ReadOnly: true) { EveryHolder = true }));
     }
 
+    private static Microsoft.EntityFrameworkCore.Metadata.IModel UnitsModel(string units, string slots)
+    {
+        using var db = new HeldUnitsDb(new DbContextOptionsBuilder<HeldUnitsDb>().UseNpgsql().Options, new HeldUnitTables(units, slots));
+        return db.Model;
+    }
+
     private static Microsoft.EntityFrameworkCore.Metadata.IModel Model(string table, HeldInstall install)
     {
         using var db = new HeldStartDb(new DbContextOptionsBuilder<HeldStartDb>().UseNpgsql().Options, new HeldStartTable(table, install));
@@ -295,6 +373,67 @@ internal sealed class AgentConnection
     public string Project { get; private set; } = "";
     public string? Holder { get; private set; }
     public string Name { get; private set; } = "";
+}
+
+public sealed class HeldUnit : IAggregateRoot
+{
+    public Guid Id { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public string? Holder { get; private set; }
+
+    public List<HeldSlot> Slots { get; private set; } = [];
+}
+
+public sealed class HeldSlot
+{
+    public Guid Id { get; private set; }
+
+    public Guid UnitId { get; private set; }
+
+    public string Tenant { get; private set; } = "";
+
+    public string Holder { get; private set; } = "";
+}
+
+internal sealed record HeldUnitTables(string Units, string Slots);
+
+/// <summary>A held aggregate, its part keyed to its root over the root's id, scope and holder; one model per pair of tables.</summary>
+internal sealed class HeldUnitsDb(DbContextOptions<HeldUnitsDb> options, HeldUnitTables tables) : DbContext(options)
+{
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder) =>
+        optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, TablesKeyed>();
+
+    public HeldUnitTables Tables => tables;
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder) => configurationBuilder.AddLeveeConventions();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.AddLeveeAudit();
+        modelBuilder.Entity<HeldUnit>(e =>
+        {
+            e.ToTable(tables.Units);
+            e.Property(u => u.Id).HasColumnName("id");
+            e.Property(u => u.Tenant).HasColumnName("tenant");
+            e.Property(u => u.Holder).HasColumnName("holder");
+            e.HasMany(u => u.Slots).WithOne().HasForeignKey(s => s.UnitId).IsRequired();
+        });
+        modelBuilder.Entity<HeldSlot>(e =>
+        {
+            e.ToTable(tables.Slots);
+            e.Property(s => s.Id).HasColumnName("id");
+            e.Property(s => s.UnitId).HasColumnName("unit_id");
+            e.Property(s => s.Tenant).HasColumnName("tenant");
+            e.Property(s => s.Holder).HasColumnName("holder");
+        });
+    }
+
+    private sealed class TablesKeyed : Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory
+    {
+        public object Create(DbContext context, bool designTime) => (context.GetType(), ((HeldUnitsDb)context).Tables, designTime);
+    }
 }
 
 internal sealed record HeldStartTable(string Name, HeldInstall Install);

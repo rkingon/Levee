@@ -16,6 +16,12 @@ public sealed record ApiKey(string Subject, string Tenant) : Principal(Subject),
     string IScopedPrincipal.ScopeKey => Tenant;
 }
 
+/// <summary>An app's agent in one tenant: its credentials carry the tenant and its holder there.</summary>
+public sealed record TenantAgent(string Subject, string Tenant, string Holder) : Principal(Subject), IScopedPrincipal, IHeldPrincipal
+{
+    string IScopedPrincipal.ScopeKey => Tenant;
+}
+
 /// <summary>
 /// A member acts only in their own tenant, and so does a job they enqueued: this app's subjects name their tenant
 /// (<c>ada@acme</c>), where a real one would look its member up. The platform acts anywhere.
@@ -28,6 +34,7 @@ internal sealed class TenantAccess : IAccessPolicy
         SystemPrincipal or JobPrincipal { System: true } => null,
         Member m when request.Scope.Key == m.Tenant => null,
         ApiKey k when request.Scope.Key == k.Tenant => null,
+        TenantAgent a when request.Scope.Key == a.Tenant => null,
         JobPrincipal j when request.Scope.Key is { } key && j.Subject.EndsWith("@" + key, StringComparison.Ordinal) => null,
         _ => Error.Forbidden("access.tenant", "Not your tenant."),
     });
