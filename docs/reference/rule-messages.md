@@ -1147,6 +1147,8 @@ AddLeveePostgres<…> makes … the unit of work, and Levee's module …, which 
 
 ```text wrap
 … composes …, which joins its caller by an invitation (Joins = Join.Invited), and doesn't compose Levee's invitations, which hold them: every call would be refused. Fix: reference Levee.Invitations from the Adapter project that declares the app's context (<PackageReference Include="Levee.Invitations" />), which the Tool installs with LeveeSchema.Modules(LeveeComposition.Modules)
+```
+
 ## LEVEE240: A plan, a flag and a tenant's settings are declared records
 
 ```text wrap

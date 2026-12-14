@@ -66,8 +66,6 @@ public sealed class PipelineFixture : IAsyncLifetime
     {
         // This app's first migration adds Levee's schema (migrationBuilder.AddLeveeSchema()).
         LeveeSchema = false,
-        // The modules of Levee's own it composes, installed after the migrations as the Tool installs them.
-        Modules = LeveeComposition.Modules,
         Migrate = async (owner, ct) =>
         {
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
