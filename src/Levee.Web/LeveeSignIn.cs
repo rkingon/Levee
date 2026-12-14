@@ -637,6 +637,12 @@ public static partial class LeveeSignIn
                 context.RejectPrincipal();
                 return;
             }
+            if (current.Generation > generation && !current.Uncertain)
+            {
+                // Published since the last look: this read's own.
+                LeaveAdopted(context, TicketSerializer.Default.Deserialize(current.Ticket)!, now);
+                return;
+            }
             if (current.Refreshing is { } abandoned && abandoned.Until <= now && current.Generation == generation)
             {
                 // Lost to a write since (its holder publishing at the last moment): read again before deciding anything.
@@ -1000,19 +1006,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
             {
                 return false;
             }
-            if (request.IsHtmx())
-            {
-                await LeveeResults.Failure(LeveeSignIn.SessionUnavailable).ExecuteAsync(_http);
-            }
-            else if (request.Path == LiveCaller.RecheckPath || IsStream(request))
-            {
-                _http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                _http.Response.ContentLength = 0;
-            }
-            else
-            {
-                await LeveeSignIn.UnavailablePageAsync(_http);
-            }
+            await UnavailableAsync(request);
             return true;
         }
         // A credential whose session is gone (swept past its end, its key ring gone) is a session ended too, never no one.
@@ -1029,6 +1023,12 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
             return false;
         }
         await _http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        if (LeveeSignIn.UnrefreshedThisRequest(_http))
+        {
+            // Its end couldn't be put in the store: a sign-in started now would have nothing its callback could match.
+            await UnavailableAsync(request);
+            return true;
+        }
         var signIn = $"{request.PathBase}{LeveeSignIn.SignInPathOf(_http.RequestServices)}";
         // A live page's recheck, on whichever replica it lands: the browser leaves the page to sign in, rather than its stream
         // opening again as no one.
@@ -1061,6 +1061,23 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         }
         await LeveeResults.Failure(LeveeSignIn.SessionEnded).ExecuteAsync(_http);
         return true;
+    }
+
+    private async Task UnavailableAsync(HttpRequest request)
+    {
+        if (request.IsHtmx())
+        {
+            await LeveeResults.Failure(LeveeSignIn.SessionUnavailable).ExecuteAsync(_http);
+        }
+        else if (request.Path == LiveCaller.RecheckPath || IsStream(request))
+        {
+            _http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            _http.Response.ContentLength = 0;
+        }
+        else
+        {
+            await LeveeSignIn.UnavailablePageAsync(_http);
+        }
     }
 
     /// <summary>An EventSource's request: a live page's stream.</summary>

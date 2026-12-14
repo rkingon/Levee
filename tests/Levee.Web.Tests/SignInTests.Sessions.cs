@@ -89,24 +89,51 @@ public sealed partial class SignInTests
         Assert.Empty(_asked);
     }
 
-    [Fact]
-    public async Task A_sign_in_from_a_session_whose_move_may_still_be_on_its_way_is_refused_and_after_it_begins_on_its_own()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_sign_in_from_a_session_moved_on_takes_its_successors_place_only_if_the_browser_never_had_it(bool presented)
     {
         _provider = form => Task.FromResult(form.Contains("revoke", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.OK) : GuestAnswer());
         await WebAsync();
-        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
-        var now = _time.GetUtcNow();
-        // Another tab's sign-in moved this session, its answer not yet at the browser.
-        await ChangeAsync(cookie, s => s with { MovedTo = "elsewhere", MovedAt = now, Ticket = null });
+        var before = await SessionAsync(TimeSpan.FromMinutes(15));
+        var successor = await SessionAsync(TimeSpan.FromMinutes(15), "successor-refresh", ("levee_caller", "person"));
+        var to = await IdAsync(successor);
+        // A sign-in moved this session on, its answer lost on the way to the browser, or delivered and used.
+        await ChangeAsync(before, s => s with { MovedTo = to, Ticket = null });
+        if (presented)
+        {
+            using var used = await SendAsync("/caller", successor);
+        }
+        else
+        {
+            // Reading its id was a presentation too: as the browser never had it.
+            await ChangeAsync(successor, s => s with { Seen = false });
+        }
 
-        using var meanwhile = await SendAsync("/start", cookie, method: HttpMethod.Post);
-        _time.Advance(WebSessions.MovingFor);
-        using var after = await SendAsync("/start", cookie, method: HttpMethod.Post);
+        using var started = await SendAsync("/start", before, method: HttpMethod.Post);
+        using var successorAfter = await SendAsync("/caller", successor);
 
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, meanwhile.StatusCode);
-        Assert.False(meanwhile.Headers.TryGetValues("Set-Cookie", out var none) && none.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)));
-        Assert.Equal(HttpStatusCode.OK, after.StatusCode);
-        Assert.Contains(after.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal) && !c.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+        if (presented)
+        {
+            // A request carrying the credential before one the browser has is stale: it takes nothing.
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, started.StatusCode);
+            Assert.Equal("Person", await successorAfter.Content.ReadAsStringAsync(Ct));
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+            Assert.Contains(started.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal) && !c.Contains("expires=", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal("none", await successorAfter.Content.ReadAsStringAsync(Ct));
+        }
+    }
+
+    private async Task<string> IdAsync(string cookie)
+    {
+        await using var scope = _web!.Services.CreateAsyncScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        http.Request.Headers.Cookie = cookie;
+        return (await WebSessions.Of(http).LoadAsync(http)).Selected!.Id;
     }
 
     [Fact]

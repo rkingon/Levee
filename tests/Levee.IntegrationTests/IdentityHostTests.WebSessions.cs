@@ -240,7 +240,7 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
-    public async Task An_earlier_releases_session_moves_into_the_store_once_and_reads_as_ended_once_it_moved_on()
+    public async Task An_earlier_releases_session_moves_into_the_store_once_and_is_no_ones_once_it_moved_on()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -283,7 +283,9 @@ public sealed partial class IdentityHostTests
 
         Assert.NotEqual(guest, next);
         Assert.Equal(next, await SubjectAsync(host, await AccessAsync(browser)));
-        Assert.Equal(HttpStatusCode.Unauthorized, replayed.StatusCode);
+        // No one's now, and gone from the browser that sent it.
+        Assert.Equal("no one", await replayed.Content.ReadAsStringAsync(Ct));
+        Assert.Contains(replayed.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>The provider's session store as a web reaches it: its client's secret, a key, and what it reads or writes.</summary>

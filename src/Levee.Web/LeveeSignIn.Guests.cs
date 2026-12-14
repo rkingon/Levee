@@ -645,7 +645,9 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
         }
         catch (Exception e) when (e is not OperationCanceledException || !Context.RequestAborted.IsCancellationRequested)
         {
-            // The store couldn't be asked: the session stays as it is, ended at its next refresh.
+            // The store couldn't be asked: the session stays as it is, and the request is refused rather than sent to a sign-in
+            // its callback couldn't match.
+            LeveeSignIn.Unavailable(Context);
         }
     }
 
