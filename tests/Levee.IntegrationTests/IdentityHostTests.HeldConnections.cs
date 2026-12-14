@@ -89,10 +89,11 @@ public sealed partial class IdentityHostTests
             try
             {
                 await mine.DisposeAsync();
+                // Admitted, its next step is its turn's connection, which only these two could give it.
                 await UntilAsync(() => Task.FromResult(held.Waiting == 0), "the refresh admitted");
-                await Task.Delay(200, Ct);
                 await canceled.CancelAsync();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
+                await (await held.AdmitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct)).DisposeAsync();
             }
             finally
             {
@@ -102,7 +103,6 @@ public sealed partial class IdentityHostTests
                 }
             }
         }
-        await (await held.AdmitAsync(Ct).WaitAsync(TimeSpan.FromSeconds(5), Ct)).DisposeAsync();
 
         var refreshes = sessions.Select(s => WebRefreshAsync(app, s.Refresh, s.Key, Ct)).ToArray();
         await UntilAsync(async () => await AdvisoryWaitersAsync(watcher) == 1 && held.Waiting == 5, "one refresh in its turn and five waiting to be admitted");
