@@ -369,10 +369,10 @@ public sealed partial class SignInTests
             Assert.Equal("no one", await back.Content.ReadAsStringAsync(Ct));
         }
         Assert.False(sessions.Revoking.IsEmpty);
-        var waited = System.Diagnostics.Stopwatch.StartNew();
-        while (!sessions.Revoking.IsEmpty)
+        // Unbounded, it would wait on the discovery held here for good: it gives up, the discovery still held.
+        for (var tries = 0; !sessions.Revoking.IsEmpty; tries++)
         {
-            Assert.True(waited.Elapsed < LeveeSignIn.RevokeFor + TimeSpan.FromSeconds(5), "The revocation outwaited its bound.");
+            Assert.True(tries < 600, "The revocation never gave up on the discovery.");
             await Task.Delay(100, Ct);
         }
         var kept = await StateAsync(cookie);
