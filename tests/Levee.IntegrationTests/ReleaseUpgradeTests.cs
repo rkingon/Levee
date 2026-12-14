@@ -35,14 +35,15 @@ public sealed partial class ReleaseUpgradeTests(OwnPostgresFixture postgres) : I
     [InlineData("0.14.0")]
     public async Task An_installation_of_the_release_before_upgraded_twice_and_granted_is_what_this_release_installs(string release)
     {
-        // Composing Levee's invitations, as every release before had them, so their tables and functions are on both sides.
+        // Composing Levee's invitations and API access, as every release before had them, so their tables and functions are on both
+        // sides; installed between the upgrades too, as a deploy runs the Tool's modules after each.
         var fresh = await InstalledAsync("fresh", LeveeSchema.Create("public") + "\n" + OxbowSql.Create("public"), PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
         var upgrades = Path.Combine(AppContext.BaseDirectory, "Upgrades", release);
         var upgraded = await InstalledAsync("upgraded",
             await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), Ct),
             await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), Ct));
         await OwnerAsync(upgraded, LeveeSchema.Upgrade());
-        await OwnerAsync(upgraded, Modules);
+        await OwnerAsync(upgraded, PostgresFixture.Modules);
         await OwnerAsync(upgraded, LeveeSchema.Upgrade());
         await OwnerAsync(upgraded, PostgresFixture.Modules + "\n" + PostgresFixture.Grants);
 
