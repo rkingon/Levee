@@ -422,13 +422,19 @@ The inbound source … holds its connections open from …, whose table … is i
 ### Not installed
 
 ```text wrap
-The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
+The inbound sources … keep what they accept in Levee's inbox, and …, so the app doesn't start. Fix: as the schema's owner, after the app's migrations, install Levee's modules, LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.
 ```
 
 ### Root column unmapped
 
 ```text wrap
 The inbound source … reads ….…, which isn't a column the model maps: Levee reads it from the row. Fix: map … as a column of …'s table.
+```
+
+### Root held
+
+```text wrap
+The inbound source … connects from …, whose table … is held by holder in … (EnableScopeHolderIsolation): a vendor's delivery isn't bound to one holder's row yet, which a later 0.17 change brings, so its deliveries would be kept and processed across holders. Fix: until then, connect the source from a root whose table is isolated by scope, partition, parent or the platform alone, with no EnableScopeHolderIsolation on it.
 ```
 
 ### Root key not uuid
@@ -459,6 +465,12 @@ The inbound sources … connect from an aggregate root, but no store of Levee's 
 
 ```text wrap
 The inbound source … connects from …, which share one table (…): a delivery is resolved to its root by the table its connection is a row of. Fix: connect from each table's root once.
+```
+
+### Uncomposed
+
+```text wrap
+The inbound sources … are registered, and the app doesn't compose Levee's inbound module, so nothing would keep, poll or process their deliveries. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ### Unsealed at start

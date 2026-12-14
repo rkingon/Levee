@@ -238,8 +238,8 @@ internal static class InboxChecksAtStart
 {
     public static readonly StartupCheck NotInstalled = new("Inbound",
         "The inbound sources {0} keep what they accept in Levee's inbox, and {1}, so the app doesn't start. "
-        + "Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants "
-        + "(LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.");
+        + "Fix: as the schema's owner, after the app's migrations, install Levee's modules, LeveeSchema.Modules(LeveeComposition.Modules) (dotnet levee new's Tool does), "
+        + "then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants <your_app_role> --jobs-role <your_jobs_role>); the Host starts once both have run.");
 
     /// <summary>
     /// What the runtime role, in its own transaction, finds of the inbox's functions: null when they're there and granted. A

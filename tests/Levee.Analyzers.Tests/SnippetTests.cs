@@ -100,8 +100,8 @@ public sealed partial class SnippetTests
             ?? throw new InvalidOperationException($"No project in docs/Examples is a {role}: a wrong shape's role is one an example has.");
         var written = Directory.GetFiles(Path.Combine(Path.GetDirectoryName(project)!, "obj"), "references.*.txt").OrderByDescending(File.GetLastWriteTimeUtc).FirstOrDefault()
             ?? throw new InvalidOperationException($"{Path.GetFileName(project)} hasn't been built: build the solution first.");
-        // Less the Host parts a Host maps, and the Host sides of Levee's modules it activates: a wrong shape shows one thing wrong,
-        // and a part it doesn't map or a Host side it doesn't activate would be another (LEVEE196).
+        // Less the Host parts a Host maps, and the Host sides of Levee's modules it activates or maps: a wrong shape shows one thing
+        // wrong, and a part or a Host side it doesn't map or activate would be another (LEVEE196).
         var parts = Directory.GetFiles(examples, "*.csproj", SearchOption.AllDirectories)
             .Where(p => role == "Host" && File.ReadAllText(p).Contains("<LeveeRole>HostPart</LeveeRole>", StringComparison.Ordinal))
             .Select(p => Path.GetFileNameWithoutExtension(p) + ".dll")
@@ -111,7 +111,7 @@ public sealed partial class SnippetTests
     }
 
     /// <summary>The Host sides of Levee's own modules Examples.Host references.</summary>
-    private static readonly string[] ModuleHosts = ["Levee.ApiAccess.Host.dll", "Levee.Identity.Host.dll"];
+    private static readonly string[] ModuleHosts = ["Levee.ApiAccess.Host.dll", "Levee.Identity.Host.dll", "Levee.Inbound.Host.dll"];
 
     private static string Repo()
     {

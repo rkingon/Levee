@@ -112,14 +112,7 @@ The inbox is a module of Levee's own: `Levee.Inbound`, referenced from the Adapt
 ([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)) and installed by the owner's
 `LeveeSchema.Modules(LeveeComposition.Modules)`, after the migrations and before the grants
 ([A module of Levee's own](modules.md#a-module-of-levees-own)); its webhook route is its Host side, `Levee.Inbound.Host`,
-referenced by each Host that maps one. A Host with a source and no module doesn't start.
-
-```xml
-<!-- the Adapter project that declares the app's context -->
-<PackageReference Include="Levee.Inbound" />
-<!-- each Host that maps a webhook -->
-<PackageReference Include="Levee.Inbound.Host" />
-```
+referenced by each Host that maps one (below). A Host with a source and no module doesn't start.
 
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
 sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
@@ -133,6 +126,10 @@ shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't star
 <PackageVersion Include="Oxbow.DataProtection" Version="1.2.0" />
 <!-- the Composition project (the Host, where there's none) -->
 <PackageReference Include="Oxbow.DataProtection" />
+<!-- the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.Inbound" />
+<!-- each Host that maps a webhook -->
+<PackageReference Include="Levee.Inbound.Host" />
 ```
 
 <!-- snippet: inbound-registration -->
