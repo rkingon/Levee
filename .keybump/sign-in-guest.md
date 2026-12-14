@@ -50,6 +50,23 @@ bump: patch
   callback asks the provider to end a guest's session (`connect/guest/end`, any confidential web) before writing another's
   cookie over it: a pending merge, an unreachable provider, or a session another tab signed out first leaves the browser as
   it is, the failure page offering to try again.
+- **A replacement of a guest's session is leave to write that successor alone:** `connect/guest/end` answers a
+  replacement `ended` only where it ended the session or the same successor did before, and `guest_ended` where another
+  successor did (another tab's link), as it did where a sign-out had; an outright end (a sign-out, a revocation) is still
+  answered `ended` however the session ended.
+- **A web's sign-in over the provider's guest it holds merges that guest,** as it does a guest it made: the challenge asks
+  a fresh login (`prompt=login`), where a person the provider already had signed in went on without asking, and the
+  callback asks `connect/guest/merge` with the guest's token, so the guest's work moves even where the provider's own
+  cookie for it lapsed, where it was ended and its work left behind. `connect/guest/merge` takes any confidential web for a
+  provider's guest it proves by its token; a guest a web started still needs the web registered for guests. A sign-in
+  begun with no one that comes back to a guest held since (another tab's, the web's or the provider's), a guest's start
+  included, writes nothing and offers a try that merges it. **Upgrade every Identity replica before the webs:** an earlier
+  Identity answers a provider's guest's merge `guest_gone`, and the web signs the person in without it, as it did before.
+- **A guest's link opened past the web's recheck comes back as that guest,** where the web's refused refresh (the link
+  ended the session it replaces) started an ordinary sign-in that asked the guest to log in.
+- **A web's refresh refused for its own credentials (`invalid_client`, a secret rolled on one replica first) keeps the
+  session,** as a provider out of reach does (503 `session.unavailable` past the access token's expiry), logged at Error,
+  where it ended the session and cleared its cookie, a guest's only credential; it goes on once the credentials hold.
 - **An earlier release's guest registration flow** (0.14's, its guest carried by the flow alone) is held by the guest's turn
   as a cookie's guest is, but not tied to a session: a resend to its address carries it on.
 
@@ -70,6 +87,9 @@ bump: patch
   browser holding a guest holds that guest's turn from its last check through the proof spent and the cookie written, as
   a code asked for does through the code made and its flow, so a merge decided after the page's first check is waited
   out, never raced: each does what it does in the turn on the turn's own connection.
+- **A web's merge takes the provider's guest the web holds** (`connect/guest/merge`, proved by the guest's token issued to
+  that web, any confidential web), and a guest's session replaced only by the successor recorded for it
+  (`connect/guest/end` answers another `guest_ended`).
 - **A guest's promotion runs in the guest's partition as its operation is read back from its wire,** refused before its
   handler where that names another.
 - **Guests merging at once, and the sweep, no longer exhaust the identity login's pool:** a finisher decides and reads the
@@ -100,6 +120,9 @@ bump: patch
   once its merge is refused, and a person once the provider is back; the web's sign-in path (its GET) goes on as no
   one, so a sign-in carrying a guest's merge still to be answered starts from it, and the refusing page offers it; one
   that comes back to another guest's session kept so writes nothing over it.
+- **A sign-in over the provider's guest the web holds merges it,** its challenge bound to the guest as a web-made guest's
+  is; an unbound sign-in coming back to a guest held since writes nothing, and a guest's link opened past the recheck
+  comes back as that guest. A refresh refused `invalid_client` keeps the session as a provider out of reach does.
 - **A web's guest whose merge the app refuses is kept:** the provider answers `guest_refused`, and the web writes no
   cookie and answers its refused sign-in's page (400), the guest's session as it was.
 - **Development's sign-in (`MapLeveeDevelopmentSignIn`) holds its return address as every sign-in does:** one with a control

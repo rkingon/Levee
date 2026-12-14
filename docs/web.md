@@ -1474,8 +1474,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   refresh token again. A replica of the web that redeems the same refresh token at the same instant is refused once by
   the provider; it asks once more a moment later, which the provider honors (Levee.Identity holds a refresh token honored
   for thirty seconds after its first use, [Sign-in](sign-in.md#revoking-and-whats-immediate)), so no web needs sticky
-  sessions. A refresh the provider can't answer (out of reach, failing, or asking to be asked again, as it does while a
-  guest's merge is undecided) holds the session while its access token does; past that token's expiry the request is
+  sessions. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
+  guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
+  first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
   refused 503 `session.unavailable` (a page of the web's own; htmx the problem; a live page's recheck an empty 503) and
   the cookie kept, never cleared, so the next request asks again, until the session's own end. The web's sign-in (its
   GET) goes on as no one meanwhile, so a sign-in carrying a guest's merge still to be answered starts from it, and the

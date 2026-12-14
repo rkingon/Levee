@@ -15,10 +15,11 @@ using static OpenIddict.Abstractions.OpenIddictConstants;
 namespace Levee.Identity;
 
 /// <summary>
-/// A guest a web started server-to-server, merged into the person who just signed in on that web, asked by the web itself
-/// before it writes their cookie: never through the browser, which holds neither credential. The web proves both, the guest's
-/// access token (or, retrying a merge already decided, the transfer it named) and the person's, issued to it for a sign-in
-/// made after its challenge began; the provider decides and finishes it with the machinery every guest's sign-in uses.
+/// A guest a web holds (one it started server-to-server, or the provider's it took through the browser), merged into the
+/// person who just signed in on that web, asked by the web itself before it writes their cookie: never through the browser,
+/// which holds neither credential. The web proves both, the guest's access token (or, retrying a merge already decided, the
+/// transfer it named) and the person's, issued to it for a sign-in made after its challenge began; the provider decides and
+/// finishes it with the machinery every guest's sign-in uses.
 /// </summary>
 internal static class GuestMerges
 {
@@ -38,7 +39,7 @@ internal static class GuestMerges
         IHostEnvironment environment, TimeProvider time)
     {
         var ct = http.RequestAborted;
-        var web = await WebAsync(http, methods, applications, environment, guestGrant: true);
+        var web = await WebAsync(http, methods, applications, environment);
         if (web.Refused is { } refused)
         {
             return refused;
@@ -85,9 +86,22 @@ internal static class GuestMerges
         }
         var proof = $"web:{client}:{transfer}";
         var row = await guests.FindAsync(subject, ct);
-        if (row is null || row.Web != client)
+        if (row is null || row.Web is { } started && started != client)
         {
-            return Gone("The guest isn't one this web started.");
+            return Gone("The guest isn't one this web holds.");
+        }
+        // A guest the web started is its to merge while it's registered for guests; a provider's guest it took through the
+        // browser, by the guest's own token issued to it, or a decision this web's transfer made.
+        if (row.Web is not null && (await applications.FindByClientIdAsync(client, ct) is not { } application
+            || !await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant, ct)))
+        {
+            return Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests.");
+        }
+        if (row.Web is null && guestSubject is null && !(row.Member == member && row.Proof == proof))
+        {
+            return row.Live
+                ? Answer(StatusCodes.Status409Conflict, "guest_unproved", "The guest is still a guest, and its credential didn't hold just now; try again.")
+                : Gone("The guest is gone, or its work went to another sign-in.");
         }
         if (row.Member is null && guestSubject is not null && row.Live && await users.FindByIdAsync(subject) is { } account)
         {
@@ -167,7 +181,7 @@ internal static class GuestMerges
     {
         var ct = http.RequestAborted;
         // Any web's: one that took a provider's guest through its browser holds no grant of guests of its own.
-        var web = await WebAsync(http, methods, applications, environment, guestGrant: false);
+        var web = await WebAsync(http, methods, applications, environment);
         if (web.Refused is { } refused)
         {
             return refused;
@@ -182,7 +196,7 @@ internal static class GuestMerges
         {
             SessionEnd.Ended => Results.Json(new Dictionary<string, object> { ["ended"] = true }),
             SessionEnd.Pending => Answer(StatusCodes.Status409Conflict, "guest_pending", "The guest's merge is decided and not finished; try again."),
-            _ => Answer(StatusCodes.Status409Conflict, "guest_ended", "The guest's session ended outright before this replacement: the browser may hold another's since."),
+            _ => Answer(StatusCodes.Status409Conflict, "guest_ended", "The guest's session ended before this replacement, outright or by another: the browser may hold another's since."),
         };
     }
 
@@ -208,11 +222,10 @@ internal static class GuestMerges
                 : null;
     }
 
-    /// <summary>A web's form, its secret holding (and its client registered for the guest grant, where asked), or what refuses it.</summary>
+    /// <summary>A web's form, its secret holding, or what refuses it.</summary>
     private sealed record Web(IFormCollection? Form, string? Client, IResult? Refused);
 
-    private static async Task<Web> WebAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, IHostEnvironment environment,
-        bool guestGrant)
+    private static async Task<Web> WebAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, IHostEnvironment environment)
     {
         var ct = http.RequestAborted;
         if (methods.Guest is null)
@@ -233,10 +246,9 @@ internal static class GuestMerges
         var (client, secret) = (form[Parameters.ClientId].ToString(), form[Parameters.ClientSecret].ToString());
         if (client.Length == 0 || secret.Length == 0 || await applications.FindByClientIdAsync(client, ct) is not { } application
             || !await applications.HasClientTypeAsync(application, ClientTypes.Confidential, ct)
-            || !await applications.ValidateClientSecretAsync(application, secret, ct)
-            || guestGrant && !await applications.HasPermissionAsync(application, Permissions.Prefixes.GrantType + IdentityEndpoints.GuestGrant, ct))
+            || !await applications.ValidateClientSecretAsync(application, secret, ct))
         {
-            return new(null, null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests, or its secret is wrong."));
+            return new(null, null, Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a confidential web, or its secret is wrong."));
         }
         return new(form, client, null);
     }

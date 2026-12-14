@@ -85,12 +85,14 @@ public sealed partial class IdentityHostTests
 
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since, secret: "guess"));
         Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since, secret: ""));
-        Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), await MergeAsync(api, elsewhere, browserGuest, browserSubject, NewTransfer(), since, client: "web"));
+        // A web not registered for guests merges none another web started.
+        Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, elsewhere, guestToken, guest, NewTransfer(), since, client: "web"));
         // The person's sign-in is another client's: the sign-in stops.
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, elsewhere, guestToken, guest, NewTransfer(), since));
-        // A guest that isn't this web's own, or isn't the one its credential is, lets the person sign in without it; nothing is decided.
-        Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, native, nativeSubject, NewTransfer(), since));
-        Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, browserGuest, browserSubject, NewTransfer(), since));
+        // The provider's guest proved by no token of this web's is kept for a try with one; nothing is decided.
+        Assert.Equal((HttpStatusCode.Conflict, "guest_unproved"), await MergeAsync(api, person, native, nativeSubject, NewTransfer(), since));
+        Assert.Equal((HttpStatusCode.Conflict, "guest_unproved"), await MergeAsync(api, person, browserGuest, browserSubject, NewTransfer(), since));
+        // One that isn't the one its credential is lets the person sign in without it.
         Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, guestToken, other, NewTransfer(), since));
         // A reference to a merge never decided decides nothing: the guest is still a guest, kept for a try with its credential.
         Assert.Equal((HttpStatusCode.Conflict, "guest_unproved"), await MergeAsync(api, person, null, guest, NewTransfer(), since));
@@ -172,7 +174,7 @@ public sealed partial class IdentityHostTests
         using (var scope = host.Services.CreateScope())
         {
             var token = await scope.ServiceProvider.GetRequiredService<OpenIddict.Validation.OpenIddictValidationService>().ValidateAccessTokenAsync(signedOut, Ct);
-            await scope.ServiceProvider.GetRequiredService<SessionEnds>().EndAsync(signedOutSubject, token.FindFirst("sid")!.Value, Ct);
+            await scope.ServiceProvider.GetRequiredService<GuestStore>().EndSessionAsync(signedOutSubject, token.FindFirst("sid")!.Value, null, Ct);
         }
         Assert.Equal(1L, await OwnerScalarAsync(db, $"select count(*) from identity.\"OpenIddictAuthorizations\" where \"Subject\" = '{signedOutSubject}' and \"Status\" = 'valid'"));
         Assert.Equal((HttpStatusCode.BadRequest, "invalid_grant"), await MergeAsync(api, signedOut, guestToken, guest, NewTransfer(), since));
