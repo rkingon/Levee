@@ -21,7 +21,7 @@
     <PackageVersion Include="AWSSDK.S3" Version="4.1.4" />
     <!-- Its schema converter (Microsoft.OpenApi 2.13) reads a JSON Schema as an OpenAPI one: what a Levee route's are made from. -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
-    <!-- Microsoft.IdentityModel.Tokens floors it at 10.0.2, inside CVE-2026-128145: Levee.Web and Levee.Identity lift an app's past it. -->
+    <!-- Microsoft.IdentityModel.Tokens floors it at 10.0.2, inside CVE-2026-128145: Levee.Web and Levee.Identity.Host lift an app's past it. -->
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
 
     <!-- Roslyn components target the compiler the SDK ships. -->

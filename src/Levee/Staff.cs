@@ -87,6 +87,11 @@ internal static class StaffChecks
         "{0} asked IStaff to {1}, and AddLeveeOperations doesn't declare staff, so no grant would match anyone. "
         + "Fix: declare it where the app composes its operations, builder.Services.AddLeveeOperations(builder.Configuration, o => o.Staff()).");
 
+    public static readonly RunTimeCheck Uncomposed = new(Area,
+        "{0} asked IStaff to {1}, and the app doesn't compose Levee.Identity, which keeps the platform's staff. "
+        + "Fix: reference the Levee.Identity package from the project that declares the app's context, <PackageReference Include=\"Levee.Identity\" />, "
+        + "declare o.Staff() where the app composes its operations, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.");
+
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "IStaff was asked to {0} outside an operation's handler (an access policy, an admission, a task left running), where no unit of work holds it to a write. "
         + "Fix: grant, revoke and list staff in the handler of the platform's operation, awaited before it returns.");

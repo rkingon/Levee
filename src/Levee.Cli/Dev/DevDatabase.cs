@@ -299,12 +299,15 @@ internal static partial class DevDatabase
                 .. drains ? [DrainLogin] : Array.Empty<string>()]);
 
     /// <summary>
-    /// Each Host as signing people in with Levee.Identity or not (<see cref="Dev.Runnable.SignsIn"/>), and as composing Levee's
+    /// Each Host as signing people in with Levee.Identity's Host side or not (<see cref="Dev.Runnable.SignsIn"/>), and as composing Levee's
     /// events module or not (<see cref="Dev.Runnable.Drains"/>), from the references MSBuild evaluates for it, wherever they're
     /// declared (its project, the app's Directory.Build.props, an import): never its text, where a comment or a property names
     /// the package as well. The module's is read through the projects it references too, since the project that declares the
     /// app's context references it (LEVEE210).
     /// </summary>
+    /// <summary>Sign-in's Host side, the package a Host that signs people in references.</summary>
+    internal const string IdentityHostSide = "Levee.Identity.Host";
+
     internal static async Task<IReadOnlyList<Dev.Runnable>> SigningAsync(IReadOnlyList<Dev.Runnable> found, CancellationToken ct)
     {
         var evaluated = new System.Collections.Concurrent.ConcurrentDictionary<string, Task<Evaluated>>(StringComparer.Ordinal);
@@ -333,7 +336,9 @@ internal static partial class DevDatabase
         }
         return await Task.WhenAll(found.Select(async r => r.Web ? r : r with
         {
-            SignsIn = (await Evaluate(r.Project)).Names("Levee.Identity"),
+            // The Host side's, which a Host serving sign-in references and maps: the module alone is every root's that composes
+            // the app, a worker's too.
+            SignsIn = (await Evaluate(r.Project)).Names(IdentityHostSide),
             Drains = await ReachesAsync(r.Project, "Levee.Events"),
         }));
     }
@@ -1222,7 +1227,7 @@ internal static partial class DevDatabase
 
         if (roles.Identity is not null && !app.ToolSetsUpIdentity)
         {
-            throw new CliException("A Host signs people in with Levee.Identity, and "
+            throw new CliException("A Host signs people in with Levee.Identity's Host side, and "
                 + (app.Tool is null ? "the app has no Tool" : $"{Path.GetFileNameWithoutExtension(app.Tool)} doesn't set up its store")
                 + ", so sign-in's tables would never be made. Fix: in the Tool's owner work, every run, await LeveeIdentitySetup.MigrateAsync(<yourOwnerDataSource>, ct), "
                 + "then LeveeIdentitySetup.Grants(<yourIdentityRole>) and each client (LeveeIdentitySetup.WebClientAsync for a web)"

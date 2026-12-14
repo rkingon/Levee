@@ -24,6 +24,7 @@
     <InternalsVisibleTo Include="Levee.Web" />
     <!-- Sign-in's startup checks too. -->
     <InternalsVisibleTo Include="Levee.Identity" />
+    <InternalsVisibleTo Include="Levee.Identity.Host" />
     <!-- The unit of work is Levee's to implement, not an app's: Postgres's, and the tests' fake. -->
     <InternalsVisibleTo Include="Levee.EntityFrameworkCore" />
     <!-- Levee's own modules reach what core keeps internal, shipping in lockstep with it. -->

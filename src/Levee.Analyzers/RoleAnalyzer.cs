@@ -27,7 +27,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     private static readonly string[] UnitTestRefuses =
     [
         "Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.SqlClient", "Microsoft.Data.Sqlite", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb",
-        "System.Data.SQLite", "SQLitePCLRaw", "MySqlConnector", "MySql.Data", "Oracle.ManagedDataAccess", "MongoDB.Driver", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
+        "System.Data.SQLite", "SQLitePCLRaw", "MySqlConnector", "MySql.Data", "Oracle.ManagedDataAccess", "MongoDB.Driver", "Dapper", "Oxbow", "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Identity", "Levee.Oxbow", "Levee.Testing", "Testcontainers",
         "Microsoft.AspNetCore.Mvc.Testing", .. Browsers,
     ];
 
@@ -213,7 +213,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
     // Named apart from a web's allowlist, so a web that references one is told what it reaches.
     private static readonly string[] DataAccess =
         ["Microsoft.EntityFrameworkCore", "Npgsql", "Microsoft.Data.", "System.Data.SqlClient", "System.Data.Odbc", "System.Data.OleDb", "Dapper", "Oxbow",
-            "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Oxbow"];
+            "Levee.EntityFrameworkCore", "Levee.ApiAccess", "Levee.Identity", "Levee.Oxbow"];
 
     // The shared framework is a web's already, so its <LeveeAllowedReferences> is held only from the data, a vendor and the dispatcher.
     private static readonly string[] WebBarred = [.. DataAccess, "Levee.Http", "Levee.AspNetCore", "Levee.Mcp", "Levee.Testing"];

@@ -133,10 +133,10 @@ internal static class PostgresChecks
         + "before 0.10.0), or the runtime role isn't granted levee_quota_take_value, so the app doesn't start. Fix: as the schema's owner, "
         + "run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() in a migration), then the runtime role's grants (LeveeSchema.Grants).");
 
-    public static readonly StartupCheck StaffNotInstalled = new(Area,
-        "AddLeveeOperations declares staff (o.Staff()), and {0}'s Levee schema keeps none (an installation from before 0.12.0), or the runtime role "
-        + "isn't granted what keeps them, so the app doesn't start. Fix: as the schema's owner, run LeveeSchema.Upgrade (migrationBuilder.UpgradeLeveeSchema() "
-        + "in a migration), then the runtime role's grants (LeveeSchema.Grants, dotnet levee db grants).");
+    public static readonly RunTimeCheck ClientAdoptedStoreOlder = new(Area,
+        "The client {0} wasn't adopted: the identity provider's store in this database is from before 0.17.0, which can't say whether the id, "
+        + "or the subject its tokens would name it by, is already the provider's. Fix: set the store up as this release ships it first, "
+        + "LeveeIdentitySetup.MigrateAsync(owner, ct) in the Tool, then adopt again.");
 
     public static readonly StartupCheck ModuleNotInstalled = new(Area,
         "The app composes Levee's module {0}, and {1}'s schema doesn't hold it (never installed, or Levee's own schema is from before 0.17.0), so the app doesn't start. "

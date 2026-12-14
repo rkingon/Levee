@@ -1,26 +1,21 @@
-<Project Sdk="Microsoft.NET.Sdk.Razor">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <!-- Its sign-in pages are Razor Pages of its own, each an app overrides at the same path. -->
-    <AddRazorSupportForMvc>true</AddRazorSupportForMvc>
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
-    <Description>$(LeveeTagline) Sign-in composed into the Host the same way every time: ASP.NET Core Identity's users and OpenIddict's server, their tables a context and a role of their own, and the token's claims made the app's principal by generated code.</Description>
+    <Description>$(LeveeTagline) Sign-in, a module of Levee's own: the platform's staff and where a supplied scheme's secret is sealed, referenced from the project that declares the app's context; its Host side, Levee.Identity.Host, is the Host's.</Description>
   </PropertyGroup>
   <ItemGroup>
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Levee/Levee.csproj" />
     <ProjectReference Include="../Levee.EntityFrameworkCore/Levee.EntityFrameworkCore.csproj" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" />
-    <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
-    <PackageReference Include="OpenIddict.AspNetCore" />
-    <PackageReference Include="OpenIddict.EntityFrameworkCore" />
-    <PackageReference Include="Microsoft.Bcl.Cryptography" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
     <AdditionalFiles Include="PublicAPI.Shipped.txt;PublicAPI.Unshipped.txt" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Levee.Identity.Host" />
+    <InternalsVisibleTo Include="Levee.Tests" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <InternalsVisibleTo Include="Levee.Docs.Tests" />
   </ItemGroup>

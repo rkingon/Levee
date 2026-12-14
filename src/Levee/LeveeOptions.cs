@@ -82,19 +82,6 @@ public sealed class LeveeOptions
     }
 
     /// <summary>
-    /// Declares that Levee keeps the platform's staff (<see cref="IStaff"/>): granted by address or email domain in the
-    /// platform's write, matched as each person signs in through Levee.Identity, and held as each staff token is used. The
-    /// Host's start checks that the database holds them.
-    /// </summary>
-    public LeveeOptions Staff()
-    {
-        StaffDeclared = true;
-        return this;
-    }
-
-    internal bool StaffDeclared { get; private set; }
-
-    /// <summary>
     /// The leads the credentials the app hands out are written with (an API key's, a registered client's, a third party's client's),
     /// each kind's current lead issued and its retired ones still read, declared once (<c>levee new</c>'s <c>&lt;App&gt;Credentials.Leads</c>).
     /// The database lists the same, which the owner writes after migrating, <c>LeveeSchema.CredentialLeads</c>: its Tool from that

@@ -15,6 +15,22 @@ and its operations run as they always did.
 
 ## You write
 
+Sign-in is a module of Levee's own ([A module of Levee's own](modules.md#a-module-of-levees-own)): `Levee.Identity`,
+referenced where the app's context is, keeps what every process composing the app needs (the platform's staff, where a
+supplied scheme's secret is sealed), and its Host side, `Levee.Identity.Host`, what only the Host that signs people in
+serves. The Adapter project that declares the app's context, which the Tool installs it through
+(`LeveeSchema.Modules(LeveeComposition.Modules)`, [A module of Levee's own](modules.md#a-module-of-levees-own)):
+
+```xml
+<PackageReference Include="Levee.Identity" />
+```
+
+and the Host, and the Tool for the store's setup (`LeveeIdentitySetup`, below), never a worker sharing the Composition:
+
+```xml
+<PackageReference Include="Levee.Identity.Host" />
+```
+
 The Host registers sign-in, on the identity role (`Postgres:Logins:identity`):
 
 <!-- snippet: identity-host -->
@@ -53,7 +69,7 @@ app.MapLeveeOperations(http => LeveeSignIn.Principal(http.User)); // the caller,
 ```
 <!-- end-snippet -->
 
-`AddLeveeIdentity`, its options and its methods are Levee.Identity's, and `LeveeSignIn` there is generated, in the
+`AddLeveeIdentity`, its options and its methods are Levee.Identity.Host's (namespace `Levee.Identity`), and `LeveeSignIn` there is generated, in the
 namespace `Levee.Generated`, so the Host's `Program.cs` opens with `using Levee.Identity;` and `using Levee.Generated;`.
 That `LeveeSignIn` is the Host's, and a type apart from `Levee.Web.LeveeSignIn`, the web's (`AddLeveeSignIn`,
 `MapLeveeSignIn`), which has no `Principal`.
@@ -226,7 +242,11 @@ one outside where the app composes
 owner setup outside a Tool ([LEVEE018](rules.md#levee018-data-is-reached-only-through-the-operations-unit-of-work)); a
 sign-in operation not in the catalog, not internal, unhandled or keeping its code where the audit reads it doesn't start
 ([startup checks](reference/startup-checks.md#security)); the identity role reaches the `identity` schema alone, and the
-app's role none of it. **You decide:** the methods declared on
+app's role none of it; the Host side is the Host's and its Tool's alone, activated and mapped where it's referenced
+([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may),
+[LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)), so sign-in's options are set in the Host, never a Composition
+or a Host part. **You decide:** the methods declared on
 `o.SignIn`, the operations that send a code and keep a guest's work, the clients the Tool registers and their secrets,
 and a tenant's providers and what their first sign-in makes ([below](#a-first-sign-in-the-app-provisions)).
 
@@ -258,7 +278,8 @@ and a tenant's providers and what their first sign-in makes ([below](#a-first-si
 - **The stores:** two contexts of Levee's, Identity's and OpenIddict's, in the `identity` schema, connecting as the identity
   role. `LeveeIdentitySetup.Grants` holds that role to the schema's tables, never their migrations' history and nothing of
   the app's, and Levee's grants never give the app's role the schema, so neither role reaches the other's tables. The
-  libraries' migrations ship in Levee.Identity, run by the Tool as the owner: upgrading Levee brings theirs.
+  libraries' migrations ship in Levee.Identity.Host, run by the Tool as the owner: upgrading Levee brings theirs. Levee's
+  core reads none of the store: what the owner's adoption of a registered client asks of it, the store answers itself.
 
 ## Sign-in methods
 
@@ -1252,7 +1273,8 @@ sign-in's hint asks first.
 
 ## Staff granted by the platform
 
-An app whose staff are its own people declares that Levee keeps them, `o.Staff()` beside its membership
+An app whose staff are its own people composes sign-in's module, `Levee.Identity` ([You write](#you-write)), which keeps
+them, and declares that it does, `o.Staff()` beside its membership
 ([Operations](operations.md#you-write)), and grants staff in the platform's write, by an address or by every verified
 email at a domain:
 
@@ -2325,7 +2347,7 @@ use, so it refuses to start, naming both.
 
 ## In development
 
-`dotnet levee dev` makes the identity role for a Host that references Levee.Identity, as it makes the app's
+`dotnet levee dev` makes the identity role for a Host that references sign-in's Host side, `Levee.Identity.Host`, as it makes the app's
 (`Postgres:Logins:identity:Username` where a Host names one, `identity` where none does), gives the Host and the Tool its
 login, and grants it the store unless the Tool does (`LeveeIdentitySetup.Grants`). The Tool migrates the store on the run
 dev already makes of it. The real sign-in runs in Development too, on development certificates, over the http (or https,
@@ -2430,8 +2452,9 @@ code is a credential):
 `dotnet levee new` writes a Host that signs no one in but Development's stand-in. Moving it to Levee.Identity is these
 steps, in this order, each building and its tests passing:
 
-1. **The package:** `Levee.Identity` in `Directory.Packages.props`, at Levee's version, referenced by the Host, the Tool and
-   the tests.
+1. **The packages:** `Levee.Identity` and `Levee.Identity.Host` in `Directory.Packages.props`, at Levee's version; the
+   module referenced by the Adapter project that declares the app's context, the Host side by the Host, the Tool and the
+   tests.
 2. **The records:** the app's `[SignedIn]` records in Composition ([You write](#you-write)); the scaffold's `Member` is
    already its person (`[SignedIn(Caller.Person)]`, an `IMemberPrincipal` of `sub` alone), and its roles already on
    `AddLeveeOperations` ([Operations](operations.md#you-write)).

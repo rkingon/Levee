@@ -21,6 +21,8 @@
     <ProjectReference Include="../../../src/Levee.Events/Levee.Events.csproj" />
     <!-- And outbound webhooks: a tenant's endpoints sent its events (LEVEE210). -->
     <ProjectReference Include="../../../src/Levee.Webhooks/Levee.Webhooks.csproj" />
+    <!-- Sign-in's module, with tables, referenced where the app's context is: the platform's staff; its Host side is the Host's. -->
+    <ProjectReference Include="../../../src/Levee.Identity/Levee.Identity.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" />
     <!-- dotnet ef's alone (migrations add), never the app's. -->
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="all" />

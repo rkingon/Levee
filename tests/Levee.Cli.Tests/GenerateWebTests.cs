@@ -387,14 +387,14 @@ public sealed class GenerateWebTests : IDisposable
     public void The_elements_prefix_is_the_apps_first_name(string app, string prefix) => Assert.Equal(prefix, GenerateWeb.Prefix(app));
 
     [Fact]
-    public async Task A_web_generated_for_a_host_that_signs_in_with_levee_identity_signs_in_through_it_everywhere()
+    public async Task A_web_generated_for_a_host_that_serves_levee_identitys_host_side_signs_in_through_it_everywhere()
     {
         Assert.Equal(0, (await Run(_dir, "new", "Acme.Billing", "--web", "Site", "--no-build")).Code);
         var host = Path.Combine(App, "src", "Acme.Billing.Host", "Acme.Billing.Host.csproj");
         var csproj = File.ReadAllText(host);
         Assert.Contains("<PackageReference Include=\"Levee.AspNetCore\" />", csproj, StringComparison.Ordinal);
         File.WriteAllText(host, csproj.Replace("<PackageReference Include=\"Levee.AspNetCore\" />",
-            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity\" />", StringComparison.Ordinal));
+            "<PackageReference Include=\"Levee.AspNetCore\" />\n    <PackageReference Include=\"Levee.Identity.Host\" />", StringComparison.Ordinal));
 
         var (code, _, error) = await Run(App, "generate", "web", "Portal");
         var (publicCode, _, _) = await Run(App, "generate", "web", "Docs", "--public");
@@ -412,7 +412,7 @@ public sealed class GenerateWebTests : IDisposable
         Assert.Contains("        web.UseSetting(\"Identity:Authority\", \"https://identity.test/\");\n", tests, StringComparison.Ordinal);
         Assert.Contains("await LeveeWebSession.CookieAsync(_web.Services, \"the-callers-token\", (\"sub\", \"ada\"), (\"levee_caller\", \"person\"))", tests, StringComparison.Ordinal);
         Assert.DoesNotContain("/_levee/sign-in", tests, StringComparison.Ordinal);
-        // The web written before the Host took Levee.Identity keeps Development's stand-in; a public one signs no one in.
+        // The web written before the Host took sign-in's Host side keeps Development's stand-in; a public one signs no one in.
         Assert.Contains("AddLeveeDevelopmentSignIn", Read("src", "Acme.Billing.Site", "Program.cs"), StringComparison.Ordinal);
         Assert.DoesNotContain("AddLeveeSignIn", Read("src", "Acme.Billing.Docs", "Program.cs"), StringComparison.Ordinal);
     }

@@ -312,22 +312,24 @@ public static class LeveeOwner
         {
             throw new ArgumentException(PostgresChecks.ClientUnadoptable.Format(clientId, why), nameof(clientId));
         }
-        var applications = await ScalarAsync(connection, transaction, """select to_regclass('identity."OpenIddictApplications"')::text""", ct) is not null;
-        var accounts = await ScalarAsync(connection, transaction, """select to_regclass('identity."AspNetUsers"')::text""", ct) is not null;
-        // The provider's application at the id is only ever this row's own copy, made at its first token.
-        if (applications
-            && await ScalarAsync(connection, transaction, """select coalesce(a."Properties", '') from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, clientId)
-                is { } properties
-            && !CopyOf(properties, id))
-        {
-            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
-        }
-        // Its tokens' subject, lvs/<id>, is no one else's: no application's id, no account's.
+        // The identity provider's store, one per database whatever schema adopts, is sign-in's to read: it answers whether the id,
+        // or its tokens' subject lvs/<id>, is already the provider's. Asked apart from the call: a statement naming a function that
+        // isn't there fails whatever branch would call it. A store from before it answers (its owner's setup not run since) is refused.
         var subject = ClientText.AdoptedLead + clientId;
-        if (applications && await ScalarAsync(connection, transaction, """select 'held' from identity."OpenIddictApplications" a where a."ClientId" = $1""", ct, subject) is not null
-            || accounts && await ScalarAsync(connection, transaction, """select 'held' from identity."AspNetUsers" u where u."Id" = $1""", ct, subject) is not null)
+        var held = $"{IdentitySchema.Name}.{IdentitySchema.ClientHeld}";
+        if (await ScalarAsync(connection, transaction, $"select to_regprocedure('{held}(text, uuid, text)')::text", ct) is not null)
         {
-            throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
+            switch (await ScalarAsync(connection, transaction, $"select {held}($1, $2, $3)", ct, clientId, id, subject))
+            {
+                case "application":
+                    throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, "an application of the identity provider's that the Tool or a third party registered"));
+                case "subject":
+                    throw new InvalidOperationException(PostgresChecks.ClientAdoptedElsewhere.Format(clientId, $"the subject its tokens name it by, {subject}, is an application's or an account's, which"));
+            }
+        }
+        else if (await ScalarAsync(connection, transaction, $"select to_regclass('{IdentitySchema.Name}.{IdentitySchema.UsersHistory}')::text", ct) is not null)
+        {
+            throw new InvalidOperationException(PostgresChecks.ClientAdoptedStoreOlder.Format(clientId));
         }
         // This schema's own row is the insert's below to find, so a rerun keeps it.
         if (await RegisteredClientHolderAsync(transaction, clientId, besides: schema, ct) is { } other)
@@ -383,26 +385,6 @@ public static class LeveeOwner
             }
         }
         return null;
-    }
-
-    // An application with no properties (OpenIddict keeps none as null) is no copy, as one of another row's isn't.
-    private static bool CopyOf(string properties, Guid id)
-    {
-        if (properties.Length == 0)
-        {
-            return false;
-        }
-        try
-        {
-            using var json = System.Text.Json.JsonDocument.Parse(properties);
-            return json.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
-                && json.RootElement.TryGetProperty(ClientText.CopyProperty, out var row) && row.ValueKind == System.Text.Json.JsonValueKind.String
-                && Guid.TryParse(row.GetString(), out var copied) && copied == id;
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return false;
-        }
     }
 
     private static async Task<string?> ScalarAsync(System.Data.Common.DbConnection connection, System.Data.Common.DbTransaction transaction, string sql,

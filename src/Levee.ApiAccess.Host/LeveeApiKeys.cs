@@ -35,7 +35,8 @@ public static class LeveeApiKeys
     public static AuthenticationBuilder AddLeveeApiKeys(this AuthenticationBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        builder.Services.TryAddSingleton<ApiKeysRegistered>();
+        BearerScheme.Add(builder.Services, new(Scheme, (services, authorization) =>
+            ApiKeyText.Bearer(authorization, services.GetRequiredService<LeveeOptions>().Leads.ApiKeys, out _, out _, out _)));
         CredentialKindUsed.Add(builder.Services, new(CredentialLeads.ApiKey, nameof(CredentialLeads.ApiKeys), "reads API keys (AddLeveeApiKeys)"));
         builder.Services.TryAddSingleton(services => new ApiKeyResolver(services.GetRequiredService<Dispatcher>(),
             services.GetService<TimeProvider>() ?? TimeProvider.System, services.GetRequiredService<ILogger<ApiKeyResolver>>()));

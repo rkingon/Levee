@@ -57,7 +57,8 @@ public interface ICallerAddresses
 
 /// <summary>
 /// Who holds an address confirmed on their account: Levee.Identity's accounts, for the platform's own caller alone, never an
-/// address only vouched for. Registered by <c>AddLeveeIdentity</c> alone: on another provider, that provider's own directory is it.
+/// address only vouched for. Answered where the Host activates sign-in's Host side (<c>AddLeveeIdentity</c>), refused at its call
+/// in a process that doesn't; on another provider, that provider's own directory is it.
 /// </summary>
 [Brief("Who holds an email or phone number, for the platform's own work (suppression by address, a support lookup)",
     Shape = "IAddressHolders in the handler of an [Operation(..., Platform = true, Internal = true)] the system, staff or the platform's client sends: await holders.HolderAsync(address, ct) is { } subject; never in a [Cached] read (LEVEE162). Levee.Identity's.",
@@ -72,6 +73,13 @@ public interface IAddressHolders
     /// <c>[Cached]</c> read.
     /// </summary>
     Task<string?> HolderAsync(string address, CancellationToken ct);
+}
+
+/// <summary>Address holders where the process signs no one in: every call refused with where they're answered.</summary>
+internal sealed class UnservedAddressHolders(CurrentOperation current) : IAddressHolders
+{
+    public Task<string?> HolderAsync(string address, CancellationToken ct) =>
+        throw new InvalidOperationException(AddressChecks.HoldersUnserved.Format(current.Context?.Descriptor.Name ?? "An operation"));
 }
 
 /// <summary>The caller's addresses from the registered provider, in sign-in's form.</summary>
@@ -195,6 +203,11 @@ internal static class Addresses
 internal static class AddressChecks
 {
     private const string Area = "Security";
+
+    public static readonly RunTimeCheck HoldersUnserved = new(Area,
+        "{0} asked IAddressHolders who holds an address in a process that signs no one in: the accounts are the identity provider's, read where the Host "
+        + "activates Levee.Identity's Host side. Fix: serve the operation from the Host that calls AddLeveeIdentity, referencing Levee.Identity.Host; "
+        + "on another provider, register its own directory as IAddressHolders.");
 
     public static readonly RunTimeCheck OutsideHandler = new(Area,
         "{0} was called outside an operation's handler (an access policy, an admission, a task left running), where no caller is the operation's. "

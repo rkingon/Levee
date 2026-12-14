@@ -55,8 +55,8 @@ internal static class SignInEvidence
 /// Asks the app who signs into which client, as what: its decision operation sent as the system, never cached; undeclared,
 /// a person signs in as a person and a guest as a guest.
 /// </summary>
-internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, IServiceProvider services, LeveeOptions levee, StaffUnit staff,
-    [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, ILogger<SignInDecisions> log)
+internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher dispatcher, IServiceProvider services, StaffUnit staff,
+    [FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, ILogger<SignInDecisions> log, StaffOptions? staffKept = null)
 {
     public bool Declared => methods.Decider is not null;
 
@@ -74,7 +74,7 @@ internal sealed partial class SignInDecisions(SignInMethods methods, Dispatcher 
             {
                 var addresses = await VerifiedAddresses.OfAsync(services, new Dispatcher.Member(attempt.Subject), decider.Operation.Name, ct);
                 var standing = await dispatcher.MemberStandingAsync(attempt.Subject, addresses, ct);
-                grant = levee.StaffDeclared ? await staff.MatchAsync(attempt.Subject, addresses, ct) : null;
+                grant = staffKept?.Declared == true ? await staff.MatchAsync(attempt.Subject, addresses, ct) : null;
                 attempt = attempt with { Memberships = standing.Memberships, Invitations = standing.Invitations, Staff = grant is not null };
             }
             catch (Exception e) when (e is not OperationCanceledException)

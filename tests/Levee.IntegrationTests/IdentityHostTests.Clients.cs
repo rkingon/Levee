@@ -162,6 +162,35 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from billing.levee_registered_client where client_id in ('ledger-sync', 'ledger-audit')"));
     }
 
+    /// <summary>
+    /// The identity provider's store answers an adoption from any schema of the database, one that composes no sign-in too; a store
+    /// from before it could answer refuses the adoption, writing nothing, until the owner's setup has migrated it.
+    /// </summary>
+    [Fact]
+    public async Task An_adoption_asks_the_identity_store_and_one_from_before_it_answers_is_refused_until_its_set_up()
+    {
+        var db = await DatabaseAsync();
+        await OwnerScalarAsync(db, "create schema billing; " + LeveeSchema.Create("billing"));
+        await OwnerScalarAsync(db, LeveeSchema.Modules([new ApiAccessModule()], "billing"));
+        await OwnerScalarAsync(db, $"""
+            drop function identity.{IdentitySchema.ClientHeld}(text, uuid, text);
+            delete from identity.{IdentitySchema.UsersHistory} where "MigrationId" = '20261218000000_ClientHeld';
+            """);
+        const string secret = "an-existing-secret-of-the-other-providers-0123456789";
+
+        var older = await Assert.ThrowsAsync<InvalidOperationException>(() => AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-sync", secret, ["integration"], schema: "billing"));
+        Assert.Equal(PostgresChecks.ClientAdoptedStoreOlder.Format("ledger-sync"), older.Message);
+        Assert.Equal(0L, await OwnerScalarAsync(db, "select count(*) from billing.levee_registered_client"));
+
+        await using (var source = NpgsqlDataSource.Create(db.Owner))
+        {
+            await LeveeIdentitySetup.MigrateAsync(source, Ct);
+        }
+        var application = await Assert.ThrowsAsync<InvalidOperationException>(() => AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "web", secret, ["integration"], schema: "billing"));
+        Assert.Equal(PostgresChecks.ClientAdoptedElsewhere.Format("web", "an application of the identity provider's that the Tool or a third party registered"), application.Message);
+        Assert.True(await AdoptAsync(db, "acme:live", Guid.CreateVersion7(), "ledger-sync", secret, ["integration"], schema: "billing"));
+    }
+
     [Fact]
     public async Task A_client_issued_for_a_hand_over_is_let_in_only_by_its_hand_over_write()
     {

@@ -215,7 +215,7 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
     }
 
     [Fact]
-    public async Task Staff_undeclared_are_refused_at_their_first_grant_and_declared_need_the_schema_that_keeps_them()
+    public async Task Staff_undeclared_are_refused_at_their_first_grant_and_a_Host_composing_them_needs_the_module_granted()
     {
         var (app, owner) = await DatabaseAsync();
         using (var undeclared = Build(app, declared: false))
@@ -229,11 +229,11 @@ public sealed class StaffTests(PostgresFixture postgres) : IClassFixture<Postgre
         using (var ungranted = Build(app))
         {
             var unstarted = await Assert.ThrowsAsync<InvalidOperationException>(() => ungranted.StartAsync(Ct));
-            Assert.True(unstarted.Message.Contains("declares staff (o.Staff())", StringComparison.Ordinal), unstarted.Message);
+            Assert.Contains("isn't granted public.levee_staff_live(uuid, text) of Levee's module identity", unstarted.Message, StringComparison.Ordinal);
         }
         await OwnerAsync(owner, "drop function levee_staff_live(uuid, text)");
-        using var before = Build(app);
-        Assert.Contains("an installation from before 0.12.0", (await Assert.ThrowsAsync<InvalidOperationException>(() => before.StartAsync(Ct))).Message, StringComparison.Ordinal);
+        using var dropped = Build(app);
+        Assert.Contains("of Levee's module identity", (await Assert.ThrowsAsync<InvalidOperationException>(() => dropped.StartAsync(Ct))).Message, StringComparison.Ordinal);
     }
 
     private static string Unique(string name) => $"{name}-{Guid.NewGuid():N}";

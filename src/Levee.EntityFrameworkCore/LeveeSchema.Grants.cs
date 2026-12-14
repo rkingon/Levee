@@ -189,10 +189,6 @@ public static partial class LeveeSchema
               if to_regprocedure('{schema}.levee_registered_client_resolve(text)') is not null then
                 execute 'grant execute on function {string.Join(", ", RegisteredClientFunctions(schema))} to {role}';
               end if;
-              -- An installation from before 0.12.0 keeps no staff until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_staff_match(text, text[])') is not null then
-                execute 'grant execute on function {string.Join(", ", StaffFunctions(schema))} to {role}';
-              end if;
               -- An installation from before 0.17.0 records no modules until the owner upgrades it; then each module's functions,
               -- as its install recorded them, since the reset above took them back.
               if to_regprocedure('{schema}.levee_module_version(text)') is not null then

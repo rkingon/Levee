@@ -163,3 +163,4 @@ static Levee.WebhookSubscribed.operator !=(Levee.WebhookSubscribed? left, Levee.
 static Levee.WebhookSubscribed.operator ==(Levee.WebhookSubscribed? left, Levee.WebhookSubscribed? right) -> bool
 Levee.ProductEvent.Holder.get -> string?
 Levee.ProductEvent.Holder.init -> void
+*REMOVED*Levee.LeveeOptions.Staff() -> Levee.LeveeOptions!
