@@ -183,10 +183,9 @@ public static class IdentityEndpoints
     /// Null where the browser's guest changed since (signed out, or another put here): nothing moved.
     /// </summary>
     private static async Task<IResult?> MovedAsync(HttpContext http, OpenIddictRequest request, GuestMove move, IdentityUser person, UserManager<IdentityUser> users,
-        SignInDecisions decisions, LeveeIdentityOptions options, IdentityOptions identity, TimeProvider time, CancellationToken ct, Func<Caller, Guid?, Task<IResult>>? issue = null)
+        SignInDecisions decisions, LeveeIdentityOptions options, IdentityOptions identity, TimeProvider time, CancellationToken ct)
     {
         var flow = http.RequestServices.GetRequiredService<GuestMoveStore>();
-        issue ??= (kind, staff) => CallerAsync(users, identity, options, person, kind, move.Proof, request.GetScopes(), staff);
         if (request.MaxAge is { } maxAge && time.GetUtcNow() - move.ProvedAt > TimeSpan.FromSeconds(maxAge))
         {
             await flow.CancelAsync(move.Id, ct);
@@ -231,7 +230,7 @@ public static class IdentityEndpoints
                     return null;
                 }
                 GuestMoveFlow.End(http, move.Id);
-                return await issue(kind, staff);
+                return await CallerAsync(users, identity, options, person, kind, move.Proof, request.GetScopes(), staff);
             case Moved.Abandoned:
                 GuestMoveFlow.End(http, move.Id);
                 return Refused(Errors.AccessDenied, "The app refused to move what was made here into that account, so you weren't signed in; it's kept as it was.");

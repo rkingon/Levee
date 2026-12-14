@@ -242,14 +242,6 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
         return sessions;
     }
 
-    /// <summary>Whether a move of <paramref name="guest"/> is under way: its tokens wait while it is.</summary>
-    public async Task<bool> MovingAsync(string guest, CancellationToken ct)
-    {
-        await using var command = identity.CreateCommand("select exists (select from identity.levee_guest_moves where guest = $1 and state = 'moving')");
-        command.Parameters.Add(new() { Value = guest });
-        return (bool)(await command.ExecuteScalarAsync(ct))!;
-    }
-
     /// <summary>Moves under way since before <paramref name="before"/>, a page after <paramref name="after"/>: the sweep's to settle.</summary>
     public async Task<IReadOnlyList<GuestMove>> UnderWayAsync(DateTimeOffset before, string? after, int page, CancellationToken ct)
     {
@@ -337,7 +329,7 @@ internal sealed partial class GuestMoves(GuestMoveStore store, SignInMethods met
     public async Task<(Moved Outcome, GuestMove? Move)> MoveAsync(string id, Caller caller, Guid? staff, CancellationToken ct)
     {
         var (move, refused) = await store.BeginAsync(id, Promoter ?? "", caller, staff, ct);
-        if (refused is { } answered || move is null)
+        if (refused is not null || move is null)
         {
             if (refused == Moved.Done && move is not null)
             {
