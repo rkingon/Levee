@@ -4,7 +4,9 @@ using Levee.ApiAccess;
 using Levee.EntityFrameworkCore;
 using Levee.Identity;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
 
 namespace Levee.IntegrationTests;
@@ -348,5 +350,33 @@ public sealed partial class IdentityHostTests
 
         Assert.Contains(said, l => l.StartsWith("data: 1", StringComparison.Ordinal));
         Assert.Contains(said, l => l.Contains("\"code\":\"unauthenticated\"", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Where_no_client_store_is_composed_a_registered_copy_is_no_ones_and_its_token_isnt_live_while_a_Tools_client_still_gets_one()
+    {
+        var db = await DatabaseAsync();
+        // API access's store, there until the test takes it away: Identity reads registered clients through Levee's core alone.
+        var composed = true;
+        await using var app = await HostAsync(db, services: s =>
+        {
+            s.RemoveAll<IRegisteredClientStore>();
+            s.AddScoped<IRegisteredClientStore>(sp => composed ? new PostgresRegisteredClientStore(sp.GetRequiredService<DbContext>()) : null!);
+        });
+        using var http = Client(app);
+        var ada = new Person(await OwnerOfAsync(db, "acme"));
+        var issued = await RegisterAsync(app, ada, "acme:live", "signed-in", "integration");
+        var token = (await ClientTokenAsync(http, issued.ClientId, issued.Secret)).Body.GetProperty("access_token").GetString();
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
+        await using var source = NpgsqlDataSource.Create(db.Owner);
+        await LeveeIdentitySetup.ScopedClientAsync(source, "acme-tool", "acme-tool-secret", "acme:live", ["signed-in", "integration"], Ct);
+
+        composed = false;
+
+        Assert.Equal((HttpStatusCode.Unauthorized, "invalid_client"), Pair(await ClientTokenAsync(http, issued.ClientId, issued.Secret)));
+        Assert.Equal(HttpStatusCode.Unauthorized, (await SendAsync(http, "identity.whoami", new { }, token)).Status);
+        var tools = await ScopedTokenAsync(http, "acme-tool", "acme-tool-secret", "signed-in integration");
+        Assert.Equal(HttpStatusCode.OK, tools.Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(http, "identity.whoami", new { }, tools.Body.GetProperty("access_token").GetString())).Status);
     }
 }

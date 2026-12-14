@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Levee.ApiAccess;
 using Levee.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -497,5 +498,19 @@ public sealed partial class IdentityHostTests
         var newer = await Assert.ThrowsAsync<PostgresException>(() => OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("newerk_") }, "fresh")));
         Assert.Contains("from a newer release", newer.MessageText, StringComparison.Ordinal);
         Assert.Equal("freshk_", await OwnerScalarAsync(db, "select lead from fresh.levee_credential_lead"));
+    }
+
+    [Fact]
+    public async Task A_Host_declaring_leads_without_API_access_composed_doesnt_start_a_third_partys_lead_alone_too()
+    {
+        var thirdParty = new LeveeOptions().CredentialLeads(new CredentialLeads { ThirdPartyClients = new("samplec_") });
+        // Refused before anything is read of the database: the leads' own table is the module's.
+        await using var db = new Sample.Adapters.SampleDbContext(new DbContextOptionsBuilder<Sample.Adapters.SampleDbContext>().UseNpgsql().Options);
+
+        var refused = await new ModulesAtStart(new ComposedModules([]), thirdParty).AtStartAsync(db, Ct);
+        var none = await new ModulesAtStart(new ComposedModules([]), new LeveeOptions()).AtStartAsync(db, Ct);
+
+        Assert.Equal([PostgresChecks.LeadsUncomposed.Format(thirdParty.Leads.Declared())], refused);
+        Assert.Empty(none);
     }
 }
