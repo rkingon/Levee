@@ -37,7 +37,7 @@ internal static class DevTool
         var names = DevDatabase.For(root);
         var image = await DevDatabase.ImageAsync(given.Keys, ct);
         var remembered = DevPorts.Remembered(root).TryGetValue(names.Container, out var last) ? last : (int?)null;
-        var started = await DevDatabase.StartKeptAsync(new DevDatabase.Cli(), names, image, moved => DevDatabase.Port(moved ?? remembered, [], DevPorts.Free), ct);
+        var started = await DevDatabase.StartKeptAsync(new DevDatabase.Cli(), names, image, refused => DevDatabase.Port(remembered, refused, DevPorts.Free), ct);
         DevPorts.Remember(root, names.Container, started.Port);
         var urls = Urls(root, all);
         var owner = DevDatabase.Connection(names, started.Port);

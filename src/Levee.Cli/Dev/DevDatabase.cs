@@ -678,7 +678,7 @@ internal static partial class DevDatabase
     /// <paramref name="reset"/>, the container and its volume are removed first, so it starts empty. Each is checked to be
     /// this checkout's before it's used or removed, and a volume another image wrote is refused, not opened.
     /// </summary>
-    internal static async Task<Started> StartAsync(IDocker docker, Names names, string image, bool reset, Func<int?, int> port, CancellationToken ct)
+    internal static async Task<Started> StartAsync(IDocker docker, Names names, string image, bool reset, Func<IReadOnlyCollection<int>, int> port, CancellationToken ct)
     {
         await RunningAsync(docker, DockerDown, ct);
         var container = await OursAsync(docker, names, ct);
@@ -716,7 +716,7 @@ internal static partial class DevDatabase
             }
             // A container's port is fixed when it's made, and its volume outlives it.
             await MustAsync(docker, ["rm", "--force", "--volumes", names.Container], ct);
-            var moved = await RunAsync(docker, names, image, port, stopped, ct);
+            var moved = await RunAsync(docker, names, image, port, [stopped], ct);
             return new(moved, $"made again on {moved.ToString(CultureInfo.InvariantCulture)}, its data kept, since {stopped.ToString(CultureInfo.InvariantCulture)} was taken");
         }
         if (container is not null)
@@ -730,7 +730,7 @@ internal static partial class DevDatabase
             // docker volume create answers with one that's there, made meanwhile by another run, whoever's it is.
             Wrote(await OursAsync(docker, names, names.Volume, ct) ?? throw new CliException($"docker volume create {names.Volume} made nothing. Fix: run dotnet levee dev again."), names, image);
         }
-        var chosen = await RunAsync(docker, names, image, port, null, ct);
+        var chosen = await RunAsync(docker, names, image, port, [], ct);
         return new(chosen, reset ? "made afresh" : "made");
     }
 
@@ -747,7 +747,7 @@ internal static partial class DevDatabase
     /// The checkout's container as dev left it, running: started when it's stopped (made again on another port, its volume
     /// kept, when its own is taken), and never made, since a database dev hasn't made has nothing for the Tool to run against.
     /// </summary>
-    internal static async Task<Started> StartKeptAsync(IDocker docker, Names names, string image, Func<int?, int> port, CancellationToken ct)
+    internal static async Task<Started> StartKeptAsync(IDocker docker, Names names, string image, Func<IReadOnlyCollection<int>, int> port, CancellationToken ct)
     {
         await RunningAsync(docker, DockerDown, ct);
         return await OursAsync(docker, names, ct) is null
@@ -776,13 +776,14 @@ internal static partial class DevDatabase
 
     /// <summary>
     /// Makes the container on a free port. Two checkouts started together can both find a port free before either binds
-    /// it: the one docker refuses goes on to the next, its half-made container removed and its volume kept.
+    /// it: the one docker refuses goes on to the next, its half-made container removed and its volume kept. <paramref name="port"/>
+    /// is given every port refused so far, since the host's probe can call free a port docker still holds.
     /// </summary>
-    private static async Task<int> RunAsync(IDocker docker, Names names, string image, Func<int?, int> port, int? avoid, CancellationToken ct)
+    private static async Task<int> RunAsync(IDocker docker, Names names, string image, Func<IReadOnlyCollection<int>, int> port, List<int> refused, CancellationToken ct)
     {
         for (var tried = 1; ; tried++)
         {
-            var chosen = port(avoid);
+            var chosen = port(refused);
             var (code, said) = await docker.RunAsync(Create(names, image, chosen), ct);
             if (code == 0)
             {
@@ -795,7 +796,7 @@ internal static partial class DevDatabase
             }
             // docker run makes the container before it publishes the port, and that's what refused.
             await MustAsync(docker, ["rm", "--force", "--volumes", names.Container], ct);
-            avoid = chosen;
+            refused.Add(chosen);
         }
     }
 

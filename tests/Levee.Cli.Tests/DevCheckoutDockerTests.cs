@@ -41,7 +41,7 @@ public sealed class DevCheckoutDockerTests : IDisposable
     }
 
     private static Task<DevDatabase.Started> Start(DevDatabase.Names names, bool reset = false) =>
-        DevDatabase.StartAsync(new DevDatabase.Cli(), names, DevDatabase.DefaultImage, reset, moved => DevDatabase.Port(moved, [], DevPorts.Free), Ct);
+        DevDatabase.StartAsync(new DevDatabase.Cli(), names, DevDatabase.DefaultImage, reset, refused => DevDatabase.Port(null, refused, DevPorts.Free), Ct);
 
     private static async Task<string?> Marker(DevDatabase.Names names, int port, string? write = null)
     {
@@ -79,7 +79,9 @@ public sealed class DevCheckoutDockerTests : IDisposable
         Assert.EndsWith("stopped, its data kept: dotnet levee dev starts it again.", await DevDatabase.DownAsync(new DevDatabase.Cli(), b, Ct), StringComparison.Ordinal);
         Assert.StartsWith("Nothing to prune", (await DevDatabase.PruneAsync(new DevDatabase.Cli(), a, DevDatabase.Gone, Ct))[0], StringComparison.Ordinal);
         var again = await Start(b);
-        Assert.Equal("started", again.Did);
+        // Started on its port, or made again on another where anything on this machine took that port meanwhile: its data kept either way.
+        Assert.Matches("^(started|made again on [0-9]+, its data kept, since [0-9]+ was taken)$", again.Did);
+        Assert.NotEqual(started[0].Port, again.Port);
         Assert.Equal("b", await Marker(b, again.Port));
 
         var reset = await Start(a, reset: true);

@@ -18,6 +18,9 @@ public sealed class DevTraceTests
 {
     private static readonly Member Ada = new("ada", "acme");
 
+    // Letters no timestamp, duration or hex id is written with, so its absence from a trace means only that it wasn't put there.
+    private const string Pin = "pin-wxyz";
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static Dispatcher Build(RecordingSink? sink) =>
@@ -34,7 +37,7 @@ public sealed class DevTraceTests
     {
         using var sink = new RecordingSink();
 
-        await Build(sink).SendAsync(new Remember("acme", "milk", "1234"), Ada, Ct);
+        await Build(sink).SendAsync(new Remember("acme", "milk", Pin), Ada, Ct);
 
         var trace = Assert.Single(sink.Traces);
         Assert.Matches("^[0-9a-f]{32}$", trace.CallId);
@@ -51,7 +54,7 @@ public sealed class DevTraceTests
         Assert.True(commit.At <= handler.At && commit.At.AddMilliseconds(commit.DurationMs) >= handler.At.AddMilliseconds(handler.DurationMs));
         Assert.Equal(new DevOutcome(DevStatus.Ok, null, null, null, null), trace.Outcome);
         // Nothing the caller sent is a trace's: its input, a secret above all, isn't there to leak.
-        Assert.DoesNotContain("1234", JsonSerializer.Serialize(trace, DevJson.Wire), StringComparison.Ordinal);
+        Assert.DoesNotContain(Pin, JsonSerializer.Serialize(trace, DevJson.Wire), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -59,7 +62,7 @@ public sealed class DevTraceTests
     {
         using var sink = new RecordingSink();
 
-        await Build(sink).SendAsync(new Remember("globex", "milk", "1234"), Ada, Ct);
+        await Build(sink).SendAsync(new Remember("globex", "milk", Pin), Ada, Ct);
 
         var trace = Assert.Single(sink.Traces);
         Assert.Equal(new DevOutcome(DevStatus.Refused, "access.tenant", "access policy Levee.Tests.TestAccess", null, null), trace.Outcome);

@@ -21,7 +21,7 @@ public sealed class DevCheckoutTests : IDisposable
     private const string Image = DevDatabase.DefaultImage;
 
     private static Task<DevDatabase.Started> Start(FakeDocker docker, DevDatabase.Names names, string image = Image, bool reset = false, int port = 5433) =>
-        DevDatabase.StartAsync(docker, names, image, reset, last => last is { } taken ? taken + 1 : port, Ct);
+        DevDatabase.StartAsync(docker, names, image, reset, refused => refused.Count > 0 ? refused.Max() + 1 : port, Ct);
 
     [Fact]
     public void Each_checkout_of_an_app_has_its_own_container_and_volume_the_same_checkout_always_the_same()
@@ -80,6 +80,22 @@ public sealed class DevCheckoutTests : IDisposable
         Assert.Equal([Names.Container, Other.Container], docker.Containers.Keys);
         Assert.Contains($"rm --force --volumes {Other.Container}", docker.Ran);
         Assert.True(docker.Volumes.ContainsKey(Other.Volume));
+    }
+
+    [Fact]
+    public async Task A_port_docker_refused_is_never_chosen_again_though_the_host_calls_it_free()
+    {
+        var docker = new FakeDocker();
+        await Start(docker, Names, port: 5433);
+        docker.Containers[Names.Container].Running = false;
+        docker.Taken.UnionWith([5433, 5434]);
+
+        // As dev chooses: the port remembered first, then the first free from 5433, by a probe that sees nothing docker holds.
+        var moved = await DevDatabase.StartAsync(docker, Names, Image, reset: false, refused => DevDatabase.Port(5433, refused, _ => true), Ct);
+
+        Assert.Equal(5435, moved.Port);
+        Assert.Equal([5433, 5434, 5435], docker.Ran.Where(r => r.StartsWith("run ", StringComparison.Ordinal))
+            .Select(r => int.Parse(r.Split("--publish 127.0.0.1:")[1].Split(':')[0], System.Globalization.CultureInfo.InvariantCulture)));
     }
 
     [Fact]
