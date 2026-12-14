@@ -251,7 +251,10 @@ public sealed partial class SignInTests
 
         var refreshing = SendAsync("/anyone", cookie, htmx: true);
         await publishing.Task.WaitAsync(Ct);
+        var claimed = (await StateAsync(cookie))!.Refreshing!;
         _time.Advance(WebSessions.ClaimFor + TimeSpan.FromSeconds(5));
+        // Past the provider's part, still within the claim: no other replica takes it as abandoned while it's kept.
+        Assert.True(claimed.Until > _time.GetUtcNow());
         _sessions.BeforeWrite = null;
         slow.SetResult();
         using var refreshed = await refreshing;

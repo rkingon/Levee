@@ -1500,9 +1500,9 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
   in the session's turn, so no web needs sticky sessions and no late request replays a spent token; one presented two
   refreshes behind is answered that the session moved on, which ends nothing. Over another provider, one replica at a
   time sends a refresh token, claimed in the store, and one whose answer may have been lost is never sent again: the
-  session holds while its access token does, then ends. The shared refresh claims, asks and publishes on its own, within
-  its claim (ten seconds, the provider asked for no more than eight of them), so a request that stops waiting (a tab
-  closed) loses nothing the provider answered; a refusal is kept with the session, and the next request on it is answered
+  session holds while its access token does, then ends. The shared refresh claims, asks and publishes on its own (the
+  provider asked for no more than eight seconds, the claim held through the publishing, a minute at most), so a request
+  that stops waiting (a tab closed) loses nothing the provider answered; a refusal is kept with the session, and the next request on it is answered
   as ended. A refresh the provider can't answer (out of reach, failing, asking to be asked again, as it does while a
   guest's merge is undecided, or refusing the web's own credentials, `invalid_client`, as a secret rolled on one replica
   first is, logged at Error) holds the session while its access token does; past that token's expiry the request is
@@ -1550,7 +1550,7 @@ builder.Services.AddAuthentication().AddJwtBearer(options =>
 ```csharp
 // The funnel's first answer: the visitor becomes a guest here, server-to-server, no redirect and no page, and this same
 // request's call already carries the guest's token. Browsing before it made nothing.
-app.MapPost("/try", async (HttpContext http, LeveeClient platform, CancellationToken ct) =>
+app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpContext http, LeveeClient platform, CancellationToken ct) =>
 {
     if (await http.SignInAsGuestAsync(ct) is { IsSuccess: false } refused)
     {
@@ -1559,8 +1559,7 @@ app.MapPost("/try", async (HttpContext http, LeveeClient platform, CancellationT
     // A guest's partition is its own subject.
     var partition = http.User.FindFirstValue("sub")!;
     // The form's key is the note's id and its write's key: the form sent again after its answer was lost writes it once.
-    var key = (await http.Request.ReadFormAsync(ct))[GuestKey.Field].ToString();
-    return LeveeResults.Answer(await platform.SendAsync(new CreateNote(Guid.Parse(key), partition, "My first note"), key, ct),
+    return LeveeResults.Answer(await platform.SendAsync(new CreateNote(key, partition, "My first note"), key.ToString(), ct),
         _ => Results.Redirect($"/{partition}/notes"));
 });
 ```

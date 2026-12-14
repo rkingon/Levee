@@ -9,8 +9,14 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     private readonly ConcurrentDictionary<string, WebSessionRecord> _records = new(StringComparer.Ordinal);
     private readonly Lock _gate = new();
 
-    public Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct) =>
-        Task.FromResult(_records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null);
+    /// <summary>Run before each read: a test throws here, as a store that can't answer would.</summary>
+    public Action? BeforeRead { get; set; }
+
+    public Task<WebSessionRecord?> ReadAsync(string key, CancellationToken ct)
+    {
+        BeforeRead?.Invoke();
+        return Task.FromResult(_records.TryGetValue(key, out var record) && record.Expires > time.GetUtcNow() ? record : null);
+    }
 
     /// <summary>Awaited before each write is compared: a test holds a write here, as a slow store would.</summary>
     public Func<Task>? BeforeWrite { get; set; }

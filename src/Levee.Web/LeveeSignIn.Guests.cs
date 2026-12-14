@@ -74,7 +74,7 @@ public static partial class LeveeSignIn
             return Error.Unavailable(LeveeErrors.GuestUnavailable, "A guest couldn't be started just now: try again.");
         }
         var reserved = session.Reservation?.Credential.Id;
-        var (claimed, credential, made) = await KeyedAsync(sessions, http, key, reserved ?? WebSessions.NewId(), log);
+        var (claimed, credential, made) = await KeyedAsync(sessions, http, key, reserved ?? WebSessions.NewId(), reserved is not null, log);
         if (made)
         {
             // The form sent again after its answer was lost: the guest it made, given back, never a second one. The browser's
@@ -92,8 +92,9 @@ public static partial class LeveeSignIn
         }
         http.Items[WebSessions.BeginsUnder] = credential;
         var started = await StartGuestAsync(http, options, log, ct);
-        if (started.IsSuccess)
+        if (started.IsSuccess || http.Items.ContainsKey(WebSessions.Uncertain))
         {
+            // One the store may have kept stays claimed: the form sent again finds the guest, or the claim lapses.
             return started;
         }
         await sessions.ReleaseKeyAsync(key, credential!);
@@ -113,11 +114,12 @@ public static partial class LeveeSignIn
         return Guid.TryParse(key, out var parsed) && parsed != Guid.Empty ? parsed.ToString() : null;
     }
 
-    private static async Task<(bool Claimed, string? Credential, bool Made)> KeyedAsync(WebSessions sessions, HttpContext http, string key, string proposed, ILogger log)
+    private static async Task<(bool Claimed, string? Credential, bool Made)> KeyedAsync(WebSessions sessions, HttpContext http, string key, string proposed,
+        bool reservation, ILogger log)
     {
         try
         {
-            return await sessions.ClaimKeyAsync(http, key, proposed);
+            return await sessions.ClaimKeyAsync(http, key, proposed, reservation);
         }
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
@@ -170,8 +172,8 @@ public static partial class LeveeSignIn
         if (http.Items.ContainsKey(SessionCookies.Unbegun))
         {
             // The browser's session changed while the guest was made (another tab's sign-in): it stays, and this guest, which
-            // nothing holds, ends.
-            if (properties.GetTokenValue("refresh_token") is { } orphan)
+            // nothing holds, ends; unless the store may have kept it after all, which its form sent again finds.
+            if (!http.Items.ContainsKey(WebSessions.Uncertain) && properties.GetTokenValue("refresh_token") is { } orphan)
             {
                 await Provider(http).RevokeAsync(orphan, ct);
             }

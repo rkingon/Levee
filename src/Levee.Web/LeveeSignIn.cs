@@ -584,8 +584,8 @@ public static partial class LeveeSignIn
     {
         // Its token's lifetime counts from when it was asked for: the provider set it before answering, however late that arrived.
         var at = time.GetUtcNow();
-        // The provider's answer comes within the claim, with time left to publish it before another replica may take the
-        // claim as abandoned: the cutoff is the claim's own, however long the claim took to write.
+        // The provider is asked within ClaimFor of the start, however long the claim took to write; the claim itself covers the
+        // whole refresh, its publication included, so no other replica takes it as abandoned while an answer is being kept.
         var cutoff = at + WebSessions.ClaimFor - PublishFor;
         Provider.Refreshed asked;
         if (sessions.Idempotent)
@@ -597,7 +597,7 @@ public static partial class LeveeSignIn
             var me = WebSessions.NewId();
             if (!(await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null
                     || s.Uncertain || s.Refreshing is not null || s.Refused is not null ? null
-                    : s with { Refreshing = new(me, at + WebSessions.ClaimFor) }, ct)).Written)
+                    : s with { Refreshing = new(me, at + SessionRefreshes.Lifetime) }, ct)).Written)
             {
                 return new(Claimed: false, null, null, null);
             }
@@ -614,12 +614,6 @@ public static partial class LeveeSignIn
             return new(Claimed: true, null, null, null);
         }
         var next = Refusal(answer) is null ? SessionRefreshes.Next(refresh, answer) : refresh;
-        if (time.GetUtcNow() >= ends)
-        {
-            // Over before it was answered: nothing published, and the successor revoked where the browser signed out of it.
-            await RevokeUnheldAsync(await sessions.ReadAsync(credential, ct));
-            return new(Claimed: true, answer, null, null);
-        }
         if (Refusal(answer) is { } refused)
         {
             if (refused != WebRefreshMoved)
@@ -683,7 +677,7 @@ public static partial class LeveeSignIn
         }
     }
 
-    /// <summary>What of a refresh's claim is kept for publishing its answer: the provider is asked for no longer than the rest.</summary>
+    /// <summary>What of <see cref="WebSessions.ClaimFor"/> isn't the provider's: it's asked for no longer than the rest.</summary>
     private static readonly TimeSpan PublishFor = TimeSpan.FromSeconds(2);
 
     /// <summary>Why a refresh's answer renews nothing (the provider's error, or no access token in it); null for one that renews.</summary>
@@ -1207,8 +1201,9 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 internal sealed class SessionRefreshes(TimeProvider time)
 {
     /// <summary>
-    /// How long a shared refresh runs at most, whoever still waits for it. Its provider call ends within its claim; what's left
-    /// is publishing an answer the provider gave, which a slow store mustn't lose.
+    /// How long a shared refresh runs at most, whoever still waits for it, and how long its claim holds at a provider that may
+    /// not answer one refresh token twice alike. Its provider call ends within <see cref="WebSessions.ClaimFor"/>; the rest is
+    /// publishing an answer the provider gave, which a slow store mustn't lose to another replica taking the claim as abandoned.
     /// </summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(1);
 
