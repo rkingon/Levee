@@ -51,6 +51,7 @@
   <Folder Name="/tests/Fixtures/">
     <Project Path="tests/Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <Project Path="tests/Fixtures/Levee.Fixtures.Tally/Levee.Fixtures.Tally.csproj" />
+    <Project Path="tests/Fixtures/Levee.Fixtures.Tally.Host/Levee.Fixtures.Tally.Host.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Sample.Contracts/Levee.Web.Sample.Contracts.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Pictured/Levee.Web.Pictured.csproj" />
     <Project Path="tests/Fixtures/Levee.Web.Sample/Levee.Web.Sample.csproj" />

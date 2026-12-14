@@ -46,6 +46,7 @@ public static class LeveeServiceCollectionExtensions
         {
             module.Register(services, configuration, options);
         }
+        ModuleRendezvous.Composed(services, composed);
         return services;
     }
 

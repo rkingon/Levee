@@ -124,11 +124,14 @@ internal static partial class DevDatabase
     internal sealed record App(string Name, bool Jobs, IReadOnlyList<string> Tools, IReadOnlyList<Migration> Migrations, bool DotnetEf,
         bool ToolMakesLeveeSchema = false, bool ToolInstallsJobs = false, bool ToolGrants = false, bool ToolSetsUpIdentity = false,
         bool ToolGrantsIdentity = false, bool Drains = false, bool ToolGrantsDrains = false, bool OwnerWritesLeads = false, Levee.CredentialLeads? Leads = null,
-        bool LeadsConditional = false)
+        bool LeadsConditional = false, bool ToolInstallsModules = false, IReadOnlyList<ComposedModule>? Modules = null)
     {
         /// <summary>The Tool dev runs as the owner, or null; several are refused, since which is the owner's work isn't dev's to guess.</summary>
         public string? Tool => Tools.Count > 1 ? throw new CliException(SeveralTools(Tools)) : Tools.Count == 1 ? Tools[0] : null;
     }
+
+    /// <summary>A module of Levee's own the app's Hosts compose, by name, at its schema's version (0 for one with no tables).</summary>
+    internal sealed record ComposedModule(string Name, int Schema);
 
     internal static string SeveralTools(IReadOnlyList<string> tools) =>
         $"The app's solution lists {tools.Count} Tool projects ({string.Join(", ", tools.Select(Path.GetFileName))}), and dev runs one as the database's owner. "
@@ -172,6 +175,7 @@ internal static partial class DevDatabase
             ToolGrantsIdentity: owned.Contains("LeveeIdentitySetup.Grants(", StringComparison.Ordinal),
             Drains: sources.Any(f => f.Text.Contains("AddLeveeEvents(", StringComparison.Ordinal)),
             ToolGrantsDrains: owned.Contains("LeveeSchema.DrainGrants(", StringComparison.Ordinal),
+            ToolInstallsModules: owned.Contains("LeveeSchema.Modules(", StringComparison.Ordinal),
             // A migration's Up is often apart from its [Migration], in the partial its designer file isn't.
             OwnerWritesLeads: owned.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
                 || sources.Any(f => f.Text.Contains("LeveeSchema.CredentialLeads(", StringComparison.Ordinal)
@@ -1159,6 +1163,12 @@ internal static partial class DevDatabase
                 + "then LeveeIdentitySetup.Grants(<yourIdentityRole>) and each client (LeveeIdentitySetup.WebClientAsync for a web)"
                 + (app.Tool is null ? "; dotnet levee new --tool writes a Tool" : "") + ".");
         }
+        // Levee's modules with tables are installed by the owner's Tool alone: dev can't run what the app composes.
+        var installs = (app.Modules ?? []).Where(m => m.Schema > 0).ToList();
+        if (installs.Count > 0 && (app.Tool is null || !app.ToolInstallsModules))
+        {
+            throw new CliException(ModulesUninstalled(installs, app.Tool));
+        }
         if (app.Tool is { } tool)
         {
             var ran = await run(ToolStart(tool, connection, roles, [], build: false, urls), toolSaid, ct);
@@ -1190,6 +1200,17 @@ internal static partial class DevDatabase
         var applied = migrated.Applied.Count - state.Applied.Count;
         did.Add(app.Migrations.Count == 0 && migrated.Applied.Count == 0 ? "no migrations yet"
             : applied > 0 ? $"{Count(applied, "migration")} applied" : "its migrations applied before");
+        if (installs.Count > 0)
+        {
+            var behind = installs.Where(m => !(migrated.Modules?.TryGetValue(m.Name, out var version) == true && version >= m.Schema)).ToList();
+            if (behind.Count > 0)
+            {
+                throw new CliException($"{Path.GetFileNameWithoutExtension(app.Tool)} ran, and Levee's {Modules(behind)} {(behind.Count == 1 ? "isn't" : "aren't")} installed "
+                    + $"at this release's version: {string.Join(", ", behind.Select(m => $"{m.Name} {(migrated.Modules?.TryGetValue(m.Name, out var v) == true ? $"at {v}" : "missing")}, {m.Schema} composed"))}. "
+                    + "Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner in the Tool's owner work, after the migrations, every run.");
+            }
+            did.Add($"Levee's {Modules(installs)} installed by its Tool");
+        }
         if (app.Jobs && !(migrated.JobsVersion > 0 && migrated.JobsGuard))
         {
             throw new CliException(migrated.JobsVersion > 0
@@ -1250,6 +1271,16 @@ internal static partial class DevDatabase
         }
         return new(did, await owner.UnheldAsync(ct));
     }
+
+    /// <summary>Why the app's Levee modules with tables would never be installed: no Tool, or one that doesn't install them.</summary>
+    internal static string ModulesUninstalled(IReadOnlyList<ComposedModule> modules, string? tool) =>
+        $"The app's Hosts compose Levee's {Modules(modules)}, which keep{(modules.Count == 1 ? "s" : "")} tables in its database, and "
+        + (tool is null ? "the app has no Tool to install them" : $"{Path.GetFileNameWithoutExtension(tool)} doesn't install them")
+        + ", so the Hosts wouldn't start. Fix: in the Tool's owner work, every run after the migrations, run LeveeSchema.Modules(LeveeComposition.Modules) as the owner"
+        + (tool is null ? "; dotnet levee new --tool writes a Tool that does" : "") + ".";
+
+    private static string Modules(IReadOnlyList<ComposedModule> modules) =>
+        $"{(modules.Count == 1 ? "module" : "modules")} {string.Join(", ", modules.Select(m => m.Name))}";
 
     /// <summary>
     /// What a Tool that grants left ungranted, or null. Levee's grants reset the app's role, Oxbow's among what they take

@@ -978,6 +978,10 @@ there to write it with.
 
 - `LeveeModuleAttribute(System.Type! module, string! name, int schema = 0) -> void`
 
+**`Levee.LeveeModuleHostAttribute`**: Declares the Host side of the Levee module named `module`: what only a Host serves (its endpoints, its authentication, its middleware), referenced by the Host alone, which activates it with the package's `Add…` and maps it with its `Map…` (LEVEE196), its module composed (LEVEE198). Written by Levee's own packages.
+
+- `LeveeModuleHostAttribute(string! module) -> void`
+
 **`Levee.LeveeModuleOptions`**: The options a Levee module is configured with in code, where the app composes its operations (`AddLeveeOperations(configuration, o => o.<Module>(...))`): one instance per type, kept on `LeveeOptions` and read by the module as it registers. Derived by Levee's own modules alone.
 
 **`Levee.LeveeOptions`**

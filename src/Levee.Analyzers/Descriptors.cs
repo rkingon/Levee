@@ -993,6 +993,11 @@ internal static class Descriptors
         "{0} is {1}'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. "
         + "Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes");
 
+    public static readonly DiagnosticDescriptor ModuleHostReference = Rule(
+        "LEVEE002", "A role references only what it may",
+        "A {0} project may not reference {1}, the Host side of Levee's module {2}: what it serves is a Host's to choose, and a {0} project is shared by processes that serve none of it, a worker among them. "
+        + "Fix: reference {1} from each Host that serves it, activating and mapping it there; {2}'s own package is referenced from the Adapter project that declares the app's context");
+
     public static readonly DiagnosticDescriptor WebClientShort = Rule(
         "LEVEE188", "A web's client sends every Contracts catalog it references",
         "{0} types this web's client by {1}'s operations alone, and the web references {2} too: an operation of theirs is refused as it's sent (operation.unknown), not by the build. "
@@ -1008,6 +1013,22 @@ internal static class Descriptors
         "LEVEE196", "A Host maps each Host part it references",
         "{0} references {1}, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. "
         + "Fix: {2}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostUnmapped = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} references {1}, the Host side of Levee's module {2}, and calls none of its mappings: its endpoints aren't mapped, so whatever comes back to them is answered 404. Fix: {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostInactive = Rule(
+        "LEVEE196", "A Host maps each Host part it references",
+        "{0} references {1}, the Host side of Levee's module {2}, and doesn't activate it: what it maps would run without the services it serves with. Fix: {3}",
+        WellKnownDiagnosticTags.CompilationEnd);
+
+    public static readonly DiagnosticDescriptor ModuleHostUncomposed = Rule(
+        "LEVEE198", "A Host part's module is composed",
+        "{0} references {1}, the Host side of Levee's module {2}, and {3}, where it composes, doesn't compose {2}: what the Host side serves would find none of its module. "
+        + "Fix: reference {2}'s package from the Adapter project that declares the app's context, which {3} composes",
         WellKnownDiagnosticTags.CompilationEnd);
 
     public static readonly DiagnosticDescriptor HostPartUncomposed = Rule(

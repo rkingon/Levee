@@ -1,8 +1,11 @@
 using Levee.EntityFrameworkCore;
+using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using Oxbow;
 
 [assembly: Levee.LeveeModule(typeof(Levee.Fixtures.Tally.TallyModule), "tally", 2)]
 
@@ -11,9 +14,11 @@ namespace Levee.Fixtures.Tally;
 /// <summary>
 /// The tally: notes a partition keeps under Levee's own isolation, tallied by a trigger into a table no role is granted,
 /// read through a function the runtime role executes (its partition's tally) and, from version 2, one a drain's role does
-/// (every partition's). Its options greet whoever asks.
+/// (every partition's). Its options greet whoever asks. In every process that composes it: an admission refusing the closed
+/// tenant's operations, a recorder of how each ended, a service that marks the process started, and a recount the queue works
+/// on a period where the process works a queue.
 /// </summary>
-public sealed class TallyModule : LeveeModule, ISchemaModule
+public sealed class TallyModule : LeveeModule, ISchemaModule, IJobsModule
 {
     private readonly int? _version;
 
@@ -33,6 +38,23 @@ public sealed class TallyModule : LeveeModule, ISchemaModule
         var tally = options.Module<TallyOptions>();
         services.AddSingleton(new TallyGreeting(tally.Greet));
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, TallyCheck>());
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IAdmission, TallyAdmission>());
+        services.TryAddSingleton<TallyRecord>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IOperationOutcome, TallyOutcomes>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, TallyStarted>());
+    }
+
+    void IJobsModule.Jobs(IOxbowBuilder oxbow)
+    {
+        oxbow.AddWorker<TallyRecount, TallyRecountWorker>();
+        oxbow.Services.PostConfigure<OxbowOptions>(o =>
+        {
+            if (o.Queues.Count > 0)
+            {
+                o.AddPeriodicJob("levee_tally_recount", PeriodicSchedule.Every(TimeSpan.FromMinutes(5)), () => new TallyRecount(),
+                    new InsertOptions { Queue = o.Queues.Keys.Order(StringComparer.Ordinal).First() });
+            }
+        });
     }
 }
 
@@ -126,4 +148,59 @@ internal sealed class TallyCheck : IModuleCheck
                 $"select exists (select from pg_catalog.pg_trigger where tgname = 'levee_tally_tallied' and tgrelid = to_regclass('{db.LeveeSchemaName()}.{TallySchema.Notes}')) as \"Value\"")).SingleAsync(ct)
             ? []
             : ["The tally's notes aren't tallied. Fix: run LeveeSchema.Modules(LeveeComposition.Modules) as the owner."];
+}
+
+/// <summary>What the tally saw of the process: its start, each operation's outcome, each recount.</summary>
+public sealed class TallyRecord
+{
+    public bool Started { get; internal set; }
+
+    public System.Collections.Concurrent.ConcurrentQueue<string> Outcomes { get; } = new();
+
+    private int _recounts;
+
+    public int Recounts => _recounts;
+
+    internal void Recounted() => Interlocked.Increment(ref _recounts);
+}
+
+/// <summary>The closed tenant keeps nothing: its operations are refused before their handler.</summary>
+internal sealed class TallyAdmission : IAdmission
+{
+    public const string Closed = "closed";
+
+    public Task<Error?> AdmitAsync(IOperation operation, OperationContext context, CancellationToken ct) =>
+        Task.FromResult(context.Scope.Key == Closed ? Error.Validation(LeveeErrors.InvalidInput, "The tally is closed for this tenant.") : null);
+}
+
+internal sealed class TallyOutcomes(TallyRecord record) : IOperationOutcome
+{
+    public Task RecordAsync(OperationOutcome outcome, CancellationToken ct)
+    {
+        record.Outcomes.Enqueue(outcome.Operation.Name);
+        return Task.CompletedTask;
+    }
+}
+
+internal sealed class TallyStarted(TallyRecord record) : IHostedService
+{
+    public Task StartAsync(CancellationToken cancellationToken)
+    {
+        record.Started = true;
+        return Task.CompletedTask;
+    }
+
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+}
+
+[JobKind("levee_tally_recount")]
+internal sealed record TallyRecount : IJobArgs;
+
+internal sealed class TallyRecountWorker(TallyRecord record) : IWorker<TallyRecount>
+{
+    public Task WorkAsync(Job<TallyRecount> job, CancellationToken cancellationToken)
+    {
+        record.Recounted();
+        return Task.CompletedTask;
+    }
 }

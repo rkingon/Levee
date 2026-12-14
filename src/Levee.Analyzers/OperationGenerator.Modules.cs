@@ -137,7 +137,19 @@ internal static class LeveeModules
 
     public const string ComposesAttribute = "Levee.EntityFrameworkCore.LeveeComposesModuleAttribute";
 
+    public const string HostAttribute = "Levee.LeveeModuleHostAttribute";
+
     public sealed record Module(INamedTypeSymbol Type, string Name, int Schema);
+
+    /// <summary>The module whose Host side <paramref name="assembly"/> is, by name; null for any other assembly.</summary>
+    public static string? HostOf(IAssemblySymbol assembly) =>
+        assembly.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == HostAttribute)
+            .Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).FirstOrDefault(n => n is not null);
+
+    /// <summary>Each module <paramref name="root"/>'s generated composition says it composes, by name.</summary>
+    public static HashSet<string> ComposedBy(IAssemblySymbol root) =>
+        new(root.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == ComposedAttribute)
+            .Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>(), StringComparer.Ordinal);
 
     /// <summary>Each module, by name: its type, its name and its schema's version, as constants its package declares.</summary>
     public static List<Module> Referenced(Compilation compilation) =>

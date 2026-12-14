@@ -33,7 +33,7 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
 
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics =>
         ImmutableArray.Create(Descriptors.NoRole, Descriptors.TestRoleSplit, Descriptors.RoleReference, Descriptors.ProviderReference, Descriptors.TestingReference, Descriptors.PackageReference, Descriptors.Unanalyzed,
-            Descriptors.ToolProcess, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries, Descriptors.UnitTestReaches, Descriptors.PipelineTestBrowses);
+            Descriptors.ToolProcess, Descriptors.ModuleHostReference, Descriptors.WebHosts, Descriptors.WebData, Descriptors.WebPackage, Descriptors.WebRetries, Descriptors.UnitTestReaches, Descriptors.PipelineTestBrowses);
 
     public override void Initialize(AnalysisContext context)
     {
@@ -110,6 +110,12 @@ public sealed class RoleAnalyzer : DiagnosticAnalyzer
                 {
                     context.ReportDiagnostic(Diagnostic.Create(Descriptors.RoleReference, Location.None, role, assembly.Name, theirs, Roles.MayReferenceOf(role)));
                 }
+                continue;
+            }
+            // A module's Host side is each Host's to serve; a Tool reaches only its owner verbs.
+            if (LeveeModules.HostOf(assembly) is { } module && role is not (Role.Host or Role.Tool) && !Roles.IsTest(role))
+            {
+                context.ReportDiagnostic(Diagnostic.Create(Descriptors.ModuleHostReference, Location.None, role, assembly.Name, module));
                 continue;
             }
             if (assembly.Name == "Levee.Testing")

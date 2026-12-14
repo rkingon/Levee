@@ -37,7 +37,7 @@ public sealed partial class CodeRules
         Known.HandlesAttribute, Known.AdaptsAttribute, "Levee.LeveeRefusesAttribute", "Levee.LeveeContractAttribute", "Levee.LeveeServesAttribute",
         "Levee.LeveeHeldSecretAttribute", "Levee.LeveeEventAttribute", "Levee.LeveeProcessAttribute", "Levee.LeveeSettingsAttribute", "Levee.LeveeCredentialAttribute",
         "Levee.LeveeMapsAttribute", "Levee.LeveeSentAttribute", "Levee.LeveeAssertedAttribute", "Levee.LeveeAnsweredAttribute",
-        ModuleModels.ModelAttribute, ModuleModels.MapsAttribute, LeveeModules.ModuleAttribute, LeveeModules.ComposedAttribute, LeveeModules.ComposesAttribute);
+        ModuleModels.ModelAttribute, ModuleModels.MapsAttribute, LeveeModules.ModuleAttribute, LeveeModules.ComposedAttribute, LeveeModules.ComposesAttribute, LeveeModules.HostAttribute);
 
     /// <summary>
     /// One of the generator's assembly attributes written by hand: what an assembly handles, adapts, refuses or serves, or

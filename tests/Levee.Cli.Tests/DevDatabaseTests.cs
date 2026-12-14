@@ -818,4 +818,88 @@ public sealed class DevDatabaseTests : IDisposable
         Assert.StartsWith("The app's solution lists 2 Tool projects (Acme.Desk.Tool.csproj, Seed.csproj)", refused.Message, StringComparison.Ordinal);
         Assert.Contains(" Fix: ", refused.Message, StringComparison.Ordinal);
     }
+
+    private static readonly IReadOnlyList<DevDatabase.ComposedModule> Tally = [new("tally", 2)];
+
+    private static Task<(int, string)> Installs(Owner owner, int version)
+    {
+        owner.State = owner.State with { Modules = new Dictionary<string, int> { ["tally"] = version } };
+        return Task.FromResult((0, "Migrated."));
+    }
+
+    [Fact]
+    public async Task A_Levee_module_with_tables_is_the_Tools_to_install_refused_where_the_app_has_none()
+    {
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App(tool: null) with { Modules = Tally }, Defaults, new Owner(OwnerState.Empty),
+            Connection, "/app", (_, _, _) => Task.FromResult((0, "")), Ct));
+
+        Assert.Equal(DevDatabase.ModulesUninstalled(Tally, null), refused.Message);
+        Assert.Contains("dotnet levee new --tool writes a Tool that does", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_Tool_that_doesnt_install_the_apps_Levee_modules_is_refused_before_it_runs()
+    {
+        var ran = false;
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App() with { Modules = Tally }, Defaults, new Owner(OwnerState.Empty),
+            Connection, "/app", (_, _, _) => { ran = true; return Task.FromResult((0, "")); }, Ct));
+
+        Assert.False(ran);
+        Assert.Equal(DevDatabase.ModulesUninstalled(Tally, "/app/src/Acme.Desk.Tool/Acme.Desk.Tool.csproj"), refused.Message);
+    }
+
+    [Fact]
+    public async Task A_fresh_database_and_a_kept_one_take_the_modules_the_Tool_installs_and_are_granted_after()
+    {
+        var fresh = new Owner(OwnerState.Empty);
+        var kept = new Owner(OwnerState.Empty with { LeveeSchema = true, Modules = new Dictionary<string, int> { ["tally"] = 2 } });
+
+        var made = await DevDatabase.ProvisionAsync(App() with { Modules = Tally, ToolInstallsModules = true }, Defaults, fresh, Connection, "/app",
+            (_, _, _) => Installs(fresh, 2), Ct);
+        var again = await DevDatabase.ProvisionAsync(App() with { Modules = Tally, ToolInstallsModules = true }, Defaults, kept, Connection, "/app",
+            (_, _, _) => Installs(kept, 2), Ct);
+
+        Assert.Contains("Levee's module tally installed by its Tool", made.Did);
+        Assert.Contains("Levee's module tally installed by its Tool", again.Did);
+        // Levee's grants after the Tool, which give the runtime role each module's functions.
+        Assert.Contains(fresh.Ran, sql => sql.Contains("levee_module_function", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_kept_database_the_Tool_leaves_on_an_older_module_is_refused_naming_each_version()
+    {
+        var kept = new Owner(OwnerState.Empty with { LeveeSchema = true, Modules = new Dictionary<string, int> { ["tally"] = 1 } });
+
+        var refused = await Assert.ThrowsAsync<CliException>(() => DevDatabase.ProvisionAsync(App() with { Modules = Tally, ToolInstallsModules = true }, Defaults, kept,
+            Connection, "/app", (_, _, _) => Installs(kept, 1), Ct));
+
+        Assert.StartsWith("Acme.Desk.Tool ran, and Levee's module tally isn't installed at this release's version: tally at 1, 2 composed.", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(" Fix: run LeveeSchema.Modules(LeveeComposition.Modules)", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_module_without_tables_asks_nothing_of_the_Tool()
+    {
+        var owner = new Owner(OwnerState.Empty);
+
+        var provisioned = await DevDatabase.ProvisionAsync(App() with { Modules = [new("greeter", 0)] }, Defaults, owner, Connection, "/app",
+            (_, _, _) => Task.FromResult((0, "Migrated.")), Ct);
+
+        Assert.DoesNotContain(provisioned.Did, d => d.Contains("Levee's module", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_Tool_that_installs_the_modules_is_read_from_its_owner_work()
+    {
+        var tool = Directory.CreateDirectory(Path.Combine(_dir, "modules", "src", "Acme.Desk.Tool")).FullName;
+        var root = Path.Combine(_dir, "modules");
+        File.WriteAllText(Path.Combine(root, "Acme.Desk.slnx"), """<Solution><Project Path="src/Acme.Desk.Tool/Acme.Desk.Tool.csproj" /></Solution>""");
+        File.WriteAllText(Path.Combine(tool, "Acme.Desk.Tool.csproj"), "<Project><PropertyGroup><LeveeRole>Tool</LeveeRole></PropertyGroup></Project>");
+        Assert.False(DevDatabase.Read(root).ToolInstallsModules);
+
+        File.WriteAllText(Path.Combine(tool, "Owner.cs"), "internal static class Owner { public static string Sql => LeveeSchema.Modules(LeveeComposition.Modules); }");
+
+        Assert.True(DevDatabase.Read(root).ToolInstallsModules);
+    }
 }

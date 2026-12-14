@@ -111,6 +111,8 @@ internal static partial class Dev
         if (database is not null && roles is not null)
         {
             var owner = DevDatabase.Connection(names, database.Port);
+            // Read from the build: what each Host given the database composes, a Host part's module's included.
+            app = app with { Modules = await DevModules.ReadAsync(unset.Keys.Where(r => !r.Web).Select(r => r.Project), stop.Token) };
             var provisioned = await DevDatabase.ProvisionAsync(app, roles, new DevDatabase.Npgsql(owner), owner, root,
                 async (start, said, token) => await Child.RunAsync(start, Child.Build, token, said, said) is var ran ? (ran.Code, ran.Said) : default, stop.Token,
                 app.Tool is { } tool ? line => Say(output, $"{Short(app.Name, tool)} | {line}") : null, reached);

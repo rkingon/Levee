@@ -175,6 +175,25 @@ turns, a module that fails to install leaves every one as it was, and a module's
 release's: run with an older package, the install is refused before it changes anything. A feature that moves from Levee's
 core into a module keeps its tables' names, and its install takes over what core's upgrade made before, with every row.
 
+What a module brings to every process that composes it comes with its registration, as any package's does: its services,
+an `IAdmission` asked beside the app's before each handler, an `IOperationOutcome` told how each operation ended, a hosted
+service, and its work on the queue (its workers, queued and periodic jobs) registered at Oxbow's builder with Levee's own
+wherever the app adds Levee's jobs, a periodic job scheduled only where the process works a queue.
+
+What only a Host serves (its endpoints, its authentication scheme, its middleware, a store of its own) is the module's
+Host side: a package of its own, which a Host references beside the module, as an app's module's Host part is, and each
+Host that serves it activates and maps, a worker sharing the Composition serving none of it:
+
+```xml
+<PackageReference Include="Levee.<YourModule>.Host" />
+```
+
+Activated with its `Add…` where the Host registers its services, and mapped with its `Map…` beside `MapLeveeOperations`,
+with the caller the Host makes every request's
+([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed where the Host composes
+([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)). `dotnet levee dev` reads the modules each Host composes
+from its build, and refuses an app whose Tool doesn't install those with tables, naming each and its version.
+
 ## What holds it
 
 - **Its projects are judged as the app's**, each in its role ([LEVEE001](rules.md#levee001-every-levee-project-declares-its-role),
@@ -189,6 +208,10 @@ core into a module keeps its tables' names, and its install takes over what core
 - **Its grants answer its own words alone**, refused at start otherwise
   ([startup checks](reference/startup-checks.md#security)).
 - **A web reaching it sends every catalog it references** ([LEVEE188](rules.md#levee188-a-webs-client-sends-every-contracts-catalog-it-references)).
+- **The Host side of a module of Levee's own is a Host's**, referenced by a Host alone
+  ([LEVEE002](rules.md#levee002-a-role-references-only-what-it-may)), activated and mapped there
+  ([LEVEE196](rules.md#levee196-a-host-maps-each-host-part-it-references)), its module composed
+  ([LEVEE198](rules.md#levee198-a-host-parts-module-is-composed)).
 - **A module of Levee's own with tables is referenced where the app's context is**
   ([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)), never made or composed by
   hand ([LEVEE020](rules.md#levee020-the-catalog-is-the-generators)); a Host composing one doesn't start where the database

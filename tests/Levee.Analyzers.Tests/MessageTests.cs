@@ -1233,9 +1233,13 @@ public sealed class MessageTests
     {
         Assert.Contains("public static IEndpointRouteBuilder <YourMapping>(this IEndpointRouteBuilder endpoints, Func<HttpContext, Principal?> caller)",
             Fix("LEVEE021", "in a Host part"), StringComparison.Ordinal);
-        Assert.StartsWith("Fix: {2} ", Fix("LEVEE196"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: {2} ", Fix("LEVEE196", "a module's Host part"), StringComparison.Ordinal);
         Assert.Contains("internal sealed class {2} in the project's namespace", Fix("LEVEE197"), StringComparison.Ordinal);
-        Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198"), StringComparison.Ordinal);
+        Assert.Contains("<ProjectReference Include=\"<YourModuleAdapters>\" />, from the Adapter project that declares the app's context", Fix("LEVEE198", "a Host part sending"), StringComparison.Ordinal);
+        // The Host side of a module of Levee's own: its fixes are built from its own Add… and Map…, as a part's mapping is.
+        Assert.StartsWith("Fix: {3} ", Fix("LEVEE196", "module {2}, and calls none of its mappings"), StringComparison.Ordinal);
+        Assert.StartsWith("Fix: {3} ", Fix("LEVEE196", "doesn't activate it"), StringComparison.Ordinal);
+        Assert.Contains("reference {2}'s package from the Adapter project that declares the app's context", Fix("LEVEE198", "the Host side of Levee's module"), StringComparison.Ordinal);
     }
 
     [Fact]

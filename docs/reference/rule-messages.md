@@ -41,6 +41,10 @@ A Web project may not reference …, which projects the catalog through an in-pr
 … is …'s, another Adapter project, which this one references only for the model its context maps: adapters never depend on each other. Fix: map the module with modelBuilder.MapModules() and name nothing else of it; what both need is Infrastructure, and what the app needs of the module is a port it composes
 ```
 
+```text wrap
+A … project may not reference …, the Host side of Levee's module …: what it serves is a Host's to choose, and a … project is shared by processes that serve none of it, a worker among them. Fix: reference … from each Host that serves it, activating and mapping it there; …'s own package is referenced from the Adapter project that declares the app's context
+```
+
 ## LEVEE003: Time comes from TimeProvider
 
 ```text wrap
@@ -1075,6 +1079,14 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 … references …, a module's Host part, and calls none of its mappings (a public Map… extension on IEndpointRouteBuilder): its pages, callbacks and endpoints aren't mapped, so the browser or provider coming back to them is answered 404. Fix: …
 ```
 
+```text wrap
+… references …, the Host side of Levee's module …, and calls none of its mappings: its endpoints aren't mapped, so whatever comes back to them is answered 404. Fix: …
+```
+
+```text wrap
+… references …, the Host side of Levee's module …, and doesn't activate it: what it maps would run without the services it serves with. Fix: …
+```
+
 ## LEVEE197: A grant or start check its registration can name
 
 ```text wrap
@@ -1082,6 +1094,10 @@ A PipelineTest project references ……: a pipeline test sends operations throu
 ```
 
 ## LEVEE198: A Host part's module is composed
+
+```text wrap
+… references …, the Host side of Levee's module …, and …, where it composes, doesn't compose …: what the Host side serves would find none of its module. Fix: reference …'s package from the Adapter project that declares the app's context, which … composes
+```
 
 ```text wrap
 … references …, a Host part sending …'s operations, and …, where it composes, serves none of …: the module isn't composed, so each is refused operation.unknown as it's sent. Fix: compose the module by one reference to its Adapters, <ProjectReference Include="<YourModuleAdapters>" />, from the Adapter project that declares the app's context where the module has tables, else from …
