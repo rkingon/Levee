@@ -18,11 +18,16 @@ spent refresh token is never put back over its successor. The browser's session 
 and a sign-in's callback writes only over the session its challenge began from, so one that comes back to a browser
 holding another session since (another tab's sign-in, a sign-out, another guest) writes nothing and offers to try again. An
 ended or signed-out session keeps its credential, so every later sign-in on the browser moves on from it and one of two
-wins. A sign-in from a credential whose session already moved (the browser never received its successor, or the request
-left before it arrived) begins just after that credential, before its successor, once: where the successor reached the
-browser it's the browser's session, and the stale request's never outranks it. A browser that loses that answer too signs
-in again once its browser session ends. Left as it is: a sign-in's answer delayed past that recovery, arriving after it,
-is the newer session (the person's own sign-in, begun first), and the recovery's guest is retired from the browser.
+wins. A credential is marked as the browser presents it the first time; until then a sign-in from the session it moved
+on from (the browser never received its answer, or started over before it arrived) may take over from it, a conditional
+write on its own record that its first presentation races, and begins after it, so its answer arriving later is the
+older credential, retired, and once presented it's the browser's and the stale sign-in writes nothing. A guest the web
+makes for a browser that holds a session that isn't live goes into a credential reserved first: the first try answers
+`guest.unavailable` and writes it, the try after makes the guest in it, so the guest's first write is under a credential
+the browser held before it, and no answer lost or late on the way takes it or signs it back in after a sign-out. A
+visitor with no credential at all starts its guest in one request, under its form's key (`<GuestKey />`, an `HxForm`'s):
+the form sent again from the same browser (the key is tied to its antiforgery cookie) after its answer was lost is that
+guest again, never a second, and its first write, sent under the same key, is made once.
 
 A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
 `connect/web/session` with the web's own client, its secret checked against the registration as it is on every call:
@@ -36,9 +41,13 @@ one (the sweep, a consent's turn, a way in removed under its lock), one fewer at
 a ceiling's least, refreshes at once take turns rather than all waiting on the pool. A web over another provider
 registers its own store (`IWebSessionStore`: read, and write over the version read, atomically), and there a refresh
 token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been lost is
-never sent again: the session holds while its access token does, then ends. A session an earlier release kept whole in
-its cookie moves into the store at its first request, once, under an id its own sign-in names, and that cookie reads as
-the session only until it begins, ends or moves anew.
+never sent again: the session holds while its access token does, then ends. A refresh is claimed, asked and published by
+the refresh its requests share, within its claim, so a request that stops waiting loses nothing the provider answered. A
+sign-out revokes the refresh token of the ticket it cleared, and a refresh answered after the browser signed out of its
+generation revokes the token it was answered. A session an earlier release kept whole in its cookie moves into the store
+at its first request, once, under an id its own sign-in fixed (its key in the app's ticket store, else its identity
+token's `jti`, else its claims, whose cookie then reads as the import only with the token it was imported with), and that
+cookie reads as the session only until it begins, ends or moves anew.
 
 **Why:** the cookie was the session, and the browser applies cookies in the order responses arrive, after every check a
 server can make. Two tabs signing a guest out, the browser starting another guest between the two answers, and the second

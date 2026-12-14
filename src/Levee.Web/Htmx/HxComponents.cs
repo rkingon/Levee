@@ -251,6 +251,30 @@ public sealed class HxForm : ComponentBase
 }
 
 /// <summary>
+/// The key a form that starts a guest (<c>SignInAsGuestAsync</c>) carries, fresh as the page renders: the guest is made under
+/// it, so the form sent again after its answer was lost is answered with the same guest, not a second one. Inside a plain
+/// form, beside <c>&lt;AntiforgeryToken /&gt;</c>; an <see cref="HxForm"/> carries one already.
+/// </summary>
+public sealed class GuestKey : ComponentBase
+{
+    /// <summary>The field it posts: an endpoint reads the form's key from it, to send the guest's first write under the same key.</summary>
+    public const string Field = PostedKey.Field;
+
+    // Once per form: rendered again, it keeps the key it took.
+    private string? _key;
+
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        builder.OpenElement(0, "input");
+        builder.AddAttribute(1, "type", "hidden");
+        builder.AddAttribute(2, "name", Field);
+        builder.AddAttribute(3, "value", _key ??= Guid.CreateVersion7().ToString());
+        builder.CloseElement();
+    }
+}
+
+/// <summary>
 /// A button that sends one thing (its fragment's route says what) and morphs the <see cref="HxRegion"/> it's in with the
 /// answer, which is that region's content as it is after it: an archive, a vote, a retry.
 /// </summary>

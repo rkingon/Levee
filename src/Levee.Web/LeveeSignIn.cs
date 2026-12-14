@@ -50,7 +50,7 @@ public sealed class LeveeSignInOptions
 /// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
 [Brief("Signing people in, in production (a password, a passkey, an external login)",
-    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct); an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
+    Shape = "builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration) (Identity:Authority, ClientId, ClientSecret), app.MapLeveeSignIn(); User.LeveeCaller(): Guest, Person or Staff; a visitor's guest made on its first write, await HttpContext.SignInAsGuestAsync(ct), from a form carrying <GuestKey />; an endpoint signing its caller out returns LeveeSignIn.SignOut(returnUrl); a test signs in with LeveeWebSession.CookieAsync.",
     Index = "`AddLeveeSignIn`, `MapLeveeSignIn` in a web",
     Doc = "docs/web.md#In production")]
 public static partial class LeveeSignIn
@@ -104,8 +104,9 @@ public static partial class LeveeSignIn
     /// <summary>When the session ends, set as it signs in: a refresh renews the session, never this.</summary>
     private const string Ends = "levee.session_ends";
 
-    /// <summary>The session's end as its sign-in stamped it, which no renewal changes.</summary>
-    internal const string EndsItem = Ends;
+    /// <summary>The session's end as its sign-in stamped it, to the tick where it was, which no renewal changes; null for none.</summary>
+    internal static DateTimeOffset? SessionEnds(AuthenticationProperties properties) =>
+        Instant(properties, Ends) is var ends && ends != DateTimeOffset.MinValue ? ends : null;
 
     /// <summary>
     /// Beside each instant's item in Unix seconds, as every version reads and writes it, the instant to the tick: an earlier
@@ -407,16 +408,18 @@ public static partial class LeveeSignIn
         {
             return new UnavailableResult();
         }
-        bool ended;
+        AuthenticationTicket? cleared;
         try
         {
-            ended = await sessions.EndAsync(http, WebSessions.SignedOut);
+            cleared = await sessions.EndAsync(http, WebSessions.SignedOut);
         }
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
             return new UnavailableResult();
         }
-        if ((ended || guest) && held?.Properties.GetTokenValue("refresh_token") is { } refresh)
+        var ended = cleared is not null;
+        // The ticket the end cleared, not the one this request first read: a refresh may have rotated its token since.
+        if ((cleared ?? (guest ? held : null))?.Properties.GetTokenValue("refresh_token") is { } refresh)
         {
             await Provider(http).RevokeAsync(refresh, http.RequestAborted);
         }
@@ -468,12 +471,19 @@ public static partial class LeveeSignIn
             await EndAsync(context);
             return;
         }
+        var sessions = WebSessions.Of(http);
+        var session = await sessions.LoadAsync(http);
+        if (session.State is { Refused: { } refusedAt } refusedState && refusedAt == refusedState.Generation)
+        {
+            // Refused by a refresh no request was left waiting for: its end is this request's, conditional on that generation.
+            http.Items[EndOf] = refusedAt;
+            await EndAsync(context);
+            return;
+        }
         if (expires - now > NearExpiry(expires - refreshed) && now - refreshed < options.Recheck)
         {
             return;
         }
-        var sessions = WebSessions.Of(http);
-        var session = await sessions.LoadAsync(http);
         if (properties.GetTokenValue("refresh_token") is not { } refresh || session is not { Selected: { } credential, State: { } read })
         {
             await EndAsync(context);
@@ -485,32 +495,13 @@ public static partial class LeveeSignIn
         {
             var provider = Provider(http);
             var time = http.RequestServices.GetRequiredService<TimeProvider>();
+            var (principal, held) = (context.Principal!.Clone(), properties.Clone());
             // One refresh per generation on this replica, whichever requests ask at once; at a provider that may not answer a
-            // refresh token twice alike, one across replicas too: the generation claimed in the store before it's sent.
+            // refresh token twice alike, one across replicas too: the generation claimed in the store before it's sent. The
+            // claim, the call and the publication are the shared refresh's, so a request that stops waiting loses no answer.
             var shared = await http.RequestServices.GetRequiredService<SessionRefreshes>()
-                .RefreshAsync(credential.Key + "\n" + generation.ToString(CultureInfo.InvariantCulture), async ct =>
-                {
-                    if (sessions.Idempotent)
-                    {
-                        return await provider.RefreshAsync(refresh, credential.Key, ct);
-                    }
-                    var me = WebSessions.NewId();
-                    var now = time.GetUtcNow();
-                    if (await sessions.UpdateAsync(http, credential, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null
-                            || s.Uncertain || s.Refreshing is not null ? null
-                            : s with { Refreshing = new(me, now + WebSessions.ClaimFor) }) is null)
-                    {
-                        return new(null, false, Claimed: false);
-                    }
-                    var asked = await provider.RefreshAsync(refresh, null, ct);
-                    if (asked.Answer is null)
-                    {
-                        // One it may have redeemed is never presented again; one it certainly didn't is free to ask again.
-                        await sessions.UpdateAsync(http, credential, s => s.Epoch != epoch || s.Generation != generation || s.Refreshing?.By != me ? null
-                            : s with { Refreshing = null, Uncertain = asked.Uncertain });
-                    }
-                    return asked;
-                }, http.RequestAborted);
+                .RefreshAsync(credential.Key + "\n" + generation.ToString(CultureInfo.InvariantCulture),
+                    ct => RefreshAsync(sessions, provider, time, credential, epoch, generation, refresh, principal, held, ends, ct), http.RequestAborted);
             if (!shared.Claimed)
             {
                 await AwaitClaimAsync(context, sessions, credential, read, expires);
@@ -522,17 +513,12 @@ public static partial class LeveeSignIn
                 await EndAsync(context);
                 return;
             }
-            if (shared.Answer is not { } answer)
+            if (shared.Answer is null)
             {
                 Unanswered(context, expires, answered);
                 return;
             }
-            // Every request sharing the answer keeps it as of when it was asked for, so none stretches the token's life.
-            now = shared.At;
-            var error = answer.ValueKind == JsonValueKind.Object && answer.TryGetProperty("error", out var named) && named.ValueKind == JsonValueKind.String
-                ? named.GetString()
-                : answer.ValueKind == JsonValueKind.Object ? null : "unreadable";
-            if (error is not null || !answer.TryGetProperty("access_token", out var access) || access.ValueKind != JsonValueKind.String || access.GetString() is not { Length: > 0 })
+            if (shared.Renewed is not { } renewed)
             {
                 // Another request or replica may have moved the session on with this refresh token: it's theirs to keep. Only a
                 // refusal of the generation the store still holds ends it.
@@ -541,7 +527,7 @@ public static partial class LeveeSignIn
                     LeaveAdopted(context, adoptedNow, answered);
                     return;
                 }
-                if (error == WebRefreshMoved)
+                if (Refusal(shared.Answer.Value) == WebRefreshMoved)
                 {
                     context.HttpContext.Items[KeptThisRequest] = Unrefreshed;
                     context.RejectPrincipal();
@@ -552,30 +538,7 @@ public static partial class LeveeSignIn
                 await EndAsync(context);
                 return;
             }
-            var tokens = properties.GetTokens().ToDictionary(t => t.Name, t => t.Value, StringComparer.Ordinal);
-            tokens["access_token"] = access.GetString()!;
-            tokens["refresh_token"] = SessionRefreshes.Next(refresh, answer);
-            if (answer.TryGetProperty("id_token", out var id) && id.GetString() is { } idToken)
-            {
-                tokens["id_token"] = idToken;
-            }
-            // The new token's expiry is what its answer says, or none: never the token it replaces.
-            tokens.Remove("expires_at");
-            var late = false;
-            if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.TryGetInt32(out var seconds))
-            {
-                // Shared, or answered again by the provider, it may reach a request after its token expired: never forwarded so.
-                late = now.AddSeconds(seconds) <= answered;
-                tokens["expires_at"] = now.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture);
-            }
-            properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
-            Stamp(properties, Refreshed, now);
-            // Renewed from now to the session's end, not for its whole lifetime again.
-            (properties.IssuedUtc, properties.ExpiresUtc) = (now, ends);
-            var renewed = TicketSerializer.Default.Serialize(new AuthenticationTicket(context.Principal!, properties, CookieAuthenticationDefaults.AuthenticationScheme));
-            var published = await sessions.UpdateAsync(http, credential, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
-                : s with { Ticket = renewed, Generation = generation + 1, Refreshing = null, Uncertain = false });
-            if (published is null)
+            if (shared.Published is not { Written: true, Record: { } record, State: { } state })
             {
                 // Published by another request first (the same answer, from a provider that answers a refresh token again alike), or
                 // the browser's session ended or moved meanwhile: this request goes on as what the store holds, or is refused.
@@ -588,15 +551,19 @@ public static partial class LeveeSignIn
                 context.RejectPrincipal();
                 return;
             }
-            if (late)
+            WebSessions.Remember(http, credential, record, state);
+            Apply(context, renewed.Properties);
+            var (renewedExpires, _, _) = Times(renewed.Properties);
+            if (renewedExpires != DateTimeOffset.MinValue && renewedExpires <= answered)
             {
-                // The refresh token it replaced is spent, and may be a guest's only credential: its replacement is kept for the next
-                // request to refresh with, and this one refused as one the provider couldn't answer.
+                // Shared, or answered again by the provider, it reached this request after its token expired: never forwarded so.
+                // The refresh token it replaced is spent, and may be a guest's only credential: its replacement is kept for the
+                // next request to refresh with, and this one refused as one the provider couldn't answer.
                 http.Items[KeptThisRequest] = AnsweredLate;
                 context.RejectPrincipal();
                 return;
             }
-            http.Items[KeptThisRequest] = new AuthenticationTicket(context.Principal!, properties, CookieAuthenticationDefaults.AuthenticationScheme);
+            http.Items[KeptThisRequest] = new AuthenticationTicket(context.Principal!, context.Properties, CookieAuthenticationDefaults.AuthenticationScheme);
         }
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
@@ -606,6 +573,119 @@ public static partial class LeveeSignIn
             context.RejectPrincipal();
         }
     }
+
+    /// <summary>
+    /// A generation's refresh, whole, as the requests sharing it wait for it: claimed where the provider may not answer a refresh
+    /// token twice alike, asked, and its answer published over the generation it refreshed. It holds only the web's own
+    /// services, never a request's, and runs to its end whichever of its requests stops waiting.
+    /// </summary>
+    private static async Task<SessionRefreshes.Refresh> RefreshAsync(WebSessions sessions, Provider provider, TimeProvider time, Credential credential,
+        string epoch, long generation, string refresh, ClaimsPrincipal principal, AuthenticationProperties properties, DateTimeOffset ends, CancellationToken ct)
+    {
+        // Its token's lifetime counts from when it was asked for: the provider set it before answering, however late that arrived.
+        var at = time.GetUtcNow();
+        // The provider is asked within ClaimFor of the start, however long the claim took to write; the claim itself covers the
+        // whole refresh, its publication included, so no other replica takes it as abandoned while an answer is being kept.
+        var cutoff = at + WebSessions.ClaimFor - PublishFor;
+        Provider.Refreshed asked;
+        if (sessions.Idempotent)
+        {
+            asked = await AskAsync();
+        }
+        else
+        {
+            var me = WebSessions.NewId();
+            if (!(await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null
+                    || s.Uncertain || s.Refreshing is not null || s.Refused is not null ? null
+                    : s with { Refreshing = new(me, at + SessionRefreshes.Lifetime) }, ct)).Written)
+            {
+                return new(Claimed: false, null, null, null);
+            }
+            asked = await AskAsync();
+            if (asked.Answer is null)
+            {
+                // One it may have redeemed is never presented again; one it certainly didn't is free to ask again.
+                await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Refreshing?.By != me ? null
+                    : s with { Refreshing = null, Uncertain = asked.Uncertain }, ct);
+            }
+        }
+        if (asked.Answer is not { } answer)
+        {
+            return new(Claimed: true, null, null, null);
+        }
+        var next = Refusal(answer) is null ? SessionRefreshes.Next(refresh, answer) : refresh;
+        if (Refusal(answer) is { } refused)
+        {
+            if (refused != WebRefreshMoved)
+            {
+                // Refused for the generation the store still holds: kept, so the next request on it is answered as refused
+                // whichever of its requests still waits. The ticket stays for a guest link's replacement check.
+                await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
+                    : s with { Refused = generation, Refreshing = null }, ct);
+            }
+            return new(Claimed: true, answer, null, null);
+        }
+        var tokens = properties.GetTokens().ToDictionary(t => t.Name, t => t.Value, StringComparer.Ordinal);
+        tokens["access_token"] = answer.GetProperty("access_token").GetString()!;
+        tokens["refresh_token"] = next;
+        if (answer.TryGetProperty("id_token", out var id) && id.GetString() is { } idToken)
+        {
+            tokens["id_token"] = idToken;
+        }
+        // The new token's expiry is what its answer says, or none: never the token it replaces.
+        tokens.Remove("expires_at");
+        if (answer.TryGetProperty("expires_in", out var lifetime) && lifetime.TryGetInt32(out var seconds))
+        {
+            tokens["expires_at"] = at.AddSeconds(seconds).ToString("o", CultureInfo.InvariantCulture);
+        }
+        properties.StoreTokens(tokens.Select(t => new AuthenticationToken { Name = t.Key, Value = t.Value }));
+        Stamp(properties, Refreshed, at);
+        // Renewed from now to the session's end, not for its whole lifetime again.
+        (properties.IssuedUtc, properties.ExpiresUtc) = (at, ends);
+        var renewed = new AuthenticationTicket(principal, properties, CookieAuthenticationDefaults.AuthenticationScheme);
+        var serialized = TicketSerializer.Default.Serialize(renewed);
+        var published = await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
+            : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
+        if (!published.Written)
+        {
+            await RevokeUnheldAsync(published.State);
+        }
+        return new(Claimed: true, answer, renewed, published);
+
+        // The browser signed out of the generation this refreshed, revoking the token it cleared, this one's predecessor: the
+        // successor nothing holds is revoked too. Never a session that ended any other way or moved on without a sign-out,
+        // whose provider sign-in a later session may share.
+        async Task RevokeUnheldAsync(SessionState? now)
+        {
+            if (now?.SignedOutGeneration == generation && next != refresh)
+            {
+                // However long the refresh took: the backchannel's own timeout bounds it.
+                await provider.RevokeAsync(next, CancellationToken.None);
+            }
+        }
+
+        async Task<Provider.Refreshed> AskAsync()
+        {
+            // No time left within the claim: not asked, so certainly not redeemed.
+            if (cutoff - time.GetUtcNow() is not { Ticks: > 0 } left)
+            {
+                return new(null, Uncertain: false);
+            }
+            using var budget = new CancellationTokenSource(left, time);
+            using var asking = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+            return await provider.RefreshAsync(refresh, sessions.Idempotent ? credential.Key : null, asking.Token);
+        }
+    }
+
+    /// <summary>What of <see cref="WebSessions.ClaimFor"/> isn't the provider's: it's asked for no longer than the rest.</summary>
+    private static readonly TimeSpan PublishFor = TimeSpan.FromSeconds(2);
+
+    /// <summary>Why a refresh's answer renews nothing (the provider's error, or no access token in it); null for one that renews.</summary>
+    private static string? Refusal(JsonElement answer) =>
+        answer.ValueKind != JsonValueKind.Object ? "unreadable"
+        : answer.TryGetProperty("error", out var named) && named.ValueKind == JsonValueKind.String ? named.GetString() ?? "unreadable"
+        : answer.TryGetProperty("access_token", out var access) && access.ValueKind == JsonValueKind.String && access.GetString() is { Length: > 0 } ? null
+        : "unreadable";
 
     /// <summary>The error Levee.Identity answers a refresh token its session has refreshed past: read the session again.</summary>
     private const string WebRefreshMoved = "levee_session_moved";
@@ -635,6 +715,12 @@ public static partial class LeveeSignIn
             {
                 http.Items[KeptThisRequest] = Unrefreshed;
                 context.RejectPrincipal();
+                return;
+            }
+            if (current.Refused == current.Generation)
+            {
+                http.Items[EndOf] = current.Generation;
+                await EndAsync(context);
                 return;
             }
             if (current.Generation > generation && !current.Uncertain)
@@ -694,17 +780,30 @@ public static partial class LeveeSignIn
         var http = context.HttpContext;
         var session = await sessions.LoadAsync(http);
         if (session.Selected is not { } credential || await sessions.ReadFreshAsync(http, credential) is not { } current
-            || current.Epoch != epoch || current.Generation <= generation || current.Ticket is null || current.MovedTo is not null)
+            || current.Epoch != epoch || current.Generation <= generation || current.Ticket is null || current.MovedTo is not null
+            || current.Refused == current.Generation)
         {
             return null;
         }
         return TicketSerializer.Default.Deserialize(current.Ticket);
     }
 
-    /// <summary>This request goes on as <paramref name="adopted"/>, unless its token expired by the time it was answered: refused, the session kept.</summary>
+    /// <summary>
+    /// This request goes on as <paramref name="adopted"/>, unless the session's own end has passed (ended), or its token expired
+    /// by the time it was answered (refused, the session kept).
+    /// </summary>
     private static void LeaveAdopted(CookieValidatePrincipalContext context, AuthenticationTicket adopted, DateTimeOffset answered)
     {
-        var (expires, _, _) = Times(adopted.Properties);
+        // As of now, past whatever reads it took to adopt it, and never earlier than when it was answered.
+        var now = Now(context.HttpContext);
+        answered = now > answered ? now : answered;
+        var (expires, _, ends) = Times(adopted.Properties);
+        if (answered >= ends)
+        {
+            context.HttpContext.Items[KeptThisRequest] = false;
+            context.RejectPrincipal();
+            return;
+        }
         if (expires != DateTimeOffset.MinValue && expires <= answered)
         {
             context.HttpContext.Items[KeptThisRequest] = Unrefreshed;
@@ -1022,7 +1121,7 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
         {
             return false;
         }
-        await _http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+        await _http.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme, new AuthenticationProperties { Items = { [SessionCookies.EndedHereItem] = "1" } });
         if (LeveeSignIn.UnrefreshedThisRequest(_http))
         {
             // Its end couldn't be put in the store: a sign-in started now would have nothing its callback could match.
@@ -1108,30 +1207,34 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 
 /// <summary>
 /// The session refreshes in flight on this replica, by the session and the generation they refresh: requests that refresh
-/// it at once share one call to the provider. Once answered it's the session store's: the next request reads the refresh
-/// published there.
+/// it at once share one, which claims, asks the provider and publishes to the session store on its own, for at most
+/// <see cref="Lifetime"/>. Once published it's the store's: the next request reads the refresh there.
 /// </summary>
 internal sealed class SessionRefreshes(TimeProvider time)
 {
+    /// <summary>
+    /// How long a shared refresh runs at most, whoever still waits for it, and how long its claim holds at a provider that may
+    /// not answer one refresh token twice alike. Its provider call ends within <see cref="WebSessions.ClaimFor"/>; the rest is
+    /// publishing an answer the provider gave, which a slow store mustn't lose to another replica taking the claim as abandoned.
+    /// </summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(1);
+
     private readonly ConcurrentDictionary<string, Lazy<Task<Refresh>>> _flights = new(StringComparer.Ordinal);
 
-    /// <summary>The provider's answer for <paramref name="flight"/> (null when it couldn't be asked), and when it was asked.</summary>
-    public Task<Refresh> RefreshAsync(string flight, Func<CancellationToken, Task<Provider.Refreshed>> ask, CancellationToken ct)
+    /// <summary>The refresh <paramref name="flight"/> names, run once however many requests ask; <paramref name="ct"/> stops only this request's wait.</summary>
+    public Task<Refresh> RefreshAsync(string flight, Func<CancellationToken, Task<Refresh>> refresh, CancellationToken ct)
     {
         Lazy<Task<Refresh>>? flying = null;
-        flying = _flights.GetOrAdd(flight, _ => new Lazy<Task<Refresh>>(() => FlyAsync(flight, ask, () => flying!)));
-        // Not the request's cancellation: the requests sharing it outlive whichever asked first. Each stops waiting on its own.
+        flying = _flights.GetOrAdd(flight, _ => new Lazy<Task<Refresh>>(() => FlyAsync(flight, refresh, () => flying!)));
         return flying.Value.WaitAsync(ct);
     }
 
-    private async Task<Refresh> FlyAsync(string flight, Func<CancellationToken, Task<Provider.Refreshed>> ask, Func<Lazy<Task<Refresh>>> self)
+    private async Task<Refresh> FlyAsync(string flight, Func<CancellationToken, Task<Refresh>> refresh, Func<Lazy<Task<Refresh>>> self)
     {
         try
         {
-            // Its token's lifetime counts from when it was asked for: the provider set it before answering, however late that arrived.
-            var at = time.GetUtcNow();
-            var answered = await ask(CancellationToken.None);
-            return new(answered.Answer, at, answered.Uncertain, answered.Claimed);
+            using var bounded = new CancellationTokenSource(Lifetime, time);
+            return await refresh(bounded.Token);
         }
         finally
         {
@@ -1144,10 +1247,11 @@ internal sealed class SessionRefreshes(TimeProvider time)
         answer.TryGetProperty("refresh_token", out var next) && next.ValueKind == JsonValueKind.String ? next.GetString()! : asked;
 
     /// <summary>
-    /// A refresh's answer, null when the provider couldn't be asked; when it was asked; whether it may have been redeemed
-    /// unanswered; and whether this replica held the refresh at all (another's claim in the store may have).
+    /// A shared refresh's outcome: whether this replica held it at all (another's claim in the store may have); the provider's
+    /// answer, null when it couldn't be asked; the session it renewed, where the answer renews one; and its publication over
+    /// the generation it refreshed.
     /// </summary>
-    internal readonly record struct Refresh(JsonElement? Answer, DateTimeOffset At, bool Uncertain, bool Claimed);
+    internal sealed record Refresh(bool Claimed, JsonElement? Answer, AuthenticationTicket? Renewed, WebSessions.Updated? Published);
 }
 
 /// <summary>The provider's token and revocation endpoints, as its discovery document names them, reached with the web's client.</summary>
@@ -1155,7 +1259,7 @@ internal sealed class SessionRefreshes(TimeProvider time)
 internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log, bool development)
 {
     /// <summary>A refresh's answer (an error included), null when it couldn't be asked; and whether it may have been redeemed unanswered.</summary>
-    public readonly record struct Refreshed(JsonElement? Answer, bool Uncertain, bool Claimed = true);
+    public readonly record struct Refreshed(JsonElement? Answer, bool Uncertain);
 
     /// <summary>
     /// The provider's answer to a refresh; naming the <paramref name="session"/> it's for where the provider (Levee.Identity)

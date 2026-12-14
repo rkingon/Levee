@@ -414,6 +414,13 @@ public static class LeveeErrors
     public const string GuestUnavailable = "guest.unavailable";
 
     /// <summary>
+    /// The request that would start a guest carries no key of its form's (<c>&lt;GuestKey /&gt;</c>, or an <c>HxForm</c>'s), or no
+    /// antiforgery cookie to tie it to its browser: nothing was made, since a resubmission couldn't be told from a second visitor.
+    /// </summary>
+    [LeveeCode(ErrorKind.Validation, Web = true)]
+    public const string GuestKeyMissing = "guest.key_missing";
+
+    /// <summary>
     /// The session's token expired and the provider couldn't refresh it just now (out of reach, failing, or a guest's merge
     /// undecided): the session is kept until its own end, and the next request asks again.
     /// </summary>

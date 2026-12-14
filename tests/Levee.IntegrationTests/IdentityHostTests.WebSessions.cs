@@ -55,10 +55,31 @@ public sealed partial class IdentityHostTests
         }
     }
 
-    /// <summary>The browser's guest started by the funnel's first write.</summary>
+    /// <summary>
+    /// The browser's guest started by the funnel's first write, its form's key carried; a browser holding a session that isn't
+    /// live (signed out, ended) is answered once with a reservation, and the form sent again starts the guest in it.
+    /// </summary>
     private async Task<string> StartedAsync(WebApplication host, HttpClient browser)
     {
-        using var started = await browser.PostAsync("https://web.test/start", null, Ct);
+        // The page that renders the form: its antiforgery cookie, which the form's key is tied to.
+        using (await browser.GetAsync("https://web.test/form", Ct))
+        {
+        }
+        var key = Guid.CreateVersion7().ToString();
+        async Task<HttpResponseMessage> StartAsync()
+        {
+            // As htmx, so a refusal's body names its code.
+            using var request = new HttpRequestMessage(HttpMethod.Post, "https://web.test/start") { Headers = { { "Idempotency-Key", key }, { "HX-Request", "true" } } };
+            return await browser.SendAsync(request, Ct);
+        }
+        var started = await StartAsync();
+        if (started.StatusCode == HttpStatusCode.ServiceUnavailable && started.Headers.TryGetValues("Set-Cookie", out var reserved)
+            && reserved.Any(c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)))
+        {
+            started.Dispose();
+            started = await StartAsync();
+        }
+        using var _started = started;
         var body = await started.Content.ReadAsStringAsync(Ct);
         Assert.True(started.StatusCode == HttpStatusCode.OK, $"{started.StatusCode}: {body}");
         return await SubjectAsync(host, body[(body.IndexOf(':', StringComparison.Ordinal) + 1)..]);
@@ -148,6 +169,23 @@ public sealed partial class IdentityHostTests
         Deliver(sites, held);
         Assert.Equal("Guest", await browser.GetStringAsync("https://web.test/caller", Ct));
         Assert.Equal(second, await SubjectAsync(host, await AccessAsync(browser)));
+    }
+
+    [Fact]
+    public async Task A_person_signs_in_through_the_provider_from_a_browser_whose_sessions_record_was_swept()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
+        await using var _web = web;
+        using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        _ = await StartedAsync(host, browser);
+        // Swept, as a session a day past its end is: the browser's credential names nothing.
+        await OwnerScalarAsync(db, "with swept as (delete from identity.levee_web_sessions where client_id = 'funnel' returning 1) select count(*) from swept");
+
+        using var signedIn = await WebCodeSignInAsync(browser, Address());
+
+        Assert.Equal(("https://web.test/caller", "Person"), (signedIn.RequestMessage!.RequestUri!.ToString(), await signedIn.Content.ReadAsStringAsync(Ct)));
     }
 
     [Fact]
@@ -265,8 +303,8 @@ public sealed partial class IdentityHostTests
         Assert.All(subjects, s => Assert.Equal(guest, s));
         Assert.All(at, a => Assert.Contains(a.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.Session.", StringComparison.Ordinal)));
         Assert.All(at, a => Assert.Contains(a.Headers.GetValues("Set-Cookie"), c => c.StartsWith(".Levee.SignIn.", StringComparison.Ordinal) && c.Contains("expires=Thu, 01 Jan 1970", StringComparison.OrdinalIgnoreCase)));
-        // The session the earlier cookie was made from, and the one it moved into.
-        Assert.Equal(2L, await OwnerScalarAsync(db, "select count(*) from identity.levee_web_sessions where client_id = 'funnel'"));
+        // The session the earlier cookie was made from, the form key its guest was made under, and the one it moved into.
+        Assert.Equal(3L, await OwnerScalarAsync(db, "select count(*) from identity.levee_web_sessions where client_id = 'funnel'"));
 
         // The browser that moved goes on as the stored session, signs it out and starts another guest; the earlier cookie,
         // replayed from anywhere since, is that session's no more.
@@ -298,6 +336,39 @@ public sealed partial class IdentityHostTests
         }
         using var response = await http.PostAsync(path, new FormUrlEncodedContent(form), Ct);
         return (response.StatusCode, await response.Content.ReadFromJsonAsync<JsonElement>(Ct));
+    }
+
+    /// <summary>
+    /// A replica just started knows no web's secret yet, so each read checks it beside the session it read: many at once, over
+    /// a few connections taken in turn by each other, each answered whole with its own session.
+    /// </summary>
+    [Fact]
+    public async Task A_new_replicas_first_session_reads_at_once_over_a_small_pool_are_each_answered_whole()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, settings: IdentityCeiling(3));
+        using var http = Client(host);
+        var key = Microsoft.IdentityModel.Tokens.Base64UrlEncoder.Encode(System.Security.Cryptography.SHA256.HashData("browser"u8));
+        var expires = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var made = await StoreAsync(http, "connect/web/session/write", "web", "web-secret",
+            ("key", key), ("expected", ""), ("version", "version-one-xxxxxxx"), ("state", Convert.ToBase64String("sealed"u8)), ("expires", expires));
+        Assert.True(made.Body.GetProperty("written").GetBoolean());
+
+        for (var replicas = 0; replicas < 4; replicas++)
+        {
+            await using var replica = await HostAsync(db, settings: IdentityCeiling(3));
+            var reads = await Task.WhenAll(Enumerable.Range(0, 16).Select(async _ =>
+            {
+                using var client = Client(replica);
+                using var response = await client.PostAsync("connect/web/session", new FormUrlEncodedContent(new Dictionary<string, string>
+                {
+                    ["client_id"] = "web", ["client_secret"] = "web-secret", ["key"] = key,
+                }), Ct);
+                return (response.StatusCode, Body: await response.Content.ReadAsStringAsync(Ct));
+            }));
+
+            Assert.All(reads, r => Assert.True(r.StatusCode == HttpStatusCode.OK && r.Body.Contains("version-one-xxxxxxx", StringComparison.Ordinal), $"{r.StatusCode}: {r.Body}"));
+        }
     }
 
     [Fact]

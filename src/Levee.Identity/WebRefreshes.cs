@@ -76,23 +76,28 @@ internal static class WebRefreshes
                 read.Parameters.Add(new() { Value = client });
                 read.Parameters.Add(new() { Value = presented });
                 read.Parameters.Add(new() { Value = key });
+                (bool Found, byte[]? Answered, DateTimeOffset Issued, DateTimeOffset? Expires) recorded = default;
+                // Read and disposed once, before the turn lets its connection go: Npgsql hands a pooled connection's reader to the
+                // next command that takes it, so a reader disposed again after that would consume another request's.
                 await using (var reader = await read.ExecuteReaderAsync(ct))
                 {
                     if (await reader.ReadAsync(ct))
                     {
-                        var answered = reader.IsDBNull(0) ? null : reader.GetFieldValue<byte[]>(0);
-                        var (issued, expires) = (reader.GetFieldValue<DateTimeOffset>(1), reader.IsDBNull(2) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(2));
-                        await reader.DisposeAsync();
-                        await held.DisposeAsync();
-                        if (answered is null)
-                        {
-                            context.Reject(Moved, "The session has refreshed past this refresh token; read it again.");
-                            return;
-                        }
-                        context.Transaction.SetProperty(Recorded, new RecordedAnswer(Open(services, answered), issued, expires));
-                        context.Reject(Errors.InvalidGrant, "Answered as before.");
+                        recorded = (true, reader.IsDBNull(0) ? null : reader.GetFieldValue<byte[]>(0), reader.GetFieldValue<DateTimeOffset>(1),
+                            reader.IsDBNull(2) ? null : reader.GetFieldValue<DateTimeOffset>(2));
+                    }
+                }
+                if (recorded.Found)
+                {
+                    await held.DisposeAsync();
+                    if (recorded.Answered is null)
+                    {
+                        context.Reject(Moved, "The session has refreshed past this refresh token; read it again.");
                         return;
                     }
+                    context.Transaction.SetProperty(Recorded, new RecordedAnswer(Open(services, recorded.Answered), recorded.Issued, recorded.Expires));
+                    context.Reject(Errors.InvalidGrant, "Answered as before.");
+                    return;
                 }
                 context.Transaction.SetProperty(Turn, new Session(transaction, client, key, presented));
                 context.Transaction.GetHttpRequest()!.HttpContext.Response.RegisterForDisposeAsync(held);

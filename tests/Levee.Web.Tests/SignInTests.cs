@@ -44,6 +44,7 @@ public sealed partial class SignInTests : IAsyncDisposable
     private MemorySessions? _sessions;
     private string _pathBase = "";
     private int _ran;
+    private readonly System.Collections.Concurrent.ConcurrentBag<string> _notes = [];
 
     public async ValueTask DisposeAsync()
     {
@@ -70,9 +71,10 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false, string? signInPath = null,
-        string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false)
+        string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false,
+        Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn")
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = "Levee.Web.Tests.SignIn" });
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = environment, ApplicationName = application });
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -82,6 +84,9 @@ public sealed partial class SignInTests : IAsyncDisposable
         });
         builder.Services.AddSingleton<TimeProvider>(_time);
         builder.Services.AddSingleton<IWebSessionStore>(_sessions = new MemorySessions(_time));
+        // The antiforgery cookie a guest start's key is tied to; not checked here, as a web's own UseAntiforgery would.
+        builder.Services.AddAntiforgery();
+        services?.Invoke(builder.Services);
         builder.Services.AddAuthentication().AddLeveeSignIn(builder.Configuration, o =>
         {
             o.Recheck = recheck ?? TimeSpan.FromMinutes(5);
@@ -149,6 +154,8 @@ public sealed partial class SignInTests : IAsyncDisposable
                 return LeveeResults.Failure(started.Error!);
             }
             var token = http.User.Identity?.IsAuthenticated == true ? await http.GetTokenAsync("access_token") : null;
+            // The funnel's first write, as its caller.
+            _notes.Add(http.User.FindFirstValue("sub") ?? "");
             return Results.Text($"{started.Value}:{token}");
         });
         // The app's own decision after its own check: this caller isn't one it signs in.
@@ -205,13 +212,33 @@ public sealed partial class SignInTests : IAsyncDisposable
         return string.Join("; ", SetCookieHeaderValue.ParseList([.. http.Response.Headers.SetCookie.OfType<string>()]).Select(c => $"{c.Name}={c.Value}"));
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null)
+    /// <summary>
+    /// A request with <paramref name="cookie"/>; a guest start (<c>POST /start</c>) carries its form's key, <paramref name="guestKey"/>,
+    /// else a fresh one as a newly rendered form's, or none at all with <c>""</c>, and the browser's antiforgery cookie
+    /// (<paramref name="browser"/>, none with null).
+    /// </summary>
+    private async Task<HttpResponseMessage> SendAsync(string path, string? cookie, bool htmx = false, HttpMethod? method = null, string? guestKey = null,
+        string? browser = "the-browsers")
     {
         using var client = _web!.GetTestClient();
         using var request = new HttpRequestMessage(method ?? HttpMethod.Get, "https://web.test" + path);
         if (cookie is not null)
         {
             request.Headers.Add("Cookie", cookie);
+        }
+        if (path.StartsWith("/start", StringComparison.Ordinal))
+        {
+            if ((guestKey ?? Guid.CreateVersion7().ToString()) is { Length: > 0 } key)
+            {
+                request.Headers.Add("Idempotency-Key", key);
+            }
+            // The browser's antiforgery cookie, as the page that rendered the form set it, unless the request names its own.
+            var antiforgery = _web!.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Antiforgery.AntiforgeryOptions>>().Value.Cookie.Name!;
+            if (cookie?.Contains(antiforgery + "=", StringComparison.Ordinal) != true && browser is not null)
+            {
+                request.Headers.Remove("Cookie");
+                request.Headers.Add("Cookie", cookie is null ? $"{antiforgery}={browser}" : $"{cookie}; {antiforgery}={browser}");
+            }
         }
         if (htmx)
         {

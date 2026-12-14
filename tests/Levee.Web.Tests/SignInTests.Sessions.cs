@@ -66,6 +66,32 @@ public sealed partial class SignInTests
     }
 
     [Fact]
+    public async Task A_refresh_another_replica_publishes_after_the_sessions_end_ends_the_session_this_one_waited_on()
+    {
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(16));
+        var now = _time.GetUtcNow();
+        await ChangeAsync(cookie, s => s with { Refreshing = new("another-replica", now + TimeSpan.FromMinutes(1)) });
+
+        var waiting = SendAsync("/anyone", cookie, htmx: true);
+        await Task.Yield();
+        // Past the session's own end, the other replica publishes the refresh it was answered.
+        _time.Advance(TimeSpan.FromDays(14));
+        await ChangeAsync(cookie, s =>
+        {
+            var ticket = TicketSerializer.Default.Deserialize(s.Ticket!)!;
+            ticket.Properties.UpdateTokenValue("access_token", "published-access");
+            ticket.Properties.UpdateTokenValue("expires_at", _time.GetUtcNow().AddMinutes(15).ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            return s with { Ticket = TicketSerializer.Default.Serialize(ticket), Generation = s.Generation + 1, Refreshing = null };
+        });
+        using var answer = await WhileTimePassesAsync(waiting);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, answer.StatusCode);
+        Assert.Equal(0, _ran);
+    }
+
+    [Fact]
     public async Task A_refresh_another_replica_publishes_while_this_one_waits_is_what_this_request_goes_on_with()
     {
         await WebAsync();
@@ -81,42 +107,15 @@ public sealed partial class SignInTests
             var ticket = Microsoft.AspNetCore.Authentication.TicketSerializer.Default.Deserialize(s.Ticket!)!;
             ticket.Properties.UpdateTokenValue("access_token", "published-access");
             ticket.Properties.UpdateTokenValue("expires_at", now.AddMinutes(15).ToString("o", System.Globalization.CultureInfo.InvariantCulture));
+            // Refreshed as of now, as a publication is: a request that reads it only after it landed has nothing to refresh.
+            ticket.Properties.Items["levee.refreshed"] = now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            ticket.Properties.Items["levee.refreshed.exact"] = now.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
             return s with { Ticket = Microsoft.AspNetCore.Authentication.TicketSerializer.Default.Serialize(ticket), Generation = s.Generation + 1, Refreshing = null };
         });
         using var answer = await WhileTimePassesAsync(waiting);
 
         Assert.Equal("published-access", await answer.Content.ReadAsStringAsync(Ct));
         Assert.Empty(_asked);
-    }
-
-    [Fact]
-    public async Task A_sign_in_from_a_session_moved_on_is_the_browsers_only_where_its_successor_never_arrived()
-    {
-        _provider = form => Task.FromResult(form.Contains("revoke", StringComparison.Ordinal) ? new HttpResponseMessage(HttpStatusCode.OK) : GuestAnswer());
-        await WebAsync();
-        var before = await SessionAsync(TimeSpan.FromMinutes(15));
-        // Begun after it, as a sign-in from it is.
-        _time.Advance(TimeSpan.FromSeconds(1));
-        var successor = await SessionAsync(TimeSpan.FromMinutes(15), "successor-refresh", ("levee_caller", "person"));
-        var to = await IdAsync(successor);
-        // A sign-in moved this session on; a request sent before its answer arrived, or after it was lost, starts a guest.
-        await ChangeAsync(before, s => s with { MovedTo = to, Ticket = null });
-
-        using var started = await SendAsync("/start", before, method: HttpMethod.Post);
-        var guest = Kept(started);
-        using var again = await SendAsync("/start", before, method: HttpMethod.Post);
-        using var alone = await SendAsync("/caller", guest);
-        using var beside = await SendAsync("/caller", guest + "; " + successor);
-        using var after = await SendAsync("/caller", successor);
-
-        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
-        // One sign-in from the stale credential: the second is refused.
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, again.StatusCode);
-        // The browser that never had the successor goes on as the guest; one that has it goes on as the successor, which the
-        // stale request's guest, begun before it, never outranks.
-        Assert.Equal("Guest", await alone.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("Person", await beside.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("Person", await after.Content.ReadAsStringAsync(Ct));
     }
 
     private async Task<string> IdAsync(string cookie)
