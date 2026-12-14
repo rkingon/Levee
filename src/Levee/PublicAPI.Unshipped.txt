@@ -23,3 +23,5 @@ Levee.LeveeModuleOptions
 static Levee.LeveeServiceCollectionExtensions.AddLeveeComposition(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, Levee.OperationCatalog! catalog, System.Action<Levee.LeveeOptions!>? configure, Microsoft.Extensions.Configuration.IConfiguration? configuration, System.Collections.Generic.IReadOnlyList<Levee.LeveeModule!>! modules) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 Levee.LeveeModuleHostAttribute
 Levee.LeveeModuleHostAttribute.LeveeModuleHostAttribute(string! module) -> void
+*REMOVED*Levee.MembershipRoles.Invitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!
+*REMOVED*Levee.MembershipRoles.ParentInvitations<TOperation>(System.Func<Levee.InvitationDelivery!, TOperation>! send) -> Levee.MembershipRoles!

@@ -86,7 +86,7 @@ public static partial class LeveeSchema
         // transaction's parent (idempotency keys, generations); the once markers before what a job's end reads of them. The leads'
         // lock before all of it: a write of the leads in the same transaction takes it after this DDL locks the tables another
         // schema's write of its leads, holding the lock, would scan.
-        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + CredentialLeadsTable(schema) + "\n" + RegisteredClients(schema) + "\n" + Joins(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ModuleRegistry(schema);
+        return TakeCredentialLeadsLock + "\n" + Membership(schema) + "\n" + Parents(schema) + "\n" + Idempotency(schema) + "\n" + Audit(schema) + "\n" + EventReplay(schema) + "\n" + ReadGenerations(schema) + "\n" + BilledSends(schema) + "\n" + Once(schema) + "\n" + OAuthGrants(schema) + "\n" + JobEnds(schema) + "\n" + Inbound(schema) + "\n" + ApiKeys(schema) + "\n" + CredentialLeadsTable(schema) + "\n" + RegisteredClients(schema) + "\n" + Founding(schema) + "\n" + ParentMembership(schema) + "\n" + Quotas(schema) + "\n" + VendorKeys(schema) + "\n" + Staff(schema) + "\n" + AggregateFunctions(schema) + "\n" + ExactKeys(schema) + "\n" + ModuleRegistry(schema);
     }
 
     /// <summary>

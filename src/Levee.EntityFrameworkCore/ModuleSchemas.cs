@@ -25,6 +25,12 @@ internal abstract class ModuleSchema
     public virtual IReadOnlyList<ModuleFunction> Functions(string schema) => [];
 
     /// <summary>
+    /// The SQL states its functions raise of their own (<c>LV0xx</c>), each answered as the error it is wherever a composed module's
+    /// function raises it: Levee's states are its own alone, and none is two owners'.
+    /// </summary>
+    public virtual IReadOnlyDictionary<string, Error> States { get; } = new Dictionary<string, Error>();
+
+    /// <summary>
     /// <paramref name="isolation"/> (<see cref="LeveeSchema.PartitionIsolation"/>, <see cref="LeveeSchema.Isolation"/>, …) on the
     /// module's <paramref name="table"/>, made again each install: Levee's own policies on it are dropped first, since a
     /// policy can't be made where it is, and the same transaction makes them again.

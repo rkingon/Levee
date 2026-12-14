@@ -73,11 +73,15 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
     IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
     IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, LeveeOptions? options = null, CeilingChecked? ceilings = null,
-    IEnumerable<IModuleCheck>? modules = null) : IUnitOfWorkFactory
+    IEnumerable<IModuleCheck>? modules = null, ComposedModules? composed = null, IInvitationAcceptance? invited = null) : IUnitOfWorkFactory
     where TContext : DbContext
 {
     // Outside a host nothing validates on start: the first operation does.
     private readonly OneContext _one = one.Value;
+
+    // A composed module's own SQL states, each answered as it declares: asked after every class core answers, so none takes one over.
+    private readonly Lazy<IReadOnlyDictionary<string, Error>> _moduleStates = new(() => (composed?.All ?? []).OfType<ISchemaModule>()
+        .SelectMany(m => m.Schema.States).ToDictionary(s => s.Key, s => s.Value, StringComparer.Ordinal));
 
     private readonly IReadOnlyList<string> _grantProviders = [.. (grants ?? []).Select(g => g.Provider).Distinct(StringComparer.Ordinal)];
 
@@ -494,17 +498,16 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
         {
             return (pinned, Joined.AlreadyMember);
         }
-        var made = parent is not null
-            ? await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_parent_invitation_accept({{0}}, {{1}}, {{2}}, {{3}})",
-                parent, join.Addresses, join.Roles, join.Top)).SingleAsync(ct)
-            : join.Kind == Join.Found
-            ? await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct)
-            : await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
-                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_invitation_accept({{0}}, {{1}}, {{2}})",
-                join.Addresses, join.Roles, join.Top)).SingleAsync(ct);
-        return (made.Role, made.Joined ? Joined.Joined : Joined.AlreadyMember);
+        if (join.Kind == Join.Found && parent is null)
+        {
+            var founded = await db.Database.SqlQuery<JoinRow>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select o_role as \"Role\", o_joined as \"Joined\" from {Schema}.levee_membership_found({{0}})", join.Top)).SingleAsync(ct);
+            return (founded.Role, founded.Joined ? Joined.Joined : Joined.AlreadyMember);
+        }
+        var (role, joined) = invited is not null ? await invited.AcceptAsync(db, join, parent, ct)
+            : throw new InvalidOperationException(InvitationChecks.Uncomposed.Format(AmbientOperation.Current?.Descriptor.Name ?? "An operation",
+                "joins its caller by an invitation (Joins = Join.Invited)"));
+        return (role, joined ? Joined.Joined : Joined.AlreadyMember);
     }
 
     private sealed class JoinRow
@@ -689,7 +692,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                             + "that role from its last holder (revoking them, or granting them a lesser one), or grants a lesser one where no one "
                             + "holds it yet. Fix: grant someone the top role first, in this write or before it."),
                         LeveeSchema.TakenState => Error.Conflict(LeveeErrors.Taken, "The partition has its members already, or was written in."),
-                        LeveeSchema.UninvitedState => Error.Forbidden(LeveeErrors.Uninvited, "No pending invitation here names one of the caller's verified addresses."),
                         PostgresErrorCodes.InsufficientPrivilege when pg.MessageText.Contains("row-level security", StringComparison.Ordinal) =>
                             Error.Forbidden(LeveeErrors.ScopeViolation, "It tried to write outside its scope."),
                         // Any other integrity rule, or a trigger's refusal, at a statement or at COMMIT (deferred): not transient.
@@ -706,6 +708,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                         // administrator), at a statement or at COMMIT: nothing of the request was wrong, so a repeat may help.
                         _ when pg.SqlState.StartsWith("57", StringComparison.Ordinal) =>
                             Error.Unavailable(LeveeErrors.StoreUnavailable, "The database stopped it; try again."),
+                        _ when _moduleStates.Value.TryGetValue(pg.SqlState, out var declared) => declared,
                         _ => null,
                     };
                 case NotAMemberException:

@@ -76,6 +76,15 @@ How one drain reads the audit and its share of what's observed.
 | `ObservedCapacity` | `int` | `10_000` | How many observed events wait for this drain in each process before the newest are dropped and counted. |
 | `Filter` | `DrainFilter` | `new()` | What this drain takes: everything, unless narrowed. |
 
+## Levee.Invitations
+
+### InvitationOptions
+
+How Levee's invitations are delivered, configured where the app composes its operations (`AddLeveeOperations(configuration, o => o.Invitations(i => i.Deliver(...)))`). Without a delivery, an invitee finds theirs once signed in (`MineAsync`).
+
+| Setting | Type | Default | What it does |
+|---|---|---|---|
+
 ## Levee.Identity
 
 ### LeveeIdentityOptions

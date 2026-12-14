@@ -41,12 +41,14 @@ public sealed partial class Dispatcher
         {
             return held;
         }
-        // Nothing keeps a parent with a job, and a parent's write changes its memberships alone: Levee's own delivery aside.
+        // Nothing keeps a parent with a job, and a parent's write changes its memberships alone: a module's declared platform job
+        // aside, sent by the very principal it was declared with.
         if (descriptor.Level == ScopeLevel.Parent)
         {
             throw new InvalidOperationException(MembershipChecks.ParentLevelJob.Format(descriptor.Name));
         }
-        if (enqueuing is { Scope.Parent: not null } && !(ReferenceEquals(principal, InvitationSender.Principal) && options.Roles.Delivers(descriptor.InputType)))
+        if (enqueuing is { Scope.Parent: not null }
+            && !options.ParentWriteJobs.Any(j => ReferenceEquals(principal, j.Sender) && j.Operation == descriptor.InputType))
         {
             throw new InvalidOperationException(MembershipChecks.AtParentWrite.Format(enqueuing.Descriptor.Name, $"enqueues {descriptor.Name}",
                 "enqueue it from a partition's write, or from the caller once this write has committed"));
@@ -181,9 +183,17 @@ public sealed partial class Dispatcher
         {
             throw new InvalidOperationException(MembershipChecks.Undeclared.Format(descriptor.Name, principal.GetType().Name));
         }
+        // Refused before the provider is asked for addresses nothing would match them against.
+        if (descriptor.Joins == Join.Invited && services.GetService<ComposedModules>()?.All.Any(m => m.Name == InvitationsModuleName) != true)
+        {
+            throw new InvalidOperationException(InvitationChecks.Uncomposed.Format(descriptor.Name, "joins its caller by an invitation (Joins = Join.Invited)"));
+        }
         return new JoinRequest(descriptor.Joins, [.. options.Roles.Names],
             descriptor.Joins == Join.Invited ? await VerifiedAddresses.OfAsync(services, principal, descriptor.Name, ct) : []);
     }
+
+    /// <summary>Levee.Invitations' module, by the name its package declares.</summary>
+    internal const string InvitationsModuleName = "invitations";
 
     /// <summary>
     /// For a member in a partition or at a parent's level, whether the roles its unit of work pinned grant the operation's

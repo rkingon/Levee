@@ -128,7 +128,8 @@ Adapters', behind a port, which holds a raw `HttpClient` no more than a Host's c
 ## A module of Levee's own
 
 Levee's own features come as modules too: a package of Levee's (its schema, its services, its options) composed into the
-app by the same one reference, so an app gets a feature's tables and services only where it composes it. A module of
+app by the same one reference, so an app gets a feature's tables and services only where it composes it. Invitations by
+address are one, `Levee.Invitations` ([An invitation by address](security.md#an-invitation-by-address)). A module of
 Levee's own ships in lockstep with Levee, at the version every Levee package shares.
 
 Its package is referenced where an app's own module with tables is, from the Adapter project that declares the app's

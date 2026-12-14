@@ -1,0 +1,39 @@
+using Levee.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+
+[assembly: Levee.LeveeModule(typeof(Levee.Invitations.InvitationsModule), Levee.Dispatcher.InvitationsModuleName, 1)]
+
+namespace Levee.Invitations;
+
+/// <summary>
+/// Invitations by address, a module of Levee's own: <see cref="IInvitations"/> on its tables, an invitation's acceptance by the
+/// invitee's joining write (<c>Joins = Join.Invited</c>, decided by Levee's core), what's pending to a person beside their
+/// memberships, and each invitation's delivery through the app's own operation, enqueued as the platform.
+/// </summary>
+public sealed class InvitationsModule : LeveeModule, ISchemaModule
+{
+    ModuleSchema ISchemaModule.Schema => new InvitationsSchema();
+
+    internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
+    {
+        var invitations = options.Module<InvitationOptions>();
+        services.AddSingleton(invitations);
+        // In place of core's refusal, whichever of the two is registered first.
+        services.Replace(ServiceDescriptor.Scoped<IInvitations, PostgresInvitations>());
+        services.TryAddSingleton<IInvitationAcceptance, PostgresInvitationAcceptance>();
+        services.TryAddSingleton<IInvitationStanding, PostgresInvitationStanding>();
+        services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InvitationDeliveryCheck>());
+        // Its email carries the invitation, a secret for one person: captured under dev, shown only to the /codes lookup.
+        foreach (var delivery in new[] { invitations.Delivery, invitations.ParentDelivery }.OfType<InvitationDeliverer>())
+        {
+            services.AddSingleton(new CodeBearingOperation(delivery.Operation));
+        }
+        // A parent's invitation is enqueued from the write at its level that invites, as the platform's sender alone.
+        if (invitations.ParentDelivery is { } parents)
+        {
+            options.ParentWriteJobs.Add(new ParentWriteJob(InvitationSender.Principal, parents.Operation));
+        }
+    }
+}

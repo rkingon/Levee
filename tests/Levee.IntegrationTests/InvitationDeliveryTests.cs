@@ -4,6 +4,7 @@ using Levee.Oxbow;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 using Oxbow;
 using Sample.Adapters;
@@ -20,6 +21,8 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private sealed record Database(string Owner, string App, string Jobs);
+
+    private static Logs Logged { get; } = new();
 
     /// <summary>The fixture's database, its Oxbow tables and all; a workspace of its own, owned by ada.</summary>
     private async Task<(Database Db, string Workspace)> DatabaseAsync()
@@ -49,16 +52,23 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
                 : request.Principal is Person || (request.Operation.Access == "org.platform" && request.Principal is OrgStaff) ? null : Error.Forbidden("access.denied", "No."));
     }
 
-    private static IHost Build(Database db, bool jobs = true, bool sender = true)
+    private static IHost Build(Database db, bool jobs = true, bool sender = true, bool partitions = true)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Configuration["Sample:BannedWords"] = "none";
+        builder.Logging.AddProvider(Logged);
         builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.App));
         builder.Services.AddLeveeOperations(builder.Configuration, o => o.Membership(m => m
-            .Role("owner", "member.read", "member.write", "member.admin")
-            .Role("reader", "member.read")
-            .Invitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy))
-            .ParentInvitations(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy))));
+                .Role("owner", "member.read", "member.write", "member.admin", "org.admin")
+                .Role("reader", "member.read"))
+            .Invitations(i =>
+            {
+                if (partitions)
+                {
+                    i.Deliver(invite => new SendInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+                }
+                i.DeliverToParents(invite => new SendOrgInvitation(invite.Id, invite.Address, invite.Partition, invite.Role, invite.InvitedBy));
+            }));
         builder.Services.AddDbContext<SampleDbContext>((sp, o) => o.UseNpgsql(sp.GetRequiredService<NpgsqlDataSource>()));
         builder.Services.AddLeveePostgres<SampleDbContext>();
         if (jobs)
@@ -121,7 +131,7 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
 
         var invited = await dispatcher.SendAsync(new PlatformInvite(organization, address, "owner"), new OrgStaff("sam"), Ct);
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!SendInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        while (!SendOrgInvitationHandler.Sent.Any(s => s.Sent.To == address))
         {
             Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
             await Task.Delay(100, Ct);
@@ -129,8 +139,8 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         await host.StopAsync(Ct);
 
         Assert.True(invited.IsSuccess, invited.Error?.Message);
-        var sent = Assert.Single(SendInvitationHandler.Sent, s => s.Sent.To == address);
-        Assert.Equal(new SendInvitation(invited.Value, address, organization, "owner", "sam"), sent.Sent);
+        var sent = Assert.Single(SendOrgInvitationHandler.Sent, s => s.Sent.To == address);
+        Assert.Equal(new SendOrgInvitation(invited.Value, address, organization, "owner", "sam"), sent.Sent);
         Assert.Equal((InvitationSender.Subject, SubjectKind.System), (sent.By, sent.Kind));
     }
 
@@ -184,5 +194,89 @@ public sealed class InvitationDeliveryTests(PostgresFixture postgres) : IClassFi
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
 
         Assert.Contains("declares SendInvitation to deliver each invitation, and no jobs are registered", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_parents_delivery_alone_declared_with_no_jobs_is_told_to_take_that_one_out()
+    {
+        var (db, _) = await DatabaseAsync();
+        using var host = Build(db, jobs: false, partitions: false);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => host.StartAsync(Ct));
+
+        Assert.Contains("declares SendOrgInvitation to deliver each invitation, and no jobs are registered", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("or take DeliverToParents(...) out", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("SendInvitation to deliver", refused.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A member's write at an organization's level enqueues the platform's job its module declared for it (the organization's
+    /// delivery, as the invitations' own sender) and no other: neither that job as a sender merely equal to theirs, nor a
+    /// partition's delivery, which no invitation at that level is sent through.
+    /// </summary>
+    [Fact]
+    public async Task A_write_at_an_organizations_level_enqueues_its_declared_delivery_as_its_declared_sender_alone()
+    {
+        var (db, _) = await DatabaseAsync();
+        var organization = $"org-{Guid.NewGuid():N}";
+        await using (var connection = new NpgsqlConnection(db.Owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await LeveeOwner.GrantParentMembershipAsync(transaction, organization, "ada", "owner", Ct);
+            await transaction.CommitAsync(Ct);
+        }
+        using var host = Build(db);
+        await host.StartAsync(Ct);
+        var dispatcher = host.Services.GetRequiredService<Dispatcher>();
+        var address = $"{Guid.NewGuid():N}@example.test";
+
+        var invited = await dispatcher.SendAsync(new InviteToOrg(organization, address, "reader"), new Person("ada"), Ct);
+        var forged = await dispatcher.SendAsync(new HandSendAtOrg(organization, Forged: true), new Person("ada"), Ct);
+        var partitions = await dispatcher.SendAsync(new HandSendAtOrg(organization, Forged: false), new Person("ada"), Ct);
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (!SendOrgInvitationHandler.Sent.Any(s => s.Sent.To == address))
+        {
+            Assert.True(DateTime.UtcNow < deadline, "Waited 30s for the delivery.");
+            await Task.Delay(100, Ct);
+        }
+        await host.StopAsync(Ct);
+
+        Assert.True(invited.IsSuccess, invited.Error?.Message);
+        var sent = Assert.Single(SendOrgInvitationHandler.Sent, s => s.Sent.To == address);
+        Assert.Equal((organization, "ada", InvitationSender.Subject), (sent.Sent.Organization, sent.Sent.InvitedBy, sent.By));
+        Assert.Equal((LeveeErrors.Internal, LeveeErrors.Internal), (forged.Error?.Code, partitions.Error?.Code));
+        Assert.Equal(2, Logged.Entries.Count(e => e.Exception is InvalidOperationException { Message: var m }
+            && m.StartsWith("org_probe.org_hand_send writes at its parent's level", StringComparison.Ordinal) && m.Contains("enqueues joining.send", StringComparison.Ordinal)));
+        Assert.Equal(0L, await CountAsync(db, "select count(*) from oxbow_job j where j::text like '%forged@example.test%' or j::text like '%partition@example.test%'"));
+    }
+
+    /// <summary>Core's sweep, run as the platform, removes the invitations long ended through the module's own sweep, and keeps the rest.</summary>
+    [Fact]
+    public async Task Cores_sweep_removes_invitations_long_ended_through_the_modules()
+    {
+        var (db, acme) = await DatabaseAsync();
+        var (old, recent) = ($"{Guid.NewGuid():N}@example.test", $"{Guid.NewGuid():N}@example.test");
+        await using (var owner = new NpgsqlConnection(db.Owner))
+        {
+            await owner.OpenAsync(Ct);
+            await using var insert = new NpgsqlCommand($"""
+                insert into levee_invitation (id, partition, address, canonical, role, invited_by, expires_at, state, ended_at, ended_by) values
+                  (gen_random_uuid(), '{acme}', '{old}', '{old}', 'reader', 'ada', now() - interval '50 days', 'revoked', now() - interval '40 days', 'ada'),
+                  (gen_random_uuid(), '{acme}', '{recent}', '{recent}', 'reader', 'ada', now() + interval '1 day', 'revoked', now(), 'ada')
+                """, owner);
+            await insert.ExecuteNonQueryAsync(Ct);
+        }
+
+        await using (var app = new NpgsqlConnection(db.App))
+        {
+            await app.OpenAsync(Ct);
+            await using var sweep = new NpgsqlCommand(
+                "do $$ begin perform set_config('levee.platform', 'on', true); perform levee_idempotency_sweep_processes('public.oxbow_job'::regclass); end $$", app);
+            await sweep.ExecuteNonQueryAsync(Ct);
+        }
+
+        Assert.Equal(0L, await CountAsync(db, $"select count(*) from levee_invitation where canonical = '{old}'"));
+        Assert.Equal(1L, await CountAsync(db, $"select count(*) from levee_invitation where canonical = '{recent}'"));
     }
 }

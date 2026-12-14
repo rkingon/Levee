@@ -847,6 +847,7 @@ public sealed class BilledSendUpgradeFromAlpha5Tests
         await AsOwner(await File.ReadAllTextAsync(Path.Combine(upgrades, "schema.sql"), ct));
         await AsOwner(SampleDbContext.Sql + PostgresFixture.SampleHeld);
         await AsOwner(LeveeSchema.Upgrade());
+        await AsOwner(PostgresFixture.Modules);
         var stale = await File.ReadAllTextAsync(Path.Combine(upgrades, "grants.sql"), ct);
         var app = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "app", Password = "app" }.ConnectionString;
         var jobs = new NpgsqlConnectionStringBuilder(tls.Verified(container.GetConnectionString())) { Username = "jobs", Password = "jobs" }.ConnectionString;

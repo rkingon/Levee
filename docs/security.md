@@ -950,7 +950,10 @@ a slug), who may found by the policy, and what the founding write writes.
 ### An invitation by address
 
 An owner invites someone by their email address or phone number, never by a subject they can't know, and the person who
-verified that address accepts it, becoming a member with its role in the tenant's write:
+verified that address accepts it, becoming a member with its role in the tenant's write. Invitations are a module of Levee's
+own: the app composes them by referencing the `Levee.Invitations` package from the Adapter project that declares its
+context, and its Tool installs them with `LeveeSchema.Modules(LeveeComposition.Modules)`
+([A module of Levee's own](modules.md#a-module-of-levees-own)):
 
 <!-- snippet: invitation-contract -->
 ```csharp
@@ -1025,7 +1028,7 @@ internal sealed class AcceptInvitationHandler : IOperationHandler<AcceptInvitati
 - **The invitee's own.** Before they're in the tenant, a person lists the invitations to their verified addresses
   (`MineAsync`, from an unscoped read) and declines one (`DeclineAsync`, an unscoped write). The tenant lists its own
   (`ListAsync`), each pending, accepted, declined, revoked or expired, and revokes one (`RevokeAsync`).
-- **Its email is the app's.** `o.Membership(m => m.....Invitations(invite => new <YourSendInvitation>(...)))` names the
+- **Its email is the app's.** `o.Invitations(i => i.Deliver(invite => new <YourSendInvitation>(...)))` names the
   app's internal, unscoped operation, its address `[property: Personal]` and its send id made there, of the invitation and
   its expiry, so a refresh is sent again and a retry isn't: Levee enqueues it as a job with each invitation
   and each refresh, so it's sent only if the invitation commits, through the app's port to its vendor. It's enqueued and
@@ -1069,7 +1072,8 @@ accepts it ([Sign-in](sign-in.md#an-invitations-first-sign-in)).
 **Held:** an invitation grants no more than its inviter holds (`access.beyond_issuer`), and is accepted only for one of
 the caller's verified addresses (`scope.uninvited` otherwise), as the accepting write opens; its email is a job enqueued
 with the invitation, so it's sent only if it commits, and an email operation whose address isn't `[Personal]` refuses the
-start ([startup checks](reference/startup-checks.md#delivery-unmarked)). **You decide:** the role and expiry each
+start ([startup checks](reference/startup-checks.md#delivery-unmarked)); an accepting write composed without Levee.Invitations
+fails the build ([LEVEE235](rules.md#levee235-an-invitations-acceptance-is-composed-with-levees-invitations)). **You decide:** the role and expiry each
 invitation carries, the email operation and its send id, and the policy's arm for its sender.
 
 ### Verified addresses
@@ -1301,8 +1305,9 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 - **Invited at its level.** An invitation made at the organization's level is to the organization; the invitee accepts it
   with their own write there, `Joins = Join.Invited` on an `IParentScopedOperation`, which joins and does nothing more (an
   accepting write that grants or invites fails, at a tenant's level too). `MineAsync` lists invitations to both, each with
-  its `Level`. Its email is the app's, declared apart, `o.Membership(m => m....ParentInvitations(invite => new
-  <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization.
+  its `Level`. Its email is the app's, declared apart, `o.Invitations(i => i.DeliverToParents(invite => new
+  <YourSendOrganizationInvitation>(...)))`, so a tenant's email is never sent for an organization. It's the one job a write
+  at the organization's level may enqueue, and only as the invitations' own sender.
 - **Its own, apart from a tenant's.** `MineAsync` lists the caller's organizations beside their tenants, each with its
   `Level` (`ScopeLevel.Parent`), so an organization and a tenant with the same key are told apart; a project reached
   through an organization is listed once, as the organization.
@@ -1318,7 +1323,7 @@ internal sealed class CreateOrganizationHandler(IMemberships memberships) : IOpe
 there ([LEVEE124](rules.md#levee124-a-parents-level-reads-and-writes-only-its-memberships)); the database pins its
 caller to their membership of the organization (`scope.member`, `scope.role`), and no change leaves it without its top
 role (`scope.last_owner`). **You decide:** the roles, who may grant and invite there, the policy's grant at a parent's
-level, and the organization's invitation email (`ParentInvitations`).
+level, and the organization's invitation email (`DeliverToParents`).
 
 ### The platform administers an organization
 
@@ -1361,7 +1366,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 
 - **One rule, two ways in.** The calls are a member's at the organization's level, with the organization named: the same
   turn per organization, the same `scope.last_owner` (a grant or revoke never takes the last owner, its revoke included; an
-  organization with none may be granted its owner), the same invitation refreshed by address and delivered through `ParentInvitations`, its
+  organization with none may be granted its owner), the same invitation refreshed by address and delivered through `DeliverToParents`, its
   inviter the platform's caller.
 - **A client grants no more than it holds.** A caller limited to access words (the back office's client, an
   `IAccessLimitedPrincipal`) grants and invites only a role whose every word it holds, or it's refused
@@ -1387,7 +1392,7 @@ internal sealed class AdminInviteToOrganizationHandler(IInvitations invitations)
 refused as it runs ([run-time checks](reference/run-time-checks.md#security)); a caller limited to access words grants
 and invites only a role whose every word it holds (`access.beyond_issuer`); no change takes the last owner
 (`scope.last_owner`). **You decide:** who the policy lets send the platform's operation, the words a back office's
-client is registered for, and the email `ParentInvitations` delivers.
+client is registered for, and the email `DeliverToParents` delivers.
 
 ## What holds it
 

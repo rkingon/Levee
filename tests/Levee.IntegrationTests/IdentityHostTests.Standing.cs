@@ -90,6 +90,9 @@ public sealed partial class IdentityHostTests
         Assert.True(accept.Accepted is { IsSuccess: true });
         Assert.Equal([$"{ScopeLevel.Parent}:{organization}"], standing.Memberships.Select(m => $"{m.Level}:{m.Partition}"));
         Assert.Equal([$"{ScopeLevel.Partition}:{partition}"], standing.Invitations.Select(i => $"{i.Level}:{i.Partition}"));
+        // One statement, memberships and invitations, partitions' and parents', so the snapshot is one whatever the isolation level.
+        Assert.All(["levee_membership_mine()", "levee_parent_membership_mine()", "levee_invitation_mine(", "levee_parent_invitation_mine("],
+            read => Assert.Contains(read, accept.Read, StringComparison.Ordinal));
     }
 
     /// <summary>The invitee's acceptance, committed as the standing's read of invitations is about to run, once.</summary>
@@ -99,6 +102,9 @@ public sealed partial class IdentityHostTests
 
         public Result<string>? Accepted { get; private set; }
 
+        /// <summary>The statement that read the invitations, as Postgres was sent it.</summary>
+        public string? Read { get; private set; }
+
         public void Arm(Func<Task<Result<string>>> accept) => _accept = accept;
 
         public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
@@ -107,6 +113,7 @@ public sealed partial class IdentityHostTests
         {
             if (command.CommandText.Contains("levee_invitation_mine", StringComparison.Ordinal) && Interlocked.Exchange(ref _accept, null) is { } accept)
             {
+                Read = command.CommandText;
                 Accepted = await accept();
             }
             return result;

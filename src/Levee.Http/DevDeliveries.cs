@@ -23,7 +23,7 @@ internal sealed partial class DevDeliveries(IEnumerable<DeliveredActions> declar
     private readonly Dictionary<Type, DeliveredActions> _declared = declared.GroupBy(d => d.Client).ToDictionary(g => g.Key, g => g.First());
     private readonly Dictionary<(Type, string), DeliveryMapping> _mappings = mappings.ToDictionary(m => (m.Client, m.Method));
     private readonly Lazy<DevSink?> _sink = new(services.GetService<DevSink>);
-    private readonly Lazy<CodeBearingOperations> _codes = new(() => new CodeBearingOperations(services.GetServices<CodeBearingOperation>(), services));
+    private readonly Lazy<CodeBearingOperations> _codes = new(() => new CodeBearingOperations(services.GetServices<CodeBearingOperation>()));
     private readonly Captures _captured = new(Remembered);
     private readonly ConcurrentDictionary<string, bool> _unrecorded = new(StringComparer.Ordinal);
 

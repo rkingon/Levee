@@ -75,6 +75,7 @@ public sealed class JobEndUpgradeTests
         }
         await AsOwner(LeveeSchema.Upgrade());
         await AsOwner(LeveeJobsSchema.Upgrade());
+        await AsOwner(PostgresFixture.ModulesAlone);
         var guardStale = await StartAsync();
         await AsOwner(PostgresFixture.Grants);
         var after = await StartAsync();

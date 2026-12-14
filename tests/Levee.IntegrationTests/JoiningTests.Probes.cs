@@ -159,3 +159,41 @@ internal sealed class SendInvitationHandler : IOperationHandler<SendInvitation, 
         return Task.FromResult<Result<Unit>>(Unit.Value);
     }
 }
+
+/// <summary>An organization's invitation's email, the app's own and apart from a partition's: what the vendor was handed, kept here.</summary>
+[Operation("joining.send_org_invitation", "member.deliver", Internal = true, Unscoped = true, Effects = Effects.External, Idempotency = Idempotency.Idempotent)]
+public sealed record SendOrgInvitation(Guid Invitation, [property: Personal] string To, string Organization, string Role, string InvitedBy) : IOperation<Unit>;
+
+internal sealed class SendOrgInvitationHandler : IOperationHandler<SendOrgInvitation, Unit>
+{
+    public static ConcurrentQueue<(SendOrgInvitation Sent, string By, SubjectKind Kind)> Sent { get; } = new();
+
+    public Task<Result<Unit>> HandleAsync(SendOrgInvitation operation, OperationContext context, CancellationToken ct)
+    {
+        Sent.Enqueue((operation, context.Principal.Subject, context.Principal.Kind));
+        return Task.FromResult<Result<Unit>>(Unit.Value);
+    }
+}
+
+/// <summary>
+/// A write at an organization's level enqueuing a platform job by hand: the organization's delivery as a sender only equal to
+/// the invitations' own, or a partition's delivery as their own sender.
+/// </summary>
+[Operation("org_probe.org_hand_send", "org.admin", Level = ScopeLevel.Parent, Effects = Effects.Write, Idempotency = Idempotency.Idempotent)]
+public sealed record HandSendAtOrg(string Organization, bool Forged) : IOperation<Unit>, IParentScopedOperation
+{
+    string IParentScopedOperation.ParentKey => Organization;
+}
+
+internal sealed class HandSendAtOrgHandler(IPlatformJobs jobs) : IOperationHandler<HandSendAtOrg, Unit>
+{
+    public async Task<Result<Unit>> HandleAsync(HandSendAtOrg operation, OperationContext context, CancellationToken ct)
+    {
+        var enqueued = operation.Forged
+            ? await jobs.EnqueueAsAsync(new SystemPrincipal(InvitationSender.Subject),
+                new SendOrgInvitation(Guid.NewGuid(), "forged@example.test", operation.Organization, "owner", "ada"), null, ct)
+            : await jobs.EnqueueAsAsync(InvitationSender.Principal,
+                new SendInvitation(Guid.NewGuid(), "partition@example.test", operation.Organization, "owner", "ada"), null, ct);
+        return enqueued.IsSuccess ? Unit.Value : enqueued.Error;
+    }
+}

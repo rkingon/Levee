@@ -139,6 +139,9 @@ internal static class LeveeModules
 
     public const string HostAttribute = "Levee.LeveeModuleHostAttribute";
 
+    /// <summary>Levee.Invitations' module, by the name its package declares.</summary>
+    public const string Invitations = "invitations";
+
     public sealed record Module(INamedTypeSymbol Type, string Name, int Schema);
 
     /// <summary>The module whose Host side <paramref name="assembly"/> is, by name; null for any other assembly.</summary>

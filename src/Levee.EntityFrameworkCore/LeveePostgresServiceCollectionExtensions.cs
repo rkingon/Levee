@@ -62,8 +62,8 @@ public static class LeveePostgresServiceCollectionExtensions
         services.AddScoped<IMemberPartitions, PostgresMemberPartitions<TContext>>();
         services.AddScoped<IApiKeys, PostgresApiKeys<TContext>>();
         services.AddScoped<IRegisteredClients, PostgresRegisteredClients<TContext>>();
-        services.AddScoped<IInvitations, PostgresInvitations<TContext>>();
-        StartChecks.Add(services, InvitationDeliveryAtStart.Instance);
+        // Levee.Invitations' where the app composes it, whichever is registered first; refused with its reference where it doesn't.
+        services.TryAddScoped<IInvitations, UncomposedInvitations>();
         services.AddScoped<IApiKeyStore, PostgresApiKeyStore<TContext>>();
         services.AddScoped<IRegisteredClientStore, PostgresRegisteredClientStore<TContext>>();
         services.AddScoped<IStaff, PostgresStaff<TContext>>();

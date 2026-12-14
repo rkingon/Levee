@@ -68,6 +68,8 @@ public sealed class PipelineFixture : IAsyncLifetime
             await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(owner).Options);
             await db.Database.MigrateAsync(ct);
         },
+        // The modules of Levee's own it composes, installed after the migrations as its Tool installs them.
+        Modules = LeveeComposition.Modules,
     };
 
     public async ValueTask InitializeAsync()

@@ -234,7 +234,7 @@ public sealed class DocsCommandTests
             "`o.PolledPer<TRoot, TChild>(...)`", "`InboundCadence.ByAge(...)`", "`o.ConnectFrom<TRoot, TKey>(\"<root>\", ...)`",
             "`MapLeveeWebhook<TSource>(pattern, \"<root>\")`", "`o.SignIn.SignsOut(...)`", "`connect/endsession`", "`scope=` at `connect/token`",
             "`[SignedIn(Caller.ParentClient)]`", "`AdmitsParentClients`", "`IInvitations.InviteAsync(organization, ...)`",
-            "`IMemberships.GrantAsync(organization, ...)`", "`ParentInvitations`", "the top role's words", "`QuotaBy.Parent`",
+            "`IMemberships.GrantAsync(organization, ...)`", "`DeliverToParents`", "the top role's words", "`QuotaBy.Parent`",
             "`EnableScopePartitionReadOnly`",
         })
         {
