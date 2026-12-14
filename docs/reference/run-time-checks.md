@@ -915,6 +915,12 @@ LeveeOwner.AdoptClientAsync was asked to adopt the client id '…', and … hold
 LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in a transaction above read committed, whose snapshot could miss the Tool's client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.
 ```
 
+### Client adopted uninstalled
+
+```text wrap
+LeveeOwner.AdoptClientAsync was asked to adopt the client id '…' in …, where API access, which keeps registered clients, isn't installed. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) as the owner before adopting.
+```
+
 ### Client unadoptable
 
 ```text wrap

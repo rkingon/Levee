@@ -165,6 +165,8 @@ The handler never saves: one that calls `SaveChanges` fails the build with LEVEE
 |---|---|
 | `Levee` | The core: a catalog of declared operations, one pipeline, the contract wire, and the generator and analyzers that hold them. |
 | `Levee.EntityFrameworkCore` | Levee's unit of work on EF Core and Postgres: one transaction per operation, read-only when declared, scoped by row-level security, audited; a [Cached] read's result kept until a write in its partition commits. |
+| `Levee.ApiAccess` | API access, a module of Levee's own: the API keys and OAuth clients a scope issues, held to their access words and their scope, and the leads the app's credentials are written with; referenced from the project that declares the app's context. |
+| `Levee.ApiAccess.Host` | API access's Host side: the scheme that reads an API key presented as a bearer token, activated by a Host with AddLeveeApiKeys() on its authentication, beside the Levee.ApiAccess module the app composes. |
 | `Levee.Oxbow` | Oxbow enlisted in Levee's unit of work: every job inserted in the operation's transaction, and operations themselves as jobs. |
 | `Levee.S3` | A product-event drain into S3, or a store that speaks its API: each batch one JSON Lines object keyed by the batch, so a retry overwrites it. |
 | `Levee.Invitations` | Invitations by address, a module of Levee's own: a partition's or a parent's, accepted by the invitee's own write (Joins = Join.Invited), delivered through the app's operation. |

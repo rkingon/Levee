@@ -214,6 +214,11 @@ internal static class PostgresChecks
         + "never starting with a lead of the app's credentials (LeveeSchema.CredentialLeads), so it's never read as a client Levee made. Fix: adopt it under the id its server already sends, if that's one; otherwise register a new "
         + "client (IRegisteredClients.IssueAsync) and hand its server the id and secret that answers.");
 
+    public static readonly RunTimeCheck ClientAdoptedUninstalled = new(Area,
+        "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in {1}, where API access, which keeps registered clients, isn't installed. "
+        + "Fix: reference Levee.ApiAccess from the Adapter project that declares the app's context, and run LeveeSchema.Modules(LeveeComposition.Modules) "
+        + "as the owner before adopting.");
+
     public static readonly RunTimeCheck ClientAdoptedIsolated = new(Area,
         "LeveeOwner.AdoptClientAsync was asked to adopt the client id '{0}' in a transaction above read committed, whose snapshot could miss the Tool's "
         + "client of the same id committed while the adoption waited for it. Fix: adopt in a transaction at read committed, Postgres's default.");
