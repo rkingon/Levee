@@ -147,7 +147,7 @@ internal sealed class EfNotes(AppDbContext db, IFlush flush) : INotes
 
 Raw SQL is held to the same rule: a constant or interpolated statement that begins, commits, rolls back or shapes a
 transaction (`ExecuteSqlRaw("commit; begin")`, a command's `CommandText`) is refused, and so is `TransactionScope` and a
-savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`), however it's
+savepoint. So is SQL that sets `levee.scope`, `levee.platform` or `levee.parent`, the settings row-level security trusts, or the caller a job is held to (`levee.subject`, `levee.system`, `levee.caller_scope`, `levee.caller_holder`), however it's
 spelled (`set_config`, `SET`, an update of `pg_settings`): set by code of the app's, they'd move the operation into another
 tenant's rows. Only the unit of work sets them, and only it calls the idempotency key functions (`levee_idempotency_*`),
 `levee_audit_write` and what pins or holds a parent (`levee_scope_parent_pin*`, `levee_scope_parent_hold`), only
@@ -155,7 +155,9 @@ tenant's rows. Only the unit of work sets them, and only it calls the idempotenc
 jobs record a job's end (`levee_job_end_*`, in a transaction they mark with `levee.job_end`): a platform operation's SQL
 could otherwise end a job before it runs, or refuse its discard, and the database refuses it too. Only Levee's inbox keeps
 and settles a vendor's delivery (`levee_inbound_*`, in a transaction it marks with `levee.inbound`): the app's SQL could
-otherwise accept one no signature verified, or settle one unprocessed. Only `IMemberships` and `IInvitations` change a
+otherwise accept one no signature verified, or settle one unprocessed. Only Levee's provider client records a billed send,
+marks an effect done once and keeps an OAuth grant's tokens (`levee_billed_send_*`, `levee_once_*`, `levee_oauth_*`): the
+app's SQL could otherwise end another holder's send, or disconnect its grant, by its id. Only `IMemberships` and `IInvitations` change a
 membership or an invitation, a partition's or a parent's (`levee_membership_*`, `levee_invitation_*`,
 `levee_parent_membership_*`, `levee_parent_invitation_*`): the app's SQL could otherwise grant a role no declaration names,
 pass a top role of its own past the last owner's hold, or accept an invitation for an address its caller never verified.

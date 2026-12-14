@@ -727,7 +727,7 @@ public sealed class BilledSendTests(OwnPostgresFixture postgres) : IClassFixture
             + "table public.levee_read_generation, function public.levee_read_generation_count(text)";
         // With the scope functions production's owner owns beside its writers, which only their owner and those granted them may run.
         await postgres.ExecuteAsync("create role billed_definer nosuperuser nobypassrls; grant usage on schema public to billed_definer; "
-            + "grant execute on function public.levee_scope(), public.levee_platform() to billed_definer;");
+            + "grant execute on function public.levee_scope(), public.levee_platform(), public.levee_holder(), public.levee_holders_any() to billed_definer;");
         await postgres.ExecuteAsync(string.Join(" ", objects.Split(", ").Select(o => $"alter {o} owner to billed_definer;")));
         try
         {

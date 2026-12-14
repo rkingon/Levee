@@ -22,6 +22,7 @@ public sealed partial class RuleTests
     [InlineData("Adapter", """Db.ExecuteSqlRaw("select set_config('levee.parent', '=globex', true)");""", "LEVEE004")]
     [InlineData("Adapter", """Db.ExecuteSqlRaw("select set_config('levee.holder', 'agent:2', true)");""", "LEVEE004")]
     [InlineData("Adapter", """var key = "levee.holders"; Db.ExecuteSqlRaw("select set_config(" + key + ", 'any', true)");""", "LEVEE004")]
+    [InlineData("Adapter", """Db.ExecuteSqlRaw("select set_config('levee.caller_holder', 'agent:2', true)");""", "LEVEE004")]
     [InlineData("Adapter", """Db.ExecuteSqlRaw("select current_setting('levee.holder', true)");""", null)]
     [InlineData("Adapter", """Db.ExecuteSqlRaw("select current_setting('levee.subject', true)");""", null)]
     [InlineData("Adapter", """Db.ExecuteSqlRaw("select current_setting('levee.parent', true)");""", null)]
@@ -106,6 +107,10 @@ public sealed partial class RuleTests
     [InlineData("""Db.ExecuteSqlRaw("select levee_once_settle(gen_random_uuid(), true)");""", "LEVEE004")]
     [InlineData("""Db.ExecuteSqlRaw("select public.levee_once_" + "end(gen_random_uuid(), null, 'landed')");""", "LEVEE004")]
     [InlineData("""throw new InvalidOperationException("levee_once_claim() refused the marker");""", null)]
+    // A billed send's record and an OAuth grant's ledger are Levee.Http's alone: the app's SQL would end a sibling holder's send, or disconnect its grant, by id.
+    [InlineData("""Db.ExecuteSqlRaw("select levee_billed_send_end(gen_random_uuid(), 'answered', 200, null, true, 1)");""", "LEVEE004")]
+    [InlineData("""Db.ExecuteSqlRaw("select public.levee_oauth_" + "disconnect('acme', 'vendor', 'public', 'connections', gen_random_uuid(), gen_random_uuid())");""", "LEVEE004")]
+    [InlineData("""throw new InvalidOperationException("levee_oauth_disconnect() refused the grant");""", null)]
     [InlineData("""Db.ExecuteSqlRaw("select current_setting('levee.scope', true)");""", null)]
     [InlineData("""throw new InvalidOperationException("levee.scope is missing; set it through an operation");""", null)]
     [InlineData("""_ = new AppDb(new());""", "LEVEE018")]

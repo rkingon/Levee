@@ -24,23 +24,27 @@ internal sealed record OAuthConnectionRow(string Database, string Schema, string
 /// <summary>Which grant: the provider, and the connection's row. The scope is the operation's, never part of what's passed.</summary>
 internal sealed record OAuthGrantKey
 {
-    private OAuthGrantKey(string provider, OAuthConnectionRow row)
+    private OAuthGrantKey(string provider, OAuthConnectionRow row, string? holder)
     {
         Provider = provider;
         Row = row;
+        Holder = holder;
     }
 
     public string Provider { get; }
 
     public OAuthConnectionRow Row { get; }
 
+    /// <summary>The row's holder (<c>EnableScopeHolderIsolation</c>), which its tokens are sealed under; null for none.</summary>
+    public string? Holder { get; }
+
     public string Connection => Row.Kept;
 
-    public static OAuthGrantKey Of(string provider, OAuthConnectionRow row)
+    public static OAuthGrantKey Of(string provider, OAuthConnectionRow row, string? holder = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(provider);
         ArgumentNullException.ThrowIfNull(row);
-        return new(provider, row);
+        return new(provider, row, holder);
     }
 
     public override string ToString() => $"{Provider} {Connection}";
@@ -524,6 +528,8 @@ internal sealed class OAuthGrants(IOAuthGrantLedger ledger, IOAuthGrantSeal seal
     [
         Purpose, key.Row.Database, key.Row.Schema, key.Row.Table, key.Row.Key.ToString("D"), key.Row.Grant.ToString("D"), home, key.Provider,
         generation.ToString(System.Globalization.CultureInfo.InvariantCulture), part == Part.Access ? "access" : "refresh",
+        // A held row's grant is its holder's: a grant on a row with none keeps the purposes it had before holders.
+        .. key.Holder is { } holder ? new[] { $"holder:{holder}" } : [],
     ];
 
     internal enum Part
@@ -590,6 +596,11 @@ internal static class OAuthGrantChecks
     public static readonly StartupCheck GrantTwice = new(Area,
         "{0} keeps two OAuth grants, {1} and {2}, and a row's grant at a provider is one. Fix: one OAuthGrant on the connection, "
         + "public OAuthGrant Grant {{ get; private set; }}, consented to once for each provider that sends with it.");
+
+    public static readonly RunTimeCheck GrantHolderChanged = new(Area,
+        "{0}.{1}, an OAuth grant, was saved with its row given another holder ({2}), and its tokens are sealed under the holder that consented, "
+        + "so they'd open for no one. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), "
+        + "give the row its holder, and have that holder consent again.");
 
     public static readonly RunTimeCheck GrantLeftConnected = new(Area,
         "{0}.{1}, an OAuth grant, was {2} without being disconnected, so a node that loaded the connection before would still send "

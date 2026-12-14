@@ -89,6 +89,10 @@ internal static class EndpointChecks
         {
             throw new InvalidOperationException(EndpointChecks.EndpointWhereItWasSet.Format(provider, action, slot.Connection));
         }
+        if (HeldOpen.Refusal(running.Scope, endpoint.Holder) is { } elsewhere)
+        {
+            throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{provider} {action}", $"{slot.Connection}'s endpoint", elsewhere));
+        }
         var ring = protection ?? throw new InvalidOperationException(SealedChecks.SealedSentWithNoKeyRing.Format(provider, action, slot.Connection));
         if (endpoint.Ciphertext is not { } ciphertext)
         {
@@ -97,7 +101,7 @@ internal static class EndpointChecks
         byte[]? plain = null;
         try
         {
-            plain = ring.CreateProtector(endpoint.Purposes(slot)).Unprotect(ciphertext);
+            plain = ring.CreateProtector(endpoint.Purposes(slot, endpoint.Holder)).Unprotect(ciphertext);
             var url = endpoint.Origin + System.Text.Encoding.UTF8.GetString(plain);
             return TenantEndpoint.Refuses(url, out var target) is null && TenantEndpoint.OriginOf(target!) == endpoint.Origin
                 ? new OpenedEndpoint(target!, endpoint.Origin, slot)

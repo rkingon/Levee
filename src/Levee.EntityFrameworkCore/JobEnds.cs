@@ -120,12 +120,13 @@ internal sealed class PostgresJobEnds<TContext>(TContext db) : IJobEnds
             : null;
         var scope = Text("scope") ?? "";
         var platform = Flag("platform");
-        var target = new WorkScope(platform || scope == "" ? null : scope, ReadOnly: false) { Unscoped = !platform && scope == "" };
+        var target = new WorkScope(platform || scope == "" ? null : scope, ReadOnly: false) { Unscoped = !platform && scope == "", Holder = Text("holder"), EveryHolder = Flag("every_holder") };
         var caller = new JobEndCaller(Text("subject") ?? "", Flag("system"), Text("caller_scope"),
             Enum.TryParse<CredentialKind>(Text("credential"), out var credential) ? credential : null, Member: Flag("member"),
             Access: row.TryGetProperty("access", out var access) && access.ValueKind == JsonValueKind.Array ? [.. access.EnumerateArray().Select(a => a.GetString() ?? "")] : null,
             Guest: Flag("guest"),
-            Bound: row.TryGetProperty("bound", out var bound) && bound.ValueKind == JsonValueKind.Object ? bound.Deserialize<DeliveryBound>() : null);
+            Bound: row.TryGetProperty("bound", out var bound) && bound.ValueKind == JsonValueKind.Object ? bound.Deserialize<DeliveryBound>() : null,
+            Holder: Text("caller_holder"));
         return new JobEndRow(new JobLink(table, row.GetProperty("job_id").GetInt64()), Text("state")!, discarded, Text("discard"), Text("discard_input"),
             Flag("sealed"), caller, target);
     }

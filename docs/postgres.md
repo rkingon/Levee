@@ -419,9 +419,27 @@ rows and the project's unheld ones, so it may also clear its own row's holder or
 reaches anything it couldn't read or change already. A module's table declares it on its mapping,
 `e.HasScopeHolderIsolation(c => c.Holder)` (a string or a Guid, nullable), installed by `EnableDeclaredIsolation`. The
 owner's work across scopes (`LeveeOwner.AcrossScopesAsync`) reaches every holder's rows. An aggregate whose root is held
-keeps its holder not null, its parts' key to it covering the holder. Until a kept read's key, an idempotency key, the
-audit and a job carry the holder, a held call's read isn't kept, its signals carry no key, and a job it enqueues runs
-holding none ([the decision](decisions/a-holder-below-the-scope.md)).
+keeps its holder not null, its parts' key to it covering the holder.
+
+The holder goes wherever the scope goes ([the decision](decisions/a-holder-carried-wherever-the-scope-goes.md)):
+
+- **A `[Cached]` read** is kept under its holder (or every holder) beside its scope, a shared one too, so each agent's
+  answer is its own; a read whose nested read holds otherwise keeps nothing.
+- **An idempotency key** is claimed under its holder and its reach: one agent's answer is never replayed to another
+  sending the same key. A key claimed before holders holds none, and replays to its caller as before.
+- **The audit, a billed send's record and a once marker** carry the holder and whether the call reached every holder; the
+  app's role reads a held call's record as it reads that call's rows: its holder's own and the project's plain ones, every
+  holder's to an operation reaching them. A drain's role reads them all, `holder` among the audit's columns.
+- **A job** carries its enqueuer's holder (`JobPrincipal.Holder`), a process the holder it was started in; each runs
+  holding exactly that, its target and a process's steps compared by holder as by scope, and the queue's guard holds
+  its row to the transaction's holder ([Jobs](jobs.md#an-operation-as-a-job)).
+- **A sealed credential, an endpoint's path and an OAuth grant's tokens** on a held row are sealed under that row's holder:
+  only a call holding it opens one. An operation reaching every holder lists, rotates and disconnects them, and opens none;
+  an unheld row's keep the purposes they had before holders. A row given a holder in an operation has what it kept sealed
+  again under that holder in the same save; an OAuth grant is disconnected first and consented to again as the holder.
+  A long step's handover reads a held row as its process's holder.
+- **A change signal** a held call raises still names no row: `levee_signals` is one channel every listener of the
+  database hears, so a key only its holder may see never travels on it.
 
 **Held:** Postgres's restrictive policy, whatever code reads or writes; the dispatcher refuses a held caller outside its
 own scope's key, at a parent's level, across every scope or reaching every holder, and an input's holder from anyone but
@@ -430,8 +448,11 @@ exactly one scope's or partition's isolation, or that its mapping declares held 
 ([Holder unheld](reference/startup-checks.md#holder-unheld)); sharing a held table fails its migration; setting the
 holder by hand fails the build ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)), and so does an
 input's holder on an operation a client can call
-([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)). A policy installed by hand
-and later dropped is noticed only where the mapping declares it. **You decide:** what a holder is and its key's
+([LEVEE215](rules.md#levee215-a-holder-named-by-the-input-is-the-platforms-own-operations)); a held table keeping a
+sealed credential, an endpoint or a grant its mapping doesn't declare held stops the Host; opening a held row's credential
+from another holder's call, or one reaching every holder, is refused before anything is sent
+([run-time checks](reference/run-time-checks.md#connections)); a job restored holding other than it
+was enqueued holding doesn't run. A policy installed by hand and later dropped is noticed only where the mapping declares it. **You decide:** what a holder is and its key's
 spelling, which tables are held and the column naming each row's, which operations reach every holder, and who may
 call them.
 

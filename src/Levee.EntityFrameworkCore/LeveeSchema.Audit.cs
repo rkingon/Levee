@@ -139,6 +139,10 @@ public static partial class LeveeSchema
             );
             -- The parent a member's write at its level changed (0.10.0), from the pin alone, never the input: its scope is no one's.
             alter table {schema}.{AuditTable} add column if not exists parent text;
+            -- The holder the write held inside its scope, and whether it reached every holder's (0.17.0): its transaction's own, never the input's.
+            {HeldRecord(schema, AuditTable)}
+            {HeldRecord(schema, AuditAggregateTable)}
+            {HeldRecord(schema, AuditPartTable)}
             -- The stamps beyond the first five are one object (p_facts), so a stamp a later release adds is a member, not a signature.
             create or replace function {schema}.levee_audit_write(p_id uuid, p_scope text, p_subject text, p_operation text, p_input jsonb, p_aggregates jsonb,
               p_facts jsonb)

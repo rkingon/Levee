@@ -76,4 +76,34 @@ public static partial class LeveeSchema
     /// <summary>What a holder's policy admits of a row whose holder is <paramref name="column"/>: none held, its own, or every holder's.</summary>
     private static string Held(string column, string schema) =>
         $"{schema}.levee_holders_any() or {column} is null or {Keyed(column, $"{schema}.levee_holder()")}";
+
+    /// <summary>The restrictive read policy on Levee's own records of a held call (<see cref="HeldRecord"/>), the runtime role's alone.</summary>
+    internal const string HolderReadsPolicy = "levee_holder_reads";
+
+    /// <summary>
+    /// What the holder a record's write held, and whether it reached every holder, as its writer's transaction set them (0.17.0):
+    /// column defaults from the transaction's own settings, so no writer passes them and nothing a caller sends names another. A
+    /// record from before holds none. Read through <see cref="HolderReads"/>.
+    /// </summary>
+    private static string HeldRecord(string schema, string table) => $"""
+            alter table {schema}.{table} add column if not exists holder text default nullif(current_setting('levee.holder', true), '');
+            alter table {schema}.{table} add column if not exists every_holder boolean not null default coalesce(current_setting('levee.holders', true), '') = 'any';
+            """;
+
+    /// <summary>
+    /// The runtime role's reads of Levee's records of held calls (the audit, a billed send, a once marker): a record a holder's call
+    /// wrote, or one reaching every holder's rows, only as the database shows that call's rows, its holder's own or every holder's to an
+    /// operation reaching them. Restrictive, to <paramref name="role"/> alone: a drain's role and the owner read every record.
+    /// </summary>
+    internal static string HolderReads(string schema, string role) => $"""
+              if to_regprocedure('{schema}.levee_holder()') is not null then
+                for t in select c.oid::regclass from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+                         where n.nspname = '{schema}' and c.relname in ('{AuditTable}', '{AuditAggregateTable}', '{AuditPartTable}', '{BilledSendTable}', '{OnceTable}')
+                           and exists (select 1 from pg_catalog.pg_attribute a where a.attrelid = c.oid and a.attname = 'every_holder' and not a.attisdropped) loop
+                  execute format('drop policy if exists {HolderReadsPolicy} on %s', t);
+                  execute format('create policy {HolderReadsPolicy} on %s as restrictive for select to {role} using ({schema}.levee_holders_any() '
+                    || 'or (not every_holder and coalesce(holder, %L) in (%L, {schema}.levee_holder())))', t, '', '');
+                end loop;
+              end if;
+            """;
 }

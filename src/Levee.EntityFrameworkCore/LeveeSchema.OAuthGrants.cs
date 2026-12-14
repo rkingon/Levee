@@ -111,7 +111,7 @@ public static partial class LeveeSchema
                 return p_scope;
               end $$;
             -- How the row's table is isolated, proven from its policy as Levee's installers write it (InboundRootIsolation's proof):
-            -- forced row-level security, one policy alone, levee_scope, for every command, permissive, to public, depending on
+            -- forced row-level security, one policy alone (and Levee's restrictive holder policy), levee_scope, for every command, permissive, to public, depending on
             -- levee_platform(), levee_scope() and one column of its own table and nothing else, its predicate exactly one that
             -- EnableScopeIsolation, EnableScopePartitionIsolation or EnableDeclaredIsolation prints for that column. Never as a caller says:
             -- true where every subscope of a partition shares the table's rows.
@@ -131,7 +131,13 @@ public static partial class LeveeSchema
                   where p.polrelid = v_relation and p.polname = 'levee_scope' and p.polcmd = '*' and p.polpermissive and p.polroles = '{0}'::oid[]
                     and c.relrowsecurity and c.relforcerowsecurity
                     and pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid) = pg_catalog.pg_get_expr(p.polqual, p.polrelid)
-                    and not exists (select 1 from pg_catalog.pg_policy o where o.polrelid = p.polrelid and o.oid <> p.oid)
+                    -- Beside it, Levee's holder policy alone (0.17.0): restrictive, so it only narrows what the scope's admits.
+                    and not exists (select 1 from pg_catalog.pg_policy o where o.polrelid = p.polrelid and o.oid <> p.oid
+                      and not (o.polname = 'levee_holder' and not o.polpermissive and o.polcmd = '*'
+                        and array(select distinct d.refobjid from pg_catalog.pg_depend d
+                              where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = o.oid and d.refclassid = 'pg_catalog.pg_proc'::regclass order by 1)
+                          = array(select f from unnest(array[to_regprocedure('{{schema}}.levee_holder()')::oid,
+                              to_regprocedure('{{schema}}.levee_holders_any()')::oid]) f order by 1)))
                     and not exists (select 1 from pg_catalog.pg_depend d where d.classid = 'pg_catalog.pg_policy'::regclass and d.objid = p.oid
                       and not (d.refclassid = 'pg_catalog.pg_proc'::regclass or (d.refclassid = 'pg_catalog.pg_class'::regclass and d.refobjid = p.polrelid)))
                     and array(select distinct d.refobjid from pg_catalog.pg_depend d

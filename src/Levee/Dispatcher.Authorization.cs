@@ -439,6 +439,9 @@ public sealed partial class Dispatcher
                 return string.IsNullOrWhiteSpace(key) ? Error.Validation(LeveeErrors.InvalidInput, $"{descriptor.Name} names a blank holder.")
                     : every ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} reaches every holder's rows, and its input names one.")
                     : scope.Key is null ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names a holder, and runs in no partition's scope, where none is.")
+                    // The platform's own work held to one holder (a job or a process it started for it) names no other.
+                    : HeldBy(principal) is { } held && held != key
+                        ? Error.Forbidden(LeveeErrors.HolderElsewhere, $"{descriptor.Name} names {key} in its input, and its caller holds {held}.")
                     : scope with { Holder = key };
             }
         }

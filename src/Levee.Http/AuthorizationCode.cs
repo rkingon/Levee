@@ -240,6 +240,11 @@ internal sealed class ProviderGrants
         {
             throw new InvalidOperationException(OAuthGrantChecks.GrantWhereItWasMade.Format(_provider.Name, action, slot.Connection));
         }
+        // Consenting and sending use a grant; disconnecting manages it, which every holder's call may (DisconnectAsync).
+        if (HeldOpen.Refusal(call.Scope, grant.Holder) is { } elsewhere)
+        {
+            throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format($"{_provider.Name} {action}", $"{slot.Connection}'s OAuth grant", elsewhere));
+        }
         return grant.Key(_provider.Name);
     }
 

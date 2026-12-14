@@ -732,7 +732,7 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
           current_database()::text as "Database", current_user::text as "Role", current_setting('search_path') as "SearchPath"
         from (select set_config('levee.scope', {key}, true), set_config('levee.platform', {platform}, true),
           set_config('levee.subject', {caller.Subject}, true), set_config('levee.system', {(caller.System ? "on" : "off")}, true),
-          set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
+          set_config('levee.caller_scope', {caller.Scope ?? ""}, true), set_config('levee.caller_holder', {caller.Holder ?? ""}, true), set_config('levee.membered', {(membered ? "on" : "")}, true),
           set_config('levee.member', '', true), set_config('levee.access', {access}, true), set_config('levee.guest', {(guest ? "on" : "")}, true),
           set_config('levee.joining', {joining}, true), set_config('levee.job_bound', {bound}, true),
           set_config('levee.holder', {holder}, true), set_config('levee.holders', {(everyHolder ? "any" : "")}, true),
@@ -1023,6 +1023,18 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
             if (isolation.Holder != column)
             {
                 problems.Add($"{table} (declared held by {column} in {declared.ClrType.Name}'s mapping, held by {isolation.Holder})");
+            }
+        }
+        // What's sealed on a held row is sealed under its holder, read from the property its mapping declares it in.
+        foreach (var keeping in db.Model.GetEntityTypes().Where(e => SealedColumns.Keeps(e) && SealedColumns.HolderOf(e) is null && e.GetTableName() is not null)
+                     .OrderBy(e => e.Name, StringComparer.Ordinal))
+        {
+            var relation = AuditedAggregate.RelationOf(keeping);
+            var oid = await db.Database.SqlQuery<long>($"select coalesce(pg_catalog.to_regclass({relation})::oid::int8, 0) as \"Value\"").SingleAsync(ct);
+            if (proven.TryGetValue(oid, out var isolation))
+            {
+                problems.Add($"{relation.Replace("\"", "", StringComparison.Ordinal)} ({keeping.ClrType.Name} keeps a sealed credential, an endpoint or an OAuth grant on rows held by "
+                    + $"{isolation.Holder}, and its mapping doesn't declare it: e.HasScopeHolderIsolation(c => c.<YourHolder>), so each is sealed under its row's holder)");
             }
         }
         foreach (var root in db.Model.GetEntityTypes().Where(e => Aggregates.IsRoot(e) && language.PartsOf(e).Any()).OrderBy(e => e.Name, StringComparer.Ordinal))

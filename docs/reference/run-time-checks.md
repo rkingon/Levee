@@ -177,6 +177,12 @@ A …'s credential was asked for by its key, but its table … isn't held by one
 … was handed …'s sealed credential, but no Data Protection key ring is registered to open it. Fix: register the key ring every node shares, persisted and protected at rest: services.AddDataProtection().SetApplicationName("<your-app>").PersistKeysTo...(...).
 ```
 
+### Opened by another holder
+
+```text wrap
+… would open …'s credential, and …: a holder's credential opens for its own holder's calls alone, and a call reaching every holder lists, rotates and disconnects credentials without opening one. Fix: send it from an operation its holder calls (an IHeldPrincipal), or the platform's own Internal = true operation whose input names the holder (IHeldOperation.HolderKey), never one declaring Holders = Holders.Any.
+```
+
 ### Sealed credential moved
 
 ```text wrap
@@ -625,6 +631,12 @@ IExternalEffects.OnceAsync(…) was called from a job's discard (…): a discard
 A guest (IGuestPrincipal) … it, and the app's IJobPrincipals restored it as …, which isn't held to the guest's own partition, so it isn't run. Fix: in the app's IJobPrincipals, hand back the job itself when job.Guest is set, job.Guest ? job : <YourOtherRestore>, so its run stays in the guest's partition.
 ```
 
+### Holder unrestored
+
+```text wrap
+It was … holding … (IHeldPrincipal), and the app's IJobPrincipals restored it as …, holding …, so it isn't run: it would read another holder's rows, or not its own. Fix: in the app's IJobPrincipals, hand back a principal holding exactly job.Holder (the job itself, or <YourAgentPrincipal> with Holder = job.Holder), and one holding none where job.Holder is blank.
+```
+
 ### Long step handed
 
 ```text wrap
@@ -707,6 +719,12 @@ Page … of … answered not done, with the cursor it was sent as its next: the 
 
 ```text wrap
 A process of … is started with a deadline, and a process's steps are operations of their own, each committed as it runs, so no one time holds them all. Fix: give the deadline to the job whose operation makes the vendor's send (IJobs.EnqueueAsync(<yourOperation>, new JobOptions { Deadline = <yourDeadline> }, ct)), or check the time in a step.
+```
+
+### Process from every holder
+
+```text wrap
+… starts the process …, and reaches every holder's rows (Holders = Holders.Any): a process is held step by step to the scope and the holder it's started in, and one reaching every holder has none. Fix: start it from an operation holding one holder or none (Holders.Own, the default), or enqueue each holder's work as a job of its own (IJobs.EnqueueAsync) for an operation naming it.
 ```
 
 ### Secret input
@@ -943,6 +961,12 @@ A page of …'s feed was asked of a query with … on it: only the set's own row
 
 ```text wrap
 … is made a feed, but isn't keyed by one column of a uuid, an integer or text, so a cursor can't name the row it's past. Fix: declare its key first, one column (e.HasKey(x => x.Id)), then e.HasFeed(); a typed id is converted to one (HasConversion(id => id.Value, value => new <YourId>(value))).
+```
+
+### Held keys not installed
+
+```text wrap
+… claimed an idempotency key holding …, and the schema … keeps no holder with its keys, so one holder's answer would be replayed to another sending the same key. Fix: run LeveeSchema.Upgrade as the owner (migrationBuilder.UpgradeLeveeSchema()), which keys each claim by its holder too (0.17.0).
 ```
 
 ### Hold factories
@@ -1911,6 +1935,12 @@ A billed send's record would be written somewhere else than the operation's own 
 
 ```text wrap
 … … was handed …'s OAuth grant before it was saved, so no row names it yet. Fix: make the connection in an operation of its own (the consent's start), and consent and send from the operations that load it after it commits.
+```
+
+### Grant holder changed
+
+```text wrap
+….…, an OAuth grant, was saved with its row given another holder (…), and its tokens are sealed under the holder that consented, so they'd open for no one. Fix: disconnect it in the same operation first, await <yourAuthorizationCode>.DisconnectAsync(<yourConnection>.Grant, ct), give the row its holder, and have that holder consent again.
 ```
 
 ### Grant kept elsewhere

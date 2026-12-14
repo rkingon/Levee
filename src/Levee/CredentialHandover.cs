@@ -112,10 +112,11 @@ internal sealed class HandedRefused : JsonConverterFactory
 
 /// <summary>
 /// A sealed column as a long step's handover read it: where it's kept, its ciphertext (null where there's no row, or none in
-/// it, or it isn't the owner's it was asked for) and its row's endpoint; and whether its table is isolated by the reader's
-/// scope (or its partition), rather than shared or a parent's.
+/// it, or it isn't the owner's it was asked for) and its row's endpoint; whether its table is isolated by the reader's
+/// scope (or its partition), rather than shared or a parent's; and its row's holder, where its table is held by holder,
+/// which it's sealed under.
 /// </summary>
-internal sealed record SealedRead(Type Root, SealedSlot Slot, byte[]? Ciphertext, string? Origin, bool ByScope);
+internal sealed record SealedRead(Type Root, SealedSlot Slot, byte[]? Ciphertext, string? Origin, bool ByScope, string? Holder = null);
 
 /// <summary>
 /// The app's store, reading one sealed column of one row for a long step's handover (Postgres's): in Levee's own unit, as the
@@ -184,6 +185,10 @@ internal sealed partial class CredentialHandover(Dispatcher dispatcher, Credenti
         {
             throw new InvalidOperationException(SealedChecks.HandedHeldToAnEndpoint.Format(to.Name, slot.Connection));
         }
+        if (HeldOpen.Refusal(running.Scope, source.Holder) is { } elsewhere)
+        {
+            throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format(to.Name, slot.Connection, elsewhere));
+        }
         var keys = ring is { Present: true } ? ring : throw new InvalidOperationException(SealedChecks.HandedWithNoKeyRing.Format(to.Name, slot.Connection));
         var opened = Judge(to, slot, selected, keys.Open(source.Purposes, source.Ciphertext!));
         Tell(source.Root!, slot, opened, to, running.Principal, running.Scope, running.Descriptor, step: null);
@@ -239,9 +244,13 @@ internal sealed partial class CredentialHandover(Dispatcher dispatcher, Credenti
             {
                 throw new InvalidOperationException(SealedChecks.HandedHeldToAnEndpoint.Format(to.Name, row.Slot.Connection));
             }
+            if (HeldOpen.Refusal(scope.Value, row.Holder) is { } elsewhere)
+            {
+                throw new InvalidOperationException(SealedChecks.OpenedByAnotherHolder.Format(to.Name, row.Slot.Connection, elsewhere));
+            }
             // Opened while the attempt's lock is held, and only by a step still running: the lock authorizes this acquisition.
             token.ThrowIfCancellationRequested();
-            return (Row: row, Opened: row.Ciphertext is { } ciphertext ? keys.Open(row.Slot.Purposes, ciphertext) : default);
+            return (Row: row, Opened: row.Ciphertext is { } ciphertext ? keys.Open(row.Slot.PurposesHeldTo(null, row.Holder), ciphertext) : default);
         }, live.Token).ConfigureAwait(false);
         if (!read.IsSuccess)
         {

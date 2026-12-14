@@ -67,3 +67,5 @@ Levee.OperationDescriptor.Holders.get -> Levee.Holders
 Levee.OperationDescriptor.ReachingEveryHolder() -> Levee.OperationDescriptor!
 Levee.WorkScope.Holder.get -> string?
 Levee.WorkScope.Holder.init -> void
+Levee.JobPrincipal.Holder.get -> string!
+Levee.JobPrincipal.Holder.init -> void
