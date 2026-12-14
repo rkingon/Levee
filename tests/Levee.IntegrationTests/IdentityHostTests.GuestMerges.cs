@@ -119,9 +119,9 @@ public sealed partial class IdentityHostTests
 
         var transfer = NewTransfer();
         Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, guestToken, guest, transfer, since));
-        // Its answer lost, asked again: reported, never sent twice; any other transfer has no claim on it.
+        // Its answer lost, asked again: reported, never sent twice; another transfer of this web's is answered the same, its member's.
         Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, guestToken, guest, transfer, since));
-        Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since));
+        Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, guestToken, guest, NewTransfer(), since));
         var member = (await SendAsync(api, "identity.whoami", new { }, person)).Body.GetProperty("subject").GetString()!;
         Assert.Equal(1, Outbox.Promotions[$"{guest}->{member}"]);
         Assert.Null(await FindAsync(host, guest));
@@ -241,9 +241,9 @@ public sealed partial class IdentityHostTests
         Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, null, guest, transfer, since));
         Assert.Equal(1, Outbox.Promotions[$"{guest}->{member}"]);
 
-        // A finished merge's guest record forgotten is gone.
+        // A finished merge's guest record forgotten: the move that moved it still answers its member.
         await OwnerScalarAsync(db, $"delete from identity.levee_guests where subject = '{guest}'");
-        Assert.Equal((HttpStatusCode.Conflict, "guest_gone"), await MergeAsync(api, person, null, guest, transfer, since));
+        Assert.Equal((HttpStatusCode.OK, "True"), await MergeAsync(api, person, null, guest, transfer, since));
 
         // Left under way past any window the dispatcher keeps an answer for, the sweep settles it by its claim.
         Assert.Equal((HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"), await MergeAsync(api, person, laterToken, later, other, since));
@@ -321,8 +321,8 @@ public sealed partial class IdentityHostTests
         Assert.Equal(1, Outbox.Promotions[$"{shared}->{firstMember}"]);
         Assert.Single(racing, answer => answer == (HttpStatusCode.OK, "True"));
         // The other's token waited as the first move did (kept for a try), its move found the first under way (try again), or it
-        // found the guest moved.
-        Assert.Single(racing, answer => answer is (HttpStatusCode.Conflict, "guest_gone" or "guest_unproved") or (HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"));
+        // found the guest moved to the other person.
+        Assert.Single(racing, answer => answer is (HttpStatusCode.Conflict, "guest_moved" or "guest_unproved") or (HttpStatusCode.ServiceUnavailable, "temporarily_unavailable"));
         var winner = racing[0].Status == HttpStatusCode.OK ? firstMember : secondMember;
         var loser = winner == firstMember ? secondMember : firstMember;
         Assert.Equal(1, Outbox.Promotions[$"{contested}->{winner}"]);

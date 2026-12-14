@@ -49,6 +49,8 @@ internal sealed class IdentityAccess : IAccessPolicy
             ("staff-admin", SystemPrincipal { Subject: "platform-admin" } or Backoffice) when request.Scope.Platform => null,
             // As broad as a policy gets: the dispatcher still holds a guest to its own partition.
             ("guest", Visitor or JobPrincipal) => null,
+            // A guest's notes, in its own partition alone, as the dispatcher holds it.
+            ("member", Visitor) => null,
             ("integration" or "keys", Integration client) when request.Scope.Key == client.ScopeKey => null,
             // Whatever the scope: what holds a credential's caller to its own scope key is then Levee's alone.
             ("anywhere", Integration or Backoffice) => null,
@@ -153,6 +155,9 @@ internal static class Outbox
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentQueue<string>> Codes = new();
 
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Promotions = new();
+
+    /// <summary>The notes each guest's move took, as a promotion that moves the records present when it runs read them.</summary>
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<Guid>> MovedNotes = new();
 
     /// <summary>Guests whose promotion the app's handler refuses, for as long as they're here.</summary>
     public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> RefusingWork = new();

@@ -76,12 +76,20 @@ internal sealed partial class AddressRoutes(SignInMethods methods, Dispatcher di
         return new AddressRoute.To(scheme);
     }
 
-    /// <summary>Off to <paramref name="scheme"/>'s provider from a form's post, back to the ExternalLogin page's callback, as its own challenge is.</summary>
+    /// <summary>
+    /// Off to <paramref name="scheme"/>'s provider from a form's post, back to the ExternalLogin page's callback with the return it
+    /// was started for, kept in its properties: the browser's one external cookie may hold another tab's answer by then.
+    /// </summary>
     public static ChallengeResult Challenge(SignInManager<IdentityUser> signIn, IUrlHelper url, OfferedScheme scheme, string? returnUrl)
     {
-        var back = url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = Addresses.Local(returnUrl) });
-        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
+        var local = Addresses.Local(returnUrl);
+        var properties = signIn.ConfigureExternalAuthenticationProperties(scheme.Name, url.Page("/Account/ExternalLogin", "Callback", new { area = "Identity", returnUrl = local }));
+        properties.Items[ReturnItem] = local;
+        return new ChallengeResult(scheme.Name, properties);
     }
+
+    /// <summary>The return an external sign-in was started for, which its callback signs in for alone.</summary>
+    public const string ReturnItem = "levee.return";
 
     [LoggerMessage(LogLevel.Error, "An address's sign-in route wasn't read, so no code was issued or honored for it, and it counted as no way in: {Operation} {Why}. "
         + "Fix: answer the scheme's name, or null for none, from the declared read, o.SignIn.RoutesAddresses(address => new <YourRouteAddress>(address)), granted to the system principal \"levee.identity\".")]

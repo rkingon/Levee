@@ -27,7 +27,7 @@ public sealed partial class IdentityHostTests
     /// same <paramref name="keys"/> are replicas of one, reading each other's cookies and sharing nothing else.
     /// </summary>
     private static async Task<(WebApplication Web, Counter Ran)> WebAsync(WebApplication host, TimeSpan recheck, DirectoryInfo? keys = null, string client = "web",
-        Func<HttpMessageHandler, HttpMessageHandler>? backchannel = null, Action<IServiceCollection>? services = null)
+        Func<HttpMessageHandler, HttpMessageHandler>? backchannel = null, Action<IServiceCollection>? services = null, Action<WebApplication>? map = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Production", ApplicationName = "Levee.IntegrationTests.Web" });
         builder.WebHost.UseTestServer();
@@ -86,6 +86,7 @@ public sealed partial class IdentityHostTests
         web.MapPost("/checked", async (HttpContext http, IAntiforgery antiforgery) =>
             await antiforgery.IsRequestValidAsync(http) ? Results.Text("held") : Results.BadRequest());
         web.MapPost("/leave", (string? returnUrl) => LeveeSignIn.SignOut(returnUrl));
+        map?.Invoke(web);
         await web.StartAsync(Ct);
         return (web, ran);
     }
@@ -430,9 +431,19 @@ public sealed partial class IdentityHostTests
         await using var _web = web;
         using var client = web.GetTestClient();
 
-        using var started = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=/me", Ct);
-        using var elsewhere = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=https%3A%2F%2Fevil.test%2F", Ct);
-        using var protocolRelative = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=%2F%2Fevil.test", Ct);
+        // A browser that hasn't a cookie of the web's yet: each start takes the same-site step first, then goes on.
+        async Task<HttpResponseMessage> StartAsync(string returnUrl)
+        {
+            using var step = await client.GetAsync("https://web.test" + LeveeSignIn.GuestPath + "?returnUrl=" + returnUrl, Ct);
+            Assert.Equal(HttpStatusCode.OK, step.StatusCode);
+            var at = WebUtility.HtmlDecode(Refresh().Match(await step.Content.ReadAsStringAsync(Ct)).Groups[1].Value);
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://web.test" + at);
+            request.Headers.Add("Cookie", string.Join("; ", step.Headers.GetValues("Set-Cookie").Select(c => c.Split(';')[0])));
+            return await client.SendAsync(request, Ct);
+        }
+        using var started = await StartAsync("/me");
+        using var elsewhere = await StartAsync("https%3A%2F%2Fevil.test%2F");
+        using var protocolRelative = await StartAsync("%2F%2Fevil.test");
 
         Assert.Equal(HttpStatusCode.Redirect, started.StatusCode);
         Assert.Contains("levee_guest=1", started.Headers.Location!.Query, StringComparison.Ordinal);

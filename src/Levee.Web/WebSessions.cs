@@ -741,10 +741,12 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                     held = await UpdateAsync(http, presented, s =>
                     {
                         latest = s.Unrevoked;
+                        // Its merge reference kept: until the browser presents the successor, a sign-in from here (this one's answer
+                        // lost) carries the same transfer, which only the person it moved the guest to recovers.
                         return s.Epoch != since || s.MovedTo != read.MovedTo ? null
                             : s with
                             {
-                                MovedTo = credential.Id, Successor = begun, Ticket = null, Reference = null, Refreshing = null, Epoch = NewId(),
+                                MovedTo = credential.Id, Successor = begun, Ticket = null, Refreshing = null, Epoch = NewId(),
                                 Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
                             };
                     }) is not null;
@@ -1177,7 +1179,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// and this request's session from now, while the browser has never presented it (its answer was lost) and it's still a
     /// live guest's the web made. Null where it isn't; the caller validates it as any session is before running as it.
     /// </summary>
-    public async Task<AuthenticationTicket?> ResumeAsync(HttpContext http, string made)
+    /// <param name="held">
+    /// A guest the browser's claim holds, given back as its sign-in begins (<see cref="HeldGuestAsync"/>): presented or not,
+    /// whoever started it. Otherwise a form's, the web's own, never presented.
+    /// </param>
+    public async Task<AuthenticationTicket?> ResumeAsync(HttpContext http, string made, bool held = false)
     {
         // Given back only to a browser the key's claim names: one with no antiforgery cookie can't be told from another.
         if (BrowserOf(http) is not { Length: > 0 })
@@ -1186,8 +1192,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         }
         var credential = new Credential(made, CookieName(made), default);
         if (await store.ReadAsync(credential.Key, http.RequestAborted) is not { } record
-            || Open(record) is not { Ticket: { } ticket, MovedTo: null, Seen: false, Ended: null } state
-            || TicketSerializer.Default.Deserialize(ticket) is not { } opened || !GuestMerge.MadeByTheWeb(opened.Properties))
+            || Open(record) is not { Ticket: { } ticket, MovedTo: null, Ended: null } state
+            || TicketSerializer.Default.Deserialize(ticket) is not { } opened
+            || !(held ? GuestMerge.IsGuest(opened.Principal) : !state.Seen && GuestMerge.MadeByTheWeb(opened.Properties)))
         {
             return null;
         }
@@ -1330,10 +1337,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 record = await store.ReadAsync(credential.Key, ct);
                 continue;
             }
-            if (state.MovedTo is { Length: > 0 })
-            {
-                await EndSuccessorsAsync(http, credential, state, now);
-            }
+            // Every successor the browser never had ended: this one is no longer moved on, a signed-out session the next sign-in
+            // begins from as any, its merge reference dropped with the rest (an explicit end discards the guest it carried).
+            var freed = state.MovedTo is { Length: > 0 } && await EndSuccessorsAsync(http, credential, state, now);
             byte[]? cleared = null;
             var ended = await UpdateAsync(credential, record, s =>
             {
@@ -1343,7 +1349,9 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 }
                 if (s.Ticket is not { } ticket)
                 {
-                    return s.MovedTo is not null ? s with { Epoch = NewId() } : s with { Epoch = NewId(), Ended = SignedOut, Reference = null };
+                    return s.MovedTo is null || freed && s.MovedTo == state.MovedTo
+                        ? s with { Epoch = NewId(), Ended = SignedOut, EndedAt = s.EndedAt ?? now, Reference = null, MovedTo = null }
+                        : s with { Epoch = NewId(), Reference = null };
                 }
                 cleared = ticket;
                 return s with
@@ -1376,7 +1384,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// is the browser's, and kept, and so is all after it), following only what took over from this origin. Ended over
     /// Levee.Identity, the provider's sign-in of each ends with the write.
     /// </summary>
-    private async Task EndSuccessorsAsync(HttpContext http, Credential origin, SessionState state, DateTimeOffset now)
+    private async Task<bool> EndSuccessorsAsync(HttpContext http, Credential origin, SessionState state, DateTimeOffset now)
     {
         var to = state.MovedTo;
         for (var hops = 0; hops < 256 && to is { Length: > 0 }; hops++)
@@ -1393,12 +1401,17 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         ? Union(s.Unrevoked, [refresh]) : s.Unrevoked,
                 };
             }, http.RequestAborted, IdentityTokenOf);
-            if (updated.Written || updated.State is null or { Seen: true })
+            if (updated.State is { Seen: true })
             {
-                return;
+                return false;
+            }
+            if (updated.Written || updated.State is null)
+            {
+                return true;
             }
             to = onward;
         }
+        return to is null;
     }
 
     private static string? IdentityTokenOf(SessionState state) =>
@@ -1423,18 +1436,56 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     public async Task<MergeReference?> ReferenceAsync(HttpContext http) =>
         (await LoadAsync(http)).State?.Reference is { } reference && reference.Until > time.GetUtcNow() ? reference : null;
 
-    /// <summary>The merge reference kept with the session the request read, conditional on its epoch and on none other kept since.</summary>
-    public async Task<bool> KeepReferenceAsync(HttpContext http, MergeReference reference)
+    /// <summary>
+    /// The merge reference kept with the session the request read, conditional on its epoch and on none kept since: one kept since
+    /// for the same guest's session (another tab's challenge, at once) is the one this sign-in carries, so one sign-in is one
+    /// transfer. Null where none can be carried (the session changed, or another guest's is kept).
+    /// </summary>
+    public async Task<MergeReference?> KeepReferenceAsync(HttpContext http, MergeReference reference)
     {
         var session = await LoadAsync(http);
         if (session is not { Selected: { } credential, State: { } read })
         {
-            return false;
+            return null;
         }
         var epoch = read.Epoch;
-        return await UpdateAsync(http, credential, s => s.Epoch != epoch || s.MovedTo is not null
-            || s.Reference is { } kept && kept.Until > time.GetUtcNow() && (kept.Guest != reference.Guest || kept.Session != reference.Session) ? null
-            : s with { Reference = reference }) is not null;
+        MergeReference? kept = null;
+        var written = await UpdateAsync(http, credential, s =>
+        {
+            if (s.Epoch != epoch || s.MovedTo is not null)
+            {
+                return null;
+            }
+            if (s.Reference is { } live && live.Until > time.GetUtcNow())
+            {
+                kept = live.Guest == reference.Guest && live.Session == reference.Session ? live : null;
+                return null;
+            }
+            return s with { Reference = reference };
+        });
+        return written is not null ? reference : kept;
+    }
+
+    /// <summary>
+    /// Whether a sign-in carrying a guest of this browser's is still to be answered from what it presents: its session's (moved on
+    /// or not), the one a reservation it holds was made from, or, presenting none, the one its guest claim names. Its transfer is
+    /// answered first: no other guest begins over it.
+    /// </summary>
+    public async Task<bool> OutstandingAsync(HttpContext http)
+    {
+        var session = await LoadAsync(http);
+        if (session.State?.Reference is { } reference && reference.Until > time.GetUtcNow())
+        {
+            return true;
+        }
+        var from = session.Reservation is { State.Reserved.From: { } reserved } ? reserved
+            : session.Selected is null && BrowserOf(http) is { Length: > 0 } browser && http.Items[IssuedKey] is null
+                && await store.ReadAsync(KeyOf("browser\n" + browser + "\n"), http.RequestAborted) is { } slot && OpenKey(slot) is { Browser: var named } kept
+                && named == browser
+                ? kept.Credential
+                : null;
+        return from is not null && await store.ReadAsync(new Credential(from, "", default).Key, http.RequestAborted) is { } record
+            && Open(record)?.Reference is { } carried && carried.Until > time.GetUtcNow();
     }
 
     /// <summary>The browser's guest claim as a browser with no session holds it (its version, "-" for none): what a sign-in it begins is bound to.</summary>
@@ -1448,9 +1499,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// </summary>
     public async Task<bool> ClaimForPersonAsync(string browser, string version, string credential, CancellationToken ct)
     {
+        // A sign-in that took its same-site step names its browser: one bound to none has no claim to take, and publishes nothing.
         if (browser.Length == 0)
         {
-            return version == Absent;
+            return false;
         }
         var stored = KeyOf("browser\n" + browser + "\n");
         var slot = await store.ReadAsync(stored, ct);
@@ -1459,17 +1511,18 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             return false;
         }
         var now = time.GetUtcNow();
-        // A guest the claim named, published since the challenge read it (a first form's, its answer lost), is the browser's: the
-        // sign-in's try carries it. One still being made, or a reservation a form may yet publish into, is made unwritable first, so
-        // it never publishes under the person's claim. A person's unpresented session (a callback whose answer was lost) is no one's
-        // work: this sign-in takes the claim over.
+        // A guest the claim names is the browser's, whenever it was published and whether or not the browser has presented it since
+        // (another tab's, as this callback was on its way): the sign-in's try carries it. One still being made, or a reservation a form
+        // may yet publish into, is made unwritable first, so it never publishes under the person's claim. A person's session is no
+        // one's work: this sign-in takes the claim over.
         if (slot is not null && OpenKey(slot) is { } kept)
         {
             var named = new Credential(kept.Credential, "", default);
             var state = await store.ReadAsync(named.Key, ct) is { } record ? Open(record) : null;
-            if (state is { Ticket: { } ticket, Seen: false, MovedTo: null }
-                ? TicketSerializer.Default.Deserialize(ticket) is { } opened && GuestMerge.MadeByTheWeb(opened.Properties)
-                : state is null or { Ticket: null } && !await UnwritableAsync(named, now, ct))
+            // So is a sign-in carrying a guest the claim's credential held, still to be answered: its transfer is answered first.
+            if (state is { Ticket: { } ticket, MovedTo: null }
+                ? TicketSerializer.Default.Deserialize(ticket) is not { } opened || GuestMerge.IsGuest(opened.Principal)
+                : state?.Reference is { } carried && carried.Until > now || state is null or { Ticket: null } && !await UnwritableAsync(named, now, ct))
             {
                 return false;
             }
@@ -1480,10 +1533,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     }
 
     /// <summary>
-    /// The guest a browser presenting no session has had made and never presented (a first form's, its answer lost), as its
-    /// guest claim names it: the credential to give back to it as its sign-in begins, so that sign-in carries it. Null for none.
+    /// The guest a browser presenting no session holds by its guest claim (a first form's, its answer lost, or one another tab has
+    /// presented since this request was sent): the credential to give back to it as its sign-in begins, so that sign-in carries
+    /// it. Null for none.
     /// </summary>
-    public async Task<string?> UnpresentedAsync(HttpContext http)
+    public async Task<string?> HeldGuestAsync(HttpContext http)
     {
         // A browser given its first antiforgery cookie just now has no claim under it yet.
         if (BrowserOf(http) is not { Length: > 0 } browser || http.Items[IssuedKey] is not null
@@ -1493,21 +1547,28 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             return null;
         }
         return await store.ReadAsync(new Credential(kept.Credential, "", default).Key, http.RequestAborted) is { } record
-            && Open(record) is { Ticket: not null, Seen: false, MovedTo: null, Ended: null } ? kept.Credential : null;
+            && Open(record) is { Ticket: { } ticket, MovedTo: null, Ended: null } && TicketSerializer.Default.Deserialize(ticket) is { } opened
+            && GuestMerge.IsGuest(opened.Principal)
+                ? kept.Credential
+                : null;
     }
 
     /// <summary>
     /// The session the request read marked before a guest's merge is asked of the provider for it: its epoch moved on from
     /// <paramref name="epoch"/>, so of two such begun from the same view, one goes on. The new epoch, or null where it moved on already.
     /// </summary>
-    public async Task<string?> MarkAsync(HttpContext http, string epoch)
+    public async Task<string?> MarkAsync(HttpContext http, string epoch, string transfer)
     {
         if ((await LoadAsync(http)).Selected is not { } credential)
         {
             return null;
         }
         var next = NewId();
-        return await UpdateAsync(http, credential, s => s.Epoch != epoch || s.MovedTo is not null ? null : s with { Epoch = next }) is not null ? next : null;
+        // One moved on is marked too: a sign-in from it recovers a merge whose answer the browser never had, held to its epoch. And
+        // only while the transfer is still the one kept: one sign-in, one transfer.
+        return await UpdateAsync(http, credential, s => s.Epoch != epoch || s.Reference?.Transfer != transfer ? null : s with { Epoch = next }) is not null
+            ? next
+            : null;
     }
 
     /// <summary>
@@ -1561,11 +1622,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// The sign-in carrying the guest named by <paramref name="transfer"/> answered for good (refused, or its guest's session ended
     /// first): its reference dropped, so the next sign-in is a new transfer, asked afresh, never this one's answer again.
     /// </summary>
-    public async Task ForgetReferenceAsync(HttpContext http, string transfer)
+    public async Task ForgetReferenceAsync(HttpContext http, string transfer, string marked)
     {
         if ((await LoadAsync(http)).Selected is { } credential)
         {
-            await UpdateAsync(http, credential, s => s.Reference?.Transfer == transfer ? s with { Reference = null } : null);
+            await UpdateAsync(http, credential, s => s.Epoch == marked && s.Reference?.Transfer == transfer ? s with { Reference = null } : null);
         }
     }
 

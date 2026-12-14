@@ -186,17 +186,22 @@ public static partial class LeveeSignIn
                         context.Properties.Items[StartedByItsGet] = "1";
                     }
                 }
+                // Every challenge that can install a session takes its same-site step first, a guest's start included.
+                if (await GuestMerge.BounceAsync(context))
+                {
+                    return;
+                }
                 if (context.Properties.Items.TryGetValue(GuestParameter, out var guest) && guest == "1")
                 {
+                    if (await GuestMerge.HeldAlreadyAsync(context))
+                    {
+                        return;
+                    }
                     context.ProtocolMessage.SetParameter(GuestParameter, guest);
                 }
                 else
                 {
-                    if (await GuestMerge.BounceAsync(context))
-                    {
-                        return;
-                    }
-                    await GuestMerge.ResumeUnpresentedAsync(context.HttpContext);
+                    await GuestMerge.ResumeHeldAsync(context.HttpContext);
                     await GuestMerge.BindAsync(context);
                 }
                 await GuestMerge.NoteStartAsync(context);

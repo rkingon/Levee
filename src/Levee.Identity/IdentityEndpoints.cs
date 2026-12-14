@@ -116,18 +116,23 @@ public static class IdentityEndpoints
             && await applications.FindByClientIdAsync(request.ClientId!, ct) is { } client && await applications.HasClientTypeAsync(client, ClientTypes.Confidential, ct);
         var cookie = await http.AuthenticateAsync(IdentityConstants.ApplicationScheme);
         var proved = Accounts.Proved(cookie);
-        var recent = !request.HasPromptValue(PromptValues.Login)
-            && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
         // The stamp as it is now: a cookie an account change ended (a guest promoted elsewhere, a password reset) is no one's; and a
         // web's server-made guest, which no browser holds here, is no one's either: neither a guest's token nor a person's.
         var user = cookie.Principal is { } signedIn ? await signIn.ValidateSecurityStampAsync(signedIn) : null;
+        // Signed in on the provider's pages for this very request, as its way back says: whichever cookie the browser presents now
+        // (another tab's sign-in since) is the one it's held to.
+        var here = user is not null && cookie.Properties?.Items.TryGetValue(Accounts.SignInId, out var session) == true && session is { Length: > 0 }
+            && LoginProofs.Holds(http, user.Id, session, RequestParameters(http));
+        var demanded = request.HasPromptValue(PromptValues.Login) || (string?)request[LoginProofs.Demanded] == "1";
+        var recent = (here || !demanded)
+            && (request.MaxAge is not { } maxAge || proved is { At: var at } && time.GetUtcNow() - at <= TimeSpan.FromSeconds(maxAge));
         var row = user is null ? null : await guests.FindAsync(user.Id, ct);
         if (user is not null && row is not { Web: not null })
         {
             var guest = row is { Live: true };
             if (guest && wantsGuest || !guest && recent && await signIn.CanSignInAsync(user))
             {
-                var proof = Proof.Of(cookie, guest);
+                var proof = Proof.Of(cookie, guest) with { Here = here && !guest };
                 var decided = await decisions.DecideAsync(proof.Attempt(user.Id, request.ClientId ?? ""), ct);
                 return Refusal(decided) ?? await CallerAsync(users, identity.Value, options, user, decided.Kind!.Value, proof, request.GetScopes(), decided.StaffGrant);
             }
@@ -140,8 +145,13 @@ public static class IdentityEndpoints
         {
             return Refused(Errors.LoginRequired, "No one is signed in, and the client asked that no one be asked.");
         }
-        // Back here once signed in, with every parameter it came with (a form's too) but the prompt to sign in again, now answered.
-        var parameters = RequestParameters(http).Where(p => p.Key is not (Parameters.Prompt or GuestParameter));
+        // Back here once signed in, with every parameter it came with (a form's too) but the prompt to sign in again, now answered,
+        // and a proof of an earlier try's sign-in; a fresh login asked for is asked of the way back until one is proved for it.
+        var parameters = RequestParameters(http).Where(p => p.Key is not (Parameters.Prompt or GuestParameter or LoginProofs.Parameter or LoginProofs.Demanded));
+        if (demanded)
+        {
+            parameters = parameters.Append(KeyValuePair.Create(LoginProofs.Demanded, new StringValues("1")));
+        }
         return Results.Challenge(new() { RedirectUri = http.Request.PathBase + http.Request.Path + QueryString.Create(parameters) },
             [IdentityConstants.ApplicationScheme]);
     }
@@ -295,7 +305,8 @@ public static class IdentityEndpoints
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
             // Asked again for every token: the grant is the kind it was issued as, for its client, or it ends.
-            var proof = Proof.Of(issued, guest);
+            // Signed in for its authorization request is its code's alone: a refresh token is no new sign-in.
+            var proof = Proof.Of(issued, guest) with { Here = request.IsAuthorizationCodeGrantType() && issued.GetClaim(LoginProofs.Claim) == "1" };
             var client = request.ClientId ?? issued.GetPresenters().FirstOrDefault() ?? "";
             var decided = await decisions.DecideAsync(proof.Attempt(subject, client), http.RequestAborted);
             if (decided.Unanswered)
@@ -444,6 +455,10 @@ public static class IdentityEndpoints
         {
             claims.SetClaim(SignInEvidence.Login, login);
         }
+        if (proof.Here)
+        {
+            claims.SetClaim(LoginProofs.Claim, "1");
+        }
         if (kind != Caller.Guest && proof.At is { } at)
         {
             claims.SetClaim(Claims.AuthenticationTime, at.ToUnixTimeSeconds());
@@ -473,6 +488,8 @@ public static class IdentityEndpoints
             // Which kind of caller, which sign-in and when, in the identity token too, so a web tells them apart from its own cookie
             // and a guest's merge knows the person's sign-in is the one just asked for.
             Claims.Subject or LeveeClaims.Caller or LeveeClaims.SessionId or Claims.AuthenticationTime => [Destinations.AccessToken, Destinations.IdentityToken],
+            // A guest's merge asks it of the person's token: signed in for the authorization it came from.
+            LoginProofs.Claim => [Destinations.AccessToken],
             // The web reads it as it keeps its guest, and nothing else does.
             LeveeClaims.WebGuest => [Destinations.IdentityToken],
             // Read by the Host as each staff token is used; never told at introspection.
@@ -675,7 +692,8 @@ internal sealed class LeveesOwnRefusal : IOpenIddictServerHandler<OpenIddictServ
 /// and the external login that proved it, kept in the code and the refresh token so every issuance asks the app with them; and
 /// when it was proved (<c>auth_time</c>), which a refresh keeps, so a token is never fresher than the login it came from.
 /// </summary>
-internal sealed record Proof(string Session, string Method, string? Login, DateTimeOffset? At = null)
+/// <param name="Here">Proved on the provider's pages for the authorization request this token answers (<see cref="LoginProofs"/>).</param>
+internal sealed record Proof(string Session, string Method, string? Login, DateTimeOffset? At = null, bool Here = false)
 {
     public SignInAttempt Attempt(string subject, string client) => new(subject, client, Method, SignInEvidence.Read(Login)) { Session = Session };
 

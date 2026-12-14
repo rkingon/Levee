@@ -193,11 +193,19 @@ public sealed partial class IdentityHostTests
         }
         using var signedIn = await VerifyAsync(http, address);
         using var confirm = await http.GetAsync(Absolute(signedIn), Ct);
-        using var added = await PostAsync(http, "Identity/Account/ExternalLogin", "Confirm", ("Nonce", Nonce(await confirm.Content.ReadAsStringAsync(Ct))), ("ReturnUrl", back));
+        var page = await confirm.Content.ReadAsStringAsync(Ct);
+        // The form posts back the way the sign-in returns: the authorization, bound to it.
+        var onward = System.Net.WebUtility.HtmlDecode(System.Text.RegularExpressions.Regex.Match(page, "name=\"ReturnUrl\" value=\"([^\"]*)\"").Groups[1].Value);
+        using var added = await PostAsync(http, "Identity/Account/ExternalLogin", "Confirm", ("Nonce", Nonce(page)), ("ReturnUrl", onward));
         using var coded = await http.GetAsync(Absolute(added), Ct);
 
         Assert.StartsWith("/auth/Identity/Account/ExternalLogin?handler=Confirm", signedIn.Headers.Location?.ToString(), StringComparison.Ordinal);
-        Assert.Equal(back, added.Headers.Location?.ToString());
+        // The authorization's own parameters, as they were, and the proof of the sign-in the confirmation went on from.
+        var returned = added.Headers.Location!.ToString();
+        Assert.Equal(back.Split('?')[0], returned.Split('?')[0]);
+        var (sent, given) = (HttpUtility.ParseQueryString(back.Split('?')[1]), HttpUtility.ParseQueryString(returned.Split('?')[1]));
+        Assert.All(sent.AllKeys, k => Assert.Equal(sent[k], given[k]));
+        Assert.NotNull(given["levee_proved"]);
         Assert.StartsWith(Web, coded.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.NotNull(HttpUtility.ParseQueryString(coded.Headers.Location!.Query)["code"]);
         Assert.Equal(await AccountOfAsync(app, address), await HolderOfAsync(app, key));

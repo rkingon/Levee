@@ -1586,7 +1586,8 @@ app.MapPost("/try", async ([FromForm(Name = GuestKey.Field)] Guid key, HttpConte
 - **Or a guest is started through the provider.** `MapLeveeSignIn` maps `GET /_levee/guest?returnUrl=/<your-path>`
   (`LeveeSignIn.GuestPath`): the provider makes a guest with no page ([Sign-in](sign-in.md#guests)), the web's session holds
   it as one made on its server, and the browser comes back to the path. A `returnUrl` that isn't a path of the web's own is
-  its root, `/`, as at the sign-in path; someone already signed in stays who they are. An endpoint of the app's own returns
+  its root, `/`, as at the sign-in path; someone already signed in stays who they are, a browser whose guest claim holds a guest
+  already is that guest, and one entering from another site takes the sign-in's same-site step first. An endpoint of the app's own returns
   `LeveeSignIn.SignInAsGuest(returnUrl)`: it's a challenge, which owns the response, so it's the endpoint's result, never
   awaited ahead of a result of the endpoint's own. A guest has no link back to itself: its web's session is all that holds it.
 - **An endpoint signs its caller out** by returning `LeveeSignIn.SignOut(returnUrl)`: the acts of `POST /_levee/sign-out`

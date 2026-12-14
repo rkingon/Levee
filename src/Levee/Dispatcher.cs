@@ -850,6 +850,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             {
                 return unentitled;
             }
+            var (moved, turned) = await GuestTurnAsync(principal, scope, unit, observed, services.ServiceProvider, ct);
+            if (moved is not null)
+            {
+                return moved;
+            }
             // First, before anything else reads or writes: a read commits nothing a stale run could leave, and Postgres takes
             // no row lock in a read-only transaction.
             if (enlist is not null && !scope.ReadOnly)
@@ -882,6 +887,7 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 Deadline = job is not null ? job.Deadline : sender?.Deadline,
                 Job = job is not null ? job.Link : sender?.Job ?? (Runs.TryGetValue(principal, out var running) ? running.Link : null),
                 Discarding = job?.Discarding ?? sender?.Discarding ?? false,
+                GuestTurn = turned,
                 FillsAcrossScopes = descriptor.Cached?.AcrossScopes == true,
                 AdmittedFor = observed.AdmittedFor,
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),

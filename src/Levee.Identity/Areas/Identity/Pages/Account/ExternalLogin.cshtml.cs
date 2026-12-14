@@ -44,8 +44,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         {
             return RedirectToPage("Login", new { returnUrl = ReturnUrl });
         }
-        var back = Url.Page("ExternalLogin", "Callback", new { returnUrl = ReturnUrl });
-        return new ChallengeResult(scheme.Name, signIn.ConfigureExternalAuthenticationProperties(scheme.Name, back));
+        return AddressRoutes.Challenge(signIn, Url, scheme, ReturnUrl);
     }
 
     private const string Withdrawn = "That provider isn't offered here now, so you weren't signed in with it. Try another way in.";
@@ -55,6 +54,12 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
         ReturnUrl = Addresses.Local(ReturnUrl);
         var ct = HttpContext.RequestAborted;
         if (await signIn.GetExternalLoginInfoAsync() is not { } info)
+        {
+            Error = "The sign-in with that provider didn't finish. Try again.";
+            return Page();
+        }
+        // Another tab's external sign-in, its answer arrived since this one's: not this flow's to sign in with.
+        if (info.AuthenticationProperties?.Items.TryGetValue(AddressRoutes.ReturnItem, out var startedFor) != true || startedFor != ReturnUrl)
         {
             Error = "The sign-in with that provider didn't finish. Try again.";
             return Page();
@@ -219,14 +224,14 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     public async Task<IActionResult> OnPostConfirmAsync()
     {
-        ReturnUrl = Addresses.Local(ReturnUrl);
+        // The confirming request's own return, as its page posts it; a post that names none goes back where the login was started for.
+        ReturnUrl = Addresses.Local(ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
         var bound = await BoundAsync();
         PendingLogin.End(HttpContext);
         if (bound is not ({ } pending, { } user) || pending.Nonce != Nonce)
         {
             return LocalRedirect(ReturnUrl);
         }
-        ReturnUrl = Addresses.Local(pending.ReturnUrl);
         if (await schemes.ProvedAsync(pending.Provider, pending.Authority, HttpContext.RequestAborted) is not { } scheme)
         {
             Error = $"{pending.Display} isn't offered here now, so it wasn't added to this account.";
@@ -261,8 +266,7 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
 
     public IActionResult OnPostDecline()
     {
-        // A pending login's cookie may have been written by a version whose check admitted more.
-        var back = Addresses.Local(PendingLogin.Read(HttpContext)?.ReturnUrl ?? ReturnUrl);
+        var back = Addresses.Local(ReturnUrl ?? PendingLogin.Read(HttpContext)?.ReturnUrl);
         PendingLogin.End(HttpContext);
         return LocalRedirect(back);
     }

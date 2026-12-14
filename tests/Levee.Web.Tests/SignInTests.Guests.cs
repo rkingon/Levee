@@ -104,7 +104,8 @@ public sealed partial class SignInTests
         using var started = await SendAsync("/start", cookie: null, method: HttpMethod.Post);
 
         using var carrying = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", SessionCookie(started));
-        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null);
+        // Another browser: this one's claim holds its guest, which a sign-in from it carries whether or not it presents it.
+        using var none = await SendAsync("/_levee/sign-in?returnUrl=%2Fdrafts", cookie: null, browser: "another-browser");
 
         Assert.StartsWith("https://identity.test/connect/authorize?", carrying.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("prompt=login", carrying.Headers.Location!.Query, StringComparison.Ordinal);
