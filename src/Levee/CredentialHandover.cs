@@ -127,9 +127,11 @@ internal interface ISealedRows
     /// <summary>
     /// The row keyed by <paramref name="key"/>; with <paramref name="owner"/>, only where its table is isolated by scope and its
     /// owner column, as text, is byte for byte that: a policy comparing under the column's own type or collation (an integer's
-    /// <c>01</c> and <c>1</c>, a collation ignoring punctuation) shows a row another key names.
+    /// <c>01</c> and <c>1</c>, a collation ignoring punctuation) shows a row another key names. A table held by holder is read only
+    /// with <paramref name="held"/>, by a reader that opens under its row's holder and checks it (a long step's handover); any other
+    /// refuses one.
     /// </summary>
-    Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct, string? owner = null);
+    Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct, string? owner = null, bool held = false);
 
     /// <summary>The context that doesn't map <paramref name="root"/>'s <paramref name="column"/> as a sealed column <see cref="ReadAsync"/> reads, or null where it does.</summary>
     string? Unmapped(Type root, string column);
@@ -239,7 +241,7 @@ internal sealed partial class CredentialHandover(Dispatcher dispatcher, Credenti
         {
             // First, as a process's write does: a run a rescuer has since taken over is refused here, its transaction rolled back.
             await step.Run.Enlist(services, token).ConfigureAwait(false);
-            var row = await services.GetRequiredService<ISealedRows>().ReadAsync(typeof(TRoot), property, key, token).ConfigureAwait(false);
+            var row = await services.GetRequiredService<ISealedRows>().ReadAsync(typeof(TRoot), property, key, token, held: true).ConfigureAwait(false);
             if (row.Origin is not null)
             {
                 throw new InvalidOperationException(SealedChecks.HandedHeldToAnEndpoint.Format(to.Name, row.Slot.Connection));

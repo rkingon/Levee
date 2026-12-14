@@ -32,6 +32,12 @@ call to carry it later. Each now does, the way it carries the scope: a call hold
   step's handover reads a held table (`ProveAsync(held: true)`) as its process's holder.
 - **Signals:** unchanged from #288, by decision: a held call's signal names no row.
 
+**Why:** #288 held a holder's rows, and left everything kept beside a call keyed by its scope alone: a sibling agent sending
+the same idempotency key got another's answer, a kept read couldn't be kept at all, a job ran holding none, and a credential
+sealed on an agent's row opened for any call that could load it. Carrying the holder exactly where the scope already goes,
+with an unheld call's keys and purposes byte for byte what they were, closes each without a second idea to learn: a holder
+is one more part of "where", never a filter in a handler.
+
 ## Compatibility
 
 - **Jobs queued before 0.17** have no holder and run holding none, as they did, restored as before. One whose restorer now
