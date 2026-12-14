@@ -32,7 +32,7 @@ public sealed class LeveeSignInOptions
     /// </summary>
     public TimeSpan Recheck { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>How long the session's cookie lasts at most: its refresh token's lifetime at the provider ends it sooner.</summary>
+    /// <summary>How long the session lasts at most: its refresh token's lifetime at the provider ends it sooner.</summary>
     public TimeSpan SessionLifetime { get; set; } = TimeSpan.FromDays(14);
 
     /// <summary>
@@ -44,8 +44,8 @@ public sealed class LeveeSignInOptions
 }
 
 /// <summary>
-/// A web's sign-in, composed: its cookie over the app's identity provider (OpenID Connect, the authorization code with PKCE,
-/// the tokens kept), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs
+/// A web's sign-in, composed: a session over the app's identity provider (OpenID Connect, the authorization code with PKCE,
+/// the tokens kept in the web's session store, the browser holding a credential for them), the access token refreshed as the session goes on so it outlives the first, and revoked as it signs
 /// out. The web keeps the session; the platform still decides who it is, from the token each call carries. The web's: the
 /// Host's <c>LeveeSignIn</c>, which makes the caller from that token, is generated in <c>Levee.Generated</c>.
 /// </summary>
@@ -55,7 +55,7 @@ public sealed class LeveeSignInOptions
     Doc = "docs/web.md#In production")]
 public static partial class LeveeSignIn
 {
-    /// <summary>Where a web's sign-out posts: the session's tokens revoked, its cookie cleared, the provider's session ended.</summary>
+    /// <summary>Where a web's sign-out posts: the session ended, its tokens revoked, the provider's session ended.</summary>
     public const string SignOutPath = "/_levee/sign-out";
 
     /// <summary>Where a page links to start a guest (<c>?returnUrl=</c> a path of this web's): the provider makes one, with no page.</summary>
@@ -101,7 +101,7 @@ public static partial class LeveeSignIn
 
     private const string Refreshed = "levee.refreshed";
 
-    /// <summary>When the session ends, set as it signs in: a refresh renews the cookie, never this.</summary>
+    /// <summary>When the session ends, set as it signs in: a refresh renews the session, never this.</summary>
     private const string Ends = "levee.session_ends";
 
     /// <summary>
@@ -127,10 +127,11 @@ public static partial class LeveeSignIn
     /// <summary>
     /// The web's cookie (the default scheme) over OpenID Connect (the challenge), configured from <c>Identity:Authority</c>,
     /// <c>Identity:ClientId</c> and <c>Identity:ClientSecret</c>: the code flow with PKCE, <c>offline_access</c> for a refresh
-    /// token, the tokens saved, the claims keeping their names; the provider over http in Development alone. Each request
-    /// refreshes the access token past <see cref="LeveeSignInOptions.Recheck"/> or near its expiry, one refresh shared by the
-    /// requests that present the same refresh token; a refresh the provider refuses ends the session, and that request is
-    /// answered as signed out rather than sent on as no one.
+    /// token, the tokens saved, the claims keeping their names; the provider over http in Development alone. The session is
+    /// kept in the web's session store (<see cref="IWebSessionStore"/>: Levee.Identity's, unless the app registers its own),
+    /// the browser holding a credential for it. Each request refreshes the access token past
+    /// <see cref="LeveeSignInOptions.Recheck"/> or near its expiry, published to the store over the generation it refreshed;
+    /// a refresh the provider refuses ends the session, and that request is answered as signed out rather than sent on as no one.
     /// </summary>
     public static AuthenticationBuilder AddLeveeSignIn(this AuthenticationBuilder authentication, IConfiguration configuration, Action<LeveeSignInOptions>? configure = null)
     {
@@ -253,7 +254,7 @@ public static partial class LeveeSignIn
 
     /// <summary>
     /// <c>POST /_levee/sign-out</c>, its antiforgery token checked: the refresh token revoked at the provider (ending the
-    /// session's every token there), the cookie cleared, and the browser sent to end the provider's own session, then back to
+    /// session's every token there), the session ended, and the browser sent to end the provider's own session, then back to
     /// <c>returnUrl</c>. <c>GET</c> at <see cref="LeveeSignInOptions.SignInPath"/> signs in, and back; <c>GET /_levee/guest?returnUrl=</c>
     /// starts a guest by a link (<see cref="SignInAsGuest"/>). A <c>returnUrl</c> that isn't a path of this web's is its root, never
     /// refused: it's the caller's input, and a link that carries a bad one still signs in.
@@ -862,7 +863,7 @@ public static partial class LeveeSignIn
     [LoggerMessage(LogLevel.Warning, "A sign-in at the identity provider didn't finish ({TraceId}).")]
     private static partial void LogSignInFailed(ILogger logger, Exception? exception, string traceId);
 
-    // SessionGuard clears the cookie as it answers the request.
+    // SessionGuard ends the session as it answers the request.
     private static Task EndAsync(CookieValidatePrincipalContext context)
     {
         context.HttpContext.Items[KeptThisRequest] = false;
