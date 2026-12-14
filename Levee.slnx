@@ -11,6 +11,8 @@
     <Project Path="src/Levee.Plans/Levee.Plans.csproj" />
     <Project Path="src/Levee.Events/Levee.Events.csproj" />
     <Project Path="src/Levee.Webhooks/Levee.Webhooks.csproj" />
+    <Project Path="src/Levee.Inbound/Levee.Inbound.csproj" />
+    <Project Path="src/Levee.Inbound.Host/Levee.Inbound.Host.csproj" />
     <Project Path="src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <Project Path="src/Levee.Identity/Levee.Identity.csproj" />
     <Project Path="src/Levee.Identity.Host/Levee.Identity.Host.csproj" />

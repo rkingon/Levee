@@ -20,6 +20,8 @@
     <InternalsVisibleTo Include="Levee.S3" />
     <!-- A module of Levee's own: product events' drains. -->
     <InternalsVisibleTo Include="Levee.Events" />
+    <InternalsVisibleTo Include="Levee.Inbound" />
+    <InternalsVisibleTo Include="Levee.Inbound.Host" />
     <!-- A web's startup checks are declared as every package's are. -->
     <InternalsVisibleTo Include="Levee.Web" />
     <!-- Sign-in's startup checks too. -->

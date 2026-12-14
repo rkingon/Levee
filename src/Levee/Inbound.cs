@@ -729,8 +729,9 @@ internal sealed record InboundHolding(Type Port, TimeSpan Term, string Queue, Fu
 public static class LeveeInboundServiceCollectionExtensions
 {
     /// <summary>
-    /// A vendor's source, <paramref name="name"/>, processed by Levee's jobs, whose args protector (<c>AddArgsEncryption</c>,
-    /// over a key ring every node shares) seals what a delivery keeps: <c>MapLeveeWebhook&lt;TSource&gt;</c> accepts its deliveries.
+    /// A vendor's source, <paramref name="name"/>, kept and processed by Levee's inbound module (<c>Levee.Inbound</c>, referenced
+    /// from the project that declares the app's context) on Levee's jobs, whose args protector (<c>AddArgsEncryption</c>, over a key
+    /// ring every node shares) seals what a delivery keeps: <c>MapLeveeWebhook&lt;TSource&gt;</c> (<c>Levee.Inbound.Host</c>) accepts its deliveries.
     /// </summary>
     public static IServiceCollection AddLeveeInbound<TSource, TRecord>(this IServiceCollection services, string name, Action<InboundOptions> configure)
         where TSource : class, IInboundHook<TRecord>
@@ -785,12 +786,10 @@ public static class LeveeInboundServiceCollectionExtensions
         if (options.Poll is { } poll)
         {
             services.TryAdd(ServiceDescriptor.Scoped(poll.Type, poll.Type));
-            services.TryAddSingleton<InboundPoller>();
         }
         services.AddSingleton(InboundSource.Of<TSource, TRecord>(name, options));
-        services.TryAddSingleton<InboundAcceptor>();
-        services.TryAddSingleton<InboundSocketHolder>();
-        StartChecks.Add(services, InboundAtStart.Instance);
+        // What keeps, polls and processes it is the inbound module's, composed by its reference; a Host without it doesn't start.
+        StartChecks.Add(services, InboundComposedAtStart.Instance);
         return services;
     }
 

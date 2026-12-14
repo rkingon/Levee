@@ -1,3 +1,4 @@
+
 namespace Levee.EntityFrameworkCore;
 
 public static partial class LeveeSchema
@@ -155,18 +156,6 @@ public static partial class LeveeSchema
               -- An installation from before 0.9.0 marks no job whose run reached a vendor unbilled until the owner upgrades it.
               if to_regprocedure('{schema}.levee_job_end_reach(regclass, bigint, timestamptz)') is not null then
                 execute 'grant execute on function {string.Join(", ", JobReachFunctions(schema))} to {role}';
-              end if;
-              -- An installation from before 0.10.0 (alpha.6.7, for any) keeps no vendor's deliveries until the owner upgrades it.
-              if to_regprocedure('{schema}.levee_inbound_accept(regclass, uuid, text, text, text, text, text, text, text, text, text, text, text, integer)') is not null then
-                execute 'grant execute on function {string.Join(", ", InboundFunctions(schema))} to {role}';
-              end if;
-              -- An installation from before 0.12.0 (0.9.0, for any) polls no vendor until the owner upgrades it.
-              if to_regprocedure('{InboundPollFanOut(schema)[0]}') is not null then
-                execute 'grant execute on function {string.Join(", ", InboundPollFunctions(schema))} to {role}';
-              end if;
-              -- An installation from before 0.11.0 holds no vendor's socket until the owner upgrades it.
-              if to_regprocedure('{InboundSocketFunctions(schema)[^1]}') is not null then
-                execute 'grant execute on function {string.Join(", ", InboundSocketFunctions(schema))} to {role}';
               end if;
               -- An installation from before 0.8.0 holds no memberships until the owner upgrades it.
               if to_regprocedure('{schema}.levee_membership_pin()') is not null then

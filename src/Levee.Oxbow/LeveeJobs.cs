@@ -115,12 +115,6 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         oxbow.AddWorker<ProcessJob, ProcessJobWorker>();
         oxbow.AddWorker<SweepProcessKeys, SweepProcessKeysWorker>();
         oxbow.AddWorker<SettleJobEnds, SettleJobEndsWorker>();
-        oxbow.AddWorker<InboundJob, InboundJobWorker>();
-        oxbow.AddWorker<SettleInbound, SettleInboundWorker>();
-        oxbow.AddWorker<PollInbound, PollInboundWorker>();
-        oxbow.AddWorker<PollInboundConnection, PollInboundConnectionWorker>();
-        oxbow.AddWorker<SuperviseInboundSockets, SuperviseInboundSocketsWorker>();
-        oxbow.AddWorker<HoldInboundSocket, HoldInboundSocketWorker>();
         oxbow.AddDiscardHandler<JobEndHook>();
         // A module's jobs, its workers among them, registered with Levee's own, whichever of this and the composition comes first.
         ModuleRendezvous.When(oxbow.Services, composed =>
@@ -136,58 +130,12 @@ public static partial class LeveeOxbowServiceCollectionExtensions
         // process that works a queue, never the run's own. The queue is the first worked, by name, so some process works it.
         oxbow.Services.PostConfigure<OxbowOptions>(o =>
         {
-            if (o.Queues.Count > 0)
+            if (JobsUpkeep.Queue(o, [.. services.Select(d => d.ImplementationInstance).OfType<InboundSource>()]) is { } upkeep)
             {
-                // Never a held socket's holders' queue, each of whose workers a holder takes for its term. A process that works only
-                // holders still registers it, since Oxbow's leader enqueues what it registers: on a held source's delivery queue,
-                // which some process works, as its supervisor is.
-                var sources = services.Select(d => d.ImplementationInstance).OfType<InboundSource>().ToList();
-                var holders = sources.Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                if ((o.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault()
-                    ?? sources.Where(s => s.Options.Socket is not null).Select(s => s.Options.Queue).Order(StringComparer.Ordinal).FirstOrDefault()) is { } upkeep)
-                {
-                    o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
-                        new InsertOptions { Queue = upkeep });
-                    o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
-                        new InsertOptions { Queue = upkeep });
-                    // Only where a vendor's source is registered: an installation without the inbox runs none of its functions.
-                    if (services.Any(d => d.ServiceType == typeof(InboundSource)))
-                    {
-                        o.AddPeriodicJob("levee_inbound_settle", PeriodicSchedule.Every(SettleInboundWorker.Every), () => new SettleInbound(),
-                            new InsertOptions { Queue = upkeep });
-                    }
-                }
-                // One fan-out per polled source, on the queue its deliveries are processed on, which some process works; none where a
-                // test's wire holds them, for the test to drive. Unique within an every only: a dead node's fan-out stays running
-                // until Oxbow rescues it (an hour by default), and would block every later one as long. Two at once are safe:
-                // levee_inbound_poll_due runs one per source at a time.
-                var held = InboundPollsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundPollsHeld>());
-                foreach (var polled in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => !held && s.Options.Poll is not null))
-                {
-                    var name = polled.Name;
-                    var every = polled.Options.Poll!.Every;
-                    o.AddPeriodicJob($"levee_inbound_poll:{name}", PeriodicSchedule.Every(every), () => new PollInbound(name),
-                        new InsertOptions
-                        {
-                            Queue = polled.Options.Queue, MaxAttempts = 1,
-                            Unique = new UniqueOptions { ByArgs = true, ByPeriod = every, ByState = PollInboundWorker.LiveStates },
-                        });
-                }
-                // One supervisor per held source, on its deliveries' queue, never its holders' (each takes a worker for its term).
-                // Unique within a lease, not while one runs: a dead node's supervisor stays running until Oxbow rescues it (an hour by
-                // default), and would hold back every dead holder's replacement that long. Two at once are safe:
-                // levee_inbound_socket_due runs one per source at a time.
-                var sockets = InboundSocketsHeld.Holds(services.Select(d => d.ImplementationInstance).OfType<InboundSocketsHeld>());
-                foreach (var heldOpen in services.Select(d => d.ImplementationInstance).OfType<InboundSource>().Where(s => !sockets && s.Options.Socket is not null))
-                {
-                    var name = heldOpen.Name;
-                    o.AddPeriodicJob($"levee_inbound_socket:{name}", PeriodicSchedule.Every(InboundSocketHolder.Supervision(heldOpen)), () => new SuperviseInboundSockets(name),
-                        new InsertOptions
-                        {
-                            Queue = heldOpen.Options.Queue, MaxAttempts = 1,
-                            Unique = new UniqueOptions { ByArgs = true, ByPeriod = InboundSocketHolder.Lease(heldOpen), ByState = PollInboundWorker.LiveStates },
-                        });
-                }
+                o.AddPeriodicJob("levee_process_keys", PeriodicSchedule.Every(ProcessKeysSweep), () => new SweepProcessKeys(),
+                    new InsertOptions { Queue = upkeep });
+                o.AddPeriodicJob("levee_job_ends", PeriodicSchedule.Every(JobEndings.Settling), () => new SettleJobEnds(),
+                    new InsertOptions { Queue = upkeep });
             }
         });
         // Read at first use, once the composition has registered every process.
@@ -199,7 +147,6 @@ public static partial class LeveeOxbowServiceCollectionExtensions
             StartChecks.Add(oxbow.Services, SealedAtStart.Instance);
         }
         oxbow.Services.AddSingleton(new LeveeJobsOptions(sealSecrets));
-        oxbow.Services.AddSingleton<IInboundQueue, OxbowInboundQueue>();
         oxbow.Services.AddSingleton<JobEndings>();
         oxbow.Services.AddSingleton(sp => new JobEndsUsed(sp.GetRequiredService<OperationCatalog>(), sp.GetRequiredService<ProcessInputs>().Inputs));
         StartChecks.Add(oxbow.Services, new ProcessDiscardsAtStart());
@@ -665,6 +612,26 @@ internal sealed class SealedOperationJobWorker(IServiceScopeFactory scopes, Disp
                 jobs, table, job.Id, log, cancellationToken, dev), cancellationToken);
 
     public TimeSpan? GetTimeout(Job<SealedOperationJob> job) => StoredTimeout.Read(job.Id, job.Args.Timeout, log);
+}
+
+/// <summary>The queue Levee's own upkeep (and a module's) is enqueued on, where the process works one.</summary>
+internal static class JobsUpkeep
+{
+    /// <summary>
+    /// The first queue worked, by name, so some process works it; never a held socket's holders' queue, each of whose workers a
+    /// holder takes for its term. A process that works only holders still has one, since Oxbow's leader enqueues what it
+    /// registers: a held source's delivery queue, which some process works, as its supervisor is. Null where it works none.
+    /// </summary>
+    public static string? Queue(OxbowOptions options, IReadOnlyList<InboundSource> sources)
+    {
+        if (options.Queues.Count == 0)
+        {
+            return null;
+        }
+        var holders = sources.Select(s => s.Options.Socket?.Queue).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return options.Queues.Keys.Where(q => !holders.Contains(q)).Order(StringComparer.Ordinal).FirstOrDefault()
+            ?? sources.Where(s => s.Options.Socket is not null).Select(s => s.Options.Queue).Order(StringComparer.Ordinal).FirstOrDefault();
+    }
 }
 
 /// <summary>

@@ -70,7 +70,7 @@ internal sealed class ParentElsewhereException() : Exception("The caller is held
 internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTransaction ambient, IOptions<OneContext> one,
     IEnumerable<OwnedRelations> owned, IsolationChecked isolated, IEnumerable<BilledActions> billed, TlsChecked tls,
     Microsoft.Extensions.Logging.ILoggerFactory? logs = null, OperationCatalog? catalog = null, JobEndsUsed? ending = null,
-    IEnumerable<InboundSource>? inbound = null, Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
+    Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? protection = null,
     IEnumerable<OnceActions>? once = null, IEnumerable<OAuthGrantUse>? grants = null, IOAuthGrantLedger? grantLedger = null,
     IEnumerable<KeyedActions>? keyed = null, IVendorKeyring? keyring = null, CeilingChecked? ceilings = null,
     IEnumerable<IModuleCheck>? modules = null, ComposedModules? composed = null, IInvitationAcceptance? invited = null) : IUnitOfWorkFactory
@@ -230,11 +230,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 [.. (ending?.Processes ?? []).Order(StringComparer.Ordinal)]) is { } unending)
         {
             refusals.Add(unending);
-        }
-        if (await InboxChecksAtStart.MissingAsync(db, [.. (inbound ?? []).Select(s => s.Name).Order(StringComparer.Ordinal)],
-                inbound?.Any(s => s.Options.Poll is not null) == true, inbound?.Any(s => s.Options.Socket is not null) == true, ct) is { } unkept)
-        {
-            refusals.Add(unkept);
         }
         if (await ParentsReadableAsync(ct))
         {
@@ -904,7 +899,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 {
                     problems.Add(PostgresChecks.KeysNotInstalled.Format(Schema));
                 }
-                problems.AddRange(await InboundRootsUnheldAsync(ct));
                 foreach (var module in modules ?? [])
                 {
                     problems.AddRange(await module.AtStartAsync(db, ct));
@@ -1045,100 +1039,6 @@ internal sealed class PostgresUnitOfWorkFactory<TContext>(TContext db, AmbientTr
                 $"{relation.Replace("\"", "", StringComparison.Ordinal)} ({root.ClrType.Name}'s aggregate holds parts, and its holder {c} may be null: a part's key to it can't hold it to its root's holder; make {c} not null)"));
         }
         return problems.Count == 0 ? [] : [PostgresChecks.HolderUnheld.Format(string.Join("; ", problems))];
-    }
-
-    /// <summary>
-    /// Each source connecting from a root, held at start to what its deliveries are read by: each root mapped, every column it
-    /// names a column, its table isolated as one of Levee's own installers isolates one, so a binding is never guessed, and no two
-    /// of one source's roots in one table; each root's children mapped and isolated so too, and a part of an aggregate named by
-    /// its own key to its own root.
-    /// </summary>
-
-    private async Task<List<string>> InboundRootsUnheldAsync(CancellationToken ct)
-    {
-        var problems = new List<string>();
-        foreach (var source in (inbound ?? []).Where(s => s.Options.Roots.Count > 0).OrderBy(s => s.Name, StringComparer.Ordinal))
-        {
-            var relations = new Dictionary<long, string>();
-            foreach (var root in source.Options.Roots)
-            {
-                if (db.Model.FindEntityType(root.Type) is not { } type || type.GetTableName() is not { } table)
-                {
-                    problems.Add(InboundRootChecks.RootUnmapped.Format(source.Name, root.Type.Name, typeof(TContext).Name));
-                    continue;
-                }
-                foreach (var column in root.Slots.Append(root.Account).OfType<string>())
-                {
-                    if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
-                    {
-                        problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source.Name, root.Type.Name, column));
-                    }
-                }
-                if (type.FindPrimaryKey() is not { Properties: [var key] } || Stored(key) != typeof(Guid))
-                {
-                    problems.Add(InboundRootChecks.RootKeyNotUuid.Format(source.Name, root.Type.Name));
-                }
-                var relation = AuditedAggregate.RelationOf(type);
-                // As Postgres resolves it, so one table spelled two ways is one.
-                var oid = await db.Database.SqlQuery<long>($"select coalesce(pg_catalog.to_regclass({relation})::oid::int8, 0) as \"Value\"").SingleAsync(ct);
-                if (oid != 0 && relations.TryGetValue(oid, out var other))
-                {
-                    problems.Add(InboundRootChecks.RootsOneTable.Format(source.Name, $"{other} and {root.Type.Name}", relation));
-                }
-                relations[oid] = root.Type.Name;
-                var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
-                if (isolation is null)
-                {
-                    problems.Add(InboundRootChecks.RootUnisolated.Format(source.Name, root.Type.Name, relation, problem));
-                }
-                else if (isolation.Level == RootLevel.Parent && source.Options.Socket is not null)
-                {
-                    problems.Add(InboundRootChecks.HeldUnderParent.Format(source.Name, root.Type.Name, relation));
-                }
-                if (root.Children is { } children)
-                {
-                    problems.AddRange(await InboundChildrenUnheldAsync(source.Name, type, children, ct));
-                }
-            }
-        }
-        return problems;
-    }
-
-    private static Type Stored(Microsoft.EntityFrameworkCore.Metadata.IProperty property) =>
-        property.GetTypeMapping().Converter?.ProviderClrType ?? property.ClrType;
-
-    private async Task<List<string>> InboundChildrenUnheldAsync(string source, Microsoft.EntityFrameworkCore.Metadata.IEntityType root, InboundChildren children,
-        CancellationToken ct)
-    {
-        if (db.Model.FindEntityType(children.Type) is not { } type || type.GetTableName() is not { } table || type.FindPrimaryKey() is not { Properties: [_] })
-        {
-            return [InboundRootChecks.ChildUnmapped.Format(source, children.Type.Name, typeof(TContext).Name)];
-        }
-        var problems = new List<string>();
-        foreach (var column in new[] { children.RootKey, children.Name, children.Age }.OfType<string>())
-        {
-            if (type.FindProperty(column) is not { } property || property.GetColumnName(Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, type.GetSchema())) is null)
-            {
-                problems.Add(InboundRootChecks.RootColumnUnmapped.Format(source, children.Type.Name, column));
-            }
-        }
-        if (type.FindProperty(children.RootKey) is { } rootKey && Stored(rootKey) != typeof(Guid))
-        {
-            problems.Add(InboundRootChecks.ChildKeyNotUuid.Format(source, children.Type.Name, children.RootKey, root.ClrType.Name));
-        }
-        if (AggregateLanguage.Of(db.Model).PartOf(type) is { } part
-            && (part.Root != root || part.Parent.Properties is not [var own] || own.Name != children.RootKey))
-        {
-            problems.Add(InboundRootChecks.ChildNotItsRoots.Format(source, children.Type.Name, root.ClrType.Name, children.RootKey, part.Root.ClrType.Name,
-                part.Parent.Properties[0].Name));
-        }
-        var relation = AuditedAggregate.RelationOf(type);
-        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct);
-        if (isolation is null)
-        {
-            problems.Add(InboundRootChecks.ChildUnisolated.Format(source, children.Type.Name, relation, problem));
-        }
-        return problems;
     }
 
     /// <summary>

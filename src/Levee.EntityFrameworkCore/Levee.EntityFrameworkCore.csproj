@@ -31,6 +31,7 @@
     <InternalsVisibleTo Include="Levee.Identity" />
     <InternalsVisibleTo Include="Levee.Events" />
     <InternalsVisibleTo Include="Levee.Identity.Host" />
+    <InternalsVisibleTo Include="Levee.Inbound" />
     <InternalsVisibleTo Include="Levee.Testing" />
     <InternalsVisibleTo Include="Levee.IntegrationTests" />
     <!-- The fixture module proves a module of Levee's own against what Levee's own packages reach, and its tests read what it installed. -->

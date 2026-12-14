@@ -16,6 +16,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Levee.ApiAccess.Host" />
+    <InternalsVisibleTo Include="Levee.Inbound.Host" />
     <InternalsVisibleTo Include="Levee.Tests" />
   </ItemGroup>
   <ItemGroup>

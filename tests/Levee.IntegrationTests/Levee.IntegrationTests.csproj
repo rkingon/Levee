@@ -11,6 +11,7 @@
     <ProjectReference Include="../../src/Levee.Oxbow/Levee.Oxbow.csproj" />
     <ProjectReference Include="../../src/Levee.AspNetCore/Levee.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Levee.ApiAccess.Host/Levee.ApiAccess.Host.csproj" />
+    <ProjectReference Include="../../src/Levee.Inbound.Host/Levee.Inbound.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Identity/Levee.Identity.csproj" />
     <ProjectReference Include="../../src/Levee.Identity.Host/Levee.Identity.Host.csproj" />
     <ProjectReference Include="../../src/Levee.Mcp/Levee.Mcp.csproj" />
@@ -19,6 +20,10 @@
     <!-- Levee's invitations composed for the suite: the Sample composes none, and invitations' tests are here. -->
     <ProjectReference Include="../../src/Levee.Invitations/Levee.Invitations.csproj" />
     <ProjectReference Include="../../src/Levee.Webhooks/Levee.Webhooks.csproj" />
+    <!-- Levee's inbound module composed for the suite: the Sample takes no vendor's deliveries, and inbound's tests are here. -->
+    <ProjectReference Include="../../src/Levee.Inbound/Levee.Inbound.csproj" />
+    <!-- dotnet levee dev inbound, run as the tool runs it, against a Host of the suite's. -->
+    <ProjectReference Include="../../src/Levee.Cli/Levee.Cli.csproj" Aliases="cli" />
     <ProjectReference Include="../Fixtures/Levee.IdentityStandIn/Levee.IdentityStandIn.csproj" />
     <PackageReference Include="Microsoft.Extensions.Hosting" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" />

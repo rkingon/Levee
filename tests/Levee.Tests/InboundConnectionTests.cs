@@ -56,7 +56,6 @@ public sealed class InboundConnectionTests
         var polled = Assert.Single(alone.GetServices<InboundSource>());
         Assert.Equal((true, typeof(HookPoll), TimeSpan.FromMinutes(5)), (webhook.Webhook, webhook.Options.Poll!.Type, webhook.Options.Poll.Every));
         Assert.Equal((false, true, (Type?)null), (polled.Webhook, polled.Options.Root!.Keyless, polled.Options.Root.Key));
-        Assert.Contains(registered, d => d.ServiceType == typeof(InboundPoller));
         Assert.Contains(registered, d => d.ServiceType == typeof(HookPoll));
     }
 
@@ -94,16 +93,6 @@ public sealed class InboundConnectionTests
         Assert.Throws<ArgumentException>(() => new InboundPolled<Hook>(" ", new Hook("h1")));
         Assert.Throws<ArgumentNullException>(() => new InboundPolled<Hook>("h1", null!));
         Assert.Throws<ArgumentNullException>(() => new InboundPage<Hook>(null!, null));
-    }
-
-    [Fact]
-    public void A_webhook_and_a_poll_name_one_event_with_one_key()
-    {
-        var body = "{\"id\":\"h1\"}"u8.ToArray();
-
-        Assert.Equal(("vendor", "h1"), InboxEntry.Key("h1", body, byBody: false));
-        Assert.Equal("body_hash", InboxEntry.Key("h1", body, byBody: true).Kind);
-        Assert.Equal("body_hash", InboxEntry.Key(null, body, byBody: false).Kind);
     }
 
     public static TheoryData<Action<InboundOptions>, string> Computed() => new()

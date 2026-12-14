@@ -311,6 +311,12 @@ The inbound source … names its connection twice (Connect beside a root, or one
 Step …'s decision … isn't one a delivery can record and read back: …. Fix: decide on a record of the contract language.
 ```
 
+### Deliveries uncomposed
+
+```text wrap
+A vendor's deliveries were …, and the app doesn't compose Levee's inbound module, so there are none to reach. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
+```
+
 ### Handed from tenant
 
 ```text wrap
@@ -549,6 +555,12 @@ The inbound source … has nothing to seal a delivery with: Levee's jobs aren't 
 
 ```text wrap
 …'s verifier accepts none of the schemes dotnet levee dev inbound signs with (…); a vendor that signs with a private key (Ed25519) can't be signed for, its connection holding only the public key. Fix: replay a delivery the vendor signed, its headers as it sent them: dotnet levee dev inbound <your-route> --file <your-payload.json> --header "<Your-Signature-Header>: <its-value>".
+```
+
+### Webhook uncomposed
+
+```text wrap
+… is mapped as a webhook, and the app doesn't compose Levee's inbound module, so nothing would keep its deliveries. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it with LeveeSchema.Modules(LeveeComposition.Modules) where the Tool runs the grants.
 ```
 
 ### Webhook unverified
@@ -1616,6 +1628,12 @@ A signal's key is at most 200 characters: it names what changed, not what it is.
 ```
 
 ## Testing
+
+### Inbound uncomposed
+
+```text wrap
+The inbound source … was driven by a test in a Host that doesn't compose Levee's inbound module, so nothing would poll or hold it. Fix: reference the Levee.Inbound package from the project that declares the app's context, <PackageReference Include="Levee.Inbound" />, and install it in the test's database with Modules = LeveeComposition.Modules on LeveePostgresOptions.
+```
 
 ### Jobs without guard
 

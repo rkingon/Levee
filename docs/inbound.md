@@ -108,6 +108,12 @@ internal sealed class ReceiveTextHandler(IPartitionClaims claims, IInbox inbox) 
 ```
 <!-- end-snippet -->
 
+The inbox is a module of Levee's own: `Levee.Inbound`, referenced from the Adapter project that declares the app's context
+([LEVEE210](rules.md#levee210-a-module-of-levees-own-is-referenced-where-the-apps-context-is)) and installed by the owner's
+`LeveeSchema.Modules(LeveeComposition.Modules)`, after the migrations and before the grants
+([A module of Levee's own](modules.md#a-module-of-levees-own)); its webhook route is its Host side, `Levee.Inbound.Host`,
+referenced by each Host that maps one (below). A Host with a source and no module doesn't start.
+
 Its registration where the app composes, from the connection a delivery names: the app's own aggregate, its webhook keys
 sealed on it, which Levee reads, binds and opens itself ([From a connection](#from-a-connection)). What a source accepts is
 kept sealed ([Sealed](#sealed)), so the jobs it's processed by need Oxbow's args protector: the `Oxbow.DataProtection`
@@ -120,6 +126,10 @@ shares ([Deploying](deploying.md#you-write)). Without them the Host doesn't star
 <PackageVersion Include="Oxbow.DataProtection" Version="1.2.0" />
 <!-- the Composition project (the Host, where there's none) -->
 <PackageReference Include="Oxbow.DataProtection" />
+<!-- the Adapter project that declares the app's context -->
+<PackageReference Include="Levee.Inbound" />
+<!-- each Host that maps a webhook -->
+<PackageReference Include="Levee.Inbound.Host" />
 ```
 
 <!-- snippet: inbound-registration -->
@@ -144,7 +154,7 @@ app.MapLeveeWebhook<TextsInbound>("/webhooks/texts/{connection}"); // kept, answ
 **Held:** the route reads the body once under its cap, verifies it with the connection's keys, keeps it with its
 processing and answers 2xx only once that commits, never 4xx for the payload's shape; the inbox is Levee's table, reached
 only through its functions ([LEVEE004](rules.md#levee004-only-the-dispatcher-saves-and-commits)); a Host with a source and
-no args protector doesn't start ([startup checks](reference/startup-checks.md#inbound)). **You decide:** how a delivery is
+no args protector, or without the inbound module, doesn't start ([startup checks](reference/startup-checks.md#inbound)). **You decide:** how a delivery is
 verified and named (`Verify`, `EventId`), what it does (`DeliverAsync`), and the route's path.
 
 ## From a connection
@@ -1605,11 +1615,11 @@ in a transaction that can't hold the claim.
   for one (two kinds of child are [two sources](#per-child)), with no poll or naming a member that isn't the child's own property, a cadence by age with a root not polled per
   aged child, a held socket from settings, by body or over several roots, through
   a port not marked to run long, with its term or queue out of bounds or its holders on any source's `Queue`, options out of
-  bounds, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector, over an inbox from before
+  bounds, or a source registered twice stop the app as it composes ([run-time checks](reference/run-time-checks.md#inbound)); a Host with a source and no args protector or no inbound module, over an inbox from before
   0.0.1-alpha.6.9 (0.12.0, for a poll; 0.11.0, for a held socket), a held socket's port unbound or its root isolated under a
   parent, or with a root or a child its context doesn't map, a column it names unmapped, two roots of one source in one table,
-  an aggregate's part polled by a key other than its own root's, or a root's or a child's table not isolated as one of
-  Levee's installers isolates one, doesn't start ([startup checks](reference/startup-checks.md)). A route naming no root, for
+  an aggregate's part polled by a key other than its own root's, a root's or a child's table not isolated as one of
+  Levee's installers isolates one, or held by holder, doesn't start ([startup checks](reference/startup-checks.md)). A route naming no root, for
   a source with several that take webhooks, or a root it doesn't have, stops the app as it's mapped.
 - **At run time:** a handoff from a delivery that isn't the platform's, or while one of its sends is running, a job
   enqueued or a process started from a delivery handed to a partition, a webhook mapped for a source that takes none, a write sent from a poll, a read sent as a write, a write sent as a read, a decision that can't be recorded, a connection
