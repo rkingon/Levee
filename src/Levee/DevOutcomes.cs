@@ -83,9 +83,11 @@ internal static class DevChecks
             {
                 types = [.. e.Types.OfType<Type>()];
             }
-            foreach (var type in types)
+            // An open generic's fields can't be read, and a check declared there is a closed type's instance, never this one.
+            foreach (var type in types.Where(t => !t.ContainsGenericParameters))
             {
-                foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
+                foreach (var field in type.GetFields(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)
+                    .Where(f => f.FieldType == typeof(RunTimeCheck) || f.FieldType == typeof(StartupCheck)))
                 {
                     (object Check, string Format)? declared = field.GetValue(null) switch
                     {

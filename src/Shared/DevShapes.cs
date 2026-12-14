@@ -158,6 +158,7 @@ internal sealed record DevTrace(
     public int V { get; init; } = DevShapes.Version;
 
     /// <summary>The call this one was dispatched from (a handler's or a process step's send): its caller, unlike <c>LinkedCallId</c>'s enqueuer.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? ParentCallId { get; init; }
 }
 

@@ -43,9 +43,12 @@ public sealed class DevTraceTests
         Assert.Null(trace.LinkedCallId);
         Assert.Null(trace.ParentCallId);
         var steps = trace.Steps.Select(s => s.Name).ToList();
-        Assert.Equal([DevStepName.Scope, DevStepName.Authorize, DevStepName.Handler], steps.Take(3));
-        Assert.Equal(DevStepName.Commit, steps[^1]);
-        Assert.Equal("committed", trace.Steps[^1].Detail);
+        Assert.Equal([DevStepName.Scope, DevStepName.Authorize], steps.Take(2));
+        // The commit is the transaction's, from its opening: the handler runs inside it.
+        var commit = Assert.Single(trace.Steps, s => s.Name == DevStepName.Commit);
+        var handler = Assert.Single(trace.Steps, s => s.Name == DevStepName.Handler);
+        Assert.Equal("committed", commit.Detail);
+        Assert.True(commit.At <= handler.At && commit.At.AddMilliseconds(commit.DurationMs) >= handler.At.AddMilliseconds(handler.DurationMs));
         Assert.Equal(new DevOutcome(DevStatus.Ok, null, null, null, null), trace.Outcome);
         // Nothing the caller sent is a trace's: its input, a secret above all, isn't there to leak.
         Assert.DoesNotContain("1234", JsonSerializer.Serialize(trace, DevJson.Wire), StringComparison.Ordinal);
@@ -201,11 +204,18 @@ public sealed class DevTraceTests
         using var sink = new RecordingSink();
         var sentinel = $"private_{Guid.NewGuid():N}";
         var told = new ConcurrentQueue<(string? Text, bool Recorded)>();
+        using var root = new Activity(nameof(Another_listener_of_Npgsql_is_told_of_the_span_Levee_asked_for_unrecorded)).Start();
         using var other = new ActivityListener
         {
             ShouldListenTo = source => source.Name == "Npgsql",
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.None,
-            ActivityStopped = span => told.Enqueue((span.GetTagItem("db.query.text") as string, span.Recorded)),
+            ActivityStopped = span =>
+            {
+                if (span.TraceId == root.TraceId)
+                {
+                    told.Enqueue((span.GetTagItem("db.query.text") as string, span.Recorded));
+                }
+            },
         };
         ActivitySource.AddActivityListener(other);
 
