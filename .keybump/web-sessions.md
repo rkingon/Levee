@@ -29,8 +29,9 @@ bump: minor
   replica at a time sends it.
 - **A form that starts a guest carries a key:** render `<GuestKey />` inside a plain form that posts to the endpoint calling
   `SignInAsGuestAsync`, beside `<AntiforgeryToken />` (an `HxForm` carries one already). A start without one is refused 400
-  `guest.key_missing`, logged at Error with the fix, and nothing is made. The form sent again after its answer was lost is
-  answered with the guest it made and its credential, never a second guest.
+  `guest.key_missing`, logged at Error with the fix, and nothing is made. The form sent again from the same browser after
+  its answer was lost gets the guest it made back (its credential, and `guest.unavailable` to try once more), never a second
+  guest; send the guest's first write under the same key (`GuestKey.Field`) to make it once too.
 - **A browser holding a session that isn't live gets its guest on the second try:** once it signed out, or its session
   ended, in this browser session, its next guest start answers `guest.unavailable` with a credential reserved for the
   guest; the form sent again makes the guest in it. A sign-in's answer the browser receives late (or never) no longer
@@ -48,7 +49,7 @@ bump: minor
 - **`IWebSessionStore` and `WebSessionRecord`:** where a web keeps its browsers' sessions, read and written only over the
   version read, atomically; registered by the app for a provider other than Levee.Identity.
 - **`GuestKey`:** the key a plain form that starts a guest carries, fresh as its page renders, so the form sent again gets
-  the same guest.
+  the same guest; `GuestKey.Field` names the field an endpoint reads it from.
 - **A sign-out revokes the refresh token of the ticket it cleared,** a refresh its own request made first included, and a
   refresh answered after the browser signed out revokes the token it was answered.
 - **A refresh its requests share claims, asks the provider and publishes on its own,** within its claim, so a request that

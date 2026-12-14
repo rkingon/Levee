@@ -257,6 +257,9 @@ public sealed class HxForm : ComponentBase
 /// </summary>
 public sealed class GuestKey : ComponentBase
 {
+    /// <summary>The field it posts: an endpoint reads the form's key from it, to send the guest's first write under the same key.</summary>
+    public const string Field = PostedKey.Field;
+
     // Once per form: rendered again, it keeps the key it took.
     private string? _key;
 
@@ -265,7 +268,7 @@ public sealed class GuestKey : ComponentBase
         ArgumentNullException.ThrowIfNull(builder);
         builder.OpenElement(0, "input");
         builder.AddAttribute(1, "type", "hidden");
-        builder.AddAttribute(2, "name", PostedKey.Field);
+        builder.AddAttribute(2, "name", Field);
         builder.AddAttribute(3, "value", _key ??= Guid.CreateVersion7().ToString());
         builder.CloseElement();
     }

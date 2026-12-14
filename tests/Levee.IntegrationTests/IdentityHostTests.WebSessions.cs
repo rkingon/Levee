@@ -167,6 +167,23 @@ public sealed partial class IdentityHostTests
     }
 
     [Fact]
+    public async Task A_person_signs_in_through_the_provider_from_a_browser_whose_sessions_record_was_swept()
+    {
+        var db = await DatabaseAsync();
+        await using var host = await HostAsync(db, Guests);
+        var (web, _) = await WebAsync(host, recheck: TimeSpan.FromMinutes(5), client: "funnel");
+        await using var _web = web;
+        using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
+        _ = await StartedAsync(host, browser);
+        // Swept, as a session a day past its end is: the browser's credential names nothing.
+        await OwnerScalarAsync(db, "with swept as (delete from identity.levee_web_sessions where client_id = 'funnel' returning 1) select count(*) from swept");
+
+        using var signedIn = await WebCodeSignInAsync(browser, Address());
+
+        Assert.Equal(("https://web.test/caller", "Person"), (signedIn.RequestMessage!.RequestUri!.ToString(), await signedIn.Content.ReadAsStringAsync(Ct)));
+    }
+
+    [Fact]
     public async Task Two_sign_outs_of_one_guest_the_second_delivered_after_the_next_guest_began_leave_it_the_browsers()
     {
         var db = await DatabaseAsync();

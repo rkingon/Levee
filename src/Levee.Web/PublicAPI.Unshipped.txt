@@ -20,3 +20,4 @@ static Levee.Web.WebSessionRecord.operator !=(Levee.Web.WebSessionRecord? left, 
 static Levee.Web.WebSessionRecord.operator ==(Levee.Web.WebSessionRecord? left, Levee.Web.WebSessionRecord? right) -> bool
 Levee.Web.GuestKey
 Levee.Web.GuestKey.GuestKey() -> void
+const Levee.Web.GuestKey.Field = "idempotency-key" -> string!

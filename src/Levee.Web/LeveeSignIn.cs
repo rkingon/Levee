@@ -609,9 +609,16 @@ public static partial class LeveeSignIn
                     : s with { Refreshing = null, Uncertain = asked.Uncertain }, ct);
             }
         }
-        if (asked.Answer is not { } answer || time.GetUtcNow() >= ends)
+        if (asked.Answer is not { } answer)
         {
-            return new(Claimed: true, asked.Answer, null, null);
+            return new(Claimed: true, null, null, null);
+        }
+        var next = Refusal(answer) is null ? SessionRefreshes.Next(refresh, answer) : refresh;
+        if (time.GetUtcNow() >= ends)
+        {
+            // Over before it was answered: nothing published, and the successor revoked where the browser signed out of it.
+            await RevokeUnheldAsync(await sessions.ReadAsync(credential, ct));
+            return new(Claimed: true, answer, null, null);
         }
         if (Refusal(answer) is { } refused)
         {
@@ -626,7 +633,7 @@ public static partial class LeveeSignIn
         }
         var tokens = properties.GetTokens().ToDictionary(t => t.Name, t => t.Value, StringComparer.Ordinal);
         tokens["access_token"] = answer.GetProperty("access_token").GetString()!;
-        tokens["refresh_token"] = SessionRefreshes.Next(refresh, answer);
+        tokens["refresh_token"] = next;
         if (answer.TryGetProperty("id_token", out var id) && id.GetString() is { } idToken)
         {
             tokens["id_token"] = idToken;
@@ -645,14 +652,23 @@ public static partial class LeveeSignIn
         var serialized = TicketSerializer.Default.Serialize(renewed);
         var published = await sessions.UpdateAsync(credential, null, s => s.Epoch != epoch || s.Generation != generation || s.Ticket is null || s.MovedTo is not null ? null
             : s with { Ticket = serialized, Generation = generation + 1, Refreshing = null, Uncertain = false }, ct);
-        if (!published.Written && published.State?.SignedOutGeneration == generation && tokens["refresh_token"] is var next && next != refresh)
+        if (!published.Written)
         {
-            // The browser signed out of the generation this refreshed, revoking the token it cleared, this one's predecessor:
-            // the successor nothing holds is revoked too. Never a session that ended any other way or moved on without a
-            // sign-out, whose provider sign-in a later session may share.
-            await provider.RevokeAsync(next, ct);
+            await RevokeUnheldAsync(published.State);
         }
         return new(Claimed: true, answer, renewed, published);
+
+        // The browser signed out of the generation this refreshed, revoking the token it cleared, this one's predecessor: the
+        // successor nothing holds is revoked too. Never a session that ended any other way or moved on without a sign-out,
+        // whose provider sign-in a later session may share.
+        async Task RevokeUnheldAsync(SessionState? now)
+        {
+            if (now?.SignedOutGeneration == generation && next != refresh)
+            {
+                // However long the refresh took: the backchannel's own timeout bounds it.
+                await provider.RevokeAsync(next, CancellationToken.None);
+            }
+        }
 
         async Task<Provider.Refreshed> AskAsync()
         {
@@ -770,7 +786,8 @@ public static partial class LeveeSignIn
         var http = context.HttpContext;
         var session = await sessions.LoadAsync(http);
         if (session.Selected is not { } credential || await sessions.ReadFreshAsync(http, credential) is not { } current
-            || current.Epoch != epoch || current.Generation <= generation || current.Ticket is null || current.MovedTo is not null)
+            || current.Epoch != epoch || current.Generation <= generation || current.Ticket is null || current.MovedTo is not null
+            || current.Refused == current.Generation)
         {
             return null;
         }
@@ -1189,8 +1206,11 @@ internal sealed class SessionGuard(IOptionsMonitor<OpenIdConnectOptions> provide
 /// </summary>
 internal sealed class SessionRefreshes(TimeProvider time)
 {
-    /// <summary>How long a shared refresh runs at most, whoever still waits for it: its claim's, which it never outlives.</summary>
-    public static readonly TimeSpan Lifetime = WebSessions.ClaimFor;
+    /// <summary>
+    /// How long a shared refresh runs at most, whoever still waits for it. Its provider call ends within its claim; what's left
+    /// is publishing an answer the provider gave, which a slow store mustn't lose.
+    /// </summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(1);
 
     private readonly ConcurrentDictionary<string, Lazy<Task<Refresh>>> _flights = new(StringComparer.Ordinal);
 

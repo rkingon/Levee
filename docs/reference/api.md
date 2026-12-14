@@ -2483,6 +2483,7 @@ there to write it with.
 
 **`Levee.Web.GuestKey`**: The key a form that starts a guest (`SignInAsGuestAsync`) carries, fresh as the page renders: the guest is made under it, so the form sent again after its answer was lost is answered with the same guest, not a second one. Inside a plain form, beside `<AntiforgeryToken />`; an `HxForm` carries one already.
 
+- `const Field = "idempotency-key" -> string!`: The field it posts: an endpoint reads the form's key from it, to send the guest's first write under the same key.
 - `GuestKey() -> void`
 
 **`Levee.Web.HtmxRequestExtensions`**: What htmx says about the request it sent, read from its headers.

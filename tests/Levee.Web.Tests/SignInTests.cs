@@ -44,6 +44,7 @@ public sealed partial class SignInTests : IAsyncDisposable
     private MemorySessions? _sessions;
     private string _pathBase = "";
     private int _ran;
+    private readonly System.Collections.Concurrent.ConcurrentBag<string> _notes = [];
 
     public async ValueTask DisposeAsync()
     {
@@ -151,6 +152,8 @@ public sealed partial class SignInTests : IAsyncDisposable
                 return LeveeResults.Failure(started.Error!);
             }
             var token = http.User.Identity?.IsAuthenticated == true ? await http.GetTokenAsync("access_token") : null;
+            // The funnel's first write, as its caller.
+            _notes.Add(http.User.FindFirstValue("sub") ?? "");
             return Results.Text($"{started.Value}:{token}");
         });
         // The app's own decision after its own check: this caller isn't one it signs in.

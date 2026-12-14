@@ -170,10 +170,15 @@ public sealed partial class SignInTests
         using var presented = await SendAsync("/anyone", cookie);
         _time.Advance(TimeSpan.FromMinutes(6));
         var slow = new TaskCompletionSource();
-        _sessions!.BeforeWrite = () => slow.Task;
+        var writing = new TaskCompletionSource();
+        _sessions!.BeforeWrite = () =>
+        {
+            writing.TrySetResult();
+            return slow.Task;
+        };
 
         var refreshing = SendAsync("/anyone", cookie, htmx: true);
-        await Task.Delay(100, Ct);
+        await writing.Task.WaitAsync(Ct);
         _time.Advance(WebSessions.ClaimFor - TimeSpan.FromSeconds(1));
         _sessions.BeforeWrite = null;
         slow.SetResult();
@@ -184,6 +189,75 @@ public sealed partial class SignInTests
         Assert.Equal(0, RefreshesAsked);
         // Released, and certainly not redeemed: the next request asks.
         Assert.Equal((null, false), (state!.Refreshing, state.Uncertain));
+    }
+
+    [Fact]
+    public async Task A_refresh_answered_past_the_sessions_end_after_the_browser_signed_out_revokes_its_successor()
+    {
+        var gate = new TaskCompletionSource();
+        _provider = async form =>
+        {
+            if (form.Contains("grant_type=refresh_token", StringComparison.Ordinal))
+            {
+                await gate.Task;
+                // Past the session's own end, its record still kept the day after.
+                _time.Advance(TimeSpan.FromDays(14));
+                return Tokens("next-access", "next-refresh", 900);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromMinutes(6));
+
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await UntilAsync(() => Task.FromResult(RefreshesAsked == 1));
+        await using (var scope = _web!.Services.CreateAsyncScope())
+        {
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = cookie;
+            Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+        }
+        gate.SetResult();
+        using var answered = await refreshing;
+
+        Assert.Contains(_asked, a => Revoked(a, "next-refresh"));
+    }
+
+    [Fact]
+    public async Task A_refresh_answered_in_time_is_published_however_long_the_store_takes_past_its_claim()
+    {
+        var answered = false;
+        _provider = _ =>
+        {
+            answered = true;
+            return Task.FromResult(Tokens("next-access", "next-refresh", 900));
+        };
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        using var presented = await SendAsync("/anyone", cookie);
+        _time.Advance(TimeSpan.FromMinutes(6));
+        var slow = new TaskCompletionSource();
+        var publishing = new TaskCompletionSource();
+        _sessions!.BeforeWrite = () =>
+        {
+            if (!answered)
+            {
+                return Task.CompletedTask;
+            }
+            publishing.TrySetResult();
+            return slow.Task;
+        };
+
+        var refreshing = SendAsync("/anyone", cookie, htmx: true);
+        await publishing.Task.WaitAsync(Ct);
+        _time.Advance(WebSessions.ClaimFor + TimeSpan.FromSeconds(5));
+        _sessions.BeforeWrite = null;
+        slow.SetResult();
+        using var refreshed = await refreshing;
+
+        Assert.Equal("next-access", await refreshed.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1, (await StateAsync(cookie))!.Generation);
     }
 
     [Fact]
@@ -221,7 +295,8 @@ public sealed partial class SignInTests
         Assert.Equal((HttpStatusCode.OK, "none"), (acme.StatusCode, await acme.Content.ReadAsStringAsync(Ct)));
         Assert.All(new[] { acme, acmeGuest, asAcme }, r => Assert.DoesNotContain(r.Headers.TryGetValues("Set-Cookie", out var set) ? set : [],
             c => c.StartsWith(".Levee.Session.Acme.Admin.", StringComparison.Ordinal)));
-        Assert.Equal("g1", await asAcme.Content.ReadAsStringAsync(Ct));
+        // Each web's own guest, the first one Acme.Admin's still.
+        Assert.Equal("g2", await asAcme.Content.ReadAsStringAsync(Ct));
         Assert.Equal("g1", await asAdmin.Content.ReadAsStringAsync(Ct));
         Assert.Matches(@"^\.Levee\.Session\.Acme\.[A-Za-z0-9_-]{12}=", Kept(acmeGuest));
     }

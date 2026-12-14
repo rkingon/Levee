@@ -15,13 +15,21 @@ internal sealed class MemorySessions(TimeProvider time) : IWebSessionStore
     /// <summary>Awaited before each write is compared: a test holds a write here, as a slow store would.</summary>
     public Func<Task>? BeforeWrite { get; set; }
 
+    /// <summary>Run after a write the store kept, before it answers: a test throws here, as a store whose answer was lost would.</summary>
+    public Action? AfterWrite { get; set; }
+
     public async Task<bool> WriteAsync(string key, string? expected, WebSessionRecord record, CancellationToken ct)
     {
         if (BeforeWrite is { } before)
         {
             await before();
         }
-        return Write(key, expected, record);
+        var kept = Write(key, expected, record);
+        if (kept)
+        {
+            AfterWrite?.Invoke();
+        }
+        return kept;
     }
 
     private bool Write(string key, string? expected, WebSessionRecord record)
