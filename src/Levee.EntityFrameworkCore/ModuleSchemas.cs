@@ -23,6 +23,7 @@ internal abstract class ModuleSchema
 
     /// <summary>The functions each role executes, by signature (<c>schema.name(type, type)</c>), granted after each reset of that role.</summary>
     public virtual IReadOnlyList<ModuleFunction> Functions(string schema) => [];
+
     /// <summary>
     /// <paramref name="isolation"/> (<see cref="LeveeSchema.PartitionIsolation"/>, <see cref="LeveeSchema.Isolation"/>, …) on the
     /// module's <paramref name="table"/>, made again each install: Levee's own policies on it are dropped first, since a

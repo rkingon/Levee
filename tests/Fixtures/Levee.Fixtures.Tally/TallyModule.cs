@@ -30,8 +30,8 @@ public sealed class TallyModule : LeveeModule, ISchemaModule
 
     internal override void Register(IServiceCollection services, IConfiguration? configuration, LeveeOptions options)
     {
-        var fixture = options.Module<TallyOptions>();
-        services.AddSingleton(new TallyGreeting(fixture.Greet));
+        var tally = options.Module<TallyOptions>();
+        services.AddSingleton(new TallyGreeting(tally.Greet));
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, TallyCheck>());
     }
 }
