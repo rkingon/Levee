@@ -189,8 +189,8 @@ internal static class PostgresChecks
         + "dotnet levee db grants).");
 
     public static readonly StartupCheck LeadsUncomposed = new(Area,
-        "The Host declares credential leads ({0}), which the database API access installs keeps, and the app doesn't compose API access, "
-        + "so no lead it declares is the database's. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's "
+        "The Host declares credential leads ({0}) and the app doesn't compose API access, whose tables keep them, so the database holds "
+        + "none of them. Fix: reference Levee.ApiAccess from the Adapter project that declares the app's "
         + "context, <PackageReference Include=\"Levee.ApiAccess\" />, or take o.CredentialLeads(...) out of AddLeveeOperations.");
 
     public static readonly StartupCheck CredentialLeadsDiffer = new(Area,
