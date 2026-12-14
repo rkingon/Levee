@@ -215,13 +215,16 @@ public sealed partial class SignInTests
         var person = await SignedInAsync(madeHere: false);
 
         using var left = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
-        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", person, htmx: true, method: HttpMethod.Post);
+        // A sign-out sent with the session it already ended ends nothing more: no one, straight back.
+        using var again = await SendAsync("/leave?returnUrl=%2Fbye", person, method: HttpMethod.Post);
+        using var htmx = await SendAsync("/leave?returnUrl=%2Fbye", await SignedInAsync(madeHere: false), htmx: true, method: HttpMethod.Post);
 
         Assert.Equal(HttpStatusCode.Redirect, left.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", left.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Contains("id_token_hint=the-id-token", left.Headers.Location!.Query, StringComparison.Ordinal);
         Assert.True(Cleared(left));
         Assert.Contains(_asked, a => a.Contains("token=the-refresh", StringComparison.Ordinal) && a.Contains("token_type_hint=refresh_token", StringComparison.Ordinal));
+        Assert.Equal("/bye", again.Headers.Location!.ToString());
         // htmx would follow a redirect in place: the whole page goes instead.
         Assert.Equal(HttpStatusCode.OK, htmx.StatusCode);
         Assert.StartsWith("https://identity.test/connect/endsession?", htmx.Headers.GetValues("HX-Redirect").Single(), StringComparison.Ordinal);

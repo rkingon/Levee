@@ -516,6 +516,11 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             }
             return false;
         }
+        if (session is { Status: SessionStatus.NoOne, Selected: { } dead } && reason == SignedOut)
+        {
+            // Signed out or moved already (another tab's sign-out, a sign-in since): never a session again.
+            Delete(http, dead.Cookie);
+        }
         if (session is not { Selected: { } credential, State: { Ticket: not null } read })
         {
             return false;

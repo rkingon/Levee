@@ -276,21 +276,7 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_refused_refresh_is_asked_once_more_and_holds_when_the_second_is_answered()
-    {
-        var asks = 0;
-        _provider = _ => Task.FromResult(Interlocked.Increment(ref asks) == 1 ? Refused() : Tokens("next-access", "next-refresh", 900));
-        await WebAsync(recheck: TimeSpan.Zero);
-        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
-
-        using var answer = await WhileTimePassesAsync(SendAsync("/anyone", cookie, htmx: true));
-
-        Assert.Equal("next-access", await answer.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(2, _asked.Count);
-    }
-
-    [Fact]
-    public async Task A_refresh_refused_twice_ends_the_session_and_nothing_runs_as_no_one()
+    public async Task A_refused_refresh_ends_the_session_and_nothing_runs_as_no_one_even_sent_with_it_since()
     {
         _provider = _ => Task.FromResult(Refused());
         await WebAsync(recheck: TimeSpan.Zero);
@@ -307,7 +293,8 @@ public sealed partial class SignInTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Redirect, page.StatusCode);
         Assert.StartsWith("https://identity.test/connect/authorize", page.Headers.Location!.ToString(), StringComparison.Ordinal);
         Assert.Equal(HttpStatusCode.Unauthorized, posted.StatusCode);
-        Assert.Equal(2, _asked.Count);
+        // Asked once: no refresh token is presented twice to a provider that may not answer it alike.
+        Assert.Single(_asked);
     }
 
     [Fact]
@@ -343,14 +330,13 @@ public sealed partial class SignInTests : IAsyncDisposable
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
 
         using var answer = await SendAsync("/anyone", cookie, htmx: true);
-        // The web's sign-in starts nothing on it either: the next request binds its guest as ever.
-        using var signIn = await SendAsync(LeveeSignIn.SignInPath, cookie);
         var ran = _ran;
-        using var next = await SendAsync("/anyone", Kept(answer));
+        // The browser's cookie as it was: the successor is the store's.
+        Assert.False(answer.Headers.Contains("Set-Cookie"));
+        using var next = await SendAsync("/anyone", cookie);
 
         Assert.Equal((HttpStatusCode.ServiceUnavailable, 0), (answer.StatusCode, ran));
         Assert.Equal(LeveeErrors.SessionUnavailable, JsonDocument.Parse(await answer.Content.ReadAsStringAsync(Ct)).RootElement.GetProperty("code").GetString());
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, signIn.StatusCode);
         Assert.Equal("next-access", await next.Content.ReadAsStringAsync(Ct));
         Assert.Contains("refresh_token=next-refresh", _asked[^1], StringComparison.Ordinal);
     }
@@ -431,25 +417,28 @@ public sealed partial class SignInTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_shared_answer_keeps_its_own_expiry_and_a_short_tokens_is_never_handed_out_expired()
+    public async Task A_refresh_is_published_with_its_own_expiry_and_the_next_request_carries_it_with_the_same_cookie()
     {
         var asks = 0;
-        _provider = _ => Task.FromResult(Tokens($"access-{Interlocked.Increment(ref asks)}", $"refresh-{asks}", 10));
-        await WebAsync(recheck: TimeSpan.Zero);
+        _provider = _ => Task.FromResult(Tokens($"access-{Interlocked.Increment(ref asks)}", $"refresh-{asks}", 600));
+        await WebAsync(recheck: TimeSpan.FromMinutes(1));
         var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        _time.Advance(TimeSpan.FromSeconds(61));
         var answeredAt = _time.GetUtcNow();
 
-        var first = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
+        using var refreshing = await SendAsync("/anyone", cookie);
+        var first = await refreshing.Content.ReadAsStringAsync(Ct);
         _time.Advance(TimeSpan.FromSeconds(5));
-        using var sharedAnswer = await SendAsync("/expires", cookie);
-        var shared = await sharedAnswer.Content.ReadAsStringAsync(Ct);
-        _time.Advance(TimeSpan.FromSeconds(15));
+        var expires = await (await SendAsync("/expires", cookie)).Content.ReadAsStringAsync(Ct);
+        _time.Advance(TimeSpan.FromSeconds(60));
         var later = await (await SendAsync("/anyone", cookie)).Content.ReadAsStringAsync(Ct);
 
         Assert.Equal("access-1", first);
-        // Five seconds on, still the first answer's expiry, not stretched to the request's own clock.
-        Assert.Equal(answeredAt.AddSeconds(10), DateTimeOffset.Parse(shared, CultureInfo.InvariantCulture));
+        Assert.False(refreshing.Headers.Contains("Set-Cookie"));
+        // Five seconds on, the published refresh's expiry, as of when it was asked for.
+        Assert.Equal(answeredAt.AddSeconds(600), DateTimeOffset.Parse(expires, CultureInfo.InvariantCulture));
         Assert.Equal("access-2", later);
+        Assert.Contains("refresh_token=refresh-1", _asked[^1], StringComparison.Ordinal);
     }
 
     [Fact]
