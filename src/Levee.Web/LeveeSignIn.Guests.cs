@@ -405,20 +405,7 @@ internal static partial class GuestMerge
         if (over)
         {
             LogGuestMeanwhile(log);
-            // Its try is one that binds: a page whose own GET asked for the sign-in answers a guest without asking again, and a
-            // link's guest the provider answered with someone else would be answered so again, so each starts as a sign-in to
-            // where it was going; an app's own start, a form's page, asks again as it's posted.
-            if (properties.Items.ContainsKey(LeveeSignIn.StartedByItsGet) && properties.Items.TryGetValue(LeveeSignIn.StartedAt, out var started)
-                && started == LeveeSignIn.Local(context.ReturnUri))
-            {
-                properties.Items.Remove(LeveeSignIn.StartedAt);
-            }
-            if (byLink is not null)
-            {
-                properties.Items.Remove(LeveeSignIn.GuestParameter);
-            }
-            // Not revoked: an unbound sign-in may be the provider's session the person already had, which other clients share.
-            return await RefuseAsync(context, refused: true, revoke: false);
+            return await RefuseMeanwhileAsync(context);
         }
         // The guest a link writes over ends first, at the provider in its turn, this link's session its successor: a merge of it
         // decided meanwhile, which a refusal would give back to this session, keeps the browser its; one decided after finds the
@@ -462,6 +449,25 @@ internal static partial class GuestMerge
     private static string? EndEndpoint(OpenIdConnectConfiguration configuration) =>
         Uri.TryCreate(configuration.TokenEndpoint, UriKind.Absolute, out var token) ? new Uri(token, "guest/end").AbsoluteUri : null;
 
+    /// <summary>
+    /// A sign-in come back to a browser holding another session since: nothing written. Its try is one that binds: a page
+    /// whose own GET asked for the sign-in answers a guest without asking again, and a link's guest the provider answered with
+    /// someone else would be answered so again, so each starts as a sign-in to where it was going; an app's own start, a
+    /// form's page, asks again as it's posted. Not revoked: it may be the provider's session the person already had, which
+    /// other clients share.
+    /// </summary>
+    private static Task<bool> RefuseMeanwhileAsync(TicketReceivedContext context)
+    {
+        var properties = context.Properties!;
+        if (properties.Items.ContainsKey(LeveeSignIn.StartedByItsGet) && properties.Items.TryGetValue(LeveeSignIn.StartedAt, out var started)
+            && started == LeveeSignIn.Local(context.ReturnUri))
+        {
+            properties.Items.Remove(LeveeSignIn.StartedAt);
+        }
+        properties.Items.Remove(LeveeSignIn.GuestParameter);
+        return RefuseAsync(context, refused: true, revoke: false);
+    }
+
     /// <summary>The session's ticket as the store keeps it for the browser's credential, never refreshed: a guest's lapsed session is still its guest's.</summary>
     internal static async Task<AuthenticationTicket?> HeldAsync(HttpContext http) => (await WebSessions.Of(http).LoadAsync(http)).Ticket;
 
@@ -498,8 +504,7 @@ internal static partial class GuestMerge
             return true;
         }
         LogGuestMeanwhile(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));
-        await RefuseAsync(context, refused: true, revoke: false);
-        return false;
+        return await RefuseMeanwhileAsync(context);
     }
 
     /// <summary>
