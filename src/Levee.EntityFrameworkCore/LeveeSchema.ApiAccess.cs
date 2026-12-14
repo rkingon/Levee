@@ -28,6 +28,20 @@ internal sealed class ApiAccessSchema : ModuleSchema
 
 public static partial class LeveeSchema
 {
-    /// <summary>API access's tables and functions: its keys, its leads, then its clients, as core's upgrade made them until 0.17.0.</summary>
-    internal static string ApiAccess(string schema) => ApiKeys(schema) + "\n" + CredentialLeadsTable(schema) + "\n" + RegisteredClients(schema);
+    /// <summary>
+    /// API access's tables and functions: its keys, its leads, then its clients, as core's upgrade made them until 0.17.0. The leads'
+    /// table is locked first where it's there: a write issuing a key or a client holds its lead's row before it inserts, so DDL on
+    /// their tables taken first would wait on that write while it waits on the DDL.
+    /// </summary>
+    internal static string ApiAccess(string schema) => $"""
+        do $levee$
+        begin
+          if to_regclass('{schema}.{CredentialLeadTable}') is not null then
+            lock table {schema}.{CredentialLeadTable} in exclusive mode;
+          end if;
+        end $levee$;
+        {ApiKeys(schema)}
+        {CredentialLeadsTable(schema)}
+        {RegisteredClients(schema)}
+        """;
 }

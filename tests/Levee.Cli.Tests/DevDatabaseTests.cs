@@ -474,7 +474,7 @@ public sealed class DevDatabaseTests : IDisposable
             (_, _, _) => Task.FromResult((0, "")), Ct));
 
         Assert.Equal(DevDatabase.LeadsUncomposed, refused.Message);
-        Assert.DoesNotContain(owner.Ran, sql => sql.Contains("levee_credential_lead", StringComparison.Ordinal));
+        Assert.Empty(owner.Ran);
     }
 
     [Fact]

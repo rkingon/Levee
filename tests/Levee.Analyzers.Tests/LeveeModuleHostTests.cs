@@ -240,6 +240,12 @@ public sealed class LeveeModuleHostTests
             Assert.Contains("and doesn't activate it", m, StringComparison.Ordinal);
             Assert.Contains("Fix: call its activation where the Host registers its services: builder.Services.AddAuthentication().AddLeveeTally()", m, StringComparison.Ordinal);
         });
+
+        // The Fix pasted where a Host registers its services builds clean.
+        var line = System.Text.RegularExpressions.Regex.Match(Assert.Single(Messages(inactive, "LEVEE196")), @"services: (?<code>builder\.Services\.AddAuthentication\(\)\.AddLeveeTally\(\))").Groups["code"].Value;
+        var pasted = await HostPartTests.Compile("Host", "Acme.Host", "using Microsoft.Extensions.DependencyInjection;\n" + Serving($"var builder = new {{ Services = services }};\n{line};"),
+            module, scheme.Reference(), authentication, await Composition(composesTally: true));
+        Assert.Empty(pasted.Errors);
     }
 
     [Fact]
@@ -267,5 +273,11 @@ public sealed class LeveeModuleHostTests
             Assert.Contains("and calls none of its mappings", m, StringComparison.Ordinal);
             Assert.Contains("Fix: call its mapping where the Host maps its surfaces, beside MapLeveeOperations: app.MapLeveeTally<<YourSource>>(<YourPattern>)", m, StringComparison.Ordinal);
         });
+
+        // The Fix pasted, its placeholders the app's own (a source type, a route), builds clean.
+        var line = System.Text.RegularExpressions.Regex.Match(Assert.Single(Messages(unmapped, "LEVEE196")), @"MapLeveeOperations: (?<code>app\.MapLeveeTally<<YourSource>>\(<YourPattern>\))").Groups["code"].Value
+            .Replace("<<YourSource>>", "<string>", StringComparison.Ordinal).Replace("<YourPattern>", "\"/tally\"", StringComparison.Ordinal);
+        var pasted = await HostPartTests.Compile("Host", "Acme.Host", Serving($"services.AddLeveeTally();\n{line};"), module, generic.Reference(), await Composition(composesTally: true));
+        Assert.Empty(pasted.Errors);
     }
 }

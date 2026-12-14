@@ -1153,6 +1153,11 @@ internal static partial class DevDatabase
         {
             throw new CliException(elsewhere);
         }
+        // The leads are kept in the database API access installs: a Host declaring them without it wouldn't start, so nothing is made.
+        if (app.ComposesApiAccess == false && app.LeadsDeclared)
+        {
+            throw new CliException(LeadsUncomposed);
+        }
         var pending = app.Migrations.Where(m => !state.Applied.Contains(m.Id)).ToList();
         var leveeByMigration = app.ToolMakesLeveeSchema || app.Migrations.Any(m => m.AddsLeveeSchema);
         var jobsByMigration = app.ToolInstallsJobs || app.Migrations.Any(m => m.InstallsJobs);
@@ -1177,11 +1182,6 @@ internal static partial class DevDatabase
                 + ", so sign-in's tables would never be made. Fix: in the Tool's owner work, every run, await LeveeIdentitySetup.MigrateAsync(<yourOwnerDataSource>, ct), "
                 + "then LeveeIdentitySetup.Grants(<yourIdentityRole>) and each client (LeveeIdentitySetup.WebClientAsync for a web)"
                 + (app.Tool is null ? "; dotnet levee new --tool writes a Tool" : "") + ".");
-        }
-        // The leads are kept in the database API access installs: a Host declaring them without it doesn't start.
-        if (app.ComposesApiAccess == false && app.LeadsDeclared)
-        {
-            throw new CliException(LeadsUncomposed);
         }
         // Levee's modules with tables are installed by the owner's Tool alone: dev can't run what the app composes.
         var installs = (app.Modules ?? []).Where(m => m.Schema > 0).ToList();

@@ -513,4 +513,45 @@ public sealed partial class IdentityHostTests
         Assert.Equal([PostgresChecks.LeadsUncomposed.Format(thirdParty.Leads.Declared())], refused);
         Assert.Empty(none);
     }
+
+    /// <summary>Until the backend <paramref name="pid"/> waits for a lock on <paramref name="table"/>.</summary>
+    private static async Task WaitsOnTableAsync(Database db, int pid, string table)
+    {
+        for (var tries = 0; tries < 300; tries++)
+        {
+            if (await OwnerScalarAsync(db, $"select count(*) from pg_locks where pid = {pid} and locktype = 'relation' and relation = '{table}'::regclass and not granted") is 1L)
+            {
+                return;
+            }
+            await Task.Delay(50, Ct);
+        }
+        Assert.Fail($"The owner's transaction {pid} never waited on {table}.");
+    }
+
+    [Fact]
+    public async Task A_first_install_over_an_earlier_releases_credentials_waits_for_a_write_issuing_one_and_never_deadlocks_it()
+    {
+        var db = await DatabaseAsync();
+        await SchemaAsync(db, "legacy");
+        // As an earlier release left it: API access's tables and its leads, and no record of the module.
+        await OwnerScalarAsync(db, LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("legacyk_") }, "legacy")
+            + "delete from legacy.levee_module_function where module = 'api_access'; delete from legacy.levee_module where name = 'api_access';");
+
+        await using (var issuer = await OwnerTransaction.BeginAsync(db))
+        await using (var install = await OwnerTransaction.BeginAsync(db))
+        {
+            // A key's issue as levee_api_key_issue makes it: its lead's row held, then the key inserted.
+            await issuer.RunAsync("select from legacy.levee_credential_lead where kind = 'api_key' and issued for share");
+            var installing = install.RunAsync(LeveeSchema.CredentialLeads(new CredentialLeads { ApiKeys = new("legacyk_") }, "legacy"));
+            await WaitsOnTableAsync(db, install.Pid, "legacy.levee_credential_lead");
+            await issuer.RunAsync("insert into legacy.levee_api_key (id, lead, prefix, hash, scope_key, access, issued_by) "
+                + "values (gen_random_uuid(), 'legacyk_', 'issuedbefore1234', sha256('x'::bytea), 'acme:live', array['integration'], 'ada')");
+            await issuer.Transaction.CommitAsync(Ct);
+            await installing;
+            await install.Transaction.CommitAsync(Ct);
+        }
+
+        Assert.Equal(1, await InstalledAsync(db, "legacy"));
+        Assert.Equal(1L, await OwnerScalarAsync(db, "select count(*) from legacy.levee_api_key"));
+    }
 }
