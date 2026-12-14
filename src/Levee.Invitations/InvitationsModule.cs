@@ -22,7 +22,7 @@ public sealed class InvitationsModule : LeveeModule, ISchemaModule
         services.AddSingleton(invitations);
         // In place of core's refusal, whichever of the two is registered first.
         services.Replace(ServiceDescriptor.Scoped<IInvitations, PostgresInvitations>());
-        services.TryAddScoped<IInvitationAcceptance, PostgresInvitationAcceptance>();
+        services.TryAddSingleton<IInvitationAcceptance, PostgresInvitationAcceptance>();
         services.TryAddSingleton<IInvitationStanding, PostgresInvitationStanding>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IModuleCheck, InvitationDeliveryCheck>());
         // Its email carries the invitation, a secret for one person: captured under dev, shown only to the /codes lookup.

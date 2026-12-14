@@ -1,5 +1,6 @@
 using Levee.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Levee.Invitations;
 
@@ -8,7 +9,8 @@ namespace Levee.Invitations;
 /// handled, internal and of no one's scope, the address it's made with carried to it and kept out of the audit, and jobs to
 /// enqueue it with.
 /// </summary>
-internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, IServiceProvider services) : IModuleCheck
+internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, OperationCatalog catalog, IServiceProviderIsService known, IServiceProvider services)
+    : IModuleCheck
 {
     public Task<IReadOnlyList<string>> AtStartAsync(DbContext db, CancellationToken ct)
     {
@@ -20,9 +22,8 @@ internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, ISe
                 continue;
             }
             var name = delivery.Operation.Name;
-            var descriptor = (services.GetService(typeof(OperationCatalog)) as OperationCatalog)?.Find(delivery.Operation);
-            var known = services.GetService(typeof(Microsoft.Extensions.DependencyInjection.IServiceProviderIsService)) as Microsoft.Extensions.DependencyInjection.IServiceProviderIsService;
-            if (descriptor is null || (known is not null && !known.IsService(typeof(IOperationHandler<,>).MakeGenericType(delivery.Operation, typeof(Unit)))))
+            var descriptor = catalog.Find(delivery.Operation);
+            if (descriptor is null || !known.IsService(typeof(IOperationHandler<,>).MakeGenericType(delivery.Operation, typeof(Unit))))
             {
                 problems.Add(InvitationChecks.DeliveryUnknown.Format(name, declared));
             }
@@ -34,7 +35,7 @@ internal sealed class InvitationDeliveryCheck(InvitationOptions invitations, ISe
             {
                 problems.Add(InvitationChecks.DeliveryUnmarked.Format(name, why, declared));
             }
-            if (services.GetService(typeof(IPlatformJobs)) is null)
+            if (services.GetService<IPlatformJobs>() is null)
             {
                 problems.Add(InvitationChecks.DeliveryWithoutJobs.Format("LeveeOptions.Invitations", name, declared));
             }
