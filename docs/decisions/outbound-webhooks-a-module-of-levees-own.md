@@ -48,8 +48,8 @@ Not taken:
   without one is refused as it's asked.
 
 Not yet:
-- **A holder's own endpoints,** sent its own writes' events: once the holder is carried in the audit (0.17's
-  holder-propagation), an endpoint could be held as its rows are.
+- **A holder's own endpoints,** sent its own writes' events: the audit keeps each write's holder (0.17's
+  holder-propagation), so an endpoint could be held as its rows are, and sent only its holder's records.
 - **Events of a parent's level, the platform's, or no one's scope.**
 - **An endpoint pointed elsewhere:** unsubscribe and subscribe again, with a new secret.
 - **Personal members unredacted:** the payload is what the audit keeps.
