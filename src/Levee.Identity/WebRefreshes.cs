@@ -62,10 +62,12 @@ internal static class WebRefreshes
                 return;
             }
             var db = services.GetRequiredService<LeveeIdentityServerDb>();
-            var transaction = await db.Database.BeginTransactionAsync(ct);
             var presented = SHA256.HashData(Encoding.UTF8.GetBytes(refresh));
+            // Its checks take other connections while the turn holds this one: admitted before it's taken.
+            var held = new Held(await services.GetRequiredService<HeldConnections>().AdmitAsync(ct));
             try
             {
+                var transaction = held.Transaction = await db.Database.BeginTransactionAsync(ct);
                 await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended({client + "\n" + key}, 4))", ct);
                 var connection = (NpgsqlConnection)db.Database.GetDbConnection();
                 await using var read = new NpgsqlCommand("""
@@ -81,7 +83,7 @@ internal static class WebRefreshes
                         var answered = reader.IsDBNull(0) ? null : reader.GetFieldValue<byte[]>(0);
                         var (issued, expires) = (reader.GetFieldValue<DateTimeOffset>(1), reader.IsDBNull(2) ? (DateTimeOffset?)null : reader.GetFieldValue<DateTimeOffset>(2));
                         await reader.DisposeAsync();
-                        await transaction.DisposeAsync();
+                        await held.DisposeAsync();
                         if (answered is null)
                         {
                             context.Reject(Moved, "The session has refreshed past this refresh token; read it again.");
@@ -93,12 +95,39 @@ internal static class WebRefreshes
                     }
                 }
                 context.Transaction.SetProperty(Turn, new Session(transaction, client, key, presented));
-                context.Transaction.GetHttpRequest()!.HttpContext.Response.RegisterForDisposeAsync(transaction);
+                context.Transaction.GetHttpRequest()!.HttpContext.Response.RegisterForDisposeAsync(held);
             }
             catch
             {
-                await transaction.DisposeAsync();
+                await held.DisposeAsync();
                 throw;
+            }
+        }
+    }
+
+    /// <summary>The turn's transaction and its admission, let go together, once: the admission whatever the transaction's end.</summary>
+    private sealed class Held(IAsyncDisposable admitted) : IAsyncDisposable
+    {
+        private int _disposed;
+
+        public IDbContextTransaction? Transaction { get; set; }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) == 1)
+            {
+                return;
+            }
+            try
+            {
+                if (Transaction is not null)
+                {
+                    await Transaction.DisposeAsync();
+                }
+            }
+            finally
+            {
+                await admitted.DisposeAsync();
             }
         }
     }

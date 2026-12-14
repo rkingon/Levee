@@ -788,12 +788,13 @@ Postgres__Logins__identity__MaxConnections=4    # with third-party clients: the 
 - **The least is 3:** one kept beside, and two for work that holds one connection while it takes another: a Host's
   signal listener holds one for as long as it listens, beside the operations'. Each operation running at once needs its
   own, so a ceiling is sized for what runs at once, plus one.
-- **The identity login's least is 4 with third-party clients:** sign-in's sweep holds one for its whole run while each of
-  its steps takes another, and a consent holds one for its turn while sign-in's store takes another, so the two need one
-  each, one they take in turn, and the one kept beside: in a pool of two, each holds one and waits on the other until
-  Npgsql's timeout. A Host whose identity login has a ceiling and pools fewer than three for sign-in is refused as it starts; size it
-  at the consents that run at once, plus the sweep's, plus two. Without third-party clients the sweep is the only one that
-  holds, and 3 serves.
+- **The identity login's least is 4 with third-party clients or guests:** sign-in's work that holds a connection while it
+  takes another (a web's refresh in its session's turn, the sweep's run, a consent's turn, a way in removed under its
+  account's lock) is admitted before it takes the first, at most one fewer at once than sign-in's pool, so one is always left
+  for what each takes next: past that they wait for each other, never all on the pool until Npgsql's timeout. A Host whose
+  identity login has a ceiling and pools fewer than three for sign-in with either is refused as it starts. Without them 3
+  serves: one at a time is admitted, and webs' refreshes at once take turns. Size it for the refreshes and consents that run
+  at once, plus two.
 - **Held in a Host's process, across what it holds of the login:** its contexts, a separate context (sign-in's store), Oxbow's,
   each drain's, its signal listener and a data source chosen per call. Two data sources of one login there would each be
   held to the ceiling alone, so the Host's start refuses them, naming each, and an operation, a separate context or

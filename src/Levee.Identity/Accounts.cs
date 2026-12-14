@@ -163,7 +163,8 @@ internal sealed record ReadyCookie(string Scheme, ClaimsPrincipal Principal, str
 /// </summary>
 internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, GuestStore guests, GuestPromotions promotions,
     IOpenIddictTokenManager tokens, IOpenIddictAuthorizationManager authorizations, TimeProvider time, SignInMethods methods, Registrations registrations,
-    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions)
+    LeveeUsersDb db, ExternalSchemes schemes, LoginEvidence evidence, AddressRoutes routes, Provisionings provisionings, SignInDecisions decisions,
+    HeldConnections held)
 {
     /// <summary>When the cookie's sign-in was proved, kept in its ticket, so a renewed ticket keeps it.</summary>
     public const string AuthTime = "levee.auth_time";
@@ -654,7 +655,15 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
         {
             return false;
         }
-        await RevokeAsync(guest.Id, ct);
+        // On the transaction's own connection: OpenIddict's managers would take another while this one is held.
+        await db.Database.ExecuteSqlAsync($"""
+            update identity."OpenIddictAuthorizations" set "Status" = {OpenIddictConstants.Statuses.Revoked}, "ConcurrencyToken" = gen_random_uuid()::text
+            where "Subject" = {guest.Id} and "Status" is distinct from {OpenIddictConstants.Statuses.Revoked}
+            """, ct);
+        await db.Database.ExecuteSqlAsync($"""
+            update identity."OpenIddictTokens" set "Status" = {OpenIddictConstants.Statuses.Revoked}, "ConcurrencyToken" = gen_random_uuid()::text
+            where "Subject" = {guest.Id} and "Status" is distinct from {OpenIddictConstants.Statuses.Revoked}
+            """, ct);
         await db.Database.ExecuteSqlAsync($"update identity.levee_guests set promoted_at = {time.GetUtcNow()} where subject = {guest.Id}", ct);
         await transaction.CommitAsync(ct);
         return true;
@@ -706,6 +715,8 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
     /// </summary>
     public async Task<bool> RemoveAsync(IdentityUser user, Way way, CancellationToken ct)
     {
+        // The address router it asks under its lock may read who holds an address, on another connection.
+        await using var admitted = await held.AdmitAsync(ct);
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlAsync($"select pg_advisory_xact_lock(hashtextextended('levee_ways_in:' || {user.Id}, 0))", ct);
         if (await users.FindByIdAsync(user.Id) is not { } current)

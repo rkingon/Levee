@@ -13,7 +13,7 @@ internal sealed record ConsentRequest(Guid Id, string Subject, string ClientId, 
 /// Third-party clients' rows and consents asked for, in the identity schema on the identity role: a client counted towards its
 /// hour's limit as it's made, kept while it's used; a consent asked for answered once.
 /// </summary>
-internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, TimeProvider time)
+internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] NpgsqlDataSource identity, TimeProvider time, HeldConnections held)
 {
     /// <summary>How long a consent asked for waits for its answer.</summary>
     public static readonly TimeSpan ConsentLifetime = TimeSpan.FromMinutes(10);
@@ -177,30 +177,50 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     /// </summary>
     public async Task<IAsyncDisposable> TurnAsync(string key, CancellationToken ct)
     {
-        var connection = await identity.OpenConnectionAsync(ct);
+        // The store takes another connection while the turn holds this one.
+        var admitted = await held.AdmitAsync(ct);
+        NpgsqlConnection? connection = null;
         try
         {
+            connection = await identity.OpenConnectionAsync(ct);
             await using var take = new NpgsqlCommand("select pg_advisory_lock(hashtextextended('levee_consents:' || $1, 0))", connection);
             take.Parameters.Add(new() { Value = key });
             await take.ExecuteNonQueryAsync(ct);
         }
         catch
         {
-            await connection.DisposeAsync();
+            try
+            {
+                if (connection is not null)
+                {
+                    await connection.DisposeAsync();
+                }
+            }
+            finally
+            {
+                await admitted.DisposeAsync();
+            }
             throw;
         }
-        return new Turn(connection, key);
+        return new Turn(connection, key, admitted);
     }
 
-    private sealed class Turn(NpgsqlConnection connection, string key) : IAsyncDisposable
+    private sealed class Turn(NpgsqlConnection connection, string key, IAsyncDisposable admitted) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
-            await using (connection)
+            try
             {
-                await using var release = new NpgsqlCommand("select pg_advisory_unlock(hashtextextended('levee_consents:' || $1, 0))", connection);
-                release.Parameters.Add(new() { Value = key });
-                await release.ExecuteNonQueryAsync(CancellationToken.None);
+                await using (connection)
+                {
+                    await using var release = new NpgsqlCommand("select pg_advisory_unlock(hashtextextended('levee_consents:' || $1, 0))", connection);
+                    release.Parameters.Add(new() { Value = key });
+                    await release.ExecuteNonQueryAsync(CancellationToken.None);
+                }
+            }
+            finally
+            {
+                await admitted.DisposeAsync();
             }
         }
     }
