@@ -785,6 +785,10 @@ internal sealed class SessionCookies(IOptionsMonitor<CookieAuthenticationOptions
             // front-channel logout) is the browser's, no one from now, never a challenge.
             var reason = properties?.Items.ContainsKey(EndedHereItem) == true ? WebSessions.EndedHere : WebSessions.SignedOut;
             await WebSessions.Of(Context).EndAsync(Context, reason, Context.Items[LeveeSignIn.EndOf] as long?);
+            if (reason == WebSessions.SignedOut)
+            {
+                await LeveeSignIn.RevokeUnrevokedBesideAsync(Context);
+            }
         }
         catch (Exception e) when (e is not OperationCanceledException || !Context.RequestAborted.IsCancellationRequested)
         {

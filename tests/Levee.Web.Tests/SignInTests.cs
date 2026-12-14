@@ -78,6 +78,9 @@ public sealed partial class SignInTests : IAsyncDisposable
     /// </summary>
     private Func<string, CancellationToken, Task<HttpResponseMessage>>? _cancellableProvider;
 
+    /// <summary>Held until it's set, the discovery document a web fetches the first time: a provider slow to answer it.</summary>
+    private TaskCompletionSource? _discoveryHeld;
+
     private async Task<WebApplication> WebAsync(string environment = "Production", TimeSpan? recheck = null, bool discovery = false, string? signInPath = null,
         string? pathBase = null, string provider = "https://identity.test/", Action<OpenIdConnectOptions>? oidc = null, bool development = false,
         Action<IServiceCollection>? services = null, string application = "Levee.Web.Tests.SignIn", Action<WebApplication>? map = null)
@@ -185,6 +188,10 @@ public sealed partial class SignInTests : IAsyncDisposable
     {
         if (request.RequestUri!.AbsolutePath.EndsWith("/.well-known/openid-configuration", StringComparison.Ordinal))
         {
+            if (_discoveryHeld is { } held)
+            {
+                await held.Task;
+            }
             return new(HttpStatusCode.OK)
             {
                 Content = new StringContent("""{"issuer":"http://identity.test/","authorization_endpoint":"http://identity.test/connect/authorize","token_endpoint":"http://identity.test/connect/token","jwks_uri":"http://identity.test/.well-known/jwks"}""",

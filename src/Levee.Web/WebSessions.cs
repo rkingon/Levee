@@ -642,7 +642,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
     /// </summary>
     private async Task RetireAsync(HttpContext http, Credential older, Credential winner, string winnerEpoch, DateTimeOffset winnerEnds)
     {
-        var kept = false;
+        // Until it's known what it held and that the winner holds it too: a store that throws leaves it kept.
+        var kept = true;
         try
         {
             IReadOnlyList<string>? unrevoked = null;
@@ -657,13 +658,10 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         Ends = s.Ends > winnerEnds ? s.Ends : winnerEnds,
                     };
             });
-            if (unrevoked is { Count: > 0 } carried)
-            {
-                // A store that throws leaves it kept.
-                kept = true;
-                kept = await UpdateAsync(http, winner, s => s.Epoch != winnerEpoch || s.MovedTo is not null ? null
-                    : s with { Unrevoked = Union(s.Unrevoked, carried) }) is null;
-            }
+            // Over the store's record, never the request's: the winner may have been refreshed since, and the request goes on with
+            // the ticket it read, its generation with it.
+            kept = unrevoked is { Count: > 0 } carried && !(await UpdateAsync(winner, null, s => s.Epoch != winnerEpoch || s.MovedTo is not null ? null
+                : s with { Unrevoked = Union(s.Unrevoked, carried) }, http.RequestAborted)).Written;
         }
         catch (Exception e) when (e is not OperationCanceledException || !http.RequestAborted.IsCancellationRequested)
         {
@@ -1056,6 +1054,8 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
         try
         {
             bool held;
+            // What the predecessor holds as the move wins, a retirement into it since the reservation was made included.
+            IReadOnlyList<string>? latest;
             var origin = new Credential(claim.From, "", default);
             if (claim.Forfeits is { Length: > 0 } successor)
             {
@@ -1064,6 +1064,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                 var fenced = await UpdateAsync(origin, null, s => s.Epoch != claim.FromEpoch || s.MovedTo != successor ? null
                     : s with { Epoch = NewId(), Recoveries = s.Recoveries + 1, Ends = s.Ends > ends ? s.Ends : ends }, ct);
                 held = fenced is { Written: true, State: { } fence } && await ForfeitAsync(successor, credential, ends, claim.From, fence.Recoveries, ct);
+                latest = fenced.State?.Unrevoked;
             }
             else
             {
@@ -1073,6 +1074,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
                         MovedTo = credential.Id, Successor = credential.BegunAt, Ticket = null, Reference = null, Refreshing = null, Imported = false, Epoch = NewId(),
                         Reserved = null, Ends = s.Ends > ends ? s.Ends : ends,
                     }, ct);
+                latest = moved.State?.Unrevoked;
                 held = moved.Written || moved.State?.MovedTo == credential.Id
                     // Reserved from a credential whose record was gone: put in its place, moved, so no second one begins from it.
                     || moved.State is null && claim.FromEpoch is null && await store.WriteAsync(origin.Key, null, Seal(new SessionState
@@ -1096,7 +1098,7 @@ internal sealed partial class WebSessions(IWebSessionStore store, IDataProtectio
             try
             {
                 used = await UpdateAsync(credential, null, s => s.Epoch != pending.Epoch || s is not { Reserved: not null, Ticket: null, MovedTo: null, Ended: null } ? null
-                    : s with { Ticket = ticket, Reserved = null, Seen = true, Epoch = NewId(), Ends = ends }, ct);
+                    : s with { Ticket = ticket, Reserved = null, Seen = true, Epoch = NewId(), Ends = ends, Unrevoked = latest is { Count: > 0 } ? Union(s.Unrevoked, latest) : s.Unrevoked }, ct);
             }
             catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
             {

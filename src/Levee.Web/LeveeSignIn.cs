@@ -464,7 +464,7 @@ public static partial class LeveeSignIn
             }
             catch (Exception e) when (e is not OperationCanceledException || bounded.IsCancellationRequested)
             {
-                LogUnforgotten(Log(http), e);
+                LogUnreadBack(Log(http), e);
                 return;
             }
         }
@@ -1083,6 +1083,9 @@ public static partial class LeveeSignIn
     private static bool Refused(Exception? failure) =>
         failure is AuthenticationFailureException || failure?.Data["error"] is string error && error is not ("server_error" or "temporarily_unavailable");
 
+    [LoggerMessage(LogLevel.Warning, "The web's session store couldn't be read back after a sign-out's end whose answer was lost: a refresh token it kept is revoked as the browser comes back.")]
+    private static partial void LogUnreadBack(ILogger logger, Exception exception);
+
     [LoggerMessage(LogLevel.Warning, "The web's session store couldn't be asked to forget a sign-out's refresh token the provider revoked: it's revoked again as the browser comes back.")]
     private static partial void LogUnforgotten(ILogger logger, Exception exception);
 
@@ -1418,28 +1421,30 @@ internal sealed partial class Provider(OpenIdConnectOptions options, ILogger log
     }
 
     /// <summary>
-    /// Revokes the session's refresh token: whether it's done, the provider acknowledging it (RFC 7009's 200, a token it no
-    /// longer holds too) or naming no revocation endpoint at all. One it names that the web's credentials may not go to, or a
-    /// provider that couldn't be asked, isn't.
+    /// Revokes the session's refresh token: whether it's done, the endpoint itself acknowledging it (RFC 7009's 200, a token it
+    /// no longer holds too) or the provider naming no revocation endpoint at all. One it names that the web's credentials may
+    /// not go to, one that answers elsewhere (a redirect), or a provider that couldn't be asked within <paramref name="ct"/>,
+    /// isn't.
     /// </summary>
     public async Task<bool> RevokeAsync(string refresh, CancellationToken ct)
     {
         try
         {
-            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct);
+            // A first discovery is fetched whatever token asks for it: the wait for it is held to this one.
+            var configuration = await options.ConfigurationManager!.GetConfigurationAsync(ct).WaitAsync(ct);
             if (Endpoint(configuration, c => c.RevocationEndpoint) is not { } endpoint)
             {
                 return string.IsNullOrEmpty(configuration.RevocationEndpoint);
             }
             using var response = await options.Backchannel.PostAsync(endpoint, Form(("token", refresh), ("token_type_hint", "refresh_token")), ct);
-            if (response.StatusCode != HttpStatusCode.OK)
+            if (response.StatusCode != HttpStatusCode.OK || response.RequestMessage?.RequestUri is { } answered && answered != endpoint)
             {
                 LogUnrevoked(log, (int)response.StatusCode);
                 return false;
             }
             return true;
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or InvalidOperationException)
         {
             LogUnreachable(log, e);
             return false;

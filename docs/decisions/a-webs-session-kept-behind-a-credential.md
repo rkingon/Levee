@@ -47,7 +47,9 @@ never sent again: the session holds while its access token does, then ends. A re
 the refresh its requests share, within its claim, so a request that stops waiting loses nothing the provider answered. A
 sign-out revokes the refresh token of the ticket it cleared, kept with the end that cleared it until the provider
 acknowledges it: asked under a bound of its own, never the request's, so a browser that disconnects as its sign-out lands
-loses nothing, and asked again as the browser comes back, from whichever credential it goes on with. A refresh answered
+loses nothing, and asked again as the browser comes back, from whichever credential it goes on with, for as long as the
+store keeps that credential's record (a day past its session's end). A provider whose discovery names no revocation
+endpoint has nothing to acknowledge, and nothing is kept for it. A refresh answered
 after the browser signed out of its generation revokes the token it was answered. A session an earlier release kept whole in its cookie moves into the store
 at its first request, once, under an id its own sign-in fixed (its key in the app's ticket store, else its identity
 token's `jti`, else its claims, whose cookie then reads as the import only with the token it was imported with), and that

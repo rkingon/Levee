@@ -113,11 +113,13 @@ public sealed partial class SignInTests
         }
         _time.Advance(TimeSpan.FromSeconds(1));
         jar.Apply(await SignInFromAsync(jar.Header));
+        var carried = await StateAsync(jar.Header);
         Volatile.Write(ref down, false);
         using var back = await SendAsync("/anyone", jar.Header);
         await UntilAsync(async () => await StateAsync(jar.Header) is { Unrevoked: null });
 
         Assert.NotEqual(signedOut, jar.Header);
+        Assert.Equal(["first-refresh"], carried!.Unrevoked);
         Assert.Equal("person-access", await back.Content.ReadAsStringAsync(Ct));
         Assert.Equal(2, RevokesAsked("first-refresh"));
     }
@@ -164,18 +166,22 @@ public sealed partial class SignInTests
         {
             Assert.Equal("first-access", await both.Content.ReadAsStringAsync(Ct));
         }
-        await UntilAsync(async () => RevokesAsked("first-refresh") >= 2 && await StateAsync(later) is { Unrevoked: ["first-refresh"] });
+        var carriedLater = await StateAsync(later);
         Volatile.Write(ref down, false);
         using (await SendAsync("/anyone", later))
         {
         }
         await UntilAsync(async () => await StateAsync(later) is { Unrevoked: null });
 
+        Assert.Equal(["first-refresh"], carriedLater!.Unrevoked);
         Assert.Equal(0, RevokesAsked("later-refresh"));
     }
 
-    [Fact]
-    public async Task An_older_credential_whose_unrevoked_token_couldnt_be_carried_is_kept_and_retired_once_it_is()
+    /// <summary>The store gone before the older's retirement (<paramref name="from"/> 1) or before the winner's write after it (2).</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task An_older_credential_whose_unrevoked_token_couldnt_be_carried_is_kept_and_retired_once_it_is(int from)
     {
         var down = true;
         _provider = form => Task.FromResult(form.Contains("token_type_hint", StringComparison.Ordinal) && Volatile.Read(ref down)
@@ -191,9 +197,8 @@ public sealed partial class SignInTests
         using (await SendAsync("/anyone", later))
         {
         }
-        // The older's retirement lands; the store goes away before the winner's write after it, however often it's tried.
         var writes = 0;
-        _sessions!.BeforeWrite = () => Interlocked.Increment(ref writes) >= 2 ? throw new IOException("The store went away.") : Task.CompletedTask;
+        _sessions!.BeforeWrite = () => Interlocked.Increment(ref writes) >= from ? throw new IOException("The store went away.") : Task.CompletedTask;
 
         using var failed = await SendAsync("/anyone", $"{signedOut}; {later}");
         _sessions.BeforeWrite = null;
@@ -318,5 +323,61 @@ public sealed partial class SignInTests
         Assert.Equal(HttpStatusCode.Redirect, leftAgain.StatusCode);
         Assert.Equal(1, RevokesAsked("person-refresh"));
         Assert.Equal(["first-refresh"], (await StateAsync(jar.Header))!.Unrevoked);
+    }
+
+    [Fact]
+    public async Task A_revocation_answered_by_a_page_its_endpoint_redirected_to_isnt_one()
+    {
+        var redirected = true;
+        _provider = form => Task.FromResult(form.Contains("token_type_hint", StringComparison.Ordinal) && Volatile.Read(ref redirected)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = new HttpRequestMessage(HttpMethod.Get, "https://identity.test/maintenance") }
+            : new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync();
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+
+        using (await SendAsync("/leave", cookie, method: HttpMethod.Post))
+        {
+        }
+        var kept = await StateAsync(cookie);
+        Volatile.Write(ref redirected, false);
+        using (await SendAsync("/anyone", cookie))
+        {
+        }
+        await UntilAsync(async () => await StateAsync(cookie) is { Unrevoked: null });
+
+        Assert.Equal(["first-refresh"], kept!.Unrevoked);
+        Assert.Equal(2, RevokesAsked("first-refresh"));
+    }
+
+    [Fact]
+    public async Task A_revocation_waiting_on_a_first_discovery_the_provider_doesnt_answer_gives_up_at_its_bound_and_keeps_the_token()
+    {
+        _discoveryHeld = new TaskCompletionSource();
+        _provider = _ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        await WebAsync("Development", discovery: true);
+        var cookie = await SessionAsync(TimeSpan.FromMinutes(15));
+        await using (var scope = _web!.Services.CreateAsyncScope())
+        {
+            var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+            http.Request.Headers.Cookie = cookie;
+            Assert.NotNull(await WebSessions.Of(http).EndAsync(http, WebSessions.SignedOut));
+        }
+        var sessions = _web.Services.GetRequiredService<WebSessions>();
+
+        using (var back = await SendAsync("/anyone", cookie))
+        {
+            Assert.Equal("no one", await back.Content.ReadAsStringAsync(Ct));
+        }
+        Assert.False(sessions.Revoking.IsEmpty);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (!sessions.Revoking.IsEmpty)
+        {
+            Assert.True(waited.Elapsed < LeveeSignIn.RevokeFor + TimeSpan.FromSeconds(5), "The revocation outwaited its bound.");
+            await Task.Delay(100, Ct);
+        }
+        var kept = await StateAsync(cookie);
+        _discoveryHeld.SetResult();
+
+        Assert.Equal(["first-refresh"], kept!.Unrevoked);
     }
 }
