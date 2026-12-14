@@ -8,8 +8,7 @@ namespace Levee.Identity;
 /// The identity login's pool, as a Host starts. Two at least, however its size was set: a web's refresh, admitted to hold one in
 /// its session's turn, takes another for its checks (<see cref="HeldConnections"/> admits one fewer than the pool, and never
 /// none). Where a ceiling holds it and third-party clients consent or guests merge, three at least, so the sweep's run and a
-/// consent's turn, each holding one while it takes another, are admitted beside each other, and a guest's turn, which does all
-/// it does on its own connection, still finds one.
+/// consent's turn, each holding one while it takes another, are admitted beside each other, and a guest's move still finds one.
 /// </summary>
 internal sealed class IdentityCeilingAtStart : ILeveeStartCheck
 {

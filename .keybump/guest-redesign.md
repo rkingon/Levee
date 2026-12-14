@@ -24,11 +24,11 @@ bump: minor
 - **Nothing waits on a guest's move any more:** a sign-out, a revocation, a handoff or a link ends the guest's session at
   once, where they answered `temporarily_unavailable` (or `guest_pending` at `connect/guest/end`) while a merge was decided;
   `guest_stranded` and `guest_pending` are gone. A guest's tokens wait while its move is under way (its refresh answers
-  `temporarily_unavailable`, an access token is refused), so a guest's write never lands after its work moved.
+  `temporarily_unavailable`, an access token is refused), so a write it starts after the move began is refused.
 - **A browser's first guest is claimed per browser, not per form:** two first forms at once make one guest, the second
   answered `guest.unavailable` and its retry that guest, where each made its own; a form sent before the browser had its
-  guest's cookie is told to try again, never given a second. `SignInAsGuestAsync` checks the request's antiforgery token
-  itself.
+  guest's cookie is told to try again, never given a second. `SignInAsGuestAsync` refuses a request the antiforgery check
+  exempts (`DisableAntiforgery()`) or refused.
 - **`IWebSessionStore` gains `RevokingAsync`:** a store of the app's own lists the keys of its unexpired records last written
   with `WebSessionRecord.Revoking`, which every replica asks again until the provider acknowledges each sign-out's
   revocation, whether or not the browser comes back. A store keeps such a record until its expiry, as any other (the web

@@ -222,15 +222,16 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
     }
 
     /// <summary>
-    /// What a guest's session became through its moves: the member sessions of those begun or done, which a sign-out sent while
-    /// the browser still held the guest ends too; the pending ones it cancels.
+    /// What a guest's session became through its moves: the person's sessions any of them made or may make (a move done, under
+    /// way, or one that signed the person in without the guest gone meanwhile), which a sign-out sent while the browser still held
+    /// the guest ends too; the pending ones it cancels. In <paramref name="within"/>'s transaction.
     /// </summary>
-    public async Task<IReadOnlyList<(string Member, string Session)>> SignedOutAsync(string guestSession, CancellationToken ct)
+    public async Task<IReadOnlyList<(string Member, string Session)>> SignedOutAsync(string guestSession, GuestWrite within, CancellationToken ct)
     {
-        await using var command = identity.CreateCommand("""
+        await using var command = new NpgsqlCommand("""
             with cancelled as (update identity.levee_guest_moves set state = 'cancelled', resolved_at = $2 where guest_session = $1 and state = 'pending')
-            select member, member_session from identity.levee_guest_moves where guest_session = $1 and state in ('moving', 'done')
-            """);
+            select member, member_session from identity.levee_guest_moves where guest_session = $1
+            """, within.Connection, within.Transaction);
         command.Parameters.Add(new() { Value = guestSession });
         command.Parameters.Add(new() { Value = time.GetUtcNow() });
         var sessions = new List<(string, string)>();
@@ -240,6 +241,15 @@ internal sealed class GuestMoveStore([FromKeyedServices(IdentitySchema.Login)] N
             sessions.Add((reader.GetString(0), reader.GetString(1)));
         }
         return sessions;
+    }
+
+    /// <summary>Whether a move ending at <paramref name="destination"/> (a device's code) began: an Allow that a Deny after it never undoes.</summary>
+    public async Task<bool> BegunForAsync(string destination, CancellationToken ct)
+    {
+        await using var command = identity.CreateCommand(
+            "select exists (select from identity.levee_guest_moves where destination = $1 and state in ('moving', 'done'))");
+        command.Parameters.Add(new() { Value = destination });
+        return (bool)(await command.ExecuteScalarAsync(ct))!;
     }
 
     /// <summary>Moves under way since before <paramref name="before"/>, a page after <paramref name="after"/>: the sweep's to settle.</summary>
@@ -320,7 +330,7 @@ internal sealed partial class GuestMoves(GuestMoveStore store, SignInMethods met
     public static string Once(string move) => "guest-move:" + move;
 
     /// <summary>The promoter's name as a move records it: one sent for a move begun under another is never sent.</summary>
-    public string? Promoter => methods.Guest?.Operation.Name;
+    public string? Promoter => methods.Guest?.Operation.FullName;
 
     /// <summary>
     /// Begins <paramref name="id"/> (<see cref="GuestMoveStore.BeginAsync"/>) for the issuance its last step admitted, and settles
@@ -374,7 +384,7 @@ internal sealed partial class GuestMoves(GuestMoveStore store, SignInMethods met
     // claim read and burned unless committed; a refusal that won't pass burns it too. Absent answers a failure that may.
     private async Task<SentOnceState> SendAsync(GuestMove move, string once, CancellationToken ct)
     {
-        var operation = methods.Guest is { } promoter && promoter.Operation.Name == move.Promoter ? Made(promoter, move) : null;
+        var operation = methods.Guest is { } promoter && promoter.Operation.FullName == move.Promoter ? Made(promoter, move) : null;
         if (operation is null)
         {
             return await dispatcher.SentOnceStateAsync(SignInCaller.Principal, move.Guest, once, ct) switch

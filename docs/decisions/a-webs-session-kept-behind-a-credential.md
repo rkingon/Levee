@@ -27,8 +27,8 @@ presented, first, as a conditional write on that one's own record that its first
 delivered after the sign-out signs no one in, and one the browser presented first is kept. A recovery that began before the
 sign-out never takes over what it ended.
 
-A browser's guest is one claim per browser and what it presents, never per form, in the store under its antiforgery
-cookie (checked as the guest starts): every form it sends at once converges on one guest, or is told to try again
+A browser's guest is one claim per browser and what it presents, never per form, in the store under the antiforgery cookie
+its pages share (a request the antiforgery check exempted or refused starts none): every form it sends at once converges on one guest, or is told to try again
 (`guest.unavailable`) before any of them writes under a second. A visitor with no credential at all starts its guest in one
 request; the form sent again after its answer was lost, or another tab's, is that guest again, given back while the browser
 has never presented it, and once it has, a form sent before the browser had it is told to try again, never given a second;

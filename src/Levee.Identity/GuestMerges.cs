@@ -96,7 +96,9 @@ internal static class GuestMerges
             return Answer(StatusCodes.Status401Unauthorized, Errors.InvalidClient, "The client isn't a web registered for guests.");
         }
         var moves = http.RequestServices.GetRequiredService<GuestMoveStore>();
-        var id = GuestMoveStore.Keyed("web", client + "\n" + transfer);
+        // One move per transfer and person: the same sign-in asked again finds its own, another person's try (after a refusal whose
+        // answer was lost) one of its own.
+        var id = GuestMoveStore.Keyed("web", client + "\n" + transfer + "\n" + member);
         // A move is only ever recorded with the guest's own credential: a transfer asked again settles the one it recorded.
         var move = await moves.FindAsync(id, ct);
         if (move is null)
@@ -111,7 +113,7 @@ internal static class GuestMerges
                 DateTimeOffset.FromUnixTimeSeconds(authenticated), person.GetClaim(SignInEvidence.Method) is { Length: > 0 } method ? method : "web", person.GetClaim(SignInEvidence.Login),
                 $"web:{client}", null, null, null, null, GuestMove.Pending, now + ChallengeLifetime), ct);
         }
-        if (move.Guest != subject || move.Member != member || move.Destination != $"web:{client}")
+        if (move.Guest != subject || move.Destination != $"web:{client}")
         {
             return Gone("The transfer is another sign-in's.");
         }
@@ -128,10 +130,10 @@ internal static class GuestMerges
     }
 
     /// <summary>
-    /// A web's guest session ended, asked by the web before it writes another guest's over it, or signs it out: in the guest's
-    /// turn, so a merge the session carries is decided before it or never, and refused (<c>guest_pending</c>) while one is
-    /// decided and unresolved, since the app refusing it gives the guest back to this session. The web proves the session by
-    /// the identity token it was issued for it, whose lifetime isn't asked: the session, not the token, is what ends.
+    /// A web's guest session ended, asked by the web before it writes another guest's over it, or signs it out, under the guest's
+    /// row, so a move the session carries begins before it or never; a replacement never lands while a move of the guest is under
+    /// way. The web proves the session by the identity token it was issued for it, whose lifetime isn't asked: the session, not
+    /// the token, is what ends.
     /// </summary>
     public static async Task<IResult> EndAsync(HttpContext http, SignInMethods methods, IOpenIddictApplicationManager applications, Accounts accounts,
         LeveeIdentityOptions options, IHostEnvironment environment, IOptionsMonitor<OpenIddictServerOptions> server)

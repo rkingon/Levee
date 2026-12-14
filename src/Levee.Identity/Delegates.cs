@@ -83,7 +83,7 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         // settled, or a stop after it) is that Allow.
         var allowed = (string?)http.Request.Form[ThirdParty.DecisionField] == "allow";
         if (!await antiforgery.IsRequestValidAsync(http) || !Guid.TryParse(answered, out var id)
-            || await store.AnswerAsync(id, subject, allowed, move, ct) is not { } consent
+            || await store.AnswerAsync(id, subject, allowed, allowed ? (string?)http.Request.Form[ThirdParty.PartitionField] : null, move, ct) is not { } consent
             || consent.ClientId != clientId || !Same(consent.Request, original))
         {
             return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent isn't one waiting for your answer.");
@@ -131,7 +131,10 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
         {
             return unmoved;
         }
-        var authorization = await GrantAsync(application, subject, clientId, partition, resource, words, consent.Id, ct);
+        if (await GrantAsync(application, subject, clientId, partition, resource, words, consent.Id, ct) is not { } authorization)
+        {
+            return IdentityEndpoints.Refused(Errors.AccessDenied, "That consent was revoked since it was given.");
+        }
         await store.UsedAsync(clientId, ct);
         // The request is the one the consent was asked for (Same, above), so the protocol scopes it names are those it asked with.
         return Results.SignIn(await PrincipalAsync(subject, partition, clientId, resource.Id, words, Asked(request.GetScopes()), authorization, proof, authenticated),
@@ -142,20 +145,24 @@ internal sealed class Delegates(ThirdPartyStore store, ThirdPartyResources resou
     /// The consent kept: a permanent authorization of the member's for the client, the partition and the resource, replacing
     /// the one before it and everything issued under that, one at a time on every replica.
     /// </summary>
-    private async Task<string> GrantAsync(object application, string subject, string clientId, string partition, Resource resource,
+    private async Task<string?> GrantAsync(object application, string subject, string clientId, string partition, Resource resource,
         ImmutableArray<string> words, Guid asked, CancellationToken ct)
     {
         var applicationId = await applications.GetIdAsync(application, ct);
         await using var turn = await store.TurnAsync($"{subject}\n{clientId}\n{partition}\n{resource.Id}", ct);
         List<object> replaced = [];
+        // The grant this same answer made already (asked again after a stop): that one, never replaced by its own retry, nor made
+        // again once it's revoked.
+        await foreach (var answered in authorizations.FindAsync(subject, applicationId, status: null, AuthorizationTypes.Permanent, scopes: null, ct))
+        {
+            if (Text(await authorizations.GetPropertiesAsync(answered, ct), AskProperty) == asked.ToString())
+            {
+                return await authorizations.HasStatusAsync(answered, Statuses.Valid, ct) ? (await authorizations.GetIdAsync(answered, ct))! : null;
+            }
+        }
         await foreach (var earlier in authorizations.FindAsync(subject, applicationId, Statuses.Valid, AuthorizationTypes.Permanent, scopes: null, ct))
         {
             var properties = await authorizations.GetPropertiesAsync(earlier, ct);
-            // The grant this same answer made already (asked again after a stop): that one, never replaced by its own retry.
-            if (Text(properties, AskProperty) == asked.ToString())
-            {
-                return (await authorizations.GetIdAsync(earlier, ct))!;
-            }
             if (Text(properties, ThirdParty.ScopeProperty) == partition && Text(properties, ThirdParty.ResourceProperty) == resource.Id)
             {
                 replaced.Add(earlier);

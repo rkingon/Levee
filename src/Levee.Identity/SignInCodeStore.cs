@@ -186,8 +186,8 @@ internal sealed partial class SignInCodeStore(
     }
 
     /// <summary>
-    /// The code its own flow (<paramref name="challenge"/>) redeemed already, tried again by that flow, unexpired and within its
-    /// tries: verified again, so a flow whose answer was lost, or whose sign-in stopped after the code was spent, finishes
+    /// The code its own flow (<paramref name="challenge"/>) redeemed already, tried again by that flow, unexpired and within as many
+    /// tries again as it had (so the last try's lost answer is asked again too): verified again, so a flow whose answer was lost, or whose sign-in stopped after the code was spent, finishes
     /// without another code. Only the browser that asked for it holds its flow.
     /// </summary>
     private async Task<Redeemed> AgainAsync(NpgsqlConnection connection, Guid challenge, CodeChannel channel, string address, CodePurpose purpose, string code,
@@ -195,7 +195,7 @@ internal sealed partial class SignInCodeStore(
     {
         await using var again = new NpgsqlCommand("""
             update identity.levee_sign_in_codes c set attempts = c.attempts + 1
-            where c.id = $5 and c.address = $1 and c.purpose = $2 and c.consumed_at is not null and c.expires_at > $3 and c.attempts < $4
+            where c.id = $5 and c.address = $1 and c.purpose = $2 and c.consumed_at is not null and c.expires_at > $3 and c.attempts < $4 * 2
             returning c.key, c.hash
             """, connection);
         again.Parameters.Add(new() { Value = address });

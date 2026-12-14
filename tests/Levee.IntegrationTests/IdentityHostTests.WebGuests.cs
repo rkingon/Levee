@@ -207,7 +207,11 @@ public sealed partial class IdentityHostTests
         var crawled = await GuestRowsAsync(db, "true");
         var first = await StartAsync(browser);
         var again = await StartAsync(browser);
-        // One browser's two first writes at once, with no cookie yet, are one guest: the second is told to try again, and is it.
+        // One browser's two first writes at once, its page's antiforgery cookie theirs and no session cookie yet, are one guest: the
+        // second is told to try again, and is it.
+        using (await racing.GetAsync("https://web.test/form", Ct))
+        {
+        }
         var both = await Task.WhenAll(StartAsync(racing), StartAsync(racing));
         var kept = await racing.GetStringAsync("https://web.test/caller", Ct);
 

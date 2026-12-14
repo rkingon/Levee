@@ -16,7 +16,6 @@ namespace Levee.Identity.Areas.Identity.Pages.Account;
 /// people in; the code the device shows, read through OpenIddict, names the device; approving signs the device in as the
 /// person, with what the device asked for, and their memberships decide the rest.
 /// </summary>
-[Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager<IdentityUser> signIn, IOpenIddictApplicationManager applications,
     IOptions<IdentityOptions> identity, GuestStore guests, SignInDecisions decisions, GuestMoveFlow flow, GuestMoveStore store, GuestMoves moves) : PageModel
 {
@@ -41,6 +40,10 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
 
     public async Task<IActionResult> OnGetAsync(string? answered)
     {
+        if (await SignInFirstAsync() is { } challenge)
+        {
+            return challenge;
+        }
         if (answered is not null)
         {
             Answered = answered == "allowed" ? "The device is signed in. You can close this page." : "The device wasn't signed in.";
@@ -69,6 +72,10 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
 
     public async Task<IActionResult> OnPostAsync(string? approve)
     {
+        if (await SignInFirstAsync() is { } challenge)
+        {
+            return challenge;
+        }
         if (!Tried() || await PendingAsync() is not { } pending)
         {
             Refused = "That code isn't one waiting for approval. Check it, or start again on the device.";
@@ -81,8 +88,13 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
         var moving = userCode is null ? null : await flow.CallerAsync(HttpContext, "device:" + userCode, ct, Move);
         if (approve != "yes")
         {
-            // Denied before the guest's work moved, it stays as it was; once its move began (an Allow before this), the Allow stands.
-            if (moving is var (denied, _) && !await store.CancelAsync(denied.Id, ct) && denied.State != GuestMove.Pending)
+            // Denied before the guest's work moved, it stays as it was; once a move for this code began (an Allow before this, this
+            // tab's or another's), the Allow stands.
+            if (moving is var (denied, _))
+            {
+                await store.CancelAsync(denied.Id, ct);
+            }
+            if (userCode is not null && await store.BegunForAsync("device:" + userCode, ct))
             {
                 (Client, UserCode, Unanswered) = (pending.Name, userCode, "This device was allowed already.");
                 return Page();
@@ -163,6 +175,12 @@ internal sealed class DeviceModel(UserManager<IdentityUser> users, SignInManager
                 return Forbid(answered(false), OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
         }
     }
+
+    // Signed in here, or carrying a sign-in that ends at this approval (its guest's cookie no longer signing anyone in once it moved).
+    private async Task<IActionResult?> SignInFirstAsync() =>
+        Move is null && !(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded
+            ? Challenge(IdentityConstants.ApplicationScheme)
+            : null;
 
     /// <summary>The code's device (its client id and the name it shows) and what it asked for, when the code is one OpenIddict has pending.</summary>
     private async Task<(string Id, string Name, IReadOnlyList<string> Scopes)?> PendingAsync()

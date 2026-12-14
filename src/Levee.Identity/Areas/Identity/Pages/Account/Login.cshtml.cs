@@ -47,7 +47,7 @@ internal sealed class LoginModel(SignInMethods methods, SignInManager<IdentityUs
     public async Task OnGetAsync() => await ShowAsync(null);
 
     /// <summary>A proof not taken: the browser carries as many sign-ins waiting on their last step as it may.</summary>
-    public const string Crowded = "You have too many sign-ins open on this browser, so you weren't signed in. Finish or close one, then try again.";
+    public const string Crowded = "You have too many sign-ins open on this browser, so you weren't signed in. Finish one, or try again within the hour.";
 
     public async Task<IActionResult> OnPostPasswordAsync()
     {

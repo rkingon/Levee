@@ -151,12 +151,12 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
     /// <paramref name="move"/> answers again for that move alone, so its sign-in's last step asked again goes on, while a Deny
     /// after it, or anything after a Deny, finds nothing waiting. Null when it isn't one waiting.
     /// </summary>
-    public async Task<ConsentRequest?> AnswerAsync(Guid id, string subject, bool allow, string? move, CancellationToken ct)
+    public async Task<ConsentRequest?> AnswerAsync(Guid id, string subject, bool allow, string? partition, string? move, CancellationToken ct)
     {
         await using var command = identity.CreateCommand("""
-            update identity.levee_consent_requests set consumed_at = coalesce(consumed_at, now()), answer = $4, move = $5
+            update identity.levee_consent_requests set consumed_at = coalesce(consumed_at, now()), answer = $4, move = $5, answer_partition = $6
             where id = $1 and subject = $2 and created_at > $3
-              and (consumed_at is null or $5::text is not null and answer = 'allow' and $4 = 'allow' and move = $5)
+              and (consumed_at is null or $5::text is not null and answer = 'allow' and $4 = 'allow' and move = $5 and answer_partition is not distinct from $6)
             returning id, subject, client_id, request::text, partitions
             """);
         command.Parameters.Add(new() { Value = id });
@@ -164,6 +164,7 @@ internal sealed class ThirdPartyStore([FromKeyedServices(IdentitySchema.Login)] 
         command.Parameters.Add(new() { Value = time.GetUtcNow() - ConsentLifetime });
         command.Parameters.Add(new() { Value = allow ? "allow" : "deny" });
         command.Parameters.Add(new() { Value = (object?)move ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
+        command.Parameters.Add(new() { Value = (object?)partition ?? DBNull.Value, NpgsqlDbType = NpgsqlDbType.Text });
         await using var reader = await command.ExecuteReaderAsync(ct);
         return await reader.ReadAsync(ct)
             ? new(reader.GetGuid(0), reader.GetString(1), reader.GetString(2),

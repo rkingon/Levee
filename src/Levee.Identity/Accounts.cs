@@ -281,16 +281,19 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// <paramref name="session"/> of <paramref name="subject"/> ended for every client it reached (<see cref="GuestStore.EndSessionAsync"/>),
-    /// and, a guest's, what its moves became: the person's sessions they began or finished, since a sign-out sent while the
-    /// browser still held the guest never leaves the person signed in; pending ones cancelled.
+    /// and, a guest's, what its moves became: every person's session they made or may make, since a sign-out sent while the browser
+    /// still held the guest never leaves the person signed in; pending ones cancelled.
     /// </summary>
     public async Task SignOutAsync(string subject, string session, CancellationToken ct)
     {
-        await guests.EndSessionAsync(subject, session, null, ct);
-        foreach (var (member, memberSession) in await moves.SignedOutAsync(session, ct))
+        // One transaction, so no stop between them leaves the guest's sign-in ended and what its moves made going on.
+        await using var together = await guests.BeginAsync(ct);
+        foreach (var (member, memberSession) in await moves.SignedOutAsync(session, together, ct))
         {
-            await guests.EndSessionAsync(member, memberSession, null, ct);
+            await guests.EndSessionAsync(member, memberSession, null, ct, within: together);
         }
+        await guests.EndSessionAsync(subject, session, null, ct, within: together);
+        await together.CommitAsync(ct);
     }
 
     /// <summary>A session ended (<see cref="GuestStore.EndSessionAsync"/>): a revocation's, a grant's, or a web's replacement.</summary>
@@ -498,7 +501,7 @@ internal sealed class Accounts(UserManager<IdentityUser> users, SignInManager<Id
 
     /// <summary>
     /// A native app's guest's cookie, carried into its sign-in on this browser for <see cref="HandoffWindow"/> and no longer, made
-    /// ready to write: its principal read from the store now, so writing it in a guest's turn takes no connection.
+    /// ready to write: its principal read from the store now, so writing it in the replacement's transaction takes no connection.
     /// </summary>
     public Task<ReadyCookie> ReadyHandoffCookieAsync(IdentityUser guest) =>
         ReadyAsync(guest, session => Properties(GuestMethod, HandoffWindow, until: true, session: session));

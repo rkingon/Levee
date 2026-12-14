@@ -22,7 +22,7 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
     /// <summary>The field, and the query's parameter, naming the flow a page goes on with.</summary>
     public const string Field = "flow";
 
-    private string Name => Cookie + "." + Challenge.ToString("N")[..12];
+    private string Name => Cookie + "." + Challenge.ToString("N");
 
     // Not 0.14's purpose: a flow it began, whose verifier signed a registration in with no guest, opens as none.
     private const string Sealing = "Levee.Identity.CodeFlow.Merging";
@@ -51,7 +51,7 @@ internal sealed record CodeFlow(CodeChannel Channel, string Address, CodePurpose
     public static CodeFlow? Read(HttpContext http, bool named = false)
     {
         var asked = (http.Request.HasFormContentType && http.Request.Form.TryGetValue(Field, out var posted) ? posted : http.Request.Query[Field]) is [{ Length: > 0 } flow]
-            && Guid.TryParse(flow, out var challenge) ? Cookie + "." + challenge.ToString("N")[..12] : null;
+            && Guid.TryParse(flow, out var challenge) ? Cookie + "." + challenge.ToString("N") : null;
         if (named && asked is null)
         {
             return null;

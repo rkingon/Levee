@@ -365,8 +365,8 @@ public static partial class LeveeSignIn
 /// into the sign-in its session starts and merged into whoever signs in, by the web asking the provider before it writes
 /// their cookie. The challenge asks for a fresh login (so a person the provider already had signed in never silently takes
 /// a visitor's work) and writes, in its own redirect, a reference to the guest and this transfer, which every retry of the
-/// sign-in carries until the provider answers it: so a merge decided and not finished, or finished with its answer lost, is
-/// finished or reported on the next try, from any replica, never made twice.
+/// sign-in carries until the provider answers it: so a move not settled, or settled with its answer lost, is settled or
+/// reported on the next try, from any replica, never made twice.
 /// </summary>
 internal static partial class GuestMerge
 {
@@ -486,9 +486,14 @@ internal static partial class GuestMerge
             LogChanged(log, guest);
             return await RefuseAsync(context, refused: true, revoke: true);
         }
-        // Marked before the provider's asked, so a link's replacement of this guest challenged from the same view writes nothing.
+        // Marked before the provider's asked, so a link's replacement of this guest challenged from the same view writes nothing; one
+        // a link marked first is finished, as the browser asked, and this merge writes nothing.
         if (http.Items[BoundEpoch] is not string viewed || await WebSessions.Of(http).MarkAsync(http, viewed) is not { } marked)
         {
+            if ((await WebSessions.Of(http).LoadAsync(http)).State?.Replacing is { } replacing && await HeldAsync(http) is { } replaced)
+            {
+                await EndAsync(http, replaced, replacing, log);
+            }
             LogChanged(log, guest);
             return await RefuseAsync(context, refused: true, revoke: true);
         }
@@ -543,17 +548,16 @@ internal static partial class GuestMerge
             LogGuestMeanwhile(log);
             return await RefuseMeanwhileAsync(context);
         }
-        // The guest a link writes over ends first, at the provider in its turn, this link's session its successor: a merge of it
-        // decided meanwhile, which a refusal would give back to this session, keeps the browser its; one decided after finds the
-        // session ended; one another successor replaced already keeps what the browser holds since. The same session come back
-        // is no replacement.
+        // The guest a link writes over ends first, at the provider, this link's session its successor: a move of it under way keeps
+        // the browser its; one begun after finds the session ended; one another successor replaced already keeps what the browser
+        // holds since. The same session come back is no replacement.
         if (held is { Principal: var outgoing } && IsGuest(outgoing)
             && context.Principal?.FindFirst(LeveeClaims.SessionId)?.Value is var incoming
             && incoming != outgoing.FindFirst(LeveeClaims.SessionId)?.Value)
         {
             // Marked before the provider's asked, so a merge of this guest begun from the same view and this replacement never both go on.
             var http = context.HttpContext;
-            if (http.Items[BoundEpoch] is not string viewed || await WebSessions.Of(http).MarkAsync(http, viewed) is not { } marked)
+            if (http.Items[BoundEpoch] is not string viewed || await WebSessions.Of(http).MarkAsync(http, viewed, incoming) is not { } marked)
             {
                 LogGuestMeanwhile(log);
                 return await RefuseMeanwhileAsync(context);
@@ -561,6 +565,7 @@ internal static partial class GuestMerge
             http.Items[BoundEpoch] = marked;
             if (!await EndAsync(http, held, incoming, log))
             {
+                await WebSessions.Of(http).ForgetReplacingAsync(http, incoming!);
                 return await RefuseAsync(context, refused: false, revoke: false);
             }
         }
@@ -568,10 +573,9 @@ internal static partial class GuestMerge
     }
 
     /// <summary>
-    /// The guest's session <paramref name="session"/> ended at the provider before anything replaces it on this browser, in the
-    /// guest's turn there, <paramref name="replacement"/> the session written over it, if one is: false, nothing ended, while its
-    /// merge is decided and unresolved, where it had ended outright before (another tab's sign-out), or the provider couldn't
-    /// answer.
+    /// The guest's session <paramref name="session"/> ended at the provider before anything replaces it on this browser,
+    /// <paramref name="replacement"/> the session written over it, if one is: false, nothing ended, while a move of the guest is
+    /// under way, where it had ended outright before (another tab's sign-out), or the provider couldn't answer.
     /// </summary>
     public static async Task<bool> EndAsync(HttpContext http, AuthenticationTicket session, string? replacement, ILogger log)
     {
@@ -652,8 +656,10 @@ internal static partial class GuestMerge
         if (properties.Items.TryGetValue(BoundId, out var id) && properties.Items.TryGetValue(BoundEpoch, out var epoch)
             && await StartedFromAsync(context.HttpContext, properties.Items.TryGetValue(BoundBrowser, out var browser) ? browser ?? "" : "") == (id, epoch))
         {
-            // The epoch this was checked against is the one the sign-in moves on from, whatever this request reads after.
+            // The epoch this was checked against is the one the sign-in moves on from, whatever this request reads after; with no
+            // session, the browser's guest claim it read, which the callback takes before it writes.
             context.HttpContext.Items[BoundEpoch] = epoch;
+            context.HttpContext.Items[BoundBrowser] = properties.Items.TryGetValue(BoundBrowser, out var bound) ? bound : null;
             return true;
         }
         LogGuestMeanwhile(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));
@@ -675,7 +681,7 @@ internal static partial class GuestMerge
         if (none)
         {
             var credential = WebSessions.NewId();
-            if (!await sessions.ClaimForPersonAsync(context.Properties!.Items.TryGetValue(BoundBrowser, out var browser) ? browser ?? "" : "",
+            if (!await sessions.ClaimForPersonAsync(http.Items[BoundBrowser] as string ?? "",
                 http.Items[BoundEpoch] as string ?? WebSessions.Absent, credential, http.RequestAborted))
             {
                 LogGuestMeanwhile(http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(GuestMerge)));

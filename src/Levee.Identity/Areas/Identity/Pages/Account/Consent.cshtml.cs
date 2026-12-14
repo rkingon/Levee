@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
@@ -13,7 +13,6 @@ namespace Levee.Identity.Pages.Account;
 /// returns to, how it became known (neither way verifies who runs it), what it would be allowed (each access word, by its
 /// line) and the partition it would act in. The answer goes back to the authorization endpoint with the request it was asked for, answered once.
 /// </summary>
-[Authorize(AuthenticationSchemes = "Identity.Application")]
 internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartyStore store, ThirdPartyResources resources, Dispatcher dispatcher,
     IOpenIddictApplicationManager applications, PartitionNames names) : PageModel
 {
@@ -56,6 +55,10 @@ internal sealed class ConsentModel(UserManager<IdentityUser> users, ThirdPartySt
         Response.Headers.ContentSecurityPolicy = "frame-ancestors 'none'";
         // Asked of the person a sign-in carrying a guest proved, where it does: their consent is its last step.
         var moving = GuestMoveFlow.Named(HttpContext);
+        if (moving is null && !(await HttpContext.AuthenticateAsync(IdentityConstants.ApplicationScheme)).Succeeded)
+        {
+            return Challenge(IdentityConstants.ApplicationScheme);
+        }
         if (await PersonAsync(id, moving) is not { } user || await store.AskedAsync(id, user.Id, HttpContext.RequestAborted, moving) is not { } asked
             || await applications.FindByClientIdAsync(asked.ClientId, HttpContext.RequestAborted) is not { } application
             || !asked.Request.TryGetValue(Parameters.RedirectUri, out var redirect) || !Uri.TryCreate(redirect, UriKind.Absolute, out var back)

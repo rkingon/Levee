@@ -33,7 +33,8 @@ A move begins once, over the guest's row: the guest still a guest, the session i
 move of it under way. Ends never wait on a move: a sign-out, a revocation, a grant the app no longer admits, another guest's
 handoff or link replacing it there, a web's end of it, each ends what it ends at once, so a move begins only over a session
 not ended, and one begun goes on. A guest's tokens wait while its move is under way (its refresh answered
-`temporarily_unavailable`, its grant kept), so nothing it sends lands between its work moving and its tokens ending.
+`temporarily_unavailable`, its grant kept), so nothing it sends after the move began goes through; one admitted before is the
+guest's, in the partition the move grants the person.
 Beginning a move, and every end of the guest's sessions, advance the guest's revision: a handoff or a link begun before
 either (it read the guest, then a move of it began, refused or not) writes nothing, its proof unspent, the browser as it
 was, and asks to try again; one begun after goes on. A sign-out sent while the browser still held the guest ends what its

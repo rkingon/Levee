@@ -63,9 +63,9 @@ internal sealed partial class ExternalLoginModel(SignInManager<IdentityUser> sig
             return Page();
         }
         // Answered with no one at hand to say so, the callback carries only the guest its challenge began on: another put on this
-        // browser since (another tab's link) is that tab's to sign in with.
-        if (guest is BrowserGuest.Live { Session: var carried } && info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.GuestItem, out var began) == true
-            && began != carried)
+        // browser since (another tab's link) is that tab's to sign in with, and one signed out or moved since leaves nothing to carry.
+        if (info.AuthenticationProperties?.Items.TryGetValue(ExternalSchemes.GuestItem, out var began) == true
+            && (guest is BrowserGuest.Live { Session: var carried } ? began != carried : began is { Length: > 0 }))
         {
             await HttpContext.SignOutAsync(IdentityConstants.ExternalScheme);
             Error = GuestChanged;

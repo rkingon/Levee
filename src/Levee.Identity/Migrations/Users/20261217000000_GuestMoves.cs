@@ -54,11 +54,11 @@ namespace Levee.Identity.Migrations.Users
             create index levee_guest_moves_session on identity.levee_guest_moves (guest_session);
             create index levee_guest_moves_state on identity.levee_guest_moves (state, created_at);
             revoke all on table identity.levee_guest_moves from public;
-            alter table identity.levee_consent_requests add column answer text check (answer in ('allow', 'deny')), add column move text;
+            alter table identity.levee_consent_requests add column answer text check (answer in ('allow', 'deny')), add column move text, add column answer_partition text;
             """);
 
         protected override void Down(MigrationBuilder migrationBuilder) => migrationBuilder.Sql("""
-            alter table identity.levee_consent_requests drop column move, drop column answer;
+            alter table identity.levee_consent_requests drop column answer_partition, drop column move, drop column answer;
             drop table identity.levee_guest_moves;
             alter table identity.levee_guests drop column handoff_session, drop column revision;
             create unique index levee_guests_pending_proof on identity.levee_guests (proof)

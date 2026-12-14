@@ -218,7 +218,12 @@ public static class IdentityEndpoints
             GuestMoveFlow.End(http, move.Id);
             return null;
         }
-        var (moved, _) = await http.RequestServices.GetRequiredService<GuestMoves>().MoveAsync(move.Id, kind, staff, ct);
+        var (moved, begun) = await http.RequestServices.GetRequiredService<GuestMoves>().MoveAsync(move.Id, kind, staff, ct);
+        // Issued as the move recorded its admission when it began, whichever request began it: never another's answer since.
+        if (LeveeClaims.Parse(begun?.Caller) is { } recorded)
+        {
+            (kind, staff) = (recorded, Guid.TryParse(begun!.StaffGrant, out var grant) ? grant : null);
+        }
         switch (moved)
         {
             case Moved.Done or Moved.Gone:
@@ -285,16 +290,20 @@ public static class IdentityEndpoints
         if (await http.RequestServices.GetRequiredService<GuestMoveFlow>().CallerAsync(http, GuestMoveFlow.Authorize(RequestParameters(http)), http.RequestAborted)
             is var (move, person))
         {
-            var asked = await decisions.DecideAsync(move.Proof.Attempt(person.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
-            if (asked.Unanswered)
+            // Asked once, before the move begins: one begun (an Allow before, its grant or its answer lost) is resumed as it was admitted.
+            if (move.State == GuestMove.Pending)
             {
-                return TryAgain(http);
-            }
-            if (Refusal(asked with { Kind = asked.Kind == Caller.Person ? Caller.Person : null }) is { } refused)
-            {
-                await http.RequestServices.GetRequiredService<GuestMoveStore>().CancelAsync(move.Id, http.RequestAborted);
-                GuestMoveFlow.End(http, move.Id);
-                return refused;
+                var asked = await decisions.DecideAsync(move.Proof.Attempt(person.Id, request.ClientId!) with { ThirdParty = true, Session = null }, http.RequestAborted);
+                if (asked.Unanswered)
+                {
+                    return TryAgain(http);
+                }
+                if (Refusal(asked with { Kind = asked.Kind == Caller.Person ? Caller.Person : null }) is { } refused)
+                {
+                    await http.RequestServices.GetRequiredService<GuestMoveStore>().CancelAsync(move.Id, http.RequestAborted);
+                    GuestMoveFlow.End(http, move.Id);
+                    return refused;
+                }
             }
             return await delegates.AuthorizeAsync(http, request, application, person, move.Proof, move.ProvedAt, move.Id,
                 (consent, token) => MoveConsentedAsync(http, move, consent, token));
@@ -387,7 +396,7 @@ public static class IdentityEndpoints
                 return Refused(Errors.InvalidGrant, "The sign-in this token carries no longer holds.");
             }
             // Held to what it was issued under, as every access token is as it's used: ended for good when that's gone. A guest whose
-            // merge is decided and not finished may yet be refused it and stay the guest: answered below, never ended.
+            // move is under way may yet stay the guest: answered below, never ended.
             if (await holds.RefusedAsync(issued, http.RequestAborted, movingHolds: true) is not null)
             {
                 return await EndedAsync(accounts, guests, authorizations, tokens, issued, http.RequestAborted);

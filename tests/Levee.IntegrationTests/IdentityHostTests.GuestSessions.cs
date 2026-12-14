@@ -96,7 +96,7 @@ public sealed partial class IdentityHostTests
     private static string SessionOf(JsonElement tokens) => IdClaims(tokens).GetProperty(LeveeClaims.SessionId).GetString()!;
 
     [Fact]
-    public async Task A_guests_link_taken_over_the_webs_guest_while_its_merge_is_decided_writes_nothing_and_the_refused_merge_leaves_the_browser_its_guest()
+    public async Task A_merge_of_the_webs_guest_begun_after_a_link_marked_its_replacement_finishes_that_replacement_and_moves_nothing()
     {
         var db = await DatabaseAsync();
         await using var host = await HostAsync(db, Guests);
@@ -108,38 +108,36 @@ public sealed partial class IdentityHostTests
         var link = await GuestLinkAsync(linker);
         using var browser = new HttpClient(new TwoSites(host, web)) { BaseAddress = new Uri("https://localhost/") };
         var guest = await SubjectAsync(host, (await StartAsync(browser)).Token);
-        var gate = Outbox.Gated[guest] = new();
         ends!.Armed = true;
 
+        HttpResponseMessage replaced, merged;
         try
         {
-            // The link's callback holds its guest's tokens, about to write them over the web's guest; then that guest's merge is
-            // decided, its send in flight.
+            // The link's callback marked the web's guest and is held asking the provider to end it; a person's sign-in carrying the
+            // same guest comes back meanwhile, the app refusing any move of it.
+            Outbox.RefusingWork[guest] = true;
             var resuming = ReturnAsync(browser, link);
             await ends.Gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
             var signingIn = WebCodeSignInAsync(browser, Address());
-            await gate.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+            await Task.Delay(500, Ct);
             ends.Gate.Released.SetResult();
-            using var unresumed = await resuming;
-            Assert.Equal(HttpStatusCode.BadGateway, unresumed.StatusCode);
-
-            Outbox.RefusingWork[guest] = true;
-            gate.Released.SetResult();
-            using var refused = await signingIn;
-            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            (replaced, merged) = (await resuming, await signingIn);
         }
         finally
         {
             ends.Gate.Released.TrySetResult();
-            gate.Released.TrySetResult();
-            Outbox.Gated.TryRemove(guest, out _);
             Outbox.RefusingWork.TryRemove(guest, out _);
         }
+        using var _replaced = replaced;
+        using var _merged = merged;
 
-        Assert.Equal("Guest", await browser.GetStringAsync("https://web.test/caller", Ct));
-        Assert.Equal(guest, await SubjectAsync(host, await AccessAsync(browser)));
+        // The replacement the browser asked for first is what happened: the guest's session ended for the link's, and no move of
+        // it was ever sent, so no refusal could give it back to a browser that had replaced it.
+        Assert.NotEqual(HttpStatusCode.BadGateway, replaced.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, merged.StatusCode);
         Assert.DoesNotContain(Outbox.Promotions.Keys, k => k.StartsWith(guest, StringComparison.Ordinal));
-        Assert.Equal(0L, await CountAsync(db, $"select count(*) from identity.levee_ended_sessions where subject = '{guest}'"));
+        Assert.Equal(0L, await CountAsync(db, $"select count(*) from identity.levee_guest_moves where guest = '{guest}' and state <> 'pending'"));
+        Assert.Equal(1L, await CountAsync(db, $"select count(*) from identity.levee_ended_sessions where subject = '{guest}' and replaced_by is not null"));
     }
 
     [Fact]

@@ -1085,8 +1085,8 @@ only a confidential web registered for guests may name: the web's `Connection.Re
 `ForwardedHeaders` first; a web that names none is counted by its own address. Past the count the web is answered
 `guest.too_many` (429, with its wait), which the app shows; an unanswered decision is `guest.unavailable`, never 429. An
 `IGuestAttestation` is asked for a web's guest too, its `ClientId` the web's and no evidence (the web checks its own, a
-captcha, before it asks). Two first forms at once from one browser are one guest: the web claims it per browser (its
-antiforgery cookie, checked as it starts), so the second is told to try again (`guest.unavailable`) before either writes
+captcha, before it asks). Two first forms at once from one browser are one guest: the web claims it per browser (the
+antiforgery cookie its pages share, a request the check exempted or refused starting none), so the second is told to try again (`guest.unavailable`) before either writes
 under another, and its retry is that guest; a form sent before the browser had the guest's cookie is told the same, never
 given a second.
 
@@ -1119,7 +1119,7 @@ again once admitted, the guest moves then. Unanswered just now, or the app's ope
 try again: the same request, the same proof, never a new code ([the decision](decisions/a-guest-kept-when-its-sign-in-is-refused.md)).
 A code verified is its flow's until its sign-in is made, so a verification whose answer was lost, asked again by the same
 browser, verifies again. A browser carries up to 16 sign-ins waiting on their last step; past that, a proof isn't taken until
-one is finished or closed. Nothing is attached to a guest: a guest signing up is moved into the account that sign-up makes,
+one is finished, or an hour has passed. Nothing is attached to a guest: a guest signing up is moved into the account that sign-up makes,
 made as it is with no guest on the browser, and a refusal leaves that account for its next sign-in.
 
 **The move is the app's claim.** `Guests(...)`'s operation is sent once under a claim of the move's own, committed in its
@@ -1128,7 +1128,7 @@ operation and its refusal are decided where it commits, whichever comes first, a
 reload, a web's retry, the sweep) reads the same answer, however long ago the move began: moved, refused, or not yet, sent
 again. Nothing is ever undone or left for an operator. Moved, the guest is marked merged with the move, then its tokens and
 its account go; refused, the guest is as it was. While a move of a guest is under way its tokens wait (its refresh answered
-`temporarily_unavailable`, its grant kept), so nothing it sends lands between its work moving and its tokens ending; a web's
+`temporarily_unavailable`, its grant kept), so nothing it sends after the move began goes through; a web's
 session whose token expires meanwhile is kept, its requests refused (`session.unavailable`) until its refresh is answered.
 
 **A guest's session ends at once.** Whatever takes the guest off its browser ends that session of it, never waiting on a
