@@ -9,12 +9,13 @@ namespace Levee;
 /// </summary>
 public sealed class OAuthGrant
 {
-    private OAuthGrant(Guid id, SealedSlot? slot, object? loadedBy, Type? root)
+    private OAuthGrant(Guid id, SealedSlot? slot, object? loadedBy, Type? root, string? holder = null)
     {
         Id = id;
         Slot = slot;
         LoadedBy = loadedBy;
         Root = root;
+        Holder = holder;
     }
 
     /// <summary>This consent's own identity, made with it: what its tokens are kept under beside the row.</summary>
@@ -28,17 +29,20 @@ public sealed class OAuthGrant
 
     internal Type? Root { get; }
 
+    /// <summary>The holder of the row it was loaded from or saved to, which its tokens are sealed under: sent only by a call holding it.</summary>
+    internal string? Holder { get; }
+
     /// <summary>A grant no one has consented to yet, for a connection being made.</summary>
     public static OAuthGrant New() => new(Guid.CreateVersion7(), null, null, null);
 
     /// <summary>As the store reads it: no row's until the entity it's on binds it.</summary>
     internal static OAuthGrant Read(Guid id) => new(id, null, null, null);
 
-    internal OAuthGrant Bind(SealedSlot slot, object? loadedBy, Type root) => new(Id, slot, loadedBy, root);
+    internal OAuthGrant Bind(SealedSlot slot, object? loadedBy, Type root, string? holder = null) => new(Id, slot, loadedBy, root, holder);
 
-    /// <summary>The grant as Levee's store keys it: the provider's, the row's, and this consent's own.</summary>
+    /// <summary>The grant as Levee's store keys it: the provider's, the row's, and this consent's own; sealed under the row's holder.</summary>
     internal OAuthGrantKey Key(string provider) => OAuthGrantKey.Of(provider,
-        new OAuthConnectionRow(Slot!.Database, Slot.Schema, Slot.Table, Slot.Key, Id));
+        new OAuthConnectionRow(Slot!.Database, Slot.Schema, Slot.Table, Slot.Key, Id), Holder);
 
     public override string ToString() => Slot is { } slot ? $"[oauth grant {slot.Connection}]" : "[oauth grant]";
 }

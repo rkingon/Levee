@@ -45,7 +45,8 @@ Its parts:
   A table held by holder isn't yet a root a vendor's delivery is bound to, nor one a long step's credential is handed
   over from: each refuses it at start or as it's read.
 
-**What follows, built on this contract** (0.17's `holder-propagation`):
+**What follows, built on this contract** (0.17's `holder-propagation`,
+[a holder carried wherever the scope goes](a-holder-carried-wherever-the-scope-goes.md)):
 
 - the holder in a `[Cached]` read's key, after which the read above is kept again;
 - in an idempotency key's claim, so a key's answer isn't replayed across holders;

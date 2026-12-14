@@ -120,6 +120,13 @@ internal sealed class JobMembers : IJobPrincipals
 ```
 <!-- end-snippet -->
 
+- **Held to its holder.** An agent's job (an `IHeldPrincipal`'s, [a holder inside a scope](postgres.md#a-holder-inside-a-scope))
+  carries its holder as `job.Holder`, a process the holder it was started in, and runs holding exactly that: a restore
+  handing back a principal holding another, or one where the job holds none, cancels it, so an app with agents restores
+  them holding `job.Holder` (or returns the job itself). Its target, its process's steps, its discard and its cancel are
+  held by holder as by scope; a process isn't started from an operation reaching every holder. Upgrade every process that
+  works a queue before any producer enqueues a held job: a worker from before reads no holder, and runs it holding none.
+
 - **At least once.** An operation declaring `Idempotency.None` can't be enqueued, nor a subscription (a job answers once),
   and a job is held to the same on every delivery: one whose operation has since come to declare either is cancelled,
   never run. An input carrying a `[Secret]` anywhere is refused unless jobs seal their inputs

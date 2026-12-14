@@ -997,6 +997,7 @@ internal static class OAuthGrantConformance
                 (OAuthGrants.Purposes(key, $"t-{_id}", 2, OAuthGrants.Part.Refresh), "generation"),
                 (OAuthGrants.Purposes(key, $"t-{_id}", 1, OAuthGrants.Part.Access), "part"),
                 (OAuthGrants.Purposes(OAuthGrantKey.Of(key.Provider, key.Row with { Database = "elsewhere" }), $"t-{_id}", 1, OAuthGrants.Part.Refresh), "database"),
+                (OAuthGrants.Purposes(OAuthGrantKey.Of(key.Provider, key.Row, "agent:conformance"), $"t-{_id}", 1, OAuthGrants.Part.Refresh), "holder"),
             })
             {
                 var opened = true;

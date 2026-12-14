@@ -200,6 +200,9 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
     // a handler never runs with a write whose key can't be kept.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Keeping = new();
 
+    // Installations whose keys are claimed by holder too (0.17.0), by model and target, once seen: checked before a held claim.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(Microsoft.EntityFrameworkCore.Metadata.IModel, IsolationTarget), byte> Holding = new();
+
     public async Task<IdempotencyClaim> ClaimAsync(IdempotencyKey key, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -208,6 +211,13 @@ internal sealed partial class PostgresUnitOfWork(DbContext db, IDbContextTransac
             var keeps = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
                 $"select to_regprocedure('{Schema}.levee_idempotency_complete(text, text, text, text)') is not null as \"Value\"")).SingleAsync(ct);
             _ = keeps ? Keeping.TryAdd((db.Model, target), 0) : throw new InvalidOperationException(IdempotencyChecks.StepKeysNotInstalled.Format(Schema));
+        }
+        if ((scope.Holder is not null || scope.EveryHolder) && !Holding.ContainsKey((db.Model, target)))
+        {
+            var holds = await db.Database.SqlQuery<bool>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
+                $"select exists (select 1 from pg_catalog.pg_attribute where attrelid = pg_catalog.to_regclass('{Schema}.levee_idempotency') and attname = 'every_holder' and not attisdropped) as \"Value\"")).SingleAsync(ct);
+            _ = holds ? Holding.TryAdd((db.Model, target), 0)
+                : throw new InvalidOperationException(IdempotencyChecks.HeldKeysNotInstalled.Format(key.Operation, scope.Holder ?? "every holder", Schema));
         }
         var answer = await db.Database.SqlQuery<string>(System.Runtime.CompilerServices.FormattableStringFactory.Create(
             $"select {Schema}.levee_idempotency_claim({{0}}, {{1}}, {{2}}, {{3}}, {{4}})::text as \"Value\"",

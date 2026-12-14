@@ -365,13 +365,14 @@ internal sealed class PostgresJobReach : IJobReach
             await using var mark = new NpgsqlCommand($"""
                 select {schema}.levee_job_end_reach($5::regclass, $6, $7)
                 from (select set_config('levee.subject', $1, true), set_config('levee.system', $2, true), set_config('levee.caller_scope', $3, true),
-                  set_config('levee.job_end', $4, true)) as caller
+                  set_config('levee.job_end', $4, true), set_config('levee.caller_holder', $8, true)) as caller
                 """, connection, tx)
             {
                 Parameters =
                 {
                     new() { Value = caller.Subject }, new() { Value = caller.System ? "on" : "off" }, new() { Value = caller.Scope ?? "" },
                     new() { Value = LeveeSchema.OwnJobEnds }, new() { Value = job.Table }, new() { Value = job.Id }, new() { Value = job.Attempted!.Value.ToUniversalTime() },
+                    new() { Value = caller.Holder ?? "" },
                 },
             };
             try

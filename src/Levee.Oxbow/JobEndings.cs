@@ -84,6 +84,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                     Attempt = dev,
                     Deadline = job.Deadline,
                     Target = JobTarget.Read(attempt.Metadata),
+                    HolderKept = JobTarget.KeepsHolder(attempt.Metadata),
                     Link = link with { Attempted = attempt.AttemptedAt },
                     Open = (sent, t) => sent.GetRequiredService<IJobEnds>().HoldAsync(link, attempt.AttemptedAt, t),
                     Committing = (sent, t) => sent.GetRequiredService<IJobEnds>().SucceededAsync(link, attempt.AttemptedAt, t),
@@ -307,6 +308,8 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
                 Link = row.Job,
                 Discarding = true,
                 Target = row.Target,
+                // The job's holder, kept with its end (none for an end from before): its discard holds it too, and reaches every holder only where the job did.
+                HolderKept = true,
                 Open = async (unit, t) =>
                 {
                     if (!await unit.GetRequiredService<IJobEnds>().TakeAsync(row.Job, t))
@@ -459,7 +462,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
             var job = (kind == "levee_operation_sealed"
                 ? JsonSerializer.Deserialize<SealedOperationJob>(args, json)?.Read()
                 : JsonSerializer.Deserialize<OperationJob>(args, json)?.Read())!;
-            return job.Ending is { } ending && Run.Forged(ended.Job.Id, ended.Job.Metadata, job.Subject, job.System, job.Scope, unscoped: false) is null
+            return job.Ending is { } ending && Run.Forged(ended.Job.Id, ended.Job.Metadata, job.Subject, job.System, job.Scope, unscoped: false, job.Holder) is null
                 && dispatcher.Catalog.Find(job.Operation) is { } descriptor && JobDiscards.StillDeclared(dispatcher.Catalog, descriptor, ending.Discard) is { } discard
                 ? new Ended(job.Operation, job.Caller, ending, discard, () => Read(descriptor, job.Input), job.TraceParent)
                 : null;
@@ -467,7 +470,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
         var process = kind == "levee_process_sealed"
             ? JsonSerializer.Deserialize<SealedProcessJob>(args, json) is { } sealedJob ? Envelope.Of(sealedJob) : null
             : JsonSerializer.Deserialize<ProcessJob>(args, json) is { } plain ? Envelope.Of(plain) : null;
-        return process is { Ending: { } kept } && Run.Forged(ended.Job.Id, ended.Job.Metadata, process.Caller.Subject, process.Caller.System, process.Caller.Scope, process.Unscoped) is null
+        return process is { Ending: { } kept } && Run.Forged(ended.Job.Id, ended.Job.Metadata, process.Caller.Subject, process.Caller.System, process.Caller.Scope, process.Unscoped, process.Caller.Holder) is null
             && inputs.Find(process.Name) is { } type && JobDiscards.Of(type) is [var declared] && dispatcher.Catalog.Find(declared)?.Name == kept.Discard
             ? new Ended(type.Name, process.Caller, kept, declared, () => Read(type, process.Input), process.TraceParent)
             : null;
@@ -477,10 +480,10 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     internal sealed record Envelope(string Name, JsonElement Input, JobEndCaller Caller, bool Unscoped, JobEnding? Ending, string? TraceParent)
     {
         public static Envelope Of(ProcessJob job) => new(job.Process, job.Input, new(job.Subject, job.System, job.Scope, job.Credential, job.Kind, job.Member == true,
-            job.Access, job.Guest == true, job.Bound), job.Unscoped, job.Ending, job.TraceParent);
+            job.Access, job.Guest == true, job.Bound, job.Holder), job.Unscoped, job.Ending, job.TraceParent);
 
         public static Envelope Of(SealedProcessJob job) => new(job.Process, job.Input, new(job.Subject, job.System, job.Scope, job.Credential, job.Kind, job.Member == true,
-            job.Access, job.Guest == true, job.Bound), job.Unscoped, job.Ending, job.TraceParent);
+            job.Access, job.Guest == true, job.Bound, job.Holder), job.Unscoped, job.Ending, job.TraceParent);
     }
 
     // Resolved only where a job seals: one registered but unmade (no key ring) would otherwise fail every job's run.
@@ -512,7 +515,7 @@ internal sealed partial class JobEndings(IServiceScopeFactory scopes, Dispatcher
     {
         try
         {
-            var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct, caller.Member, caller.Access, caller.Guest) with { };
+            var principal = await Run.RestoreAsync(run, caller.Subject, caller.System, caller.Scope, "enqueued", ct, caller.Member, caller.Access, caller.Guest, caller.Holder) with { };
             CredentialLimits.Keep(principal, CredentialLimits.Read(caller.Access), caller.Scope);
             Dispatcher.Credit(principal, caller.Credential);
             Dispatcher.RecordAs(principal, caller.Kind);

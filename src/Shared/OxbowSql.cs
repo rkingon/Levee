@@ -30,6 +30,15 @@ internal static class OxbowSql
     /// </summary>
     public const string Target = "levee:target";
 
+    /// <summary>
+    /// The holder a job was authorized holding inside <see cref="Target"/> (0.17.0), in its metadata: a holder's key, or null for
+    /// none. A row queued before it was kept names none at all, and its run isn't compared by holder.
+    /// </summary>
+    public const string TargetHolder = "levee:holder";
+
+    /// <summary>Beside <see cref="TargetHolder"/>, <c>"any"</c> where the job was authorized reaching every holder's rows (Holders.Any).</summary>
+    public const string TargetHolders = "levee:holders";
+
     /// <summary>What Oxbow's own cancel leaves on a job's row: its completer turns a run that didn't finish into a cancelled one.</summary>
     public const string CancelRequested = "cancel_attempted_at";
 
@@ -46,6 +55,7 @@ internal static class OxbowSql
     public const string SubjectSetting = "levee.subject";
     public const string SystemSetting = "levee.system";
     public const string CallerScopeSetting = "levee.caller_scope";
+    public const string CallerHolderSetting = "levee.caller_holder";
 
     /// <summary>
     /// Oxbow's tables, then <see cref="Guard"/>: what <c>dotnet levee db schema --jobs</c> installs. Safe to run again: each of
@@ -230,6 +240,22 @@ internal static class OxbowSql
         drop policy if exists levee_oxbow_enqueued on public.{prefix}job;
         drop policy if exists levee_oxbow_enqueued_again on public.{prefix}job;
         drop function if exists public.levee_oxbow_enqueues(text, jsonb, jsonb);
+        -- The holder a job's stamp names (0.17.0), none where it names none: a process's the one its transaction holds, as its
+        -- scope is its transaction's (any for one the platform started, as any scope is); an operation's job its enqueuer's, as
+        -- its caller's scope is. An envelope Postgres can read names the same.
+        create or replace function public.levee_oxbow_holds(kind text, args jsonb, metadata jsonb) returns boolean
+          language sql stable set search_path = pg_catalog, public as $$
+          select (case
+              when kind in ('levee_process', 'levee_process_sealed') then
+                (coalesce(jsonb_typeof(metadata -> '{EnqueuedBy}' -> 'scope'), 'null') = 'null' and coalesce(metadata -> '{EnqueuedBy}' ->> 'unscoped', 'false') = 'false')
+                or coalesce(metadata -> '{EnqueuedBy}' ->> 'holder', '') = coalesce(current_setting('levee.holder', true), '')
+              else coalesce(metadata -> '{EnqueuedBy}' ->> 'holder', '') = coalesce(current_setting('{CallerHolderSetting}', true), '')
+              end)
+            and (kind not in ('levee_operation', 'levee_process')
+              or coalesce(public.levee_oxbow_field(args, 'holder') #>> '{"{}"}', '') = coalesce(metadata -> '{EnqueuedBy}' ->> 'holder', ''))
+          $$;
+        revoke all on function public.levee_oxbow_holds(text, jsonb, jsonb) from public;
+
         create or replace function public.levee_{prefix}admits(enqueued_in xid8, state text, batch_id bigint, sequence_key text,
           sequence_continue_on smallint, partition_key text, kind text, args jsonb, metadata jsonb) returns boolean
           language sql stable set search_path = pg_catalog, public as $$
@@ -237,6 +263,7 @@ internal static class OxbowSql
             and sequence_key is null and sequence_continue_on is null and partition_key is null
             and metadata ? '{EnqueuedBy}'
             and public.levee_oxbow_runs_as(kind, public.levee_oxbow_caller(kind, args, metadata), holding => false)
+            and public.levee_oxbow_holds(kind, args, metadata)
             and case
               when kind in ('levee_operation', 'levee_process') then public.levee_oxbow_caller(kind, args, '{"{}"}') = public.levee_oxbow_caller(kind, args, metadata)
               else kind in ('levee_operation_sealed', 'levee_process_sealed')
@@ -255,12 +282,13 @@ internal static class OxbowSql
         grant select on public.{prefix}migration to {app};
         grant execute on function public.{prefix}job_state_in_bitmask(bit(8), public.{prefix}job_state) to {app};
         grant execute on function public.levee_{prefix}admits(xid8, text, bigint, text, smallint, text, text, jsonb, jsonb),
-          public.levee_oxbow_runs_as(text, jsonb, boolean), public.levee_oxbow_caller(text, jsonb, jsonb), public.levee_oxbow_field(jsonb, text) to {app};
+          public.levee_oxbow_runs_as(text, jsonb, boolean), public.levee_oxbow_holds(text, jsonb, jsonb), public.levee_oxbow_caller(text, jsonb, jsonb),
+          public.levee_oxbow_field(jsonb, text) to {app};
         grant execute on function public.levee_{prefix}hold_attempt(bigint, timestamptz) to {app};
 
         -- A job of Levee's cancelled by the write that runs, committed with it: Oxbow's own cancel, as its client writes it, so its
         -- notification and its mark land only if that write commits. Held to the jobs of the write's scope as each was
-        -- authorized (the platform's reach any); one of no one's or the platform's, or authorized where its row doesn't say,
+        -- authorized (the platform's reach any), and to their holder; one of no one's or the platform's, or authorized where its row doesn't say,
         -- is the platform's to cancel. Another scope's job is looked at, never locked, and answered as none.
         create or replace function public.levee_{prefix}cancel_job(job bigint) returns text
           language plpgsql security definer set search_path = pg_catalog, public as $$
@@ -284,6 +312,12 @@ internal static class OxbowSql
                 public.levee_oxbow_field(public.levee_oxbow_field(found_job.args, 'ending'), 'target') #>> '{"{}"}'
               end;
             if not coalesce({schema}.levee_platform() or (target <> '' and target = {schema}.levee_scope()), false) then
+              return null;
+            end if;
+            -- And to the holder it was authorized holding, where its row kept one: a sibling's job is no job to it.
+            if found_job.metadata ? '{TargetHolder}' and coalesce(current_setting('levee.holders', true), '') <> 'any'
+               and (coalesce(found_job.metadata ->> '{TargetHolder}', '') <> coalesce(current_setting('levee.holder', true), '')
+                    or found_job.metadata ->> '{TargetHolders}' = 'any') then
               return null;
             end if;
             -- Waits, as Oxbow's completer does, for a write its run has open (that write holds its row), and for a fetch

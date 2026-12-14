@@ -14,7 +14,7 @@ namespace Levee.EntityFrameworkCore;
 internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
     where TContext : DbContext
 {
-    public async Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct, string? owner = null)
+    public async Task<SealedRead> ReadAsync(Type root, string column, Guid key, CancellationToken ct, string? owner = null, bool held = false)
     {
         var sealing = Aggregates.SealingOf(db) ?? throw new InvalidOperationException($"{root.Name}'s credential is read for a handover only in Levee's own unit of work.");
         if (Mapped(root, column) is not { } mapping || !sealing.Schemas.TryGetValue(mapping.Type, out var schema))
@@ -33,18 +33,20 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
         {
             throw new RepeatedBugException(SealedChecks.HandedTableUnisolated.Format(root.Name, relation, "the name resolves elsewhere than where its slots were sealed"));
         }
-        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, platformOnly: true);
+        // A held table's row only for a reader that opens it as its holder (a long step's, its process's holder).
+        var (isolation, problem) = await InboundRootIsolation.ProveAsync(db, relation, ct, platformOnly: true, held: held);
         if (isolation is null)
         {
             throw new RepeatedBugException(SealedChecks.HandedTableUnisolated.Format(root.Name, relation, problem));
         }
         var byScope = isolation.Level is RootLevel.Scope or RootLevel.Partition;
         var keyColumn = Column(type, type.FindPrimaryKey()!.Properties[0]);
-        var endpoint = SealedColumns.EndpointsOf(type) is [var held] ? $"{Identifiers.Quote(Column(type, held))}::text" : "null::text";
+        var endpoint = SealedColumns.EndpointsOf(type) is [var endpointColumn] ? $"{Identifiers.Quote(Column(type, endpointColumn))}::text" : "null::text";
         await using var command = db.Database.GetDbConnection().CreateCommand();
         command.Transaction = db.Database.CurrentTransaction!.GetDbTransaction();
         var owned = owner is null ? "" : byScope ? $" and {Identifiers.Quote(isolation.Column!)}::text collate pg_catalog.\"C\" = @levee_owner" : " and false";
-        command.CommandText = $"select {Identifiers.Quote(name)}, {endpoint} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key{owned}";
+        var holder = isolation.Holder is { } holderColumn ? $"{Identifiers.Quote(holderColumn)}::text" : "null::text";
+        command.CommandText = $"select {Identifiers.Quote(name)}, {endpoint}, {holder} from {relation} where {Identifiers.Quote(keyColumn)} = @levee_key{owned}";
         command.Parameters.Add(new NpgsqlParameter<Guid>("levee_key", key));
         if (owner is not null)
         {
@@ -52,15 +54,17 @@ internal sealed class PostgresSealedRows<TContext>(TContext db) : ISealedRows
         }
         byte[]? ciphertext = null;
         string? origin = null;
+        string? rowHolder = null;
         await using (var reader = await command.ExecuteReaderAsync(ct))
         {
             if (await reader.ReadAsync(ct))
             {
                 ciphertext = await reader.IsDBNullAsync(0, ct) ? null : reader.GetFieldValue<byte[]>(0);
                 origin = await reader.IsDBNullAsync(1, ct) ? null : SealedColumns.OriginOf(reader.GetString(1));
+                rowHolder = await reader.IsDBNullAsync(2, ct) ? null : reader.GetString(2);
             }
         }
-        return new SealedRead(root, new SealedSlot(sealing.Database, schema, table, name, key), ciphertext, origin, byScope);
+        return new SealedRead(root, new SealedSlot(sealing.Database, schema, table, name, key), ciphertext, origin, byScope, rowHolder);
     }
 
     public string? Unmapped(Type root, string column) =>

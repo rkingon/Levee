@@ -74,6 +74,9 @@ internal sealed record JobRun
     public bool Discarding { get; init; }
 
     public WorkScope? Target { get; init; }
+
+    /// <summary>Whether <see cref="Target"/>'s holder is the one its row kept: a job queued before 0.17.0 kept none, and isn't compared by it.</summary>
+    public bool HolderKept { get; init; }
 }
 
 /// <summary>
@@ -94,7 +97,7 @@ internal sealed record JobEndRow(JobLink Job, string State, JobDiscarded? Discar
 /// the delivery that enqueued it, if one did.
 /// </summary>
 internal sealed record JobEndCaller(string Subject, bool System, string? Scope, CredentialKind? Credential, SubjectKind? Kind = null, bool Member = false,
-    string[]? Access = null, bool Guest = false, DeliveryBound? Bound = null);
+    string[]? Access = null, bool Guest = false, DeliveryBound? Bound = null, string? Holder = null);
 
 /// <summary>
 /// Levee's record of each job's end (<c>levee_job_end</c>), reached only through its functions, in the unit of work open in

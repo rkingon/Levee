@@ -491,7 +491,8 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             return refused;
         }
         var confined = Confined.TryGetValue(caller, out var to);
-        return confined != (held is not null) || (confined && (to!.Key != at.Key || to.Unscoped != at.Unscoped || to.Parent != at.Parent))
+        return confined != (held is not null) || (confined && (to!.Key != at.Key || to.Unscoped != at.Unscoped || to.Parent != at.Parent || to.Holder != at.Holder
+                || to.EveryHolder != at.EveryHolder))
             ? Error.Forbidden(LeveeErrors.ScopeViolation, $"{what} would be read outside the scope its process was started in.")
             : at;
     }
@@ -578,10 +579,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
 
     private static Result<WorkScope> ConfineToProcess(Result<WorkScope> scoped, OperationDescriptor descriptor, Principal principal) =>
         scoped.IsSuccess && Confined.TryGetValue(principal, out var to)
-            && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent)
+            && (scoped.Value.Key != to.Key || scoped.Value.Unscoped != to.Unscoped || scoped.Value.Parent != to.Parent || scoped.Value.Holder != to.Holder
+                || scoped.Value.EveryHolder != to.EveryHolder)
             ? Error.Forbidden(LeveeErrors.ScopeViolation,
-                $"{descriptor.Name} would run {(scoped.Value.Key is { } key ? $"in {key}" : scoped.Value.Unscoped ? "in no one's scope" : "across every scope")}, "
-                + "outside the scope its process was started in.")
+                $"{descriptor.Name} would run {(scoped.Value.Key is { } key ? $"in {key}" : scoped.Value.Unscoped ? "in no one's scope" : "across every scope")}"
+                + $"{(scoped.Value.Holder is { } holder ? $" holding {holder}" : scoped.Value.EveryHolder ? " reaching every holder" : "")}, outside the scope (or the holder) its process was started in.")
             : scoped;
 
     /// <summary>
@@ -620,7 +622,10 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
             var scoped = Confine(ScopeOf(descriptor, operation, principal, pinned), descriptor, principal);
             // A job runs where it was authorized, and a discard records its job's end there, never where its input now points.
             return scoped.IsSuccess && job?.Target is { } target
-                && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped)
+                && (scoped.Value.Key != target.Key || scoped.Value.Platform != target.Platform || scoped.Value.Unscoped != target.Unscoped
+                    // A discard holds its job's holder, and reaches every holder only where its job did.
+                    || (job.HolderKept && (scoped.Value.Holder != target.Holder
+                        || (job.Discarding ? scoped.Value.EveryHolder && !target.EveryHolder : scoped.Value.EveryHolder != target.EveryHolder))))
                 ? Error.Forbidden(LeveeErrors.ScopeViolation, job.Discarding
                     ? $"{descriptor.Name}, a job's discard, would run outside the scope its job was authorized in."
                     : $"{descriptor.Name}, a job, would run outside the scope it was authorized in.")
@@ -630,6 +635,11 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
         if (!scoped.IsSuccess)
         {
             observed.Dev?.Step(DevStepName.Scope, DevCapture.Mark(), $"refused: {Telemetry.Bounded(scoped.Error.Code, descriptor, catalog)}");
+            // Refused for whom its caller holds: a read it's part of, whatever it does with the refusal, is answered for that holder alone.
+            if (scoped.Error.Code == LeveeErrors.HolderElsewhere)
+            {
+                observed.PartOf?.ReadsBeyondEveryPartition();
+            }
         }
         if (scoped.IsSuccess)
         {
@@ -899,11 +909,6 @@ public sealed partial class Dispatcher(IServiceScopeFactory scopes, OperationCat
                 HeldTo = ReadHold.Both(observed.Within is { } within ? new ReadHold(within) : null, observed.PartOf?.HeldTo),
             };
             services.ServiceProvider.GetRequiredService<CurrentOperation>().Context = context;
-            // A kept read's key names no holder, so nothing a held call is part of keeps what it read.
-            if (scope.Holder is not null || scope.EveryHolder)
-            {
-                context.ReadsBeyondEveryPartition();
-            }
             // Its generation before anything reads: what an admission loads stays tracked, and a handler handed it would
             // otherwise keep it under a generation a write since has moved.
             var keeping = await KeepingAsync(descriptor, operation, context, unit, services.ServiceProvider, ct);
@@ -1311,7 +1316,7 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
 
     /// <summary>
     /// The key the next send of <paramref name="child"/> is claimed under: the parent's owner (a process's or a delivery's
-    /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran, the child and its place.
+    /// prefix, which their sweeps release by) and a hash of the parent's whole key, where it ran and holding whom, the child and its place.
     /// It holds a unit separator, which no caller's key may, so none can name it. Kept as long as the parent's is, sealed as
     /// its are, and never refused for its input: the place is the identity.
     /// </summary>
@@ -1323,8 +1328,11 @@ internal sealed class KeyedSend(IdempotencyKey claimed, WorkScope scope, ResultS
             place = _sent[child.Name] = _sent.GetValueOrDefault(child.Name) + 1;
         }
         using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        foreach (var part in new[] { claimed.Subject, claimed.Operation, claimed.Key, scope.Key ?? "", scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped",
-            child.Name, place.ToString(System.Globalization.CultureInfo.InvariantCulture) })
+        // Its reach of holders only where it holds one or every one, so a child of a parent holding none keeps the key it had before holders.
+        string[] held = scope.Holder is { } holder ? ["holder", holder] : scope.EveryHolder ? ["every holder"] : [];
+        string[] parts = [claimed.Subject, claimed.Operation, claimed.Key, scope.Key ?? "", scope.Platform ? "platform" : scope.Unscoped ? "unscoped" : "scoped",
+            .. held, child.Name, place.ToString(System.Globalization.CultureInfo.InvariantCulture)];
+        foreach (var part in parts)
         {
             var bytes = System.Text.Encoding.UTF8.GetBytes(part);
             // Each part's length first, so no two splits of the same bytes hash alike.

@@ -101,7 +101,8 @@ internal static class ReadCacheKeys
 
     /// <summary>
     /// The key of <paramref name="operation"/>'s result: its name and input as written canonically, the build that answers it
-    /// (the app's assemblies, its handler's and its contracts'), the app's version, the scope, the database and generation it's
+    /// (the app's assemblies, its handler's and its contracts'), the app's version, the scope and its holder (a shared read's too:
+    /// a held call reads its holder's rows), the database and generation it's
     /// read at (none for one kept <see cref="CachedAttribute.AcrossScopes"/>, kept its seconds whatever commits), and the
     /// caller unless the read is <see cref="CachedAttribute.Shared"/>, as the whole principal, since two credentials of one
     /// subject may be answered differently. Hashed, so no input or subject is in the store's keys. Null where the caller can't
@@ -120,7 +121,7 @@ internal static class ReadCacheKeys
                 // scope) isn't answered to one its binding would refuse it.
                 + (Dispatcher.DeliveryBinding(principal) is { } bound ? $":{JsonSerializer.Serialize(new[] { bound.Scope, bound.Parent, bound.Partition, bound.Handed ? bound.HandedTo : null })}" : "")
                 // And where a process holds it, narrower than its delivery's binding may be (one scope of a partition).
-                + (Dispatcher.ConfinedTo(principal) is { } confined ? $":confined:{JsonSerializer.Serialize(new[] { confined.Key, confined.Parent, confined.Unscoped ? "unscoped" : "" })}" : "");
+                + (Dispatcher.ConfinedTo(principal) is { } confined ? $":confined:{JsonSerializer.Serialize(new[] { confined.Key, confined.Parent, confined.Unscoped ? "unscoped" : "", confined.Holder })}" : "");
         }
         catch (Exception e) when (e is NotSupportedException or JsonException or InvalidOperationException)
         {
@@ -131,16 +132,18 @@ internal static class ReadCacheKeys
         var input = Convert.ToHexString(Dispatcher.StepHash(scope, operation, descriptor.InputType));
         // As a JSON array, so no part's text can run into the next's.
         var parts = JsonSerializer.Serialize(new[] { Format, generation.Target, cached.AcrossScopes ? "" : generation.Generation, App.Value, build,
-            appVersion ?? "", scope.Key ?? "", scope.Unscoped ? "unscoped" : "scoped", caller, input });
+            appVersion ?? "", scope.Key ?? "", scope.Unscoped ? "unscoped" : "scoped", scope.Holder ?? "", scope.EveryHolder ? "every holder" : "", caller, input });
         return $"levee:read:{descriptor.Name}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(parts)))}";
     }
 
     /// <summary>
     /// Whether what <paramref name="sent"/> reads is under the generation a read in <paramref name="sender"/>'s scope is kept
-    /// under: its own partition's, or what every scope shares, which every key holds. Never every scope's.
+    /// under, and the holder its key names: its own partition's, holding as it holds, or what every scope shares, which every key
+    /// holds. Never every scope's.
     /// </summary>
     public static bool Covers(WorkScope sender, WorkScope sent) =>
-        !sent.Platform && sent.Parent is null && (sent.Unscoped || (sent.Key is not null && sent.Partition == sender.Partition));
+        !sent.Platform && sent.Parent is null && sent.Holder == sender.Holder && sent.EveryHolder == sender.EveryHolder
+        && (sent.Unscoped || (sent.Key is not null && sent.Partition == sender.Partition));
 
     /// <summary>
     /// Whether a result of <paramref name="type"/> holds personal data, kept then in this process alone: a read answers no

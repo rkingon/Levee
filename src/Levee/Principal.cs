@@ -104,7 +104,7 @@ public sealed record SystemPrincipal(string Subject) : Principal(Subject)
 /// <param name="Subject">Whoever enqueued it.</param>
 /// <param name="System">Whether that was the platform itself.</param>
 /// <param name="Scope">The scope of the principal that enqueued it, when it carried one: a caller-scoped operation runs there.</param>
-public sealed record JobPrincipal(string Subject, bool System, string? Scope = null) : Principal(Subject), IScopedPrincipal
+public sealed record JobPrincipal(string Subject, bool System, string? Scope = null) : Principal(Subject), IScopedPrincipal, IHeldPrincipal
 {
     public override SubjectKind Kind => System ? SubjectKind.System : SubjectKind.User;
 
@@ -125,6 +125,13 @@ public sealed record JobPrincipal(string Subject, bool System, string? Scope = n
     /// the guest was, whoever the guest has become since.
     /// </summary>
     public bool Guest { get; init; }
+
+    /// <summary>
+    /// The holder its work is held to inside <see cref="Scope"/> (<see cref="IHeldPrincipal"/>): an operation's job, its enqueuer's;
+    /// a process, the one it was started holding. Blank for none, as every job queued before 0.17 is. Restored as a principal
+    /// holding any other, it doesn't run.
+    /// </summary>
+    public string Holder { get; init; } = "";
 
     string IScopedPrincipal.ScopeKey => Scope ?? "";
 }
@@ -191,14 +198,14 @@ public interface IMemberPrincipal;
 /// Who the jobs a principal enqueues run as: what a job stores, and what the unit of work tells the database, so its row
 /// can name no one else.
 /// </summary>
-internal readonly record struct Enqueuer(string Subject, bool System, string? Scope)
+internal readonly record struct Enqueuer(string Subject, bool System, string? Scope, string? Holder = null)
 {
     public static Enqueuer Of(Principal principal) => principal switch
     {
-        JobPrincipal job => new(job.Subject, job.System, string.IsNullOrWhiteSpace(job.Scope) ? null : job.Scope),
+        JobPrincipal job => new(job.Subject, job.System, string.IsNullOrWhiteSpace(job.Scope) ? null : job.Scope, Dispatcher.HeldBy(job)),
         SystemPrincipal platform => new(platform.Subject, true, null),
-        IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey),
-        _ => new(principal.Subject, false, null),
+        IScopedPrincipal scoped => new(principal.Subject, false, string.IsNullOrWhiteSpace(scoped.ScopeKey) ? null : scoped.ScopeKey, Dispatcher.HeldBy(principal)),
+        _ => new(principal.Subject, false, null, Dispatcher.HeldBy(principal)),
     };
 }
 

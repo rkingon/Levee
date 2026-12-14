@@ -518,7 +518,8 @@ internal static class InboundRootIsolation
     /// <param name="platformOnly">Whether <c>EnablePlatformOnly</c>'s policy is an isolation too: a credential handed in a long step's own read is
     /// read as its caller, whom that policy shows no row unless it's the platform; no delivery is bound to such a table.</param>
     /// <param name="held">Whether a holder's policy (<c>EnableScopeHolderIsolation</c>) over a scope's or a partition's isolation is one
-    /// too: only where what reads the table reads it as its rows' holder, which binding a delivery or handing a credential over doesn't yet.</param>
+    /// too: only where what reads the table reads it as its rows' holder, as a long step's handover does (its process's holder);
+    /// binding a vendor's delivery doesn't yet.</param>
     /// <param name="oid">The table by its oid, where the role reaches it only through a view in a schema it can't name.</param>
     public static async Task<(RootIsolation? Isolation, string Problem)> ProveAsync(DbContext db, string relation, CancellationToken ct, bool platformOnly = false,
         bool held = false, long? oid = null)

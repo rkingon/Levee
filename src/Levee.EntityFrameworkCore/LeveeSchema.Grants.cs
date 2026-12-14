@@ -99,6 +99,8 @@ public static partial class LeveeSchema
               if to_regclass('{schema}.{BilledSendTable}') is not null then
                 execute 'grant select on {schema}.{BilledSendTable} to {role}';
               end if;
+              -- A held call's records, read as its rows are (0.17.0): its holder's alone, or every holder's to an operation reaching them.
+            {HolderReads(schema, role)}
               -- An installation from before 0.10.0 names no billed send's endpoint origin until the owner upgrades it.
               if to_regprocedure('{schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text)') is not null then
                 execute 'grant execute on function {schema}.levee_billed_send_begin(uuid, text, text, text, text, text, text, uuid, text), '

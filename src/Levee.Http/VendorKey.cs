@@ -50,7 +50,11 @@ internal static class VendorKey
         };
         using var message = new MemoryStream();
         Span<byte> length = stackalloc byte[4];
-        foreach (var field in new[] { Domain, Encoding.UTF8.GetBytes(kind), Encoding.UTF8.GetBytes(name), Encoding.UTF8.GetBytes(sendId) })
+        // A holder's send is its own: two holders' equal send ids are two vendor keys. A send holding none keeps the key it had before holders.
+        byte[][] fields = scope.Holder is { } holder
+            ? [Domain, Encoding.UTF8.GetBytes(kind), Encoding.UTF8.GetBytes(name), "holder"u8.ToArray(), Encoding.UTF8.GetBytes(holder), Encoding.UTF8.GetBytes(sendId)]
+            : [Domain, Encoding.UTF8.GetBytes(kind), Encoding.UTF8.GetBytes(name), Encoding.UTF8.GetBytes(sendId)];
+        foreach (var field in fields)
         {
             BinaryPrimitives.WriteInt32BigEndian(length, field.Length);
             message.Write(length);
