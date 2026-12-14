@@ -1494,7 +1494,9 @@ Code page's `Send` handler (`Via` and `Address`), which stays Levee's, and has n
 Every ten minutes, on one replica at a time, as the identity role: codes past their hour, a password's registrations
 whose code never came within the hour (`identity.levee_registrations`: an account with no confirmed address by design has
 none, and is kept), guests unused past their lifetime, promotions decided and not finished, provisionings whose write didn't commit, tokens
-still held by guests that are gone, and OpenIddict's own expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
+still held by guests that are gone, webs' sessions a day past their end (`identity.levee_web_sessions`) and their
+refreshes' answers once their refresh token can't be presented (`identity.levee_web_refreshes`), and OpenIddict's own
+expired tokens and authorizations. Sign-in's stores log the SQL they run at `Debug`
 (EF's `Microsoft.EntityFrameworkCore.Database.Command`), so the sweep stays out of a Host's Information log; a command that
 fails logs as any does.
 
@@ -2243,9 +2245,12 @@ registered, removed or its secret rotated, gets no new token from then on.
 What a token carries lives out its lifetime at the Host, which validates it locally, but for what it's held to as it's
 used (below):
 
-- **A refresh token** is spent by its refresh, and honored again for thirty seconds after its first use, so two of a web's
-  replicas refreshing one session at the same instant both keep it; presented later, it's a replay, and the session it
-  kept going is revoked. One (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is
+- **A refresh token** is spent by its refresh, and honored again for thirty seconds after its first use; presented later,
+  it's a replay, and the session it kept going is revoked. A web's refresh naming the session it keeps
+  (`levee_session`, as Levee.Web sends it) is answered alike however often its refresh token is presented, the redemption
+  and its answer committed together in the session's turn, so two replicas at the same instant, or a request whose answer
+  was lost, keep one session; a refresh token two refreshes behind is answered `levee_session_moved` before it's read,
+  revoking nothing ([a web's session kept behind a credential](decisions/a-webs-session-kept-behind-a-credential.md)). One (a web's session, a device's) revoked at `connect/revoke`, by the client it was issued to, is
   refused at its next use, and so is the session or the device it kept going, every refresh token of that session with it,
   and the provider's sign-in it came from for every client it reached ([Signing out](#signing-out)); so is
   every refresh once the person's security stamp moves (a password changed, signed out everywhere) or
@@ -2545,8 +2550,10 @@ This one reads a `tenant` claim, for a provider that issues each person to one t
 is a membership, not a claim: the delegate makes an `IMemberPrincipal` from `sub`, and the scope's membership decides. Invitations by address are matched against the addresses the provider verified,
 which the delegate puts on the person's record and Levee reads from the caller ([Security](security.md#verified-addresses)).
 
-Each web signs its user in against that provider as it would against Levee's, its cookie over OpenID Connect with the
-tokens saved, `Identity:Authority` the provider's, and forwards the access token as above ([Webs](web.md#in-production)):
+Each web signs its user in against that provider as it would against Levee's, over OpenID Connect with the tokens saved,
+`Identity:Authority` the provider's, and forwards the access token as above ([Webs](web.md#in-production)). Its sessions
+are kept in a store it registers, `builder.Services.AddSingleton<IWebSessionStore, YourStore>()`, anything its replicas
+share with an atomic compare-and-swap, since that provider keeps none for it:
 
 <!-- snippet: web-sign-in -->
 ```csharp

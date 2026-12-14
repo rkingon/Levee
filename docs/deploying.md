@@ -180,7 +180,10 @@ from the moment the Tool commits. In order:
    their own, `migrationBuilder.Sql(LeveeSchema.CredentialLeads(...))`) ([its prefix](sign-in.md#your-credentials-prefix)). A client 0.14 made keeps working, and a key
    it issued authenticates as it was presented. A 0.15 Host doesn't start on a database holding a client or a live key
    under a lead it doesn't list, naming each and this write, and the owner's write that drops one is refused.
-3. **Then start 0.15:** its Hosts and workers, each checked as it starts.
+3. **Then start 0.15:** its Hosts and workers, each checked as it starts, then every replica of each web: a 0.15 web keeps
+   its sessions in its provider's store (Levee.Identity's `identity.levee_web_sessions`, which the migrations add), and a
+   browser's 0.14 session cookie moves into it at its first request, signed in as it was. A web over another provider
+   registers its own store first (`IWebSessionStore`, [Webs](web.md#in-production)).
 
 ## Every replica
 
@@ -189,10 +192,10 @@ from the moment the Tool commits. In order:
   protected at rest as the hosting allows ([the key ring](connections.md#the-key-ring)). A ring each replica made for
   itself opens nothing another sealed.
 - **A proxy in front of a web passes its session.** A web signed in with `AddLeveeSignIn` keeps the session's tokens in
-  its cookie ([Webs](web.md#signing-in)): about 10 KB, which ASP.NET Core splits into chunks of 4 KB (`<name>C1`,
-  `<name>C2`, ...). The browser sends them in one `Cookie` header, and the web sets them in a response's `Set-Cookie`
-  headers, both past a proxy's default 8 KB: nginx answers a signed-in request `400 Request Header Or Cookie Too Large`,
-  or a sign-in `502` (`upstream sent too big header`). Raise both, in nginx:
+  its session store and the browser a small credential cookie ([Webs](web.md#in-production)). A web upgraded from 0.14
+  still receives 0.14's whole cookie, about 10 KB in chunks of 4 KB (`<name>C1`, `<name>C2`, ...), until each such session
+  moves into the store at its first request, past a proxy's default 8 KB: nginx answers it `400 Request Header Or Cookie
+  Too Large`. Keep the limit raised for a session's lifetime (`SessionLifetime`, 14 days) after the upgrade, in nginx:
 
   ```nginx
   large_client_header_buffers 4 16k;  # a request's Cookie header

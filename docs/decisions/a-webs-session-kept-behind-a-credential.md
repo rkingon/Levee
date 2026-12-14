@@ -1,0 +1,45 @@
+---
+status: built
+release: next
+from: an audit
+---
+
+# A web's session kept behind a credential, so a late response can't take it away
+
+Built: a web's session lives in a session store every replica shares, and the browser holds only a credential for it,
+one cookie per session (`.Levee.Session.<app>.<label>`), sealed, written once as the session begins and never again.
+The ticket, its access token and its refresh token's rotation are the store's record, changed only over the record the
+request read: a renewal is published over the generation it refreshed, an end (a sign-out, `LeveeSignIn.SignOut`, the
+guard's end of a session whose refresh was refused) over the session's epoch, a sign-in moves the session it began
+from to a new credential in one conditional write. So a response the browser receives last, whatever it was for, can
+neither put back an older session nor delete a later one: a sign-out of a guest that another tab already signed out,
+delivered after the browser started the next guest, ends nothing of it; a renewal delivered late writes nothing; a
+spent refresh token is never put back over its successor. The browser's session is the latest-begun credential it sends,
+and a sign-in's callback writes only over the session its challenge began from, so one that comes back to a browser
+holding another session since (another tab's sign-in, a sign-out, another guest) writes nothing and offers to try again.
+
+A web over Levee.Identity keeps its sessions there, with nothing configured: `identity.levee_web_sessions`, reached at
+`connect/web/session` with the web's own client, its secret checked against the registration as it is on every call.
+A refresh naming its session is answered alike however often its refresh token is presented, from any replica, the
+redemption and its answer committed together in the session's turn, and a refresh token two refreshes behind is answered
+`levee_session_moved`, before it's read, so a delayed or retried request ends nothing. A web over another provider
+registers its own store (`IWebSessionStore`: read, and write over the version read, atomically), and there a refresh
+token goes to the provider from one replica at a time, claimed in the store, and one whose answer may have been lost is
+never sent again: the session holds while its access token does, then ends. A session an earlier release kept whole in
+its cookie moves into the store at its first request, once, under an id its own sign-in names, and that cookie reads as
+the session only until it begins, ends or moves anew.
+
+**Why:** the cookie was the session, and the browser applies cookies in the order responses arrive, after every check a
+server can make. Two tabs signing a guest out, the browser starting another guest between the two answers, and the second
+answer deleted the new guest's only credential; a renewal answered after the browser moved on wrote an older ticket over
+the newer. No ordering of the web's own decisions reaches a response already on its way, so the cookie can't carry what a
+late response could regress. A table the web's login owns is the store every web over Levee.Identity already reaches and
+that compares and swaps in one statement, with no database of the web's own.
+
+Not taken:
+- **`IDistributedCache`:** it has no compare-and-swap, and a sign-out's conditional write spans the provider's answer.
+- **Data Protection as the store:** it seals the record; it holds nothing a replica can arbitrate.
+- **The session in the web's process alone:** a second replica never finds it.
+- **One credential the browser keeps for good, the session behind it changing:** a credential that outlived a sign-in
+  would sign in whoever planted it before; each session's credential is new, so a late response can only ever write or
+  delete its own.
